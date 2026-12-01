@@ -112,7 +112,7 @@
 					"atEnd": true,
 					"body": [
 						"- **Empty ACK** (RFC 9147, Section 7.1): the library resends its flight when it receives a plaintext empty ACK (`EngineCore.Dispatch`), but it sends none itself for records that it cannot decrypt before the ServerHello, because it finds no key for them (`EngineCore.ProcessUnifiedRecord`).",
-						"- **ACK list** (RFC 9147, Section 7): the next handshake flight clears the list, and after the handshake the list keeps the latest record numbers that fit in one datagram; see 9147-7-4 and 9147-7.1-9.",
+						"- **ACK list** (RFC 9147, Section 7): the next handshake flight clears the list, and after the handshake the list keeps as many record numbers as the handshake MTU holds at 16 bytes each, evicting acknowledged ones first. One ACK lists fewer when the record overhead, or the peer's record size limit, leaves less room; the records it has no room for go into the next ACK. See 9147-7-3, 9147-7-4, 9147-7.1-9 and 9147-7.1-10.",
 						"- **Answer to a repeated flight** (RFC 9147, Section 5.8.1): the library resends its own flight at most once per half retransmission timer, because a repeated flight spans several datagrams and can be forged (`EngineCore.MayAnswerPeerRetransmission`).",
 						"- **Independent state machines** (RFC 9147, Section 5.8.4): each kind of post-handshake message has its own state machine (`Engine/OutgoingFlights.cs`), and the kinds do not wait for each other. The exception is a pending KeyUpdate, which holds the other kinds back until its keys apply, as erratum 8047 has it (`EngineCore.SendWhenIdle`)."
 					]
@@ -1991,6 +1991,7 @@
 			"applies": "both",
 			"note": [
 				"After a DTLS 1.3 handshake, buffered records are acknowledged when the ACK timer expires, a quarter of the retransmission timer (`Acknowledgements.ListBuffered`).",
+				"Records that an ACK had no room for restart the ACK timer, so the next ACK lists them without waiting for more input (`Acknowledgements.RetainUnlisted`).",
 				"A record with a fragment of a KeyUpdate or a Finished is acknowledged only after its messages are handled (`EngineCore.IsAcknowledgedOnceProcessed`).",
 				"So the peer never moves to an epoch that the local endpoint cannot read yet."
 			]
@@ -2004,7 +2005,8 @@
 			"level": "MAY",
 			"applies": "both",
 			"note": [
-				"After the handshake, the ACK list is not cleared, and it keeps the latest record numbers that fit in one datagram.",
+				"After the handshake, the ACK list is not cleared, and it keeps as many record numbers as the handshake MTU holds at 16 bytes each (`HandshakeMtu / RecordNumberSize`), evicting acknowledged ones first when full.",
+				"One ACK holds fewer: what fits in one record and datagram after the record overhead, within the peer's record size limit (`EngineCore.SendAck`).",
 				"During the handshake, the next flight clears the list, because it implicitly acknowledges the peer's flight."
 			]
 		},
@@ -2162,7 +2164,10 @@
 			"quote": "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged",
 			"level": "SHOULD",
 			"applies": "both",
-			"note": "When not all fit, the newest record numbers go in the ACK."
+			"note": [
+				"An ACK lists first the records that no earlier ACK listed, the newest of them when not all fit, and fills the room left with the most recently acknowledged.",
+				"A full list of records to acknowledge evicts acknowledged records first."
+			]
 		},
 		{
 			"id": "9147-7.1-11",

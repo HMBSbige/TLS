@@ -380,7 +380,6 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-7.1-10")]
 	public async Task AckWithoutRoomForEveryRecord_ListsTheNewest()
 	{
 		ManualTimeProvider time = new();
@@ -403,10 +402,100 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		List<ulong> sent = [.. connection.ServerApplicationKeys.OpenAll(tickets).Select(static record => record.Sequence)];
 		List<ulong> listed = [.. connection.ClientApplicationKeys.OpenAll(SessionPump.Drain(connection.Client)).Where(static record => record.Type is ContentType.Ack).SelectMany(static record => TrafficKeys.ParseAck(record.Content)).Select(static number => number.Sequence)];
 
-		// 9147-7.1-10: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged": the ACK lists the newest records, which no earlier ACK can have listed, and leaves out the oldest.
+		// RFC 9147, Section 7.1: all the tickets arrive before the first ACK, which lists the newest and leaves out the oldest.
 		await Assert.That(sent).Count().IsEqualTo(80);
 		await Assert.That(listed).Count().IsLessThan(80);
 		await Assert.That(listed).Contains(sent.Max());
 		await Assert.That(listed).DoesNotContain(sent.Min());
+	}
+
+	[Test]
+	[Covers("9147-7.1-10")]
+	public async Task TicketsTheAckHadNoRoomFor_GoIntoTheNextAck()
+	{
+		ManualTimeProvider time = new();
+		// The server's record_size_limit of 64 bytes leaves room for three record numbers in an ACK of the client's.
+		using PskOnlyConnection connection = new(new DtlsEngineOptions { TimeProvider = time }, new DtlsEngineOptions { TimeProvider = time }, configureServer: static options => options.RecordSizeLimit = 64);
+		connection.Handshake(time);
+		List<(ulong Sequence, byte[] Datagram)> tickets = SendTicketRecords(connection, 6);
+
+		// Five tickets arrive in order, and the ACK timer sends the first ACK; the sixth ticket arrives before the next.
+		List<List<ulong>> first = AcksOf(connection, time, tickets.Take(5).Select(static ticket => ticket.Datagram), timers: 1);
+		List<List<ulong>> second = AcksOf(connection, time, [tickets[5].Datagram]);
+		List<ulong> sent = [.. tickets.Select(static ticket => ticket.Sequence)];
+
+		// 9147-7.1-10: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged": the first ACK lists the newest three tickets, and the next one the two it left out besides the sixth.
+		await Assert.That(first).HasSingleItem();
+		await Assert.That(string.Join(",", first[0])).IsEqualTo(string.Join(",", sent[2], sent[3], sent[4]));
+		await Assert.That(second).HasSingleItem();
+		await Assert.That(string.Join(",", second[0])).IsEqualTo(string.Join(",", sent[0], sent[1], sent[5]));
+	}
+
+	[Test]
+	[Covers("9147-7-3")]
+	public async Task TicketsTheAckHadNoRoomFor_GoIntoALaterAckWithoutMoreInput()
+	{
+		ManualTimeProvider time = new();
+		// The server's record_size_limit of 64 bytes leaves room for three record numbers in an ACK of the client's.
+		using PskOnlyConnection connection = new(new DtlsEngineOptions { TimeProvider = time }, new DtlsEngineOptions { TimeProvider = time }, configureServer: static options => options.RecordSizeLimit = 64);
+		connection.Handshake(time);
+		List<(ulong Sequence, byte[] Datagram)> tickets = SendTicketRecords(connection, 5);
+
+		// Five tickets arrive in order, and nothing after them.
+		List<List<ulong>> acks = AcksOf(connection, time, tickets.Select(static ticket => ticket.Datagram));
+		List<ulong> sent = [.. tickets.Select(static ticket => ticket.Sequence)];
+
+		// 9147-7-3: "For post-handshake messages, ACKs SHOULD be sent once for each received and processed handshake record": the first ACK lists the newest three tickets, and the ACK timer sends another for the two it had no room for, which fills the room left with the most recently acknowledged ticket.
+		await Assert.That(acks).Count().IsEqualTo(2);
+		await Assert.That(string.Join(",", acks[0])).IsEqualTo(string.Join(",", sent[2], sent[3], sent[4]));
+		await Assert.That(string.Join(",", acks[1])).IsEqualTo(string.Join(",", sent[0], sent[1], sent[4]));
+	}
+
+	[Test]
+	[Covers("9147-7.1-10")]
+	public async Task TicketsArrivingAfterLaterAcknowledgedOnes_GoIntoTheNextAck()
+	{
+		ManualTimeProvider time = new();
+		// The server's record_size_limit of 64 bytes leaves room for three record numbers in an ACK of the client's.
+		using PskOnlyConnection connection = new(new DtlsEngineOptions { TimeProvider = time }, new DtlsEngineOptions { TimeProvider = time }, configureServer: static options => options.RecordSizeLimit = 64);
+		connection.Handshake(time);
+		List<(ulong Sequence, byte[] Datagram)> tickets = SendTicketRecords(connection, 5);
+
+		// The last three tickets arrive first and are acknowledged, then the first two.
+		List<List<ulong>> first = AcksOf(connection, time, tickets.Skip(2).Select(static ticket => ticket.Datagram));
+		List<List<ulong>> second = AcksOf(connection, time, tickets.Take(2).Select(static ticket => ticket.Datagram));
+		List<ulong> sent = [.. tickets.Select(static ticket => ticket.Sequence)];
+
+		// 9147-7.1-10: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged": the ACK after the first two tickets lists them, although acknowledged records have higher numbers.
+		await Assert.That(first.SelectMany(static ack => ack)).Contains(sent[2]).And.Contains(sent[3]).And.Contains(sent[4]);
+		await Assert.That(second).HasSingleItem();
+		await Assert.That(second[0]).Contains(sent[0]).And.Contains(sent[1]);
+	}
+
+	/// <summary>Has the server send <paramref name="count" /> tickets and returns each of their records, in order, as a datagram of its own.</summary>
+	private static List<(ulong Sequence, byte[] Datagram)> SendTicketRecords(PskOnlyConnection connection, int count)
+	{
+		for (int ticket = 0; ticket < count; ++ticket)
+		{
+			connection.Server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [(byte)ticket], Ticket = [1, 2, 3] }.Encode13());
+		}
+
+		List<byte[]> records = [.. SessionPump.Drain(connection.Server).SelectMany(static datagram => WireRecord.Split(datagram)).Select(static record => record.Bytes)];
+		return [.. records.Select(record => (connection.ServerApplicationKeys.TryOpen(record)?.Sequence ?? throw new InvalidOperationException("A ticket record does not open."), record))];
+	}
+
+	/// <summary>Hands <paramref name="datagrams" /> to the client, runs its ACK timer until it stops or <paramref name="timers" /> times, and returns the sequence numbers of each ACK it sends.</summary>
+	private static List<List<ulong>> AcksOf(PskOnlyConnection connection, ManualTimeProvider time, IEnumerable<byte[]> datagrams, int timers = 8)
+	{
+		SessionPump.Receive(connection.Client, datagrams);
+		List<byte[]> sent = SessionPump.Drain(connection.Client);
+		for (int timer = 0; timer < timers && connection.Client.Core.AckTimeout is { } delay; ++timer)
+		{
+			time.Advance(delay);
+			connection.Client.HandleTimeout();
+			sent.AddRange(SessionPump.Drain(connection.Client));
+		}
+
+		return [.. connection.ClientApplicationKeys.OpenAll(sent).Where(static record => record.Type is ContentType.Ack).Select(static record => TrafficKeys.ParseAck(record.Content).ConvertAll(static number => number.Sequence))];
 	}
 }

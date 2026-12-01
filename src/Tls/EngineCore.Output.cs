@@ -655,12 +655,14 @@ internal sealed partial class EngineCore
 		return datagram;
 	}
 
-	/// <summary>Acknowledges the listed handshake records: the current flight's, or after the handshake the latest (RFC 9147, Section 7).</summary>
+	/// <summary>Acknowledges the listed handshake records: the current flight's, or after the handshake those of the peer's recent flights (RFC 9147, Section 7).</summary>
 	/// <remarks>
-	/// The ACK holds the newest record numbers that fit in one record and datagram (RFC 9147, Section 7.1), under the highest epoch we send in (Section 7).
+	/// The ACK holds as many record numbers as fit in one record and datagram, under the highest epoch we send in (Section 7).
+	/// It lists first the records no ACK has listed, the newest of them when not all fit, and fills the room left with the most recently acknowledged (Section 7.1).
+	/// During the handshake our next flight acknowledges the records it had no room for; after it, the next ACK lists them.
 	/// After our close_notify nothing goes out (RFC 9846, Section 6.1).
 	/// </remarks>
-	//= 6066-4-7 8449-4-1 9147-4.3-2 9147-7-5 9147-7-6 9147-7-7 9147-7.1-9 9846-4.5.3-4 9846-5-5
+	//= 6066-4-7 8449-4-1 9147-4.3-2 9147-7-3 9147-7-5 9147-7-6 9147-7-7 9147-7.1-9 9846-4.5.3-4 9846-5-5
 	private void SendAck()
 	{
 		if (_stream is not null)
@@ -678,14 +680,21 @@ internal sealed partial class EngineCore
 		int capacity = Math.Max(0, (Math.Min(HandshakeMtu - _writeEpochs.GetOverhead(ackEpoch), _writeEpochs.GetMaxContentLength(ackEpoch)) - 2) / RecordNumberSize);
 		// Held records go into this ACK unless they wait for their messages to be processed.
 		_acknowledgements.ListBuffered(HandshakeMtu / RecordNumberSize);
+		long now = TimeProvider.GetTimestamp();
 		byte[] ack = ArrayPool<byte>.Shared.Rent(_acknowledgements.GetLength(capacity));
 		try
 		{
-			SendRecord(ContentType.Ack, ack.AsSpan(0, _acknowledgements.Take(ack, capacity, TimeProvider.GetTimestamp())));
+			SendRecord(ContentType.Ack, ack.AsSpan(0, _acknowledgements.Take(ack, capacity, now)));
 		}
 		finally
 		{
 			ArrayPool<byte>.Shared.Return(ack);
+		}
+
+		// With room for no record, the next ACK would list none either.
+		if (IsHandshakeComplete && capacity > 0)
+		{
+			_acknowledgements.RetainUnlisted(now + Timestamps.ToTicks(TimeProvider, AckDelay));
 		}
 	}
 

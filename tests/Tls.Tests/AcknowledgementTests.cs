@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
+using Tls.Tests.Conformance;
 
 namespace Tls.Tests;
 
@@ -1246,6 +1247,107 @@ public class AcknowledgementTests : DtlsTestBase
 
 			return expected;
 		}
+	}
+
+	[Test]
+	[Covers("9147-7.1-10")]
+	public async Task RecordsTheAckHadNoRoomFor_GoIntoTheNextAck()
+	{
+		// The list keeps 75 records and an ACK holds 73, as in datagrams of 1,200 bytes; 80 records arrive in order before the first ACK.
+		const int limit = 75;
+		const int capacity = 73;
+		Acknowledgements acknowledgements = new();
+		for (ulong sequence = 0; sequence < 80; ++sequence)
+		{
+			acknowledgements.Add(3, sequence, limit);
+		}
+
+		List<ulong> first = TakeSequences(acknowledgements, capacity);
+		acknowledgements.Add(3, 80, limit);
+		List<ulong> second = TakeSequences(acknowledgements, capacity);
+		IEnumerable<int> secondExpected = [5, 6, .. Enumerable.Range(10, 71)];
+
+		// RFC 9147, Section 7.1: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged".
+		// The first ACK lists the newest records; the list keeps the two it left out, making room for record 80 by evicting an acknowledged record.
+		// The next ACK lists those three, and fills the room left with the most recently acknowledged records.
+		await Assert.That(string.Join(",", first)).IsEqualTo(string.Join(",", Enumerable.Range(7, 73)));
+		await Assert.That(string.Join(",", second)).IsEqualTo(string.Join(",", secondExpected));
+	}
+
+	[Test]
+	[Covers("9147-7.1-10")]
+	public async Task RecordsArrivingBelowAcknowledgedOnes_GoIntoTheNextAck()
+	{
+		// An ACK holds three records, as when the peer's record_size_limit is 64 bytes.
+		const int limit = 75;
+		const int capacity = 3;
+		Acknowledgements acknowledgements = new();
+		acknowledgements.Add(3, 3, limit);
+		acknowledgements.Add(3, 4, limit);
+		acknowledgements.Add(3, 5, limit);
+		List<ulong> first = TakeSequences(acknowledgements, capacity);
+		// Records 0 and 1 arrive late, reordered.
+		acknowledgements.Add(3, 0, limit);
+		acknowledgements.Add(3, 1, limit);
+		List<ulong> second = TakeSequences(acknowledgements, capacity);
+
+		// RFC 9147, Section 7.1: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged".
+		// The late records go into the next ACK although acknowledged ones have higher numbers, and the most recently acknowledged record fills the room left.
+		await Assert.That(string.Join(",", first)).IsEqualTo("3,4,5");
+		await Assert.That(string.Join(",", second)).IsEqualTo("0,1,5");
+	}
+
+	[Test]
+	[Covers("9147-7.1-10")]
+	public async Task RecordEvictedFromAFullList_LeavesEveryUnacknowledgedRecordToALaterAck()
+	{
+		// The list keeps five records and an ACK holds two.
+		const int limit = 5;
+		const int capacity = 2;
+		Acknowledgements acknowledgements = new();
+		for (ulong sequence = 1; sequence <= 5; ++sequence)
+		{
+			acknowledgements.Add(3, sequence, limit);
+		}
+
+		List<ulong> first = TakeSequences(acknowledgements, capacity);
+		// Record 6 evicts record 4, the least recently acknowledged.
+		acknowledgements.Add(3, 6, limit);
+		List<ulong> second = TakeSequences(acknowledgements, capacity);
+		List<ulong> third = TakeSequences(acknowledgements, capacity);
+
+		// RFC 9147, Section 7.1: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged".
+		// After the eviction records 1, 2, 3 and 6 are unacknowledged: the second ACK lists the newest two, and the third the other two.
+		await Assert.That(string.Join(",", first)).IsEqualTo("4,5");
+		await Assert.That(string.Join(",", second)).IsEqualTo("3,6");
+		await Assert.That(string.Join(",", third)).IsEqualTo("1,2");
+	}
+
+	[Test]
+	public async Task RecordAddedAsTheListShrinksBelowItsAcknowledgedRecords_GoesIntoTheNextAck()
+	{
+		Acknowledgements acknowledgements = new();
+		for (ulong sequence = 1; sequence <= 5; ++sequence)
+		{
+			acknowledgements.Add(3, sequence, 5);
+		}
+
+		List<ulong> first = TakeSequences(acknowledgements, 5);
+		// A backed-off MTU lowers the limit to two records, so record 6 evicts four acknowledged ones.
+		acknowledgements.Add(3, 6, 2);
+		List<ulong> second = TakeSequences(acknowledgements, 5);
+
+		// The list keeps acknowledged record 5 and record 6, and the next ACK lists both.
+		await Assert.That(string.Join(",", first)).IsEqualTo("1,2,3,4,5");
+		await Assert.That(string.Join(",", second)).IsEqualTo("5,6");
+	}
+
+	/// <summary>Takes the next ACK of <paramref name="acknowledgements" /> and returns the sequence numbers it lists, in its order.</summary>
+	private static List<ulong> TakeSequences(Acknowledgements acknowledgements, int capacity)
+	{
+		byte[] ack = new byte[acknowledgements.GetLength(capacity)];
+		int length = acknowledgements.Take(ack, capacity, 0);
+		return [.. TrafficKeys.ParseAck(ack.AsSpan(0, length).ToArray()).Select(static number => number.Sequence)];
 	}
 
 	private static byte[] UnprotectedAck(ulong sequence, byte[] body)
