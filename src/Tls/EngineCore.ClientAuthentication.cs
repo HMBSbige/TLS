@@ -56,9 +56,6 @@ internal sealed partial class EngineCore
 	/// </summary>
 	internal bool IsClientAuthenticationOutstanding => _failure is null && !_disposed && (_clientAuthentication.IsPending || (IsHandshakeComplete && _suspension is TlsEngineStatus.NeedsCertificateValidation && !_resolved));
 
-	/// <summary>Whether <see cref="AbandonClientAuthentication" /> ended the server session.</summary>
-	internal bool IsClientAuthenticationAbandoned { get; private set; }
-
 	/// <summary>
 	/// Ends the server session when the transport cancels post-handshake authentication or cannot send its request.
 	/// After the handshake, a canceled operation closes with close_notify, not user_canceled (RFC 9846, Section 6.1), which the transport sends first through <see cref="Shutdown" /> unless its writes were aborted.
@@ -84,7 +81,6 @@ internal sealed partial class EngineCore
 		// StreamRecordWriter.Clear preserves the remainder of a partially sent record.
 		_output.Clear();
 		_streamWriter?.Clear();
-		IsClientAuthenticationAbandoned = true;
 		return FailWith(new InvalidOperationException("The client certificate negotiation was given up, which closed the connection."), description: null, Ending.Abandoned);
 	}
 
