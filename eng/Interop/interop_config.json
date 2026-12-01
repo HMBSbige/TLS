@@ -7,11 +7,18 @@
       "Reason": "OpenSSL implements ECH for TLS only: s_client fails a DTLS ClientHello with ECH as an unsupported version, and s_server does not decrypt a DTLS ClientHelloInner, so it answers the outer ClientHello's ECH with illegal_parameter."
     },
     {
-      "Peers": "openssl-4.*",
+      "Peers": "openssl-*",
       "Cases": ["tls13/lib-server/max-fragment-length"],
       "Message": "*(ProtocolError, RecordOverflow)*",
       "Kind": "peer-bug",
       "Reason": "OpenSSL's TLS 1.3 sender fills a record with as much content as max_fragment_length allows and then adds the inner content type, so a full record is one byte over the limit, which RFC 9846, Section 5.4 applies to the whole plaintext, content type and padding included; the library answers it with record_overflow."
+    },
+    {
+      "Peers": "openssl-3.*",
+      "Cases": ["dtls12/lib-client/signature/Ed25519", "dtls12/lib-client/signature/Ed448"],
+      "Message": "*(AlertReceived, HandshakeFailure)*",
+      "Kind": "peer-bug",
+      "Reason": "OpenSSL 3's server enables ECDSA suites for an EdDSA certificate only when the version is TLS 1.2 (TLS1_get_version in ssl_set_masks), so a DTLS 1.2 server with one answers no shared cipher, though RFC 8422, Section 5.3 lets ECDHE_ECDSA use it; OpenSSL 4 checks for (D)TLS 1.2."
     },
     {
       "Peers": "openssl-4.1.0",
