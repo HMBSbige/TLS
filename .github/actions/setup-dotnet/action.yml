@@ -1,0 +1,24 @@
+name: Set up .NET
+description: Installs the .NET SDK that builds the repository, and with package-runtimes one for every framework of the package, and sets the .NET CLI for CI.
+inputs:
+  package-runtimes:
+    description: Whether to install the runtime of every framework of the package, as for Tls.Tests, which runs on each.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Set the .NET CLI for CI
+      shell: bash
+      run: |
+        {
+          echo DOTNET_CLI_TELEMETRY_OPTOUT=1
+          echo DOTNET_NOLOGO=1
+          echo DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+        } >> "$GITHUB_ENV"
+    # The versions follow PackageTargetFrameworks in Directory.Build.props: the SDK of its newest framework, then the older ones.
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: |
+          11.0.x
+          ${{ inputs.package-runtimes == 'true' && '10.0.x' || '' }}

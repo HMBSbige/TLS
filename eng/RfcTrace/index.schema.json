@@ -1,0 +1,37 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "Index of the requirement files",
+	"description": "rfc/index.json: what applies to all the requirement files, and the prose of the index of the report.",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["title"],
+	"properties": {
+		"$schema": { "type": "string" },
+		"title": { "type": "string" },
+		"prose": {
+			"type": "array",
+			"items": { "$ref": "#/$defs/proseSection" }
+		}
+	},
+	"$defs": {
+		"text": {
+			"description": "Markdown lines: a string, or an array of strings joined with line breaks.",
+			"oneOf": [
+				{ "type": "string" },
+				{ "type": "array", "items": { "type": "string" } }
+			]
+		},
+		"proseSection": {
+			"type": "object",
+			"description": "A section of hand-written Markdown in the index.",
+			"additionalProperties": false,
+			"properties": {
+				"heading": { "type": "string", "description": "Without one, the text continues under the title or the previous heading." },
+				"section": { "type": "string", "description": "Not for the index: check reports prose of the index that has it." },
+				"beforeConventions": { "type": "boolean", "description": "Not for the index: check reports prose of the index that sets it." },
+				"atEnd": { "type": "boolean", "description": "Places the prose after the lists." },
+				"body": { "$ref": "#/$defs/text" }
+			}
+		}
+	}
+}

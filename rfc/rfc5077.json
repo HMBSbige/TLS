@@ -1,0 +1,374 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5077,
+	"title": "Transport Layer Security (TLS) Session Resumption without Server-Side State",
+	"scope": {
+		"include": [
+			"1-A"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"If implementations do diverge from this format, they must take security concerns seriously.",
+					"Implementations should take care to ensure that the processing of tickets does not increase the chance of denial of service as described below.",
+					"If the ticket format or distribution scheme defined in this document is not used, then great care must be taken in analyzing the security of the solution.",
+					"Application designers that use the ticket mechanism described in this document should consider that unlinkability [ANON] is not necessarily provided.",
+					"it should be noted that it is possible to issue a ticket using a TLS renegotiation handshake that occurs after a secure tunnel has been established by a previous handshake"
+				],
+				"reason": "Advice to designers of their own ticket formats; the rules that the library's format meets are 5077-5-C1, 5077-5.2-1, 5077-5.4-C1, 5077-5.5-1 and 5077-5.7-1."
+			},
+			{
+				"quotes": [
+					"The ticket_lifetime_hint field contains a hint from the server about how long the ticket should be stored."
+				],
+				"reason": "This defines the field whose use 5077-3.3-7 to 5077-3.3-9 state."
+			},
+			{
+				"quotes": [
+					"In the first case, the server should reject the request based on a malformed length.",
+					"In the second case, the server should reject the ticket based on a malformed ticket, incorrect key version, or failed decryption."
+				],
+				"reason": "These describe servers built to RFC 4507, and the library is built to this document."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: 4800 (Reported) concerns the size of the ticket format of Section 4, which the library does not use (5077-5.7-1), so no requirement changes",
+				"- **Effect of the obsoletions and updates**: RFC 9846 replaces tickets only in TLS 1.3, and RFC 9325, Section 3.4 still points to this RFC for TLS 1.2. RFC 8447 only renames registry entries. So no requirement is superseded",
+				"- **Scope**: (D)TLS 1.2 only. (D)TLS 1.3 tickets follow RFC 9846, Section 4.7.1, and share `TicketProtector` and the client's ticket cache",
+				"",
+				"The server issues tickets for sessions authenticated by certificates and by external PSKs. It keeps a session cache only for clients that take no ticket and resume by session ID."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "5077-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "If the client does not have a ticket and is prepared to receive one in the NewSessionTicket handshake message, then it MUST include a zero-length ticket in the SessionTicket extension.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A client that stores tickets sends an empty extension when it has no (D)TLS 1.2 ticket."
+		},
+		{
+			"id": "5077-3.2-2",
+			"sections": [
+				"3.2"
+			],
+			"quote": "If the client is not prepared to receive a ticket in the NewSessionTicket handshake message, then it MUST NOT include a SessionTicket extension unless it is sending a non-empty ticket it received through some other means from the server.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "A client with `AllowResumption = false`, or one that uses psk_ke, does not send this extension."
+		},
+		{
+			"id": "5077-3.2-3",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The server MUST send this extension in the ServerHello if it wishes to issue a new ticket to the client using the NewSessionTicket handshake message.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The same `_ticketPromised` flag decides both the empty extension and NewSessionTicket."
+		},
+		{
+			"id": "5077-3.2-4",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The server MUST NOT send this extension if it does not receive one in the ClientHello.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "Without the client's extension, `_ticketRequested` stays false, and a client that receives an extension it did not ask for answers unsupported_extension."
+		},
+		{
+			"id": "5077-3.2-5",
+			"sections": [
+				"3.2"
+			],
+			"quote": "If the ticket is accepted by the server but the handshake fails, the client SHOULD delete the ticket.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "A ticket leaves the cache when it is taken, so each is used only once, even when the handshake fails."
+		},
+		{
+			"id": "5077-3.3-1",
+			"sections": [
+				"3.3"
+			],
+			"quote": "This message MUST be sent if the server included a SessionTicket extension in the ServerHello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When the session is too old or the sealed ticket does not fit, the server sends a zero-length ticket, which Section 3.3 permits."
+		},
+		{
+			"id": "5077-3.3-2",
+			"sections": [
+				"3.3"
+			],
+			"quote": "This message MUST NOT be sent if the server did not include a SessionTicket extension in the ServerHello.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The same flag as 5077-3.2-3 decides this."
+		},
+		{
+			"id": "5077-3.3-3",
+			"sections": [
+				"3.3"
+			],
+			"quote": "In the case of a full handshake, the server MUST verify the client's Finished message before sending the ticket.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "NewSessionTicket is built only after `AcceptFinished` verifies."
+		},
+		{
+			"id": "5077-3.3-4",
+			"sections": [
+				"3.3"
+			],
+			"quote": "The client MUST NOT treat the ticket as valid until it has verified the server's Finished message.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client holds a received ticket in `_pendingTicket12`, and `CommitSession12` caches it only after the server's Finished verifies."
+		},
+		{
+			"id": "5077-3.3-5",
+			"sections": [
+				"3.3"
+			],
+			"quote": "If the server successfully verifies the client's ticket, then it MAY renew the ticket by including a NewSessionTicket handshake message after the ServerHello in the abbreviated handshake.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "Every abbreviated handshake issues a new ticket."
+		},
+		{
+			"id": "5077-3.3-6",
+			"sections": [
+				"3.3"
+			],
+			"quote": "The server MUST NOT assume that the client actually received the updated ticket until it successfully verifies the client's Finished message.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The server keeps no record of issued tickets, so an old ticket still opens within its lifetime."
+		},
+		{
+			"id": "5077-3.3-7",
+			"sections": [
+				"3.3"
+			],
+			"quote": "A client SHOULD delete the ticket and associated state when the time expires.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"A ticket expires at the earliest of its lifetime hint, 7 days and the expiry of the server certificate.",
+				"The cache removes expired tickets and zeroes their secrets on a timer of the session's `TimeProvider`, and the timer stops when the context is disposed."
+			]
+		},
+		{
+			"id": "5077-3.3-8",
+			"sections": [
+				"3.3"
+			],
+			"quote": "It MAY delete the ticket earlier based on local policy.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "A ticket is invalidated early when the server certificate expires, 7 days after the full handshake, or when the session ends with a fatal alert."
+		},
+		{
+			"id": "5077-3.3-9",
+			"sections": [
+				"3.3"
+			],
+			"quote": "A server MAY treat a ticket as valid for a shorter or longer period of time than what is stated in the ticket_lifetime_hint.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "The expiry in the ticket is the lifetime hint that is sent, so client and server use the same duration."
+		},
+		{
+			"id": "5077-3.4-1",
+			"sections": [
+				"3.4"
+			],
+			"quote": "If a server is planning on issuing a session ticket to a client that does not present one, it SHOULD include an empty Session ID in the ServerHello.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "A full handshake that issues a ticket has an empty Session ID; only a client that takes no ticket gets one."
+		},
+		{
+			"id": "5077-3.4-2",
+			"sections": [
+				"3.4"
+			],
+			"quote": "When presenting a ticket, the client MAY generate and include a Session ID in the TLS ClientHello.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The client sends the session's session ID, or a random 32-byte one, with its ticket, so that the server's echo shows an abbreviated handshake."
+		},
+		{
+			"id": "5077-3.4-3",
+			"sections": [
+				"3.4"
+			],
+			"quote": "If the server accepts the ticket and the Session ID is not empty, then it MUST respond with the same Session ID present in the ClientHello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The client recognizes an abbreviated handshake by the echo (`EngineCore.ClientHandshake.HandleServerHello12`)."
+		},
+		{
+			"id": "5077-3.4-4",
+			"sections": [
+				"3.4"
+			],
+			"quote": "Since the client generates a Session ID, the server MUST NOT rely upon the Session ID having a particular value when validating the ticket.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "Ticket validation ignores the Session ID."
+		},
+		{
+			"id": "5077-3.4-5",
+			"sections": [
+				"3.4"
+			],
+			"quote": "If a ticket is presented by the client, the server MUST NOT attempt to use the Session ID in the ClientHello for stateful session resumption.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "A ClientHello with a ticket resumes by the ticket alone, and the server looks up session IDs only without one (`SessionIdResumptionTests.ClientThatPresentsATicket_IsNotResumedBySessionId`)."
+		},
+		{
+			"id": "5077-3.4-6",
+			"sections": [
+				"3.4"
+			],
+			"quote": "Alternatively, the client MAY include an empty Session ID in the ClientHello.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "optional-unimplemented",
+			"reason": "A ticket always goes with a Session ID (5077-3.4-2), so the client detects resumption by the echo alone, not by the unsequenced ChangeCipherSpec of DTLS."
+		},
+		{
+			"id": "5077-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Clients MUST NOT examine the ticket under the assumption that it complies with this document.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client stores and sends the ticket as opaque bytes."
+		},
+		{
+			"id": "5077-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "A TLS server MUST use strong encryption and integrity protection for the ticket to prevent an attacker from using a brute force mechanism to obtain the ticket's contents.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "Tickets use AES-256-GCM with a random 96-bit nonce each."
+		},
+		{
+			"id": "5077-5.5-1",
+			"sections": [
+				"5.5"
+			],
+			"quote": "A list of RECOMMENDED practices is given below. ... The keys should be generated securely following the randomness recommendations in [RFC4086]. ... The keys and cryptographic protection algorithms should be at least 128 bits in strength. ... The keys should not be used for any purpose other than generating and verifying tickets. ... The keys should be changed regularly. ... The keys should be changed if the ticket format or cryptographic protection algorithms change.",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"note": [
+				"The ticket key is 256 random bits, used only for tickets and stored sessions through HKDF-SHA256, and rotated by `TicketLifetime`.",
+				"Keys shared in a `TlsResumptionKeyRing` come from the application, and `TlsResumptionKey.Generate` makes random ones."
+			]
+		},
+		{
+			"id": "5077-5.7-1",
+			"sections": [
+				"5.7"
+			],
+			"quote": "if confidential information, such as a secret key, is transferred to the client, it MUST be done using secure communication so as to prevent attackers from obtaining or modifying the key.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The library does not use the format of Section 4, so this section applies.",
+				"The (D)TLS 1.2 NewSessionTicket goes in plaintext, but carries only the encrypted ticket and no secret."
+			]
+		},
+		{
+			"id": "5077-5.7-2",
+			"sections": [
+				"5.7"
+			],
+			"quote": "Also, the ticket MUST have its integrity and confidentiality protected with strong cryptographic techniques to prevent a breach in the security of the system.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "As 5077-5.2-1."
+		},
+		{
+			"id": "5077-3.3-C1",
+			"kind": "convention",
+			"sections": [
+				"3.3"
+			],
+			"quote": "The client should start using the new ticket as soon as possible after it verifies the server's Finished message for new connections.",
+			"applies": "client",
+			"note": "The ticket is cached once the server's Finished verifies (5077-3.3-4), and the next connection to the server uses it."
+		},
+		{
+			"id": "5077-4-C1",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "The key_name should be randomly generated to avoid collisions between servers.",
+			"applies": "server",
+			"note": [
+				"A ticket carries the 16-byte name of the key that sealed it, so a server finds the key to open it, also in a shared `TlsResumptionKeyRing`.",
+				"The library names its own keys randomly."
+			]
+		},
+		{
+			"id": "5077-5-C1",
+			"kind": "convention",
+			"sections": [
+				"5"
+			],
+			"quote": "Tickets must be authenticated and encrypted to prevent modification or eavesdropping by an attacker.",
+			"applies": "server",
+			"note": "As 5077-5.2-1: AES-256-GCM."
+		},
+		{
+			"id": "5077-5.1-C1",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If a session invalidation scheme is used, the implementation should verify the integrity of the ticket before using the contents to invalidate a session to ensure that an attacker cannot invalidate a chosen session.",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The server keeps no state for tickets (5077-3.3-6), and a client that sees a fatal alert removes its own (5246-7.2.2-2)."
+		},
+		{
+			"id": "5077-5.4-C1",
+			"kind": "convention",
+			"sections": [
+				"5.4"
+			],
+			"quote": "To minimize the possibility of a denial of service, the verification of the ticket should be lightweight (e.g., using efficient symmetric key cryptographic algorithms).",
+			"applies": "server",
+			"note": "Opening a ticket costs one AES-256-GCM decryption (`TicketProtector.Open`), done once per ClientHello (`ResumptionTests.ResumingClientHello_DecryptsItsTicketOnce`)."
+		},
+		{
+			"id": "5077-A-C1",
+			"kind": "convention",
+			"sections": [
+				"A"
+			],
+			"quote": "A server wishing to support RFC 4507 clients should respond to an empty SessionTicket extension encoded the same way as it received it.",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The server does not support the RFC 4507 encoding, for which no clients were known (Appendix A), and answers with an empty extension."
+		}
+	]
+}

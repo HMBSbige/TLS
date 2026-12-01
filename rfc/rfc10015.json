@@ -1,0 +1,188 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 10015,
+	"title": "Deprecating Obsolete Key Exchange Methods in TLS 1.2 and DTLS 1.2",
+	"scope": {
+		"include": [
+			"1-9"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Non-ephemeral FFDH SHOULD NOT MUST NOT",
+					"Non-ephemeral ECDH SHOULD NOT No change",
+					"Fixed DH certificate types Unspecified SHOULD NOT",
+					"Ephemeral FFDH SHOULD NOT MUST NOT",
+					"Static RSA SHOULD NOT MUST NOT"
+				],
+				"reason": "Table 6 summarizes Sections 2 to 4, whose sentences are the requirements."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Requirements per endpoint**: a sentence that constrains both client and server is split into one requirement per endpoint.",
+				"- **Updates**: RFC 9325 and many cipher suite RFCs.",
+				"- **Relation to RFC 9325**: it tightens FFDH, FFDHE and static RSA from SHOULD NOT to MUST NOT, and adds a SHOULD NOT for the fixed DH certificate types.",
+				"- **How the RFC applies**: to (D)TLS 1.2; for 1.3 only the last sentence of Section 3 is relevant. The 1.2 key exchanges are only ECDHE_ECDSA, ECDHE_RSA, ECDHE_PSK and PSK (`KeyExchangeKind`), and `CipherSuiteInfo.All` has none of the deprecated cipher suites. Listing an unknown code point in `CipherSuites` throws `NotSupportedException` (`ContextSettings.SelectSuites`). A peer that offers only deprecated cipher suites gets handshake_failure. CertificateRequest asks only for rsa_sign and ecdsa_sign."
+			]
+		},
+		{
+			"body": "`CipherSuiteConformanceTests.ForbiddenSuites` takes one or two code points per class, as all others take the same lookup (`CipherSuiteInfo.Find`)."
+		}
+	],
+	"requirements": [
+		{
+			"id": "10015-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "Clients MUST NOT offer and servers MUST NOT select non-ephemeral FFDH cipher suites in (D)TLS 1.2 connections.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The library has no TLS_DH_* cipher suites, so listing one in `CipherSuites` throws `NotSupportedException`."
+		},
+		{
+			"id": "10015-2-2",
+			"sections": [
+				"2"
+			],
+			"quote": "Clients MUST NOT offer and servers MUST NOT select non-ephemeral FFDH cipher suites in (D)TLS 1.2 connections.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The server selects only enabled cipher suites, so a ClientHello that offers only TLS_DH_* suites gets handshake_failure."
+		},
+		{
+			"id": "10015-2-3",
+			"sections": [
+				"2"
+			],
+			"quote": "Clients SHOULD NOT offer and servers SHOULD NOT select non-ephemeral ECDH cipher suites in (D)TLS 1.2 connections.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": "The library has no TLS_ECDH_* cipher suites, only ECDHE."
+		},
+		{
+			"id": "10015-2-4",
+			"sections": [
+				"2"
+			],
+			"quote": "Clients SHOULD NOT offer and servers SHOULD NOT select non-ephemeral ECDH cipher suites in (D)TLS 1.2 connections.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": [
+				"The tests cover TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256 and TLS_ECDH_anon_WITH_AES_128_CBC_SHA.",
+				"The server generates a new ECDHE key in every handshake (`CipherSuiteConformanceTests.EphemeralKeys_AreNewInEveryHandshake`), so it never degrades into static ECDH."
+			]
+		},
+		{
+			"id": "10015-2-5",
+			"sections": [
+				"2"
+			],
+			"quote": "In addition, to avoid the use of non-ephemeral DH, clients SHOULD NOT use and servers SHOULD NOT accept certificates with fixed DH parameters.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": [
+				"`TlsCertificateContext.Create` accepts only certificates with a signing key, and the client always signs CertificateVerify.",
+				"When a CertificateRequest lists only fixed DH types, the client sends no certificate."
+			]
+		},
+		{
+			"id": "10015-2-6",
+			"sections": [
+				"2"
+			],
+			"quote": "In addition, to avoid the use of non-ephemeral DH, clients SHOULD NOT use and servers SHOULD NOT accept certificates with fixed DH parameters.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": [
+				"CertificateRequest asks only for types 1 and 64.",
+				"A peer certificate without a signing key gets unsupported_certificate, and a client certificate without CertificateVerify gets unexpected_message at Finished."
+			]
+		},
+		{
+			"id": "10015-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "Clients MUST NOT offer and servers MUST NOT select FFDHE cipher suites in (D)TLS 1.2 connections.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The library has no TLS_DHE_*, TLS_DHE_PSK_* or TLS_PSK_DHE_* cipher suites."
+		},
+		{
+			"id": "10015-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "Clients MUST NOT offer and servers MUST NOT select FFDHE cipher suites in (D)TLS 1.2 connections.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The tests cover TLS_DHE_RSA_WITH_AES_128_GCM_SHA256, TLS_DHE_PSK_WITH_AES_128_GCM_SHA256 and TLS_PSK_DHE_WITH_AES_128_CCM_8, which all get handshake_failure."
+		},
+		{
+			"id": "10015-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "Therefore, clients and servers MAY offer FFDHE cipher suites in (D)TLS 1.3 connections.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "optional-unimplemented",
+			"reason": "(D)TLS 1.3 negotiates FFDHE by groups, and the library has no ffdhe groups."
+		},
+		{
+			"id": "10015-3-4",
+			"sections": [
+				"3"
+			],
+			"quote": "Therefore, clients and servers MAY offer FFDHE cipher suites in (D)TLS 1.3 connections.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "The server selects only enabled groups, and the ffdhe groups cannot be enabled."
+		},
+		{
+			"id": "10015-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Clients MUST NOT offer and servers MUST NOT select RSA cipher suites in (D)TLS 1.2 connections.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The library has no TLS_RSA_* or TLS_RSA_PSK_* cipher suites, and uses RSA keys only to sign for ECDHE_RSA."
+		},
+		{
+			"id": "10015-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "Clients MUST NOT offer and servers MUST NOT select RSA cipher suites in (D)TLS 1.2 connections.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The tests cover TLS_RSA_WITH_AES_128_GCM_SHA256, TLS_RSA_WITH_AES_128_CBC_SHA and TLS_RSA_PSK_WITH_AES_128_GCM_SHA256."
+		},
+		{
+			"id": "10015-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "[RFC9325] specifies that implementations SHOULD NOT negotiate the following cipher suites;",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": "The client never offers static ECDH cipher suites, and answers illegal_parameter when a server selects one."
+		},
+		{
+			"id": "10015-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "[RFC9325] specifies that implementations SHOULD NOT negotiate the following cipher suites;",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": "As 10015-5.2-1."
+		}
+	]
+}

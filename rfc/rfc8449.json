@@ -1,0 +1,232 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8449,
+	"title": "Record Size Limit Extension for TLS",
+	"scope": {
+		"include": [
+			"1-8"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: it updates RFC 6066",
+				"- **Scope**: (D)TLS 1.2 and 1.3. The rules of max_fragment_length are 6066-4-1 to 6066-4-9 in `rfc6066.md`, and rules without keywords are in \"Constraints without keywords\""
+			]
+		},
+		{
+			"heading": "Constraints without keywords",
+			"section": "4",
+			"body": [
+				"These sentences have no BCP 14 keywords, but they define the requirements above:",
+				"",
+				"- **What the value means**: the limit is on the plaintext of protected records, including the inner content type where there is one (`RecordSizeLimit.GetMaxProtectedPlaintextLength`). Test: `Rfc8449RecordSizeLimitTests.ProtectedRecords_StayWithinThePeersLimit`.",
+				"- **Plaintext records are not limited**. Test: `Rfc8449RecordSizeLimitTests.UnprotectedRecords_AreNotSubjectToTheLimit`.",
+				"- **No limit without negotiation** (`EngineCore.RecordSizeLimits.Apply`). Test: `Rfc8449RecordSizeLimitTests.LimitNotNegotiated_BoundsNoRecords`.",
+				"- **The DTLS 1.3 server answers in EncryptedExtensions**, and the extension gets illegal_parameter in a DTLS 1.3 ServerHello (`ExtensionRules.AllowedIn`). Test: `Rfc8449RecordSizeLimitTests.Server_AnswersWithItsLimit_InTheServerHelloOrEncryptedExtensions`.",
+				"- **Resumption negotiates the limit again**, and it holds for the whole session. Tests: `Rfc8449RecordSizeLimitTests.Resumption_NegotiatesTheLimitAgain`, `Rfc8449RecordSizeLimitTests.LimitAfterAKeyUpdate_StillHolds`.",
+				"- **Code point**: 28 (`ExtensionType.RecordSizeLimit`)."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "8449-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "When the \"record_size_limit\" extension is negotiated, an endpoint MUST NOT generate a protected record with plaintext that is larger than the RecordSizeLimit value it receives from its peer.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"The peer's value goes into `WriteEpochs.Limit`, which bounds handshake fragments, ACKs and `MaxApplicationDataSize`.",
+				"ECH padding counts toward the limit."
+			],
+			"tls": {
+				"note": [
+					"The peer's value goes into `WriteEpochs.Limit`, which bounds handshake records (`StreamRecordWriter.Write`) and `MaxApplicationDataSize`.",
+					"ECH padding counts toward the limit (`StreamRecordWriter.WritePadded`)."
+				]
+			}
+		},
+		{
+			"id": "8449-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "Higher values are currently reserved for future versions of the protocol that may allow larger records; an endpoint MUST NOT send a value higher than the protocol-defined maximum record size unless explicitly allowed by such a future version or extension.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"The client sends at most 16385, the limit of its highest offered version.",
+				"The server answers by the negotiated version."
+			]
+		},
+		{
+			"id": "8449-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "A server MUST NOT enforce this restriction; a client might advertise a higher limit that is enabled by an extension or version the server does not understand.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "Only values below 64 are refused, and larger values are accepted (8449-4-5)."
+		},
+		{
+			"id": "8449-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "A client MAY abort the handshake with an \"illegal_parameter\" alert if the record_size_limit extension includes a value greater than the maximum record size permitted by the negotiated protocol version and extensions.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "A value above 16384 in (D)TLS 1.2, or above 16385 in (D)TLS 1.3, gets illegal_parameter."
+		},
+		{
+			"id": "8449-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "Even if a larger record size limit is provided by a peer, an endpoint MUST NOT send records larger than the protocol-defined limit, unless explicitly allowed by a future TLS version or extension.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The limit is the smaller of the peer's limit and the protocol limit, and `DatagramMtu` bounds it too."
+		},
+		{
+			"id": "8449-4-6",
+			"sections": [
+				"4"
+			],
+			"quote": "A TLS endpoint that receives a record larger than its advertised limit MUST generate a fatal \"record_overflow\" alert",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains only TLS; for DTLS, see 8449-4-7.",
+			"tls": {
+				"note": [
+					"A protected record over the advertised limit gets record_overflow before it is decrypted (`StreamRecords.Open`).",
+					"Records that a TLS 1.3 client opened before EncryptedExtensions settled the limit are held to it once it is settled (`EngineCore.RecordSizeLimits.Apply`)."
+				]
+			}
+		},
+		{
+			"id": "8449-4-7",
+			"sections": [
+				"4"
+			],
+			"quote": "a DTLS endpoint that receives a record larger than its advertised limit MAY either generate a fatal \"record_overflow\" alert or discard the record.",
+			"level": "MAY",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": [
+				"The library discards a protected record over its advertised limit before decryption, and the session continues.",
+				"No alert goes out for an unauthenticated record, which also meets 6066-4-9."
+			]
+		},
+		{
+			"id": "8449-4-8",
+			"sections": [
+				"4"
+			],
+			"quote": "Endpoints SHOULD advertise the \"record_size_limit\" extension, even if they have no need to limit the size of records.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The client includes it in every ClientHello and the server answers it, and it cannot be turned off."
+		},
+		{
+			"id": "8449-4-9",
+			"sections": [
+				"4"
+			],
+			"quote": "Endpoints MUST NOT send a \"record_size_limit\" extension with a value smaller than 64.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "A `RecordSizeLimit` below 64 or above 16385 throws `ArgumentOutOfRangeException`."
+		},
+		{
+			"id": "8449-4-10",
+			"sections": [
+				"4"
+			],
+			"quote": "An endpoint MUST treat receipt of a smaller value as a fatal error and generate an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "A length other than 2 bytes gets decode_error."
+		},
+		{
+			"id": "8449-4-11",
+			"sections": [
+				"4"
+			],
+			"quote": "The record size limit does not affect PMTU discovery and SHOULD be set independently.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The record size limit and `DatagramMtu` are separate options, and small records are still packed into one datagram.",
+			"tls": {
+				"status": "not-applicable",
+				"reason": "TLS does no path MTU discovery, and the record size limit is a separate option (`TlsClientOptionsBase.RecordSizeLimit`, `TlsServerOptionsBase.RecordSizeLimit`).",
+				"note": "Nothing in TLS depends on a path MTU."
+			}
+		},
+		{
+			"id": "8449-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "An endpoint MUST NOT add padding to records that would cause the protected record to exceed the size of a protected record that contains the maximum amount of plaintext and the minimum permitted amount of padding.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This concerns the padding of CBC cipher suites, which the library does not support; the zero padding of short DTLS 1.3 CCM_8 records counts toward the limit.",
+			"tls": {
+				"status": "not-applicable",
+				"reason": "This concerns the padding of CBC cipher suites, which the library does not support."
+			}
+		},
+		{
+			"id": "8449-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "A server that supports the \"record_size_limit\" extension MUST ignore a \"max_fragment_length\" that appears in a ClientHello if both extensions appear.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When both are present, the server ignores max_fragment_length."
+		},
+		{
+			"id": "8449-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "A client MUST treat receipt of both \"max_fragment_length\" and \"record_size_limit\" as a fatal error",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client checks this in the (D)TLS 1.2 ServerHello and in the (D)TLS 1.3 EncryptedExtensions."
+		},
+		{
+			"id": "8449-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "and it SHOULD generate an \"illegal_parameter\" alert.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The client answers illegal_parameter."
+		},
+		{
+			"id": "8449-5-4",
+			"sections": [
+				"5"
+			],
+			"quote": "Clients that depend on having a small record size MAY continue to advertise the \"max_fragment_length\".",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"`MaxFragmentLength` is null by default.",
+				"When it is set, the client also sends record_size_limit with the same length, so a server that ignores max_fragment_length still sends small records."
+			]
+		}
+	]
+}

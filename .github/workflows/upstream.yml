@@ -1,0 +1,17 @@
+name: Upstream
+on:
+  schedule:
+    # Mondays at 03:17 UTC: the RFC index, the errata and the IANA registries against rfc/upstream.lock.json.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-dotnet
+      # Fails when anything changed upstream or could not be fetched; the changes go to the job summary.
+      - run: dotnet run --project eng/RfcTrace -c Release -- upstream

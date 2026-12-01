@@ -1,0 +1,338 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7627,
+	"title": "Transport Layer Security (TLS) Session Hash and Extended Master Secret Extension",
+	"scope": {
+		"include": [
+			"1-8"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"This design reflects the recommendation that keys should be bound to the security contexts that compute them [SP800-108].",
+					"To mount a triple handshake attack, it must be possible to force the same master secret on two different sessions.",
+					"For this to happen, two preconditions must be met:",
+					"The client, C, must be willing to connect to a malicious server, A.",
+					"The pre-master secret must be synchronized on the two sessions.",
+					"The hash is needed to compute the extended master secret and hence must be available before the Finished messages."
+				],
+				"reason": "The rationale of the design and a description of the triple handshake attack."
+			},
+			{
+				"quotes": [
+					"So, implementers should follow the guidelines in Section 5.4 to avoid dangerous usage scenarios.",
+					"In particular, the master secret derived from the new session should not be used for application-level authentication.",
+					"So, the client should follow the guidelines in Section 5.4 to avoid dangerous usage scenarios.",
+					"the server should follow the guidelines in Section 5.4"
+				],
+				"reason": "These concern handshakes without the extended master secret, which the library never completes (7627-5.2-3)."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Effect of RFC 9846**: it renames the extension and keeps the PRF label, but does not restate the TLS 1.2 rules. RFC 9325 still requires the extension (9325-3.5-4), so no requirement is superseded.",
+				"- **How the RFC applies**:",
+				"  - Only (D)TLS 1.2 uses the extension.",
+				"  - Both endpoints require it and abort with handshake_failure without it, so every 1.2 session uses the extended master secret. The rules for sessions without it are not-applicable.",
+				"  - Resumption uses tickets that only the library's server issues, or its session cache, so every resumed session also has the extended master secret."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "7627-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Clients and servers SHOULD NOT accept handshakes that do not use the extended master secret",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "Both endpoints refuse it with handshake_failure."
+		},
+		{
+			"id": "7627-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If the client and server agree on this extension and a full handshake takes place, both client and server MUST use the extended master secret derivation algorithm, as defined in Section 4.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The master secret is the PRF over the session hash up to ClientKeyExchange, derived in `EngineCore.ClientHandshake.SendClientFlight12` and `EngineCore.ServerHandshake.HandleClientFlight12`.",
+				"`Rfc5705ExporterTests` and `EcdheCertificateSuite_DerivesTheExtendedMasterSecretOfSection4` compute it independently from the messages on the wire."
+			]
+		},
+		{
+			"id": "7627-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "In all handshakes, a client implementing this document MUST send the \"extended_master_secret\" extension in its ClientHello.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Every ClientHello that offers (D)TLS 1.2 carries the empty extension, also on resumption."
+		},
+		{
+			"id": "7627-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If a server implementing this document receives the \"extended_master_secret\" extension, it MUST include the extension in its ServerHello message.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server sends the empty extension in the ServerHello of a full handshake."
+		},
+		{
+			"id": "7627-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If the server receives a ClientHello without the extension, it SHOULD abort the handshake if it does not wish to interoperate with legacy clients.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "The server aborts with handshake_failure, and an extension with data gets decode_error (`ClientHello.Parse`)."
+		},
+		{
+			"id": "7627-5.2-4",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If it chooses to continue the handshake, then it MUST NOT include the extension in the ServerHello.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The library never continues without the extension (7627-5.2-3)."
+		},
+		{
+			"id": "7627-5.2-5",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If a client receives a ServerHello without the extension, it SHOULD abort the handshake if it does not wish to interoperate with legacy servers.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The client aborts with handshake_failure, and an extension with data gets decode_error (`ExtensionRules.CheckAnswer`)."
+		},
+		{
+			"id": "7627-5.2-6",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If the client and server choose to continue a full handshake without the extension, they MUST use the standard master secret derivation for the new session.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library never continues without the extension, and has no standard master secret derivation."
+		},
+		{
+			"id": "7627-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "The client SHOULD NOT offer an abbreviated handshake to resume a session that does not use an extended master secret.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "Every session uses the extended master secret."
+		},
+		{
+			"id": "7627-5.3-2",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Instead, it SHOULD offer a full handshake.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The same as 7627-5.3-1."
+		},
+		{
+			"id": "7627-5.3-3",
+			"sections": [
+				"5.3"
+			],
+			"quote": "When offering an abbreviated handshake, the client MUST send the \"extended_master_secret\" extension in its ClientHello.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Every ClientHello with a ticket carries the empty extension."
+		},
+		{
+			"id": "7627-5.3-4",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If the original session did not use the \"extended_master_secret\" extension but the new ClientHello contains the extension, then the server MUST NOT perform the abbreviated handshake.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "Tickets come only from sessions of the library's own server, which all used the extended master secret (`EngineCore.ServerHandshake.OpenOfferedTickets`)."
+		},
+		{
+			"id": "7627-5.3-5",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Instead, it SHOULD continue with a full handshake (as described in Section 5.2) to negotiate a new session.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The same as 7627-5.3-4."
+		},
+		{
+			"id": "7627-5.3-6",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If the original session used the \"extended_master_secret\" extension but the new ClientHello does not contain it, the server MUST abort the abbreviated handshake.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server aborts the whole handshake with handshake_failure before it tries resumption (`ResumeOrContinue12`)."
+		},
+		{
+			"id": "7627-5.3-7",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If neither the original session nor the new ClientHello uses the extension, the server SHOULD abort the handshake.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "Every original session used the extended master secret, and a ClientHello without the extension is always refused (7627-5.3-6)."
+		},
+		{
+			"id": "7627-5.3-8",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If the new ClientHello contains the extension and the server chooses to continue the handshake, then the server MUST include the \"extended_master_secret\" extension in its ServerHello message.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The ServerHello of an abbreviated handshake carries the empty extension."
+		},
+		{
+			"id": "7627-5.3-9",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If the original session did not use the \"extended_master_secret\" extension but the new ServerHello contains the extension, the client MUST abort the handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "Every cached ticket comes from a session with the extended master secret."
+		},
+		{
+			"id": "7627-5.3-10",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If the original session used the extension but the new ServerHello does not contain the extension, the client MUST abort the handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "`EngineCore.ClientHandshake.HandleServerHello12` checks this before it continues the abbreviated handshake."
+		},
+		{
+			"id": "7627-5.4-1",
+			"sections": [
+				"5.4"
+			],
+			"quote": "Hence, the client or server MUST NOT export any key material based on the new master secret for any subsequent application-level authentication.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This concerns sessions without the extended master secret, which the library does not have; the exporter (`HandshakeContext.Export12`) uses only the extended master secret."
+		},
+		{
+			"id": "7627-5.4-2",
+			"sections": [
+				"5.4"
+			],
+			"quote": "In particular, it MUST disable [RFC5705] and any Extensible Authentication Protocol (EAP) relying on compound authentication",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The same as 7627-5.4-1."
+		},
+		{
+			"id": "7627-5.4-3",
+			"sections": [
+				"5.4"
+			],
+			"quote": "Hence, the client or server MUST NOT use the current handshake's \"verify_data\" for application-level authentication.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This concerns sessions without the extended master secret, and the library exposes neither verify_data nor tls-unique."
+		},
+		{
+			"id": "7627-5.4-4",
+			"sections": [
+				"5.4"
+			],
+			"quote": "In particular, the client MUST disable renegotiation and any use of the \"tls-unique\" channel binding [RFC5929] on the current connection.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 7627-5.4-3; the library also does not renegotiate."
+		},
+		{
+			"id": "7627-5.4-5",
+			"sections": [
+				"5.4"
+			],
+			"quote": "it MAY be safe to continue the abbreviated handshake since it is protected by the extended master secret of the original session",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library aborts such a handshake, as 7627-5.4-6 requires."
+		},
+		{
+			"id": "7627-5.4-6",
+			"sections": [
+				"5.4"
+			],
+			"quote": "this document recommends that the client and server MUST abort such handshakes",
+			"level": "MUST",
+			"applies": "both",
+			"note": "When the original session used the extended master secret but the abbreviated handshake lacks the extension, both endpoints abort with handshake_failure."
+		},
+		{
+			"id": "7627-6.2-1",
+			"sections": [
+				"6.2"
+			],
+			"quote": "As such, hash functions such as MD5 or SHA1 are NOT RECOMMENDED.",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"note": "The session hash uses the PRF hash of the cipher suite, which is SHA-256 or SHA-384."
+		},
+		{
+			"id": "7627-6.4-1",
+			"sections": [
+				"6.4"
+			],
+			"quote": "Clients and servers implementing this document SHOULD refuse SSL 3.0 handshakes.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Only DTLS 1.2 and 1.3 are negotiated, and DTLS has no version like SSL 3.0.",
+				"The client refuses a ServerHello that selects {3, 0} with protocol_version."
+			],
+			"tls": {
+				"note": "Only TLS 1.2 and 1.3 are negotiated, and {3, 0} gets protocol_version from both endpoints (`ClientHelloVerifier.SelectProtocol`, `EngineCore.ClientHandshake.HandleServerHello`)."
+			}
+		},
+		{
+			"id": "7627-6.4-2",
+			"sections": [
+				"6.4"
+			],
+			"quote": "If they choose to support SSL 3.0, the resulting sessions MUST use the legacy master secret computation",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "SSL 3.0 is not supported."
+		}
+	]
+}

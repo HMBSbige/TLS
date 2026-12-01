@@ -1,0 +1,61 @@
+# ClientHello 1
+legacy_version fefd
+random 32 bytes
+legacy_session_id 0 bytes
+cookie 0 bytes
+cipher_suites 1301 1302 1303 1304 c02f c02c c02b cca9 c0ac c0ad c030 cca8
+compression_methods 00
+extensions
+  SupportedVersions fefc fefd
+  SupportedGroups 11ec 11eb 11ed 001d 0017 001e 0018 0019
+  KeyShare 11ec:1216
+  SignatureAlgorithms 0403 0503 0603 0807 0808 0804 0805 0806 0809 080a 080b 0401 0501 0601
+  SignatureAlgorithmsCert 0403 0503 0603 0807 0808 0804 0805 0806 0809 080a 080b 0401 0501 0601
+  ServerName localhost
+  RecordSizeLimit 16385
+  ExtendedMasterSecret empty
+  RenegotiationInfo 00
+  EcPointFormats 00
+  SessionTicket 0 bytes
+  CompressCertificate 0002 0001
+  ConnectionId cid 0 bytes
+  ReturnRoutabilityCheck empty
+  PskKeyExchangeModes 01
+  EncryptedClientHello outer, enc 32 bytes, payload 368 bytes
+  PreSharedKey identities 181, binders 32
+length 2112
+ja3 65277,4865-4866-4867-4868-49199-49196-49195-52393-49324-49325-49200-52392,43-10-51-13-50-0-28-23-65281-11-35-27-54-61-45-65037-41,4588-4587-4589-29-23-30-24-25,0
+ja3_hash fca4653b8c9d3d96caa51f23e3a57971
+ja4 dd3d121700_6573f852a71e_b8828edb07cc
+ja4_r dd3d121700_1301,1302,1303,1304,c02b,c02c,c02f,c030,c0ac,c0ad,cca8,cca9_000a,000b,000d,0017,001b,001c,0023,0029,002b,002d,0032,0033,0036,003d,fe0d,ff01_0403,0503,0603,0807,0808,0804,0805,0806,0809,080a,080b,0401,0501,0601
+# ClientHello 2
+legacy_version fefd
+random 32 bytes
+legacy_session_id 0 bytes
+cookie 0 bytes
+cipher_suites 1301 1302 1303 1304 c02f c02c c02b cca9 c0ac c0ad c030 cca8
+compression_methods 00
+extensions
+  SupportedVersions fefc fefd
+  SupportedGroups 11ec 11eb 11ed 001d 0017 001e 0018 0019
+  KeyShare 11ec:1216
+  SignatureAlgorithms 0403 0503 0603 0807 0808 0804 0805 0806 0809 080a 080b 0401 0501 0601
+  SignatureAlgorithmsCert 0403 0503 0603 0807 0808 0804 0805 0806 0809 080a 080b 0401 0501 0601
+  ServerName localhost
+  RecordSizeLimit 16385
+  ExtendedMasterSecret empty
+  RenegotiationInfo 00
+  EcPointFormats 00
+  SessionTicket 0 bytes
+  CompressCertificate 0002 0001
+  ConnectionId cid 0 bytes
+  ReturnRoutabilityCheck empty
+  Cookie 75 bytes
+  PskKeyExchangeModes 01
+  EncryptedClientHello outer, enc 32 bytes, payload 368 bytes
+  PreSharedKey identities 181, binders 32
+length 2191
+ja3 65277,4865-4866-4867-4868-49199-49196-49195-52393-49324-49325-49200-52392,43-10-51-13-50-0-28-23-65281-11-35-27-54-61-44-45-65037-41,4588-4587-4589-29-23-30-24-25,0
+ja3_hash c15d1eaae14139225c3b364d2a188fad
+ja4 dd3d121800_6573f852a71e_c5229303fe16
+ja4_r dd3d121800_1301,1302,1303,1304,c02b,c02c,c02f,c030,c0ac,c0ad,cca8,cca9_000a,000b,000d,0017,001b,001c,0023,0029,002b,002c,002d,0032,0033,0036,003d,fe0d,ff01_0403,0503,0603,0807,0808,0804,0805,0806,0809,080a,080b,0401,0501,0601

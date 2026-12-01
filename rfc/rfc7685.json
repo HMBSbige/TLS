@@ -1,0 +1,61 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7685,
+	"title": "A Transport Layer Security (TLS) ClientHello Padding Extension",
+	"scope": {
+		"include": [
+			"1-7"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: RFC 5246",
+				"- **Scope**: (D)TLS 1.2 and 1.3"
+			]
+		},
+		{
+			"heading": "How the library pads",
+			"section": "3",
+			"body": [
+				"The client pads only when its `TlsClientHelloLayout` asks. `PaddedLength` pads a shorter ClientHello to at least that many bytes.",
+				"The padding goes before pre_shared_key, so that the binders cover it. With ECH, the ClientHelloOuter is padded before it is sealed, and the ClientHelloInner as RFC 9849, Section 6.1.3 says.",
+				"`PaddedLength` goes up to 65,535 bytes in TLS, and in DTLS up to 16,384 bytes, or 16,129 when DTLS 1.2 is enabled, to leave room for a cookie. A longer value is refused (`ClientHelloPaddingTests.PaddedLengthOutOfRange_IsRefused`)."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "7685-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "A new extension type (\"padding(21)\") is defined and MAY be included by the client in its ClientHello message.",
+			"level": "MAY",
+			"applies": "client"
+		},
+		{
+			"id": "7685-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "The client MUST fill the padding extension completely with zero bytes, although the padding extension_data field may be empty.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "7685-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "The server MUST NOT echo the extension.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"status": "conforming",
+			"basis": [
+				"The server answers only with the extensions that it builds itself, and padding is none of them; it ignores a padding extension in a ClientHello as it ignores any it does not know (RFC 9846, Section 4.3).",
+				"A client that receives padding in any message but a ClientHello refuses it with illegal_parameter, as RFC 9846, Section 4.3 has it refuse a known extension in a message that it is not specified for, whether or not its ClientHello carried padding (`ExtensionRules.CheckContext`)."
+			]
+		}
+	]
+}

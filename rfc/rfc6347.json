@@ -1,0 +1,1165 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 6347,
+	"title": "Datagram Transport Layer Security Version 1.2",
+	"protocols": [
+		"dtls"
+	],
+	"scope": {
+		"include": [
+			"1-9"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"However, TLS must run over a reliable transport channel",
+					"Messages must be transmitted and received in a defined order; any other order is an error.",
+					"DTLS must provide fixes for both of these problems.",
+					"in TLS, MAC errors must result in connection termination"
+				],
+				"reason": "Background on TLS and on the design of DTLS: the lowercase must says what TLS needs or does, not what a DTLS implementation does."
+			},
+			{
+				"quotes": [
+					"It should be noted that future on-the-wire version numbers of DTLS are decreasing in value",
+					"Because DTLS only uses retransmission for handshake and not dataflow, the effect on congestion should be minimal."
+				],
+				"reason": "Statements of fact: \"it should be noted\" and \"should be minimal\" say what is so, not what to do."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: six concern requirements: 3917 (5246-7.4.1.2-11), 4103 (6347-4.2.1-3, -8 and -9), 4104 (6347-4.1-1), 4105 (editorial, 6347-4.1.2.1-1 to -4), 5026 (5246-6.2.1-2) and 5186 (6347-4.2.1-10 and -12). The notes mention Reported errata; 4103 resolves a contradiction, so the report adopts it.",
+				"- **How the RFC applies**:",
+				"  - RFC 9147 obsoletes RFC 6347, but RFC 6347 still defines DTLS 1.2. Of its updates, RFC 8996 forbids DTLS 1.0 (5246-E.1-6) and RFC 10015 forbids the RSA and finite-field DH cipher suites (5246-9-1); see [rfc5246.md](rfc5246.md).",
+				"  - RFC 6347, Section 4.2 keeps the message formats, flows and logic of TLS 1.2, so RFC 5246 applies wherever DTLS 1.2 does not change it; its requirements on the library are in [rfc5246.md](rfc5246.md).",
+				"  - The library implements a DTLS 1.2 client and server with only AEAD cipher suites, ECDHE or PSK key exchange and null compression. It does not support renegotiation, so DTLS 1.2 has only epochs 0 and 1. Both endpoints require extended_master_secret, and the client requires renegotiation_info.",
+				"  - `DtlsEngine` is a state machine without I/O, `DtlsTransport` serves one peer, and `DtlsListener` serves many clients on one UDP socket."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "6347-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "implementations MUST NOT allow the same epoch value to be reused within two times the TCP maximum segment lifetime",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"There is no renegotiation, so an association establishes its epoch 1 keys once, in `HandshakeContext.CreateKeys12`.",
+				"Erratum 4104 (Reported) proposes removing this sentence."
+			]
+		},
+		{
+			"id": "6347-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "implementations SHOULD discard packets from earlier epochs",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"After the handshake, application data and alerts of epoch 0 are discarded.",
+				"Epoch 0 handshake fragments only reveal retransmissions of the peer (6347-4.2.4-1)."
+			]
+		},
+		{
+			"id": "6347-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "they MAY choose to retain keying material from previous epochs for up to the default MSL",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Renegotiation is not supported, so there are only epochs 0 and 1 and no old keys to keep."
+		},
+		{
+			"id": "6347-4.1-4",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Until the handshake has completed, implementations MUST accept packets from the old epoch.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"After the client sends ChangeCipherSpec, it still processes the server's epoch 0 NewSessionTicket.",
+				"Once the peer protects its records, epoch 0 alerts are discarded (`EngineCore.ProcessDtls12Record`), and an unprotected message is kept only if the handshake takes it as it is (`HandshakeMessage.Provisional`, `UnprotectedContentTests.ForgedCertificateVerify_IsDroppedOnceTheDtls12ClientProtectsItsRecords`).",
+				"So a forged unprotected message cannot end the handshake."
+			]
+		},
+		{
+			"id": "6347-4.1-5",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations MAY either buffer or discard such packets",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Application data of the new epoch that arrives before the handshake completes is discarded (`EngineCore.ProcessDtls12Record`, `EngineCore.DeliverDecrypted`)."
+		},
+		{
+			"id": "6347-4.1-6",
+			"sections": [
+				"4.1"
+			],
+			"quote": "when DTLS is used over reliable transports (e.g., SCTP), they SHOULD be buffered and processed once the handshake completes",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library targets UDP, and `IDatagramTransport` is an unreliable datagram transport; there is no SCTP mapping."
+		},
+		{
+			"id": "6347-4.1-7",
+			"sections": [
+				"4.1"
+			],
+			"quote": "In any other case, the implementation MUST wait for the receipt of the Finished message to prevent downgrade attack.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This sentence is about a new handshake on an existing association, and the library does not renegotiate."
+		},
+		{
+			"id": "6347-4.1-8",
+			"sections": [
+				"4.1"
+			],
+			"quote": "implementations MUST either abandon an association or rehandshake prior to allowing the sequence number to wrap",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each key protects up to `SequenceLimit` records, the last of them a close_notify (`TlsError.KeyUsageLimitReached`)."
+		},
+		{
+			"id": "6347-4.1-9",
+			"sections": [
+				"4.1"
+			],
+			"quote": "implementations MUST NOT allow the epoch to wrap",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The DTLS 1.2 epoch is at most 1, and a renegotiation request gets no_renegotiation."
+		},
+		{
+			"id": "6347-4.1-10",
+			"sections": [
+				"4.1"
+			],
+			"quote": "but instead MUST establish a new association, terminating the old association as described in Section 4.2.8",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no renegotiation, so the epoch never comes near wrapping."
+		},
+		{
+			"id": "6347-4.1.1-1",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "Each DTLS record MUST fit within a single datagram.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Handshake fragments fit into `DatagramMtu`, and application data stays within `MaxApplicationDataSize`."
+		},
+		{
+			"id": "6347-4.1.1-2",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "clients of the DTLS record layer SHOULD attempt to size records so that they fit within any PMTU estimates obtained from the record layer",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "`DtlsTransport.SendAsync` refuses messages larger than `MaxApplicationDataSize`."
+		},
+		{
+			"id": "6347-4.1.1.1-1",
+			"kind": "rollup",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "In order to deal with the first two issues, the DTLS record layer SHOULD behave as described below.",
+			"level": "SHOULD",
+			"applies": "both",
+			"children": [
+				"6347-4.1.1.1-2",
+				"6347-4.1.1.1-3",
+				"6347-4.1.1.1-4",
+				"6347-4.1.1.1-5",
+				"6347-4.1.1.1-6",
+				"6347-4.1.1.1-7",
+				"6347-4.1.1.1-8"
+			],
+			"note": "A summary sentence that holds as the requirements below hold."
+		},
+		{
+			"id": "6347-4.1.1.1-2",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "For DTLS over UDP, the upper layer protocol SHOULD be allowed to obtain the PMTU estimate maintained in the IP layer.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "`DtlsTransport.TryGetPathMtu` reads the path MTU of the IP layer on Windows and Linux."
+		},
+		{
+			"id": "6347-4.1.1.1-3",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "For DTLS over DCCP, the upper layer protocol SHOULD be allowed to obtain the current estimate of the PMTU.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no DCCP mapping."
+		},
+		{
+			"id": "6347-4.1.1.1-4",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "the upper layer protocol MUST NOT write any record that exceeds the maximum record size of 2^14 bytes",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library limits a message to 2^14 bytes on any transport."
+		},
+		{
+			"id": "6347-4.1.1.1-5",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "The DTLS record layer SHOULD allow the upper layer protocol to discover the amount of record expansion expected by the DTLS processing.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "`MaxApplicationDataSize` already deducts the record overhead."
+		},
+		{
+			"id": "6347-4.1.1.1-6",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "If there is a transport protocol indication (either via ICMP or via a refusal to send the datagram as in Section 14 of [DCCP]), then the DTLS record layer MUST inform the upper layer protocol of the error.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"When a send is too big, application data fails `SendAsync`, and handshake messages are resent smaller.",
+				"Other errors that lose a datagram are published to `DtlsTransport.NetworkErrors` while the receives go on (`TransportLifecycleTests.NetworkErrorOfAReceive_ReachesTheApplication_AndTheReceivesGoOn`).",
+				"A handshake that times out carries the last network error as its `InnerException` (`TransportLifecycleTests.PortUnreachable_ExplainsAHandshakeThatTimesOut`)."
+			]
+		},
+		{
+			"id": "6347-4.1.1.1-7",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "The DTLS record layer SHOULD NOT interfere with upper layer protocols performing PMTU discovery",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "After the handshake, `DatagramMtu` can be lowered, or raised to probe."
+		},
+		{
+			"id": "6347-4.1.1.1-8",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "the upper layer protocol SHOULD be allowed to set the state of the DF bit (in IPv4) or prohibit local fragmentation (in IPv6)",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`DtlsEngineOptions.DontFragment` sets DF on the sockets the library creates.",
+				"macOS cannot set the IPv4 option on a dual-stack socket, so IPv4 traffic there keeps the system default."
+			]
+		},
+		{
+			"id": "6347-4.1.1.1-9",
+			"kind": "rollup",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "In order to allow connections under these circumstances, DTLS implementations SHOULD follow the following rules:",
+			"level": "SHOULD",
+			"applies": "both",
+			"children": [
+				"6347-4.1.1.1-10",
+				"6347-4.1.1.1-11"
+			],
+			"note": "A summary sentence; both rules conform."
+		},
+		{
+			"id": "6347-4.1.1.1-10",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "If the DTLS record layer informs the DTLS handshake layer that a message is too big, it SHOULD immediately attempt to fragment it, using any existing information about the PMTU.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"When the transport refuses a send as too big, the MTU falls back to 548 bytes and the flight is refragmented at once.",
+				"`DtlsTransport` reports this through `HandleDatagramTooBig`."
+			]
+		},
+		{
+			"id": "6347-4.1.1.1-11",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "If repeated retransmissions do not result in a response, and the PMTU is unknown, subsequent retransmissions SHOULD back off to a smaller record size, fragmenting the handshake message as appropriate.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"After two unanswered retransmissions, the MTU falls back to 548 bytes.",
+				"The test uses DTLS 1.3, which shares the code path."
+			]
+		},
+		{
+			"id": "6347-4.1.2.1-1",
+			"sections": [
+				"4.1.2.1"
+			],
+			"quote": "In DTLS, the receiving implementation MAY simply discard the offending record and continue with the connection.",
+			"level": "MAY",
+			"applies": "both"
+		},
+		{
+			"id": "6347-4.1.2.1-2",
+			"sections": [
+				"4.1.2.1"
+			],
+			"quote": "In general, DTLS implementations SHOULD silently discard records with bad MACs or that are otherwise invalid.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Records that fail authentication, cannot be framed or repeat a record number are silently discarded.",
+				"Content errors are not invalid records and get the alerts of RFC 5246 (6347-4.1.2.7-1)."
+			]
+		},
+		{
+			"id": "6347-4.1.2.1-3",
+			"sections": [
+				"4.1.2.1"
+			],
+			"quote": "They MAY log an error.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "A discarded invalid record is logged as Debug event 8 (`RecordDiscarded`), and the session goes on."
+		},
+		{
+			"id": "6347-4.1.2.1-4",
+			"sections": [
+				"4.1.2.1"
+			],
+			"quote": "it MUST generate a bad_record_mac alert with level fatal and terminate its connection state",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"The library never sends alerts for records with a bad MAC.",
+				"At the forgery limit it closes the session without an alert (`TlsError.ForgeryLimitReached`)."
+			]
+		},
+		{
+			"id": "6347-4.1.2.2-1",
+			"sections": [
+				"4.1.2.2"
+			],
+			"quote": "RC4 MUST NOT be used with DTLS.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"Only AEAD cipher suites are implemented.",
+				"Listing another suite makes context creation throw `NotSupportedException`."
+			]
+		},
+		{
+			"id": "6347-4.1.2.5-1",
+			"sections": [
+				"4.1.2.5"
+			],
+			"quote": "Upon registration, new TLS cipher suites MUST indicate whether they are suitable for DTLS usage",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "An IANA registration rule."
+		},
+		{
+			"id": "6347-4.1.2.6-1",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "Sequence number verification SHOULD be performed using the following sliding window procedure",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"As 9147-4.5.1-1: protected epochs use a bitmap window, but epoch 0 keeps the numbers of its latest records instead (`RecentRecordNumbers`).",
+				"Anyone can send epoch 0 records under any number, which a SHOULD allows as an exception."
+			]
+		},
+		{
+			"id": "6347-4.1.2.6-2",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "The receiver packet counter for this session MUST be initialized to zero when the session is established.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each read key starts with an empty window, and epoch 0 starts with no record numbers (`RecentRecordNumbers`)."
+		},
+		{
+			"id": "6347-4.1.2.6-3",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "For each received record, the receiver MUST verify that the record contains a sequence number that does not duplicate the sequence number of any other record received during the life of this session.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"As 9147-4.5.1-3: protected epochs refuse duplicates in the window, but epoch 0 refuses only the numbers of its latest records (`RecentRecordNumbers`).",
+				"So a copy of an old epoch 0 record can be accepted again."
+			],
+			"severity": "low",
+			"fix": "Keep it, as 9147-4.5.1-3.",
+			"note": "Section 4.2.1 has the server answer HelloVerifyRequest with the record number of the ClientHello precisely so that the client does not see duplicate record numbers."
+		},
+		{
+			"id": "6347-4.1.2.6-4",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "This SHOULD be the first check applied to a packet after it has been matched to a session",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"DTLS 1.2 checks for duplicates before decryption.",
+				"An unprotected record the state cannot take uses up no number (`EngineCore.GetPlaintextDiscardReason`)."
+			]
+		},
+		{
+			"id": "6347-4.1.2.6-5",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "A minimum window size of 32 MUST be supported",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The window is 64 by default and configurable from 64 to 65536 (`DtlsEngineOptions.ReplayWindowSize`)."
+		},
+		{
+			"id": "6347-4.1.2.6-6",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "a window size of 64 is preferred and SHOULD be employed as the default",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "When `ReplayWindowSize` is null (the default), the window of DTLS 1.2 is 64."
+		},
+		{
+			"id": "6347-4.1.2.6-7",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "Another window size (larger than the minimum) MAY be chosen by the receiver.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "`DtlsEngineOptions.ReplayWindowSize` accepts up to 65536, which suits fast links with much reordering."
+		},
+		{
+			"id": "6347-4.1.2.6-8",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "If the MAC validation fails, the receiver MUST discard the received record as invalid.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The window is updated only after authentication passes (`AcceptRecord`)."
+		},
+		{
+			"id": "6347-4.1.2.7-1",
+			"sections": [
+				"4.1.2.7"
+			],
+			"quote": "In general, invalid records SHOULD be silently discarded, thus preserving the association",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Records the record layer cannot process are silently discarded, including those of unknown epochs, replays and authentication failures (`Reassembler.MinimumEpoch`).",
+				"Content errors are not invalid records: they get a fatal alert, for unprotected records too until the peer protects its records (`EngineCore.CountsUnprotectedContent`, `UnprotectedContentTests`).",
+				"This matches the intent that RFC 9147 now states (9147-4.5.2-1), and a forger gains nothing, since an unprotected fatal alert ends the handshake anyway."
+			]
+		},
+		{
+			"id": "6347-4.1.2.7-2",
+			"sections": [
+				"4.1.2.7"
+			],
+			"quote": "an error MAY be logged for diagnostic purposes",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Invalid records are logged as Debug event 8 (`RecordDiscarded`).",
+				"Valid but unprocessed records, such as replays, are logged as Trace event 9 (`RecordIgnored`)."
+			]
+		},
+		{
+			"id": "6347-4.1.2.7-3",
+			"sections": [
+				"4.1.2.7"
+			],
+			"quote": "Implementations which choose to generate an alert instead, MUST generate fatal level alerts",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Error alerts are all sent with level 2."
+		},
+		{
+			"id": "6347-4.1.2.7-4",
+			"sections": [
+				"4.1.2.7"
+			],
+			"quote": "Thus, this practice is NOT RECOMMENDED for such transports.",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"No alert is sent for records that fail authentication, and the session closes only at the forgery limit.",
+				"Under CCM_8, forging 128 records can still close the session, which is the cost of that limit."
+			]
+		},
+		{
+			"id": "6347-4.2.1-1",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "When the client sends its ClientHello message to the server, the server MAY respond with a HelloVerifyRequest message.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "The session sends it, or `DtlsConfiguration.VerifyClientHello` sends it statelessly."
+		},
+		{
+			"id": "6347-4.2.1-2",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "The client MUST retransmit the ClientHello with the cookie added.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "An empty cookie is valid and is still returned in the second ClientHello."
+		},
+		{
+			"id": "6347-4.2.1-3",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "DTLS 1.2 server implementations SHOULD use DTLS version 1.0 regardless of the version of TLS that is expected to be negotiated",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The client accepts both 1.0 and 1.2.",
+				"Erratum 4103 (Reported) changes this SHOULD to MAY, and the library conforms under both readings."
+			]
+		},
+		{
+			"id": "6347-4.2.1-4",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "DTLS 1.2 and 1.0 clients MUST use the version solely to indicate packet formatting",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client takes only the cookie, and the version takes no part in negotiation.",
+				"Other versions get illegal_parameter."
+			]
+		},
+		{
+			"id": "6347-4.2.1-5",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "DTLS 1.2 clients MUST NOT assume that because the server uses version 1.0 in the HelloVerifyRequest that the server is not DTLS 1.2",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The version of HelloVerifyRequest is not recorded, and the second ClientHello is resent as it was."
+		},
+		{
+			"id": "6347-4.2.1-6",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "When responding to a HelloVerifyRequest, the client MUST use the same parameter values (version, random, session_id, cipher_suites, compression_method) as it did in the original ClientHello.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client resends the same `ClientHello` object with only the cookie filled in.",
+				"Its padding keeps the repeated ClientHello within one record (`ClientHelloPaddingTests.PaddedLengthOutOfRange_IsRefused`, `DtlsClientHelloAssemblerTests.ClientPaddedToTheLongestLength_PassesTheCookieExchangeOfAServerThatKeepsNoState`)."
+			]
+		},
+		{
+			"id": "6347-4.2.1-7",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "The server SHOULD use those values to generate its cookie and verify that they are correct upon cookie receipt.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "The MAC of the cookie covers random and a hash of version, session_id, cipher_suites and compression_methods."
+		},
+		{
+			"id": "6347-4.2.1-8",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "The server MUST use the same version number in the HelloVerifyRequest that it would use when sending a ServerHello.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"It contradicts 6347-4.2.1-3, so both cannot be met.",
+				"The library follows erratum 4103, which removes this sentence: it uses DTLS 1.0 in HelloVerifyRequest and DTLS 1.2 in ServerHello."
+			],
+			"supersededBy": "Contradicts \"SHOULD use DTLS version 1.0\" in the same section; erratum 4103 (Reported, 2014) changes the SHOULD to MAY and removes this sentence."
+		},
+		{
+			"id": "6347-4.2.1-9",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Upon receipt of the ServerHello, the client MUST verify that the server version values match.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "superseded",
+			"reason": [
+				"Erratum 4103 removes this sentence, and comparing the versions would violate 6347-4.2.1-4.",
+				"The client checks only that the ServerHello selects a version it offered (9147-5.2-4)."
+			],
+			"supersededBy": "Erratum 4103 (Reported, 2014) removes this sentence together with 6347-4.2.1-8."
+		},
+		{
+			"id": "6347-4.2.1-10",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "the server MUST use the record sequence number in the ClientHello as the record sequence number in the HelloVerifyRequest",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server mirrors both the record number and message_seq, so it also meets erratum 5186.",
+				"Its numbers never repeat, so the client never sees a record number twice."
+			]
+		},
+		{
+			"id": "6347-4.2.1-11",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "The DTLS server SHOULD generate cookies in such a way that they can be verified without retaining any per-client state on the server.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"HMAC-SHA256 binds the cookie to the ClientHello fields and the client address.",
+				"The key rotates every 30 seconds, and the previous key stays valid."
+			]
+		},
+		{
+			"id": "6347-4.2.1-12",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "the server MUST use the record sequence number in the ClientHello as the record sequence number in its initial ServerHello",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"`EngineCore.ServerHandshake.AcceptClientHello` keeps the record number and message_seq of the ClientHello.",
+				"If the server already used that number, the ServerHello takes the next one, so no number repeats."
+			]
+		},
+		{
+			"id": "6347-4.2.1-13",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Subsequent ServerHellos will only be sent after the server has created state and MUST increment normally.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "After that, the record number of each plaintext record increases by one."
+		},
+		{
+			"id": "6347-4.2.1-14",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "DTLS servers SHOULD perform a cookie exchange whenever a new handshake is being performed.",
+			"level": "SHOULD",
+			"applies": "server"
+		},
+		{
+			"id": "6347-4.2.1-15",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "the server MAY be configured not to perform a cookie exchange",
+			"level": "MAY",
+			"applies": "server",
+			"note": "`CookieRequired = false` turns it off, and `DtlsListener` always does the stateless cookie exchange first."
+		},
+		{
+			"id": "6347-4.2.1-16",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "The default SHOULD be that the exchange is performed, however.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "`CookieRequired = true` by default."
+		},
+		{
+			"id": "6347-4.2.1-17",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "the server MAY choose not to do a cookie exchange when a session is resumed",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "Resumption handshakes also do the cookie exchange."
+		},
+		{
+			"id": "6347-4.2.1-18",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Clients MUST be prepared to do a cookie exchange with every handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Resumption handshakes with a ticket also handle HelloVerifyRequest."
+		},
+		{
+			"id": "6347-4.2.1-19",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "If a server receives a ClientHello with an invalid cookie, it SHOULD treat it the same as a ClientHello with no cookie.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "An invalid cookie gets a new HelloVerifyRequest."
+		},
+		{
+			"id": "6347-4.2.1-20",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Clients SHOULD handle this by sending a new ClientHello with a cookie in response to the new HelloVerifyRequest.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "After resending ClientHello, the client stays in `WaitServerHello`, and handles the next HelloVerifyRequest as usual."
+		},
+		{
+			"id": "6347-4.2.2-1",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "If the sequence number is less than next_receive_seq, the message MUST be discarded.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "next_receive_seq does not wrap, so fragments after message 65535 count as retransmissions."
+		},
+		{
+			"id": "6347-4.2.2-2",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "If the sequence number is greater than next_receive_seq, the implementation SHOULD queue the message",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Messages up to 16 ahead are buffered.",
+				"Before the server accepts a ClientHello, it buffers only the next one."
+			]
+		},
+		{
+			"id": "6347-4.2.2-3",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "but MAY discard it",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Messages more than 16 ahead are discarded, and later messages share a fixed memory budget (9147-5.2-2).",
+				"A record with only later fragments may be another handshake's, so its messages are kept only if the handshake takes them as they are (`Reassembler.IsDetached`, `UnprotectedContentTests.ForgedMessageAheadOfItsTurn_IsDroppedWhenTheDtls12ClientDoesNotTakeItAsItIs`)."
+			]
+		},
+		{
+			"id": "6347-4.2.3-1",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "each DTLS message MUST fit within a single transport layer datagram",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Adjacent messages of one epoch share a record, and records do not span datagrams."
+		},
+		{
+			"id": "6347-4.2.3-2",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "These ranges MUST NOT be larger than the maximum handshake fragment size",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Fragments fit both the space left in the datagram and 2^14 bytes."
+		},
+		{
+			"id": "6347-4.2.3-3",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "and MUST jointly contain the entire handshake message",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Fragments run contiguously from offset 0 to the end of the message."
+		},
+		{
+			"id": "6347-4.2.3-4",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "The ranges SHOULD NOT overlap.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "Within one send, the fragments follow each other end to end."
+		},
+		{
+			"id": "6347-4.2.3-5",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "When a DTLS implementation receives a handshake message fragment, it MUST buffer it until it has the entire handshake message.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A message is at most `MaxHandshakeMessageSize`, and the window is 16 messages.",
+				"The next expected message always has room, and later messages share the memory of one maximum-size message (`ReassemblerTests.LaterMessages_LeaveRoomForTheNextExpectedOne`)."
+			]
+		},
+		{
+			"id": "6347-4.2.3-6",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "DTLS implementations MUST be able to handle overlapping fragment ranges.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A per-block bitmap records received bytes, so overlaps take no extra memory.",
+				"Overlapping bytes that differ get illegal_parameter (9147-5.5-7)."
+			]
+		},
+		{
+			"id": "6347-4.2.4-1",
+			"sections": [
+				"4.2.4"
+			],
+			"quote": "the node that transmits the last flight (the server in an ordinary handshake or the client in a resumed handshake) MUST respond to a retransmit of the peer's last flight with a retransmit of the last flight",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The last flight is kept until the session ends and is resent at most once per half RTO.",
+				"After either side's close_notify, nothing more goes out (`EngineCore.EndFlights`, `RetransmissionTests.Dtls12FinalFlightRepeatedAfterTheCloseNotify_DrawsNothing`)."
+			]
+		},
+		{
+			"id": "6347-4.2.4-2",
+			"sections": [
+				"4.2.4"
+			],
+			"quote": "Implementations MUST either discard or buffer all application data packets for the new epoch until they have received the Finished message for that epoch.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Application data of the new epoch that arrives before Finished is discarded and does not enter the window."
+		},
+		{
+			"id": "6347-4.2.4-3",
+			"sections": [
+				"4.2.4"
+			],
+			"quote": "Implementations MAY treat receipt of application data with a new epoch prior to receipt of the corresponding Finished message as evidence of reordering or packet loss and retransmit their final flight immediately",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Authenticated application data that arrives before the peer's Finished is discarded, and it brings the retransmission timer forward to a quarter of its value (`EngineCore.AckDelay`).",
+				"This waits briefly for a Finished that the data only overtook, but still resends soon when the Finished was lost."
+			]
+		},
+		{
+			"id": "6347-4.2.4.1-1",
+			"sections": [
+				"4.2.4.1"
+			],
+			"quote": "Implementations SHOULD use an initial timer value of 1 second (the minimum defined in RFC 6298 [RFC6298]) and double the value at each retransmission, up to no less than the RFC 6298 maximum of 60 seconds.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "superseded",
+			"reason": [
+				"RFC 9147, Section 5.8.2 revises this rule, and the library follows it for DTLS 1.2 too.",
+				"The timer starts at 1 second, doubles on each retransmission and stops at 60 seconds."
+			],
+			"supersededBy": "RFC 9147 obsoletes RFC 6347, and RFC 9147, Section 5.8.2 is the revised version of this rule: still starting at 1 second, doubling, and no less than 60 seconds, plus 400 ms for DTLS-SRTP and 1.5 times the measured RTT."
+		},
+		{
+			"id": "6347-4.2.4.1-2",
+			"sections": [
+				"4.2.4.1"
+			],
+			"quote": "Implementations SHOULD retain the current timer value until a transmission without loss occurs",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"After a flight is answered without retransmission, the timer becomes 1.5 times the RTT.",
+				"The test uses DTLS 1.3, which shares the code."
+			]
+		},
+		{
+			"id": "6347-4.2.5-1",
+			"sections": [
+				"4.2.5"
+			],
+			"quote": "the ChangeCipherSpec message is not technically a handshake message but MUST be treated as part of the same flight as the associated Finished message for the purposes of timeout and retransmission",
+			"level": "MUST",
+			"applies": "both",
+			"note": "ChangeCipherSpec and Finished are in one `OutgoingFlight` and are resent together."
+		},
+		{
+			"id": "6347-4.2.5-2",
+			"sections": [
+				"4.2.5"
+			],
+			"quote": "However, future modes MUST take care to avoid creating ambiguity.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "Constrains future protocol design."
+		},
+		{
+			"id": "6347-4.2.6-1",
+			"sections": [
+				"4.2.6"
+			],
+			"quote": "the Finished MAC MUST be computed as if each handshake message had been sent as a single fragment",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Writes message_seq, fragment_offset = 0 and fragment_length = length; CertificateVerify uses the same record."
+		},
+		{
+			"id": "6347-4.2.6-2",
+			"sections": [
+				"4.2.6"
+			],
+			"quote": "the initial ClientHello and HelloVerifyRequest MUST NOT be included in the CertificateVerify or Finished MAC computations",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The client clears what it recorded when it receives HelloVerifyRequest, and the server records only a ClientHello with a valid cookie (`AddMessage`)."
+		},
+		{
+			"id": "6347-4.2.7-1",
+			"sections": [
+				"4.2.7"
+			],
+			"quote": "a DTLS implementation which would ordinarily issue an alert SHOULD generate a new alert message if the offending record is received again",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"A failed `DtlsEngine` resends its alert on each input, at most once per 100 ms.",
+				"`DtlsTransport` and `DtlsListener` keep reading for 3 × the retransmission timeout after a failure (9147-5.10-1)."
+			]
+		},
+		{
+			"id": "6347-4.2.7-2",
+			"sections": [
+				"4.2.7"
+			],
+			"quote": "Implementations SHOULD detect when a peer is persistently sending bad messages and terminate the local connection state after such misbehavior is detected.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Bad messages that pass authentication are fatal at once, and authentication failures close the connection at the limit.",
+				"`HandshakeTimeout` bounds the handshake."
+			]
+		},
+		{
+			"id": "6347-4.2.8-1",
+			"sections": [
+				"4.2.8"
+			],
+			"quote": "it SHOULD proceed with a new handshake",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"`DtlsListener` creates a new connection, and a server `DtlsTransport` ends the old association once the cookie exchange passes.",
+				"A caller that drives `DtlsEngine` directly dispatches the new ClientHello itself."
+			]
+		},
+		{
+			"id": "6347-4.2.8-2",
+			"sections": [
+				"4.2.8"
+			],
+			"quote": "but MUST NOT destroy the existing association until the client has demonstrated reachability either by completing a cookie exchange or by completing a complete handshake",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"The old association ends only after the new ClientHello passes the cookie exchange.",
+				"So a forged ClientHello from the client's address cannot end it."
+			]
+		},
+		{
+			"id": "6347-4.2.8-3",
+			"sections": [
+				"4.2.8"
+			],
+			"quote": "After a correct Finished message is received, the server MUST abandon the previous association",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The old association ends when the cookie exchange passes, and its operations throw `TlsError.AssociationReplaced` (`DatagramConnection.CheckNewAssociation`)."
+		},
+		{
+			"id": "6347-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "DTLS servers SHOULD use the cookie exchange unless there is good reason to believe that amplification is not a threat in their environment.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "The same as 6347-4.2.1-14."
+		},
+		{
+			"id": "6347-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "Clients MUST be prepared to do a cookie exchange with every handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The same as 6347-4.2.1-18."
+		},
+		{
+			"id": "6347-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "Unlike TLS implementations, DTLS implementations SHOULD NOT respond to invalid records by terminating the connection.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "The connection closes only when authentication failures reach the limit, as RFC 9325, Section 4.4 requires."
+		},
+		{
+			"id": "6347-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "When new identifiers are assigned for TLS, authors MUST specify whether they are suitable for DTLS.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "An IANA registration rule."
+		},
+		{
+			"id": "6347-4.2.4-C1",
+			"kind": "convention",
+			"sections": [
+				"4.2.4"
+			],
+			"quote": "Although each flight of messages may consist of a number of messages, they should be viewed as monolithic for the purpose of timeout and retransmission. ... Partial reads (whether partial messages or only some of the messages in the flight) do not cause state transitions or timer resets.",
+			"applies": "both",
+			"note": [
+				"A DTLS 1.2 flight is acknowledged only by the message that ends the peer's next flight.",
+				"A ServerHello that selects DTLS 1.2 keeps the ClientHello on its retransmission timer until the rest of the flight arrives."
+			]
+		},
+		{
+			"id": "6347-4.1-C1",
+			"kind": "convention",
+			"sections": [
+				"4.1"
+			],
+			"quote": "As in TLS 1.2, the length should not exceed 2^14.",
+			"applies": "both",
+			"note": [
+				"The rule of 5246-6.2.1-2: no record written is longer, and a longer one received is discarded.",
+				"ClientHello reassembly before an engine exists keeps at most what one record holds, and a longer ClientHello gets illegal_parameter (`DtlsClientHelloAssemblerTests.ClientHelloLongerThanOneRecordHolds_GetsIllegalParameterForItsFirstFragment_AndIsNotKept`).",
+				"Erratum 5026 (Reported) corrects the lowercase should not to MUST NOT."
+			]
+		},
+		{
+			"id": "6347-4.1.1-C1",
+			"kind": "convention",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "Applications must arrange to multiplex between associations.",
+			"applies": "both",
+			"note": [
+				"`DtlsListener.Route` hands each datagram to its association by connection ID, then by source address.",
+				"A connecting `DtlsTransport` has a socket of its own."
+			]
+		},
+		{
+			"id": "6347-4.1.1-C2",
+			"kind": "convention",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "Note, however, that the first byte of the datagram payload must be the beginning of a record.",
+			"applies": "both",
+			"note": "Records are written into a datagram back to back from its first byte (`FlightPacker`) and read the same way (`RecordFramer.TryRead`)."
+		},
+		{
+			"id": "6347-4.1.1-C3",
+			"kind": "convention",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "When DTLS is used over such transports, care should be taken not to overrun the likely congestion window.",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no DCCP mapping or other congestion-controlled transport; over UDP the retransmission timer backs off."
+		},
+		{
+			"id": "6347-4.1.1.1-C1",
+			"kind": "convention",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "If PMTU estimates are available from the underlying transport protocol, they should be made available to upper layer protocols.",
+			"applies": "both",
+			"note": "`DtlsTransport.TryGetPathMtu` hands out the estimate of the IP layer, as 6347-4.1.1.1-2."
+		},
+		{
+			"id": "6347-4.1.1.1-C2",
+			"kind": "convention",
+			"sections": [
+				"4.1.1.1"
+			],
+			"quote": "If the underlying transport protocol allows the application to request PMTU probing (e.g., DCCP), the DTLS record layer should honor this request.",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no DCCP mapping; over UDP the application probes by raising `DatagramMtu`."
+		},
+		{
+			"id": "6347-4.1.2.6-C1",
+			"kind": "convention",
+			"sections": [
+				"4.1.2.6"
+			],
+			"quote": "the following text describes the functionality that the implementation must exhibit ... Records that contain sequence numbers lower than the \"left\" edge of the window are rejected. Packets falling within the window are checked against a list of received packets within the window. ... If the received record falls within the window and is new, or if the packet is to the right of the window, then the receiver proceeds to MAC verification. ... The receive window is updated only if the MAC verification succeeds.",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"As 6347-4.1.2.6-3: protected epochs use this window, which moves only after authentication (`EngineCore.AcceptRecord`).",
+				"Epoch 0 keeps the numbers of its latest records instead (`RecentRecordNumbers`), so it does not refuse copies of older records."
+			],
+			"severity": "low",
+			"fix": "Keep it, as 6347-4.1.2.6-3."
+		}
+	]
+}

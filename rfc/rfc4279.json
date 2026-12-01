@@ -1,0 +1,203 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 4279,
+	"title": "Pre-Shared Key Ciphersuites for Transport Layer Security (TLS)",
+	"scope": {
+		"include": [
+			"1-9"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"As in normal RSA ciphersuites, the server must send a Certificate message."
+				],
+				"reason": "RSA_PSK, which the library does not support."
+			},
+			{
+				"quotes": [
+					"As with all schemes involving shared keys, special care should be taken to protect the shared values and to limit their exposure over time.",
+					"It should be noted that this is no worse than client certificates, since they are also sent in cleartext."
+				],
+				"reason": "Advice on managing keys, which the application provides. The library zeroes its own copies once it has derived the keys (9846-7.1-1)."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Effect of the updates**: RFC 8996 deprecates TLS 1.0 and 1.1, and RFC 10015 the DHE_PSK and RSA_PSK cipher suites, which the library does not support, so neither changes a requirement here.",
+				"- **How the RFC applies**: only to (D)TLS 1.2. The library implements `TLS_PSK_WITH_AES_128_GCM_SHA256` and `TLS_PSK_WITH_AES_256_GCM_SHA384` (RFC 5487), the PSK CCM family (RFC 6655), the PSK ChaCha20 family (RFC 7905) and ECDHE_PSK with GCM and CCM (RFC 8442). Their key exchange follows RFC 4279 (`psk`) or RFC 5489 (`ec_diffie_hellman_psk`). DHE_PSK, RSA_PSK, CBC, NULL, RC4 and 3DES cipher suites are not supported. Pure PSK cipher suites have no forward secrecy and are enabled only when listed in `CipherSuites`. For external PSKs in (D)TLS 1.3, see rfc9257.md."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "4279-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "If the server does not recognize the PSK identity, it MAY respond with an \"unknown_psk_identity\" alert message.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "The library takes the other practice of the same sentence (4279-2-2), so that a peer cannot learn which identities exist."
+		},
+		{
+			"id": "4279-2-2",
+			"sections": [
+				"2"
+			],
+			"quote": "Alternatively, if the server wishes to hide the fact that the PSK identity was not known, it MAY continue the protocol as if the PSK identity existed but the key was incorrect: that is, respond with a \"decrypt_error\" alert.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "An unknown identity, or a key too short for the suite (8442-5-1), goes on with a random key, so the client's Finished fails to decrypt as with a wrong key: TLS answers bad_record_mac, and DTLS drops the record."
+		},
+		{
+			"id": "4279-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "It is RECOMMENDED that before looking up the key, the server processes the PSK identity with a stringprep profile [STRINGPREP] appropriate for the identity in question",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": [
+				"RFC 4279 leaves the key lookup to the server, and the library passes the identity bytes unchanged to `PskKeyResolver` (or `NeedsPreSharedKey`).",
+				"Normalization is up to the application."
+			]
+		},
+		{
+			"id": "4279-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The PSK identity MUST be first converted to a character string, and then encoded to octets using UTF-8 [UTF8].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The API takes identities as bytes (`ReadOnlyMemory<byte>`), so the caller encodes text identities."
+		},
+		{
+			"id": "4279-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "In the absence of an application profile specification specifying otherwise, servers SHOULD NOT provide an identity hint",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": "`PskIdentityHint` is empty by default, and a hint is sent only when the caller sets one."
+		},
+		{
+			"id": "4279-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "and clients MUST ignore the identity hint field.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client ignores the hint and always uses the configured identity."
+		},
+		{
+			"id": "4279-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Applications that do use this field MUST specify its contents, how the value is chosen by the TLS server, and what the TLS client is expected to do with the value.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the specifications of application protocols."
+		},
+		{
+			"id": "4279-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "TLS implementations supporting these ciphersuites MUST support arbitrary PSK identities up to 128 octets in length",
+			"level": "MUST",
+			"applies": "both",
+			"note": "An identity is any byte string of 1 to 65535 bytes."
+		},
+		{
+			"id": "4279-5.3-2",
+			"sections": [
+				"5.3"
+			],
+			"quote": "and arbitrary PSKs up to 64 octets in length.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"Keys of 16 bytes and more are always supported, but keys of 1 to 15 bytes need `AllowShortPskKey` on both endpoints.",
+				"The default follows the 128-bit security that RFC 8442, Section 5 asks of the AES-128 PSK suites (8442-5-1)."
+			],
+			"severity": "low",
+			"fix": "Keep it: short keys are a deliberate opt-in, and the README explains the risk.",
+			"tls": {
+				"status": "partial",
+				"reason": [
+					"Keys of 16 bytes and more are always supported, but keys of 1 to 15 bytes need `TlsClientOptionsBase.AllowShortPskKey` and `TlsServerOptionsBase.AllowShortPskKey`.",
+					"The default follows the 128-bit security that RFC 8442, Section 5 asks of the AES-128 PSK suites (8442-5-1)."
+				],
+				"severity": "low",
+				"fix": "Keep it: short keys are a deliberate opt-in, and the README explains the risk."
+			}
+		},
+		{
+			"id": "4279-5.3-3",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Supporting longer identities and keys is RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "Identities and keys can both be up to 65535 bytes (`TlsEngineBase.SetPreSharedKey`)."
+		},
+		{
+			"id": "4279-5.4-1",
+			"sections": [
+				"5.4"
+			],
+			"quote": "a management interface for entering the PSK and/or PSK identity MUST support the following:",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library has no management interface; the caller supplies keys and identities as bytes."
+		},
+		{
+			"id": "4279-5.4-2",
+			"sections": [
+				"5.4"
+			],
+			"quote": "Supporting as wide a character repertoire and as long identities as feasible is RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library has no management interface."
+		},
+		{
+			"id": "4279-7.2-1",
+			"sections": [
+				"7.2"
+			],
+			"quote": "It is RECOMMENDED that implementations that allow the administrator to manually configure the PSK also provide a functionality for generating a new random PSK",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library has no administrator interface; the caller can generate keys with `RandomNumberGenerator.GetBytes`."
+		},
+		{
+			"id": "4279-2-C1",
+			"kind": "convention",
+			"sections": [
+				"2"
+			],
+			"quote": "The client indicates its willingness to use pre-shared key authentication by including one or more PSK ciphersuites in the ClientHello message. If the TLS server also wants to use pre-shared keys, it selects one of the PSK ciphersuites, places the selected ciphersuite in the ServerHello message ... The client indicates which key to use by including a \"PSK identity\" in the ClientKeyExchange message",
+			"applies": "client",
+			"note": [
+				"A (D)TLS 1.2 server picks the cipher suite before it learns the identity, so it could answer with a certificate even when it knows the PSK.",
+				"So a client with an external PSK offers only PSK suites for 1.2, and a client without one only certificate suites (`EngineCore.ClientHandshake.IsUsableClientSuite`)."
+			]
+		}
+	]
+}

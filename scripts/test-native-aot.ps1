@@ -1,134 +1,93 @@
+<#
+.SYNOPSIS
+Publishes and runs the NativeAOT smoke test for each selected framework.
+
+.DESCRIPTION
+The test completes in-memory TLS 1.3 and DTLS 1.3 handshakes, exchanges a message each way, and exits with code 1 on failure or when dynamic code is supported.
+ILC roots the entire TLS assembly and treats trimming and AOT warnings as errors.
+NativeAOT needs the C++ build tools of Visual Studio on Windows, and clang and the zlib headers on Linux (https://aka.ms/nativeaot-prerequisites).
+
+.PARAMETER RuntimeIdentifier
+A runtime identifier this host can execute, defaulting to the PowerShell runtime identifier.
+
+.PARAMETER Framework
+Target frameworks to publish, defaulting to all frameworks in the smoke test project.
+
+.PARAMETER PackageVersion
+The version of the TLS package in PackageDirectory to restore, as dotnet pack writes it; without it the program references src/Tls.
+#>
 [CmdletBinding()]
 param
 (
-	[Parameter(Mandatory)]
-	[ValidateSet('win-x64', 'win-arm64', 'linux-x64', 'linux-arm64', 'linux-musl-x64', 'linux-musl-arm64', 'osx-arm64')]
-	[string] $RuntimeIdentifier,
+	[string] $RuntimeIdentifier = [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier,
 
-	[Parameter(Mandatory)]
+	[string[]] $Framework,
+
 	[string] $PackageVersion,
 
 	[string] $PackageDirectory = "$PSScriptRoot/../artifacts/package",
 
-	[string] $OutputDirectory = "$PSScriptRoot/../artifacts/aot/$RuntimeIdentifier"
+	[string] $OutputDirectory = "$PSScriptRoot/../artifacts/native-aot/$RuntimeIdentifier"
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = [System.IO.Path]::GetFullPath("$PSScriptRoot/..")
-$packageRoot = (Resolve-Path -LiteralPath $PackageDirectory).Path
-$outputRoot = [System.IO.Path]::GetFullPath($OutputDirectory)
-$packagePath = Join-Path $packageRoot "DTLS.$PackageVersion.nupkg"
-# A repacked local version must not reuse an older package from the NuGet cache.
-$packageHash = (Get-FileHash -LiteralPath $packagePath).Hash.Substring(0, 16)
-$useContainer = $RuntimeIdentifier.StartsWith('linux-musl-')
-$executionRoot = $useContainer ? '/workspace' : $repoRoot
-$executionOutput = $useContainer ? '/output' : $outputRoot
-$packageSource = $useContainer ? '/packages' : $packageRoot
-$publishDirectory = "$executionOutput/publish"
-$publishArguments = @(
-	'publish', "$executionRoot/tests/DTLS.NativeAotSmoke/DTLS.NativeAotSmoke.csproj",
-	'-r', $RuntimeIdentifier,
-	'-p:PublishAot=true', "-p:DTLSPackageVersion=$PackageVersion",
-	"-p:RestoreAdditionalProjectSources=$packageSource",
-	"-p:RestorePackagesPath=$executionOutput/packages/$packageHash",
-	'--artifacts-path', "$executionOutput/build",
-	'--output', $publishDirectory
-)
-
-if ($useContainer)
+$project = [System.IO.Path]::GetFullPath("$PSScriptRoot/../tests/Tls.NativeAotSmoke/Tls.NativeAotSmoke.csproj")
+$output = [System.IO.Path]::GetFullPath($OutputDirectory)
+$frameworks = dotnet msbuild $project -nologo -getProperty:TargetFrameworks
+if ($LASTEXITCODE -ne 0)
 {
-	[System.IO.Directory]::CreateDirectory($outputRoot) | Out-Null
-	$platform = $RuntimeIdentifier.EndsWith('-arm64') ? 'linux/arm64' : 'linux/amd64'
-	$containerScript = @'
-dotnet "$@"
-test ! -e /output/publish/libdtls_native.so
-/output/publish/DTLS.NativeAotSmoke
-dependencies=$(readelf -d /output/publish/DTLS.NativeAotSmoke)
-printf '%s\n' "$dependencies"
-case "$dependencies" in
-    *libdtls_native.so*) echo 'NativeAOT executable still imports libdtls_native.so.' >&2; exit 1 ;;
-esac
-'@
-	$dockerArguments = @(
-		'run', '--rm', '--platform', $platform,
-		'--volume', "${repoRoot}:/workspace:ro",
-		'--volume', "${packageRoot}:/packages:ro",
-		'--volume', "${outputRoot}:/output",
-		'--workdir', '/workspace',
-		'mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot',
-		'sh', '-euc', $containerScript, 'dtls-native-aot'
-	)
-	docker @dockerArguments @publishArguments
-	if ($LASTEXITCODE -ne 0)
-	{
-		throw "NativeAOT container test failed with exit code $LASTEXITCODE."
-	}
-	return
+	throw "Reading the frameworks of $project failed with exit code $LASTEXITCODE."
 }
 
-$previousPath = $env:PATH
+$frameworks = "$frameworks".Trim() -split ';'
+if (-not $Framework)
+{
+	$Framework = $frameworks
+}
+
+$unknown = @($Framework | Where-Object { $_ -notin $frameworks })
+if ($unknown.Count -gt 0)
+{
+	throw "$($unknown -join ', ') is not a framework of the project, which are $($frameworks -join ', ')."
+}
+
+# A build of its own, which leaves artifacts/bin and artifacts/obj alone.
+$arguments = @('-r', $RuntimeIdentifier, '--artifacts-path', "$output/build")
+if ($PackageVersion)
+{
+	$packages = (Resolve-Path -LiteralPath $PackageDirectory).Path
+	# A package packed again under the same version must not come from the cache of an earlier one.
+	$hash = (Get-FileHash -LiteralPath (Join-Path $packages "TLS.$PackageVersion.nupkg")).Hash.Substring(0, 16)
+	$arguments += "-p:TlsPackageVersion=$PackageVersion", "-p:RestoreAdditionalProjectSources=$packages", "-p:RestorePackagesPath=$output/packages/$hash"
+}
+
+$path = $env:PATH
 try
 {
 	if ($IsWindows)
 	{
-		$installerDirectory = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer'
-		# The VS environment scripts also invoke vswhere by name.
-		$env:PATH = $installerDirectory + [System.IO.Path]::PathSeparator + $previousPath
-		$hostArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-		$component = $hostArchitecture -eq 'arm64' ? 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' : 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
-		$visualStudio = & (Join-Path $installerDirectory 'vswhere.exe') -latest -products * -requires $component -property installationPath
-		if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($visualStudio))
+		# The .NET 10 ILCompiler package finds the linker through vcvarsall.bat, which runs vswhere.exe by name from the Visual Studio Installer directory.
+		# Where NoDefaultCurrentDirectoryInExePath is set, cmd does not search that directory, so it goes on PATH.
+		$env:PATH = (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer') + [System.IO.Path]::PathSeparator + $path
+	}
+
+	foreach ($target in $Framework)
+	{
+		$publish = "$output/$target"
+		dotnet publish $project -f $target @arguments --output $publish
+		if ($LASTEXITCODE -ne 0)
 		{
-			throw "Visual Studio C++ tools for $hostArchitecture were not found."
+			throw "The NativeAOT publish for $RuntimeIdentifier on $target failed with exit code $LASTEXITCODE."
 		}
-		$vcToolsVersion = (Get-Content -LiteralPath (Join-Path $visualStudio 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt') -Raw).Trim()
-		$dumpbin = Join-Path $visualStudio "VC/Tools/MSVC/$vcToolsVersion/bin/Host$hostArchitecture/$hostArchitecture/dumpbin.exe"
-	}
 
-	dotnet @publishArguments
-	if ($LASTEXITCODE -ne 0)
-	{
-		throw "NativeAOT publish failed with exit code $LASTEXITCODE."
-	}
-
-	foreach ($library in @('dtls_native.dll', 'libdtls_native.so', 'libdtls_native.dylib'))
-	{
-		$path = Join-Path $publishDirectory $library
-		if (Test-Path -LiteralPath $path)
+		& (Join-Path $publish ($IsWindows ? 'Tls.NativeAotSmoke.exe' : 'Tls.NativeAotSmoke'))
+		if ($LASTEXITCODE -ne 0)
 		{
-			throw "Unexpected dynamic native library: $path"
+			throw "The NativeAOT smoke test for $RuntimeIdentifier on $target failed with exit code $LASTEXITCODE."
 		}
-	}
-	$executable = Join-Path $publishDirectory ($IsWindows ? 'DTLS.NativeAotSmoke.exe' : 'DTLS.NativeAotSmoke')
-	& $executable
-	if ($LASTEXITCODE -ne 0)
-	{
-		throw "NativeAOT smoke test failed with exit code $LASTEXITCODE."
-	}
-
-	$dependencies = if ($IsWindows)
-	{
-		& $dumpbin /dependents $executable 2>&1
-	}
-	elseif ($IsMacOS)
-	{
-		otool -L $executable 2>&1
-	}
-	else
-	{
-		readelf -d $executable 2>&1
-	}
-	if ($LASTEXITCODE -ne 0)
-	{
-		throw "Native dependency inspection failed with exit code $LASTEXITCODE."
-	}
-	$dependencies
-	if ($dependencies -match 'dtls_native\.(dll|so|dylib)')
-	{
-		throw 'NativeAOT executable still imports the DTLS dynamic native library.'
 	}
 }
 finally
 {
-	$env:PATH = $previousPath
+	$env:PATH = $path
 }

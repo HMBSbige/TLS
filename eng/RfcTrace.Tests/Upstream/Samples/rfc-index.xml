@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rfc-index xmlns="https://www.rfc-editor.org/rfc-index">
+  <bcp-entry>
+    <doc-id>BCP14</doc-id>
+  </bcp-entry>
+  <rfc-entry>
+    <doc-id>RFC9998</doc-id>
+    <title>Another Protocol</title>
+    <updates>
+      <doc-id>RFC9999</doc-id>
+    </updates>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9999</doc-id>
+    <title>Test Protocol</title>
+    <author>
+      <name>A. Smith</name>
+    </author>
+    <updates>
+      <doc-id>RFC5246</doc-id>
+    </updates>
+    <updated-by>
+      <doc-id>RFC9998</doc-id>
+      <doc-id>STD99</doc-id>
+    </updated-by>
+    <current-status>PROPOSED STANDARD</current-status>
+  </rfc-entry>
+</rfc-index>

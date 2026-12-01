@@ -1,0 +1,609 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+
+namespace Tls.Tests;
+
+/// <summary>
+/// Reads, writes, cancellations, shutdowns and disposals of TlsStream, TlsPipe, DtlsTransport and DtlsListener at seeded random moments, both ways at once: every operation ends with a result or an exception the contract names, frames arrive whole and in order, pooled buffers go back cleared, and disposal ends within its bound.
+/// </summary>
+public class StressTests : DtlsTestBase
+{
+	/// <summary>How long a test waits for the operations to end once both ends are disposed.</summary>
+	private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+	/// <summary>The bound of one DisposeAsync: a second for close_notify and a second for the pumps.</summary>
+	private static readonly TimeSpan DisposeBound = TimeSpan.FromSeconds(2);
+
+	public static IEnumerable<(TestProtocol Protocol, int Seed)> Cases()
+	{
+		foreach (TestProtocol protocol in (TestProtocol[])[TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.TlsPipe12, TestProtocol.TlsPipe13])
+		{
+			for (int seed = 1; seed <= 4; ++seed)
+			{
+				yield return (protocol, seed);
+			}
+		}
+	}
+
+	[Test]
+	[RunsTls]
+	[MethodDataSource(nameof(Cases))]
+	public async Task RandomOperations_EachEnd_EndWithinTheContract(TestProtocol protocol, int seed, CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
+		CheckingPool clientPool = UsePool(transports.Client);
+		CheckingPool serverPool = UsePool(transports.Server);
+		Random random = new(seed);
+		Run run = new();
+		const int largest = 3 * TlsEngine.MaxPlaintextRecordSize;
+		Task clientWrites = SendAsync(transports.Client.SendAsync, 0, largest, new Random(random.Next()), run, () => run.ClientWritesStop);
+		Task[] loops =
+		[
+			clientWrites,
+			SendAsync(transports.Server.SendAsync, 0, largest, new Random(random.Next()), run, static () => false),
+			ReadAsync(transports.Server, new Random(random.Next()), run),
+			ReadAsync(transports.Client, new Random(random.Next()), run)
+		];
+
+		IAsyncDisposable client = Connection(transports.Client);
+		IAsyncDisposable server = Connection(transports.Server);
+		(bool exchanged, TimeSpan[] disposing) = await EndAsync(run, random, () => ShutdownThenDisposeAsync(transports.Client.ShutdownAsync, client, clientWrites, run), client, server, cancellationToken);
+		Exception? ended = await ProtocolTransports.CaptureAsync(Task.WhenAll(loops).WaitAsync(Patience, cancellationToken));
+
+		await AssertWithinTheContractAsync(exchanged, ended, run, disposing, clientPool, serverPool);
+	}
+
+	public static IEnumerable<(DtlsProtocols Protocol, int Seed)> DatagramCases()
+	{
+		foreach (DtlsProtocols protocol in (DtlsProtocols[])[DtlsProtocols.Dtls12, DtlsProtocols.Dtls13])
+		{
+			for (int seed = 1; seed <= 10; ++seed)
+			{
+				yield return (protocol, seed);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Over DTLS, two loops of sends and two of receives on each end at once, over a network that loses datagrams: each message arrives whole or not at all, those of one sender in their order to each loop, as the receives take them in the order they were made.
+	/// </summary>
+	[Test]
+	[MethodDataSource(nameof(DatagramCases))]
+	public async Task RandomDatagramOperations_EachEnd_EndWithinTheContract(DtlsProtocols protocol, int seed, CancellationToken cancellationToken)
+	{
+		using DtlsConfiguration clientContext = ClientContext(protocol);
+		using DtlsConfiguration serverContext = ServerContext();
+		Random random = new(seed);
+		(IDatagramTransport clientInner, IDatagramTransport serverInner) = ChannelDatagramTransport.CreatePair();
+		LossyTransport clientSide = new(clientInner, random.Next());
+		LossyTransport serverSide = new(serverInner, random.Next());
+		CheckingPool clientPool = new();
+		CheckingPool serverPool = new();
+		DtlsTransport client = new(clientSide, clientContext) { PlaintextPool = clientPool };
+		DtlsTransport server = new(serverSide, serverContext) { PlaintextPool = serverPool };
+		await using (client)
+		await using (server)
+		{
+			await Task.WhenAll(client.HandshakeAsync(cancellationToken).AsTask(), server.HandshakeAsync(cancellationToken).AsTask());
+			clientSide.Loss = serverSide.Loss = 0.1;
+			Run run = new();
+			int largest = Math.Min(client.MaxApplicationDataSize, server.MaxApplicationDataSize);
+			Task clientSends = Task.WhenAll(SendDatagramsAsync(client, 0, largest, new Random(random.Next()), run, () => run.ClientWritesStop), SendDatagramsAsync(client, 1, largest, new Random(random.Next()), run, () => run.ClientWritesStop));
+			Task[] loops =
+			[
+				clientSends,
+				SendDatagramsAsync(server, 0, largest, new Random(random.Next()), run, static () => false),
+				SendDatagramsAsync(server, 1, largest, new Random(random.Next()), run, static () => false),
+				ReceiveDatagramsAsync(server, largest, new Random(random.Next()), run),
+				ReceiveDatagramsAsync(server, largest, new Random(random.Next()), run),
+				ReceiveDatagramsAsync(client, largest, new Random(random.Next()), run),
+				ReceiveDatagramsAsync(client, largest, new Random(random.Next()), run)
+			];
+
+			(bool exchanged, TimeSpan[] disposing) = await EndAsync(run, random, () => ShutdownThenDisposeAsync(client, clientSends, run), client, server, cancellationToken);
+			Exception? ended = await ProtocolTransports.CaptureAsync(Task.WhenAll(loops).WaitAsync(Patience, cancellationToken));
+
+			await AssertWithinTheContractAsync(exchanged, ended, run, disposing, clientPool, serverPool);
+		}
+	}
+
+	public static IEnumerable<(DtlsProtocols Protocol, int Seed)> ListenerCases()
+	{
+		foreach (DtlsProtocols protocol in (DtlsProtocols[])[DtlsProtocols.Dtls12, DtlsProtocols.Dtls13])
+		{
+			for (int seed = 1; seed <= 5; ++seed)
+			{
+				yield return (protocol, seed);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Through a DtlsListener, over a network that loses datagrams once the handshakes completed: clients connect at random moments, exchange messages each way and leave, by close_notify or by disposing either end, while the listener is disposed at a random moment, which races with handshakes, exchanges and the ends of connections.
+	/// Every operation ends within the contract, the buffers of the listener and of the clients all go back, and no disposal takes longer than its bound.
+	/// </summary>
+	[Test]
+	[MethodDataSource(nameof(ListenerCases))]
+	public async Task RandomConnectionsThroughAListener_EndWithinTheContract(DtlsProtocols protocol, int seed, CancellationToken cancellationToken)
+	{
+		const int clientCount = 6;
+		const int largest = 512;
+		using DtlsConfiguration clientContext = ClientContext(protocol);
+		using DtlsConfiguration serverContext = ServerContext();
+		Random random = new(seed);
+		CheckingPool datagrams = new();
+		DtlsListener listener = DtlsListener.Listen(new IPEndPoint(IPAddress.Loopback, 0), serverContext);
+		listener.DatagramPool = datagrams;
+		// Each client's run and the seed of its server side, by the client address the listener sees.
+		ConcurrentDictionary<string, (Run Run, int Seed)> pairs = new();
+		ConcurrentQueue<Task> loops = new();
+		ConcurrentQueue<DtlsTransport> servers = new();
+		ConcurrentQueue<Task<TimeSpan>> disposals = new();
+		ConcurrentQueue<CheckingPool> plaintextPools = new();
+		using CancellationTokenSource ending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		Task accepting = AcceptAsync();
+		Task[] clients = [.. Enumerable.Range(0, clientCount).Select(_ => ClientAsync(random.Next(), random.Next(0, 250)))];
+
+		// The listener ends a little after the first messages arrived, as clients still connect and exchange.
+		bool exchanged = await WaitForAsync(() => pairs.Values.Sum(static pair => Volatile.Read(ref pair.Run.Frames)) is not 0, cancellationToken, attempts: 500);
+		await Task.Delay(random.Next(0, 150), cancellationToken);
+		Task<TimeSpan> listenerDisposal = DisposeTimedAsync(listener);
+		await accepting.WaitAsync(Patience, cancellationToken);
+		// A client whose handshake the listener's end left without an answer gives up at the test's end.
+		await ending.CancelAsync();
+		Exception? clientsEnded = await ProtocolTransports.CaptureAsync(Task.WhenAll(clients).WaitAsync(Patience, cancellationToken));
+		foreach (DtlsTransport server in servers)
+		{
+			disposals.Enqueue(DisposeTimedAsync(server));
+		}
+
+		TimeSpan[] disposing = [await listenerDisposal.WaitAsync(Patience, cancellationToken), .. await Task.WhenAll(disposals).WaitAsync(Patience, cancellationToken)];
+		Exception? loopsEnded = await ProtocolTransports.CaptureAsync(Task.WhenAll(loops).WaitAsync(Patience, cancellationToken));
+
+		await Assert.That(exchanged).IsTrue();
+		await Assert.That(clientsEnded).IsNull();
+		await Assert.That(loopsEnded).IsNull();
+		await Assert.That(string.Join(Environment.NewLine, pairs.Values.SelectMany(static pair => pair.Run.Unexpected))).IsEmpty();
+		await Assert.That(disposing.Max()).IsLessThan(DisposeBound);
+		// A connection whose start the listener's end overtook is released in the background.
+		await Assert.That(await WaitForAsync(() => datagrams.HeldBytes is 0, cancellationToken)).IsTrue();
+		await Assert.That(plaintextPools.Sum(static pool => pool.HeldBytes)).IsEqualTo(0L);
+		await Assert.That(plaintextPools.Sum(static pool => pool.ReturnedDirty)).IsEqualTo(0);
+
+		async Task AcceptAsync()
+		{
+			while (true)
+			{
+				DtlsTransport server;
+				try
+				{
+					server = await listener.AcceptAsync(cancellationToken);
+				}
+				catch (ObjectDisposedException)
+				{
+					return;
+				}
+
+				servers.Enqueue(server);
+				(Run run, int serverSeed) = pairs[server.RemoteEndPoint?.ToString() ?? ""];
+				Random serverRandom = new(serverSeed);
+				loops.Enqueue(SendDatagramsAsync(server, 0, largest, new Random(serverRandom.Next()), run, static () => false));
+				loops.Enqueue(SendDatagramsAsync(server, 1, largest, new Random(serverRandom.Next()), run, static () => false));
+				loops.Enqueue(ReceiveDatagramsAsync(server, largest, new Random(serverRandom.Next()), run));
+				loops.Enqueue(ReceiveDatagramsAsync(server, largest, new Random(serverRandom.Next()), run));
+				if (serverRandom.Next(3) is 0)
+				{
+					// The server ends some connections itself, with close_notify.
+					disposals.Enqueue(DisposeLaterAsync(server, serverRandom.Next(0, 200)));
+				}
+			}
+		}
+
+		async Task ClientAsync(int clientSeed, int start)
+		{
+			Random clientRandom = new(clientSeed);
+			await Task.Delay(start, cancellationToken);
+			using UdpClient udp = new(new IPEndPoint(IPAddress.Loopback, 0));
+			// Either end may send close_notify at any moment, as may the listener's end for a connection nobody accepted yet, after which a send throws an InvalidOperationException in DTLS 1.2.
+			Run run = new() { ShutDown = true };
+			pairs[udp.Client.LocalEndPoint?.ToString() ?? ""] = (run, clientRandom.Next());
+			LossyTransport lossy = new(new UdpDatagramTransport(udp, listener.LocalEndPoint), clientRandom.Next());
+			CheckingPool plaintext = new();
+			plaintextPools.Enqueue(plaintext);
+			DtlsTransport client = new(lossy, clientContext) { PlaintextPool = plaintext };
+			try
+			{
+				await client.HandshakeAsync(ending.Token);
+			}
+			catch (Exception exception) when (exception is TlsException or IOException || (exception is OperationCanceledException canceled && canceled.CancellationToken == ending.Token))
+			{
+				// The listener ended before the handshake completed: it told the client, or the network did, or nothing answered until the test's end.
+				disposals.Enqueue(DisposeTimedAsync(client));
+				return;
+			}
+
+			lossy.Loss = lossy.ReceiveLoss = 0.1;
+			Task sends = Task.WhenAll(SendDatagramsAsync(client, 0, largest, new Random(clientRandom.Next()), run, () => run.ClientWritesStop), SendDatagramsAsync(client, 1, largest, new Random(clientRandom.Next()), run, () => run.ClientWritesStop));
+			Task receives = Task.WhenAll(ReceiveDatagramsAsync(client, largest, new Random(clientRandom.Next()), run), ReceiveDatagramsAsync(client, largest, new Random(clientRandom.Next()), run));
+			loops.Enqueue(sends);
+			loops.Enqueue(receives);
+			await Task.Delay(clientRandom.Next(20, 200), cancellationToken);
+			Task<TimeSpan> disposal = clientRandom.Next(2) is 0 ? ShutdownThenDisposeAsync(client, sends, run) : DisposeTimedAsync(client);
+			disposals.Enqueue(disposal);
+			// The socket goes once the client's loops ended, which disposing the client ends.
+			await Task.WhenAll(disposal, sends, receives).WaitAsync(Patience, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+		}
+	}
+
+	/// <summary>
+	/// Ends a run at random moments once frames arrive, however long the exchange takes to start under load: the client sends close_notify and goes, or either end or both are disposed, and then both are disposed as well.
+	/// Whether frames arrived, and how long each disposal took.
+	/// </summary>
+	private static async Task<(bool Exchanged, TimeSpan[] Disposing)> EndAsync(Run run, Random random, Func<Task<TimeSpan>> shutdownClient, IAsyncDisposable client, IAsyncDisposable server, CancellationToken cancellationToken)
+	{
+		bool exchanged = await WaitForAsync(() => Volatile.Read(ref run.Frames) is not 0, cancellationToken, attempts: 500);
+		await Task.Delay(random.Next(10, 150), cancellationToken);
+		List<Task<TimeSpan>> disposals = random.Next(4) switch
+		{
+			0 => [shutdownClient()],
+			1 => [DisposeTimedAsync(client)],
+			2 => [DisposeTimedAsync(server)],
+			_ => [DisposeTimedAsync(client), DisposeTimedAsync(server)]
+		};
+		await Task.Delay(random.Next(0, 50), cancellationToken);
+		disposals.Add(DisposeTimedAsync(client));
+		disposals.Add(DisposeTimedAsync(server));
+		return (exchanged, await Task.WhenAll(disposals).WaitAsync(Patience, cancellationToken));
+	}
+
+	private static async Task AssertWithinTheContractAsync(bool exchanged, Exception? ended, Run run, TimeSpan[] disposing, CheckingPool clientPool, CheckingPool serverPool)
+	{
+		await Assert.That(exchanged).IsTrue();
+		await Assert.That(ended).IsNull();
+		await Assert.That(string.Join(Environment.NewLine, run.Unexpected)).IsEmpty();
+		await Assert.That(disposing.Max()).IsLessThan(DisposeBound);
+		await Assert.That(clientPool.HeldBytes + serverPool.HeldBytes).IsEqualTo(0L);
+		await Assert.That(clientPool.ReturnedDirty + serverPool.ReturnedDirty).IsEqualTo(0);
+	}
+
+	/// <summary>Disposes <paramref name="end" /> after <paramref name="delay" /> milliseconds, which sends close_notify, and returns how long disposing took.</summary>
+	private static async Task<TimeSpan> DisposeLaterAsync(DtlsTransport end, int delay)
+	{
+		await Task.Delay(delay);
+		return await DisposeTimedAsync(end);
+	}
+
+	private static async Task<TimeSpan> DisposeTimedAsync(IAsyncDisposable end)
+	{
+		long start = Stopwatch.GetTimestamp();
+		await end.DisposeAsync();
+		return Stopwatch.GetElapsedTime(start);
+	}
+
+	private static Task SendDatagramsAsync(DtlsTransport end, int sender, int largest, Random random, Run run, Func<bool> stop)
+	{
+		return SendAsync(end.SendAsync, sender, largest - 8, random, run, stop);
+	}
+
+	/// <summary>
+	/// Sends frames of random sizes, numbered after <paramref name="sender" />, until a send throws what ends the sends, <paramref name="stop" /> says so or a few hundred went, each with no token, one canceled before it or one canceled soon.
+	/// </summary>
+	private static async Task SendAsync(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send, int sender, int largest, Random random, Run run, Func<bool> stop)
+	{
+		for (int sequence = 0; sequence < 400 && !stop(); ++sequence)
+		{
+			byte[] frame = Frame((sender << 24) | sequence, random.Next(0, largest));
+			(CancellationTokenSource? source, CancellationToken token) = Token(random);
+			try
+			{
+				await send(frame, token);
+			}
+			catch (OperationCanceledException canceled) when (token.IsCancellationRequested && canceled.CancellationToken == token)
+			{
+				// The datagram went out or not, as any; the write had no effect, or aborted the write side, which the next write tells.
+			}
+			catch (Exception exception) when (exception is IOException or ObjectDisposedException || (exception is InvalidOperationException && run.ShutDown))
+			{
+				return;
+			}
+			catch (Exception exception)
+			{
+				run.Unexpected.Enqueue($"Send: {exception}");
+				return;
+			}
+			finally
+			{
+				source?.Dispose();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Receives into buffers that hold any message, or now and then one too short, until the data ends or a receive throws what ends the receives, checking that each message is a whole frame, after those that the loop took from the same sender.
+	/// </summary>
+	private static async Task ReceiveDatagramsAsync(DtlsTransport end, int largest, Random random, Run run)
+	{
+		byte[] buffer = new byte[largest];
+		int[] lastSequence = [-1, -1];
+		while (true)
+		{
+			bool tooShort = random.Next(8) is 0;
+			(CancellationTokenSource? source, CancellationToken token) = Token(random);
+			int length;
+			try
+			{
+				length = await end.ReceiveAsync(buffer.AsMemory(0, tooShort ? 4 : largest), token);
+			}
+			catch (OperationCanceledException canceled) when (token.IsCancellationRequested && canceled.CancellationToken == token)
+			{
+				continue;
+			}
+			catch (ArgumentException) when (tooShort)
+			{
+				// A short receive buffer leaves the datagram queued for the next receive.
+				continue;
+			}
+			catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+			{
+				return;
+			}
+			catch (Exception exception)
+			{
+				run.Unexpected.Enqueue($"Receive: {exception}");
+				return;
+			}
+			finally
+			{
+				source?.Dispose();
+			}
+
+			if (length < 0)
+			{
+				return;
+			}
+
+			int sequence = length >= 8 ? BinaryPrimitives.ReadInt32LittleEndian(buffer) : -1;
+			int sender = sequence >>> 24;
+			if (length < 8 || sender > 1 || !buffer.AsSpan(0, length).SequenceEqual(Frame(sequence, length - 8)) || sequence <= lastSequence[sender])
+			{
+				run.Unexpected.Enqueue($"A message of {length} bytes is not as sent, or came out of order.");
+				return;
+			}
+
+			lastSequence[sender] = sequence;
+			Interlocked.Increment(ref run.Frames);
+		}
+	}
+
+	private static Task<TimeSpan> ShutdownThenDisposeAsync(DtlsTransport end, Task sends, Run run)
+	{
+		return ShutdownThenDisposeAsync(async token => await end.ShutdownAsync(token), end, sends, run);
+	}
+
+	/// <summary>Stops the sends of an end, as an application ends what it sends, sends close_notify and disposes it.</summary>
+	private static async Task<TimeSpan> ShutdownThenDisposeAsync(Func<CancellationToken, Task> shutdown, IAsyncDisposable end, Task sends, Run run)
+	{
+		run.ClientWritesStop = true;
+		await sends.WaitAsync(Patience);
+		run.ShutDown = true;
+		using CancellationTokenSource bounded = new(Patience);
+		try
+		{
+			await shutdown(bounded.Token);
+		}
+		catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+		{
+			// The connection ended, as a write given up partway that aborted the write side, which sends no close_notify, or the disposal that the test starts meanwhile began.
+		}
+		catch (Exception exception)
+		{
+			run.Unexpected.Enqueue($"Shutdown: {exception}");
+		}
+
+		return await DisposeTimedAsync(end);
+	}
+
+	/// <summary>Reads into buffers of random sizes until the data ends or a read throws what ends the reads, checking that whole frames arrive in order.</summary>
+	private static async Task ReadAsync(ProtocolTransport end, Random random, Run run)
+	{
+		Received received = new();
+		int lastSequence = -1;
+		while (true)
+		{
+			Memory<byte> buffer = received.Room(random.Next(1, 2 * TlsEngine.MaxPlaintextRecordSize));
+			(CancellationTokenSource? source, CancellationToken token) = Token(random);
+			int read;
+			try
+			{
+				read = await end.ReceiveAsync(buffer, token);
+			}
+			catch (OperationCanceledException canceled) when (token.IsCancellationRequested && canceled.CancellationToken == token)
+			{
+				continue;
+			}
+			catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+			{
+				return;
+			}
+			catch (Exception exception)
+			{
+				run.Unexpected.Enqueue($"Receive: {exception}");
+				return;
+			}
+			finally
+			{
+				source?.Dispose();
+			}
+
+			if (read < 0)
+			{
+				return;
+			}
+
+			received.Advance(read);
+			if (!TakeFrames(received, ref lastSequence, run))
+			{
+				return;
+			}
+		}
+	}
+
+	/// <summary>Takes the whole frames at the start of <paramref name="received" />; false, noted, when one is out of order or not as it was written.</summary>
+	private static bool TakeFrames(Received received, ref int lastSequence, Run run)
+	{
+		while (received.Data.Length >= 8)
+		{
+			int sequence = BinaryPrimitives.ReadInt32LittleEndian(received.Data.Span);
+			int length = BinaryPrimitives.ReadInt32LittleEndian(received.Data.Span.Slice(4));
+			if (received.Data.Length < 8 + length)
+			{
+				return true;
+			}
+
+			bool intact = received.Data.Span.Slice(0, 8 + length).SequenceEqual(Frame(sequence, length));
+			received.Consume(8 + length);
+			if (sequence <= lastSequence || !intact)
+			{
+				run.Unexpected.Enqueue($"Frame {sequence} of {length} bytes after {lastSequence} is not as written.");
+				return false;
+			}
+
+			lastSequence = sequence;
+			Interlocked.Increment(ref run.Frames);
+		}
+
+		return true;
+	}
+
+	private static byte[] Frame(int sequence, int length)
+	{
+		byte[] frame = new byte[8 + length];
+		BinaryPrimitives.WriteInt32LittleEndian(frame, sequence);
+		BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), length);
+		for (int i = 0; i < length; ++i)
+		{
+			frame[8 + i] = (byte)((sequence * 31) + i);
+		}
+
+		return frame;
+	}
+
+	/// <summary>No token, one canceled before the call, or one canceled within a few milliseconds.</summary>
+	private static (CancellationTokenSource? Source, CancellationToken Token) Token(Random random)
+	{
+		switch (random.Next(4))
+		{
+			case 0:
+				return (null, new CancellationToken(canceled: true));
+			case 1:
+				CancellationTokenSource soon = new(TimeSpan.FromMilliseconds(random.Next(0, 3)));
+				return (soon, soon.Token);
+			default:
+				return (null, CancellationToken.None);
+		}
+	}
+
+	/// <summary>The stream or the pipe of <paramref name="end" />, without what it runs over.</summary>
+	private static IAsyncDisposable Connection(ProtocolTransport end)
+	{
+		return (IAsyncDisposable?)end.Pipe ?? end.Tls ?? throw new InvalidOperationException("No TLS transport.");
+	}
+
+	private static CheckingPool UsePool(ProtocolTransport end)
+	{
+		CheckingPool pool = new();
+		if (end.Tls is { } stream)
+		{
+			stream.PlaintextPool = pool;
+		}
+		else
+		{
+			(end.Pipe ?? throw new InvalidOperationException("No TLS transport.")).BlockPool = pool;
+		}
+
+		return pool;
+	}
+
+	/// <summary>Loses each datagram sent with the probability of <see cref="Loss" />, and each received with that of <see cref="ReceiveLoss" />, from a seed.</summary>
+	private sealed class LossyTransport(IDatagramTransport inner, int seed) : IDatagramTransport
+	{
+		private readonly Random _random = new(seed);
+		private readonly Lock _sync = new();
+
+		public double Loss { get; set; }
+
+		public double ReceiveLoss { get; set; }
+
+		public async ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			while (true)
+			{
+				int length = await inner.ReceiveAsync(buffer, cancellationToken);
+				if (length < 0 || !Lose(ReceiveLoss))
+				{
+					return length;
+				}
+			}
+		}
+
+		public ValueTask SendAsync(ReadOnlyMemory<byte> datagram, CancellationToken cancellationToken = default)
+		{
+			return Lose(Loss) ? ValueTask.CompletedTask : inner.SendAsync(datagram, cancellationToken);
+		}
+
+		private bool Lose(double probability)
+		{
+			lock (_sync)
+			{
+				return _random.NextDouble() < probability;
+			}
+		}
+	}
+
+	private sealed class Run
+	{
+		public readonly ConcurrentQueue<string> Unexpected = new();
+
+		/// <summary>The frames that arrived whole, either way.</summary>
+		public int Frames;
+
+		public volatile bool ShutDown;
+		public volatile bool ClientWritesStop;
+	}
+
+	/// <summary>What a read loop received and has not taken as frames yet, with room for the next read after it.</summary>
+	private sealed class Received
+	{
+		private byte[] _buffer = new byte[1 << 16];
+		private int _start;
+		private int _end;
+
+		public ReadOnlyMemory<byte> Data => _buffer.AsMemory(_start, _end - _start);
+
+		public Memory<byte> Room(int length)
+		{
+			if (_buffer.Length - _end < length)
+			{
+				int held = _end - _start;
+				byte[] buffer = held + length > _buffer.Length ? new byte[Math.Max(2 * _buffer.Length, held + length)] : _buffer;
+				_buffer.AsSpan(_start, held).CopyTo(buffer);
+				(_buffer, _start, _end) = (buffer, 0, held);
+			}
+
+			return _buffer.AsMemory(_end, length);
+		}
+
+		public void Advance(int length)
+		{
+			_end += length;
+		}
+
+		public void Consume(int length)
+		{
+			_start += length;
+		}
+	}
+}

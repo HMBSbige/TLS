@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    scripts/test-native-aot.ps1 publishes this executable for a runtime on each package target framework and runs it; dotnet test leaves it out, as it is no test project.
+    Without TlsPackageVersion it references src/Tls, and with it the TLS package of that version, as dotnet pack writes it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework />
+    <TargetFrameworks>$(PackageTargetFrameworks)</TargetFrameworks>
+    <ManagePackageVersionsCentrally Condition="'$(TlsPackageVersion)' != ''">false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <!--
+    A publish for a runtime compiles ahead of time.
+    The property is set here rather than on the command line, which would reach the analyzer that the library references too, and only with a runtime, so that a build of the solution does not restore ILC.
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <!--
+    ILC compiles all of Tls, rather than only what the program calls, so that its analysis covers every path of the library into its dependencies.
+    It reports each warning rather than one for each assembly, and TreatWarningsAsErrors makes them errors through IlcTreatWarningsAsErrors, which defaults to it.
+  -->
+  <PropertyGroup>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Tls" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TlsPackageVersion)' == ''">
+    <ProjectReference Include="../../src/Tls/Tls.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TlsPackageVersion)' != ''">
+    <PackageReference Include="TLS" Version="$(TlsPackageVersion)" />
+  </ItemGroup>
+
+</Project>

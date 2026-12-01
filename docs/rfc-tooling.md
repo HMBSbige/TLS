@@ -1,0 +1,67 @@
+# RFC conformance tooling (RfcTrace)
+
+For each RFC, `rfc/rfcNNNN.json` records sentence by sentence how the library implements it: which BCP 14 sentences apply, their status, where the code is and which tests cover them. `eng/RfcTrace` checks these files against the RFC texts, the `//=` anchors in `src/` and the `[Covers]` tags on tests, and writes a report.
+
+`dotnet run --project eng/RfcTrace -- report` writes the report to `artifacts/rfc-reports/` (start at `index.md`); the rfc job of CI uploads it as the artifact `rfc-report`. `check`, the default command, fails on any problem and says what to change.
+
+```csharp
+//= 9147-5.5-5
+public void StartRound()
+
+[Test]
+[Covers("9147-5.5-5")]
+public async Task RetransmittedFlights_RepeatTheirHandshakeBytes()
+```
+
+The rest has an authoritative source of its own, which this page does not repeat:
+
+| Topic | Where |
+| --- | --- |
+| Commands and options | `dotnet run --project eng/RfcTrace -- --help` |
+| Fields of the requirement files | `eng/RfcTrace/requirements.schema.json` and `index.schema.json`, referenced by `$schema` in each file |
+| The statuses and how they are decided | The prose of `rfc/index.json`, which opens the report's `index.md` |
+| `[Covers]`, `[CoversIndirectly]` and the protocols a test runs | `CoversAttribute.cs` and `RunsProtocolAttribute.cs` in `tests/Tls.Tests` |
+| Where anchors go, and the other rules | The messages of `check` and of the analyzer (`eng/RfcTrace.Analyzers/AnalyzerReleases.Unshipped.md`) |
+| CI | The rfc job of `.github/workflows/ci.yml`, and `.github/workflows/upstream.yml` |
+
+## Who maintains what
+
+- `extract` drafts the ID, sections, quote and level of each requirement; edit them by hand only to split a sentence. Applicability, status, reason, severity, fix, untestable, protocols and notes are judged by hand.
+- Anchors move with the code, and tags with the tests.
+- `upstream --update` maintains `rfc/upstream.lock.json`: RFC hashes, Updates, Updated by, Obsoleted by, errata and IANA registries.
+
+RFC texts are cached in `artifacts/rfc/`. `check` downloads what the cache lacks; without the network or a cache it cannot check quotes, and says so.
+
+## Judgments that `check` leaves to you
+
+- TLS and DTLS are judged separately, but anchors are not tied to a protocol, so an anchor in DTLS-only code makes a requirement conforming for TLS too. When TLS code implements it without an anchor, write `status: conforming` in the `tls` object and name the TLS members in its `note` until an anchor marks that code.
+- `untestable` is for a requirement that cannot be triggered in practice (2^48 KeyUpdates to exhaust epochs, 9147-8-7), cannot be observed from outside (constant time, 7748-5-4), or cannot be broken by construction (9147-4-9). A test that is hard to write is not a reason. Write it as one sentence that says only why no test can verify the requirement.
+- Requirement files are in English. Long texts (`note`, `reason`, `body`) may be arrays of strings, one sentence (or one Markdown line in prose) per element, so diffs stay readable.
+
+## After changing code
+
+- New code gets an anchor, and its tests `[Covers]`.
+- A test of a requirement that concerns both protocols runs both through a `TestProtocol` argument: `ProtocolPeers` takes the place of `DtlsEngine` and `SessionPump`, and `ProtocolTransports` that of two `DtlsTransport`s. This is also how the gaps under "Tested over DTLS only" close.
+- A test that runs TLS alone without a `TestProtocol` argument, such as one of `TlsStream`, needs `[RunsTls]`: an untagged test counts as DTLS.
+- When behavior changes, run `impact` (or `impact --staged`) and review the `status`, `reason`, `untestable` or `note` of each requirement under "To review".
+- Before committing, run `check`, and `diff` to see how the report changes. In a pull request, CI posts `diff` and `impact` to the job summary.
+
+## Adding an RFC
+
+1. Run `extract rfcNNNN`. To cover only some sections, create the file with a narrower `scope` first.
+2. Run `upstream --update` to record its Updates, Updated by, Obsoleted by and errata.
+3. Judge each requirement: shorten quotes; add conventions by hand; set `applies` and `protocols`; add anchors, or a `status` and `reason`, or a `basis`; tag tests; put sentences that need no requirement in `scope.exclude` with a reason.
+4. Write in `prose` only what the report header does not show: how the RFC applies, the effect of its errata and updates, and what it updates itself.
+5. Run `format`, `check` and `report`.
+
+For an RFC that is only referenced in `sections`, add `"NNNN": { "sha256": "…" }` to `rfcs` in the lock file (`check` reports the real hash), then run `upstream --update`.
+
+## When upstream changes
+
+When the weekly upstream workflow fails, or `upstream` reports differences:
+
+- **New Updated by or Obsoleted by**: read the new RFC. Mark affected requirements `superseded` with `supersededBy`, or update their notes, and decide whether it needs its own requirement file.
+- **New or changed erratum**: adjust the listed requirements and the errata notes in the prose.
+- **Registry change**, such as Recommended becoming D: decide whether the library should keep the algorithm.
+
+Then run `upstream --update` and commit the lock file with the related changes.

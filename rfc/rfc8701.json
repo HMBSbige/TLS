@@ -1,0 +1,406 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8701,
+	"title": "Applying Generate Random Extensions And Sustain Extensibility (GREASE) to TLS Extensibility",
+	"scope": {
+		"include": [
+			"1-8"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **How the RFC applies**: to TLS and DTLS alike, as Section 6 marks the GREASE values DTLS-OK. With `TlsClientOptionsBase.UseGrease`, the client sends GREASE values in ClientHello (`src/Tls/Protocol/Grease.cs`); with the server's `UseGrease`, the server sends them in CertificateRequest and NewSessionTicket. Both are off by default. Receivers have no GREASE special cases: negotiation picks only from local lists, so a GREASE value is refused like any unknown value",
+				"- **Splitting rules**: the \"MAY behave as follows\" lead-ins of Sections 3.1 and 4.1 are requirements of their own, and each list item is one requirement"
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "8701-3.1-1",
+			"sections": [
+				"3.1"
+			],
+			"quote": "When sending a ClientHello, a client MAY behave as follows:",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"With `UseGrease` on, `BuildHelloContents` adds the GREASE values of 8701-3.1-2 to 8701-3.1-10.",
+				"Each value is chosen from a random seed per handshake (8701-5-1)."
+			]
+		},
+		{
+			"id": "8701-3.1-2",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE cipher suite values and advertise them in the \"cipher_suites\" field.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "A GREASE cipher suite goes first in `cipher_suites`, and `CipherSuiteInfo.Find` keeps applications from configuring one."
+		},
+		{
+			"id": "8701-3.1-3",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE extension values and advertise them as extensions with varying length and contents.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The client sends an empty GREASE extension first and a one-byte GREASE extension last, before pre_shared_key."
+		},
+		{
+			"id": "8701-3.1-4",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE named group values and advertise them in the \"supported_groups\" extension, if sent.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "A GREASE group goes first in `supported_groups` whenever that extension is sent."
+		},
+		{
+			"id": "8701-3.1-5",
+			"sections": [
+				"3.1"
+			],
+			"quote": "It MAY also send KeyShareEntry values for a subset of those selected in the \"key_share\" extension.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"The (D)TLS 1.3 key_share gets a GREASE share first, matching the order of `supported_groups`.",
+				"The second ClientHello after a HelloRetryRequest that names a group has only the share of that group."
+			]
+		},
+		{
+			"id": "8701-3.1-6",
+			"sections": [
+				"3.1"
+			],
+			"quote": "For each of these, the \"key_exchange\" field MAY be any value.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The GREASE key_exchange is the single byte 0x00, the shortest value the encoding allows."
+		},
+		{
+			"id": "8701-3.1-7",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE signature algorithm values and advertise them in the \"signature_algorithms\" or \"signature_algorithms_cert\" extensions, if sent.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "`signature_algorithms` and `signature_algorithms_cert` each get a GREASE scheme first."
+		},
+		{
+			"id": "8701-3.1-8",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE version values and advertise them in the \"supported_versions\" extension, if sent.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "`supported_versions` gets a GREASE version first."
+		},
+		{
+			"id": "8701-3.1-9",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE PskKeyExchangeMode values and advertise them in the \"psk_key_exchange_modes\" extension, if sent.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"`psk_key_exchange_modes` gets a GREASE mode first.",
+				"The server ignores it in `OffersPskOnly` (`Rfc8701GreaseTests.GreasedPskClient_CompletesWithThisLibrarysServer`)."
+			]
+		},
+		{
+			"id": "8701-3.1-10",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A client MAY select one or more GREASE ALPN identifiers and advertise them in the \"application_layer_protocol_negotiation\" extension, if sent.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "ALPN gets a GREASE identifier first, and `ContextSettings.ValidateApplicationProtocols` keeps it from duplicating a configured protocol (8701-3.2-2)."
+		},
+		{
+			"id": "8701-3.1-11",
+			"sections": [
+				"3.1"
+			],
+			"quote": "Clients MUST reject GREASE values when negotiated by the server.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client accepts only values it configures and recognizes, not merely values it sent.",
+				"`CheckAnswer` refuses unrecognized extension types, the GREASE types the client sent included; see 8701-3.1-12 to 8701-3.1-18."
+			]
+		},
+		{
+			"id": "8701-3.1-12",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … The \"version\" value in a ServerHello or HelloRetryRequest",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A GREASE legacy_version gets protocol_version, and `supported_versions` must select exactly the 1.3 version, or it gets illegal_parameter."
+		},
+		{
+			"id": "8701-3.1-13",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … The \"cipher_suite\" value in a ServerHello",
+			"level": "MUST",
+			"applies": "client",
+			"note": "`OfferedSuite` requires a cipher suite that `CipherSuiteInfo.Find` recognizes, so a GREASE suite gets illegal_parameter."
+		},
+		{
+			"id": "8701-3.1-14",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … Any ServerHello extension",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"`CheckAnswer` answers unrecognized or unrequested ServerHello extensions with unsupported_extension.",
+				"A GREASE key share group or ALPN identifier in the answer gets illegal_parameter."
+			]
+		},
+		{
+			"id": "8701-3.1-15",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … Any HelloRetryRequest, EncryptedExtensions, or Certificate extension in TLS 1.3",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"HelloRetryRequest and EncryptedExtensions go through `CheckAnswer`, and every CertificateEntry extension gets unsupported_extension.",
+				"A HelloRetryRequest that names a GREASE group gets illegal_parameter."
+			]
+		},
+		{
+			"id": "8701-3.1-16",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … The \"namedcurve\" value in a ServerKeyExchange for an Ephemeral Elliptic Curve Diffie-Hellman (ECDHE) cipher in TLS 1.2 [RFC5246] or earlier",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The group of a 1.2 ServerKeyExchange must be a configured ECDHE group, or it gets illegal_parameter."
+		},
+		{
+			"id": "8701-3.1-17",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … The signature algorithm in a ServerKeyExchange signature in TLS 1.2 or earlier",
+			"level": "MUST",
+			"applies": "client",
+			"note": "`VerifySignature` accepts only schemes in `Codes12`, so a GREASE scheme gets illegal_parameter."
+		},
+		{
+			"id": "8701-3.1-18",
+			"sections": [
+				"3.1"
+			],
+			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … The signature algorithm in a server CertificateVerify signature in TLS 1.3",
+			"level": "MUST",
+			"applies": "client",
+			"note": "CertificateVerify uses the same `VerifySignature` check as 8701-3.1-17."
+		},
+		{
+			"id": "8701-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "When processing a ClientHello, servers MUST NOT treat GREASE values differently from any unknown value.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"The server has no GREASE special cases, and parses and skips GREASE values like any unknown value.",
+				"Tests put GREASE versions and extensions into ClientHello, and a GREASE client completes handshakes with the library's server."
+			]
+		},
+		{
+			"id": "8701-3.2-2",
+			"sections": [
+				"3.2"
+			],
+			"quote": "Servers MUST NOT negotiate any GREASE value when offered in a ClientHello.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"The server selects only from its own lists, which can hold only values the library recognizes.",
+				"`ContextSettings.ValidateApplicationProtocols` refuses GREASE identifiers in `ApplicationProtocols`, so ALPN cannot select one either."
+			]
+		},
+		{
+			"id": "8701-3.2-3",
+			"sections": [
+				"3.2"
+			],
+			"quote": "Servers MUST correctly ignore unknown values in a ClientHello and attempt to negotiate with one of the remaining parameters.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"Unknown values are not found in the local lists and are skipped, and `ExtensionRules` lets unknown extension types through.",
+				"The stateless `DtlsListener` path uses the same checks (`ClientHelloVerifier.Verify`)."
+			]
+		},
+		{
+			"id": "8701-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "When sending a CertificateRequest in TLS 1.3, a server MAY behave as follows:",
+			"level": "MAY",
+			"applies": "server",
+			"note": "With the server's `UseGrease` on, every 1.3 CertificateRequest carries GREASE values (`EngineCore.ServerHandshake.Grease`), as described in 8701-4.1-2 and 8701-4.1-3."
+		},
+		{
+			"id": "8701-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "A server MAY select one or more GREASE extension values and advertise them as extensions with varying length and contents.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "`CertificateRequestMessage.Encode13` puts an empty GREASE extension first."
+		},
+		{
+			"id": "8701-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "A server MAY select one or more GREASE signature algorithm values and advertise them in the \"signature_algorithms\" or \"signature_algorithms_cert\" extensions, if present.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "`CertificateRequestMessage.Encode13` puts a GREASE scheme first, and the server never accepts it (8701-4.1-7)."
+		},
+		{
+			"id": "8701-4.1-4",
+			"sections": [
+				"4.1"
+			],
+			"quote": "When sending a NewSessionTicket message in TLS 1.3, a server MAY select one or more GREASE extension values and advertise them as extensions with varying length and contents.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "`NewSessionTicketMessage.Encode13` adds a one-byte GREASE extension, and 1.2 tickets have no extensions."
+		},
+		{
+			"id": "8701-4.1-5",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Servers MUST reject GREASE values when negotiated by the client.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The GREASE values the server sends are in none of the lists it accepts from, so the client cannot select them (8701-4.1-6, 8701-4.1-7)."
+		},
+		{
+			"id": "8701-4.1-6",
+			"sections": [
+				"4.1"
+			],
+			"quote": "In particular, the server MUST fail the connection if a GREASE value appears in any of the following: … Any Certificate extension in TLS 1.3",
+			"level": "MUST",
+			"applies": "server",
+			"note": "`CertificateMessage.Parse13` answers any CertificateEntry extension with unsupported_extension (`Rfc8701GreaseFromPeerTests.MessageOf13WithAGreaseExtension_IsRefusedWithUnsupportedExtension`)."
+		},
+		{
+			"id": "8701-4.1-7",
+			"sections": [
+				"4.1"
+			],
+			"quote": "In particular, the server MUST fail the connection if a GREASE value appears in any of the following: … The signature algorithm in a client CertificateVerify signature",
+			"level": "MUST",
+			"applies": "server",
+			"note": "`VerifySignature` accepts only the schemes the CertificateRequest listed, so a GREASE scheme gets illegal_parameter."
+		},
+		{
+			"id": "8701-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "When processing a CertificateRequest or NewSessionTicket, clients MUST NOT treat GREASE values differently from any unknown value.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client skips unknown values in CertificateRequest and NewSessionTicket like any others (`Rfc8701GreaseFromPeerTests.CertificateRequestWithGreaseValues_IsAnswered`)."
+		},
+		{
+			"id": "8701-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Clients MUST NOT negotiate any GREASE value when offered by the server.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client selects signature schemes and compression algorithms from its own lists, so it never picks a GREASE value."
+		},
+		{
+			"id": "8701-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Clients MUST correctly ignore unknown values offered by the server and attempt to negotiate with one of the remaining parameters.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"Unknown values do not match, and with nothing usable left the client sends an empty Certificate.",
+				"`Rfc8701GreaseFromPeerTests.CertificateRequestWithGreaseValues_IsAnswered` covers this for both versions."
+			]
+		},
+		{
+			"id": "8701-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "Implementations advertising GREASE values SHOULD select them at random.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "Each handshake takes a new random seed, from which every GREASE value is chosen."
+		},
+		{
+			"id": "8701-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "Implementations MUST honor protocol specifications when sending GREASE values.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"GREASE values never collide with each other or with real values, and pre_shared_key stays last.",
+				"Handshakes with the library's server complete with GREASE on."
+			]
+		},
+		{
+			"id": "8701-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "Implementations SHOULD balance diversity in GREASE advertisements with determinism.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "GREASE values have fixed positions and random values, so a server that fails at one position always fails there, and a server cannot let only certain values through."
+		},
+		{
+			"id": "8701-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "Implementations SHOULD NOT retry with GREASE disabled on connection failure.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"basis": [
+				"The client never retries automatically after a failed handshake, let alone retries with GREASE turned off (see 7507-4-1 in rfc7507.md); `UseGrease` is set only by the application.",
+				"The documentation of `TlsClientOptionsBase.UseGrease` says so."
+			]
+		}
+	]
+}

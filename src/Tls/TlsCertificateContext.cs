@@ -1,0 +1,177 @@
+using CryptoBase.Abstractions.Signatures;
+using CryptoBase.X509;
+using Tls.Engine;
+using Tls.Protocol;
+
+namespace Tls;
+
+/// <summary>A local certificate chain and the private key of its leaf, validated once, that configurations and engines authenticate with.</summary>
+/// <remarks>
+/// <para>
+/// The context holds the private key by reference and never disposes it, and neither do the configurations and engines that use it.
+/// The caller keeps the key alive while any of them may sign; a handshake that signs with a disposed key fails with internal_error.
+/// </para>
+/// <para>
+/// All engines that share the context sign with the one key concurrently, so the key must allow concurrent calls, as <see cref="PlatformEcdsaKey" /> and <see cref="PlatformRsaKey" /> do.
+/// The context is immutable apart from its OCSP response, and needs no disposal.
+/// </para>
+/// </remarks>
+public sealed class TlsCertificateContext
+{
+	/// <summary>The longest OCSP response accepted, 65,527 bytes: the most a TLS 1.3 CertificateEntry status_request carries (RFC 9846, Section 4.5.1).</summary>
+	public const int MaxOcspResponseLength = CertificateStatus.MaxResponseLength13;
+
+	private TlsCertificateContext(LocalIdentity identity)
+	{
+		Identity = identity;
+		IntermediateCertificates = Array.AsReadOnly(identity.Certificates[1..]);
+	}
+
+	/// <summary>The leaf certificate, chain[0] of <see cref="Create" />.</summary>
+	public Certificate TargetCertificate => Identity.Certificate;
+
+	/// <summary>The certificates sent after the leaf, in chain order; empty when the leaf goes alone.</summary>
+	public IReadOnlyList<Certificate> IntermediateCertificates { get; }
+
+	/// <summary>Whether the context goes only to a peer that names an issuer of the chain among its acceptable CAs, as <see cref="Create" /> describes.</summary>
+	public bool RequiresAcceptableIssuer => Identity.RequiresAcceptableIssuer;
+
+	/// <summary>The OCSP response that a server staples to <see cref="TargetCertificate" />; empty for none.
+	/// An expired validated response remains available here after stapling stops.</summary>
+	public ReadOnlyMemory<byte> OcspResponse => Identity.OcspResponse?.Encoded;
+
+	/// <summary>
+	/// The last time a server staples <see cref="OcspResponse" />, five minutes before the earliest matching nextUpdate or the delegated responder certificate expiry, whichever comes first.
+	/// Null without a response and for one set by <see cref="UpdateOcspResponseUnchecked" />.
+	/// </summary>
+	/// <remarks>The application replaces the response before this time.
+	/// The 5-minute margin covers clients whose clocks run ahead.</remarks>
+	public DateTimeOffset? OcspResponseExpiration => Identity.OcspResponse?.Expiration;
+
+	internal LocalIdentity Identity { get; }
+
+	/// <summary>Validates an OCSP response and sets it as the one that a server staples to <see cref="TargetCertificate" />; an empty span clears it.</summary>
+	/// <remarks>
+	/// <para>
+	/// A server staples the response in a full handshake for a client that sends status_request: in TLS 1.2 and DTLS 1.2 as a CertificateStatus message (RFC 6066, Section 8), in TLS 1.3 and DTLS 1.3 in the leaf's CertificateEntry (RFC 9846, Section 4.5.1.1).
+	/// It staples by each engine's clock (<see cref="TlsEngineOptions.TimeProvider" />, <see cref="DtlsEngineOptions.TimeProvider" />), from the latest matching thisUpdate or delegated responder notBefore, whichever is later, through <see cref="OcspResponseExpiration" />.
+	/// The library fetches no response itself; the application supplies one, which serves many handshakes.
+	/// </para>
+	/// <para>
+	/// Clients abort on an unsatisfactory stapled response (RFC 6066, Section 8).
+	/// Validation requires a successful id-pkix-ocsp-basic response with a good status in every matching SingleResponse (RFC 6960, Section 4.2.1) and no critical response extension (Section 4.4; RFC 5280, Section 4.2).
+	/// Each matching thisUpdate may be at most 5 minutes ahead of <paramref name="timeProvider" />, and each nextUpdate must be at least 5 minutes away (Section 4.2.2.1).
+	/// The leaf issuer or a valid responder it authorizes must sign the response (Section 4.2.2.2).
+	/// A response without nextUpdate is refused, as no time is known until which every client accepts it.
+	/// A refused response leaves the previous one in place; <see cref="UpdateOcspResponseUnchecked" /> skips these checks.
+	/// </para>
+	/// <para>
+	/// The context copies the response.
+	/// This method is thread-safe: a handshake reads the response once, when it selects this certificate.
+	/// </para>
+	/// </remarks>
+	/// <param name="ocspResponse">The DER OCSPResponse, of at most <see cref="MaxOcspResponseLength" /> bytes, or an empty span for none.</param>
+	/// <param name="issuer">
+	/// The certificate of the CA that issued <see cref="TargetCertificate" />; null for the next certificate of the chain, or for the leaf itself when it is alone and self-signed.
+	/// </param>
+	/// <param name="timeProvider">The clock to validate by; null for <see cref="TimeProvider.System" />.</param>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="ocspResponse" /> is too long or fails the checks, or <paramref name="issuer" /> is null for a leaf that is alone and not self-signed.
+	/// </exception>
+	/// <exception cref="NotSupportedException">
+	/// The signature of the response or of <see cref="TargetCertificate" />, or the key of the issuer, is of an algorithm that the library does not verify.
+	/// </exception>
+	public void UpdateOcspResponse(ReadOnlySpan<byte> ocspResponse, Certificate? issuer = null, TimeProvider? timeProvider = null)
+	{
+		CheckOcspResponseLength(ocspResponse);
+		if (ocspResponse.IsEmpty)
+		{
+			Identity.OcspResponse = null;
+			return;
+		}
+
+		Certificate[] chain = Identity.Certificates;
+		if (issuer is null)
+		{
+			if (chain.Length > 1)
+			{
+				issuer = chain[1];
+			}
+			else if (Identity.EndsSelfSigned)
+			{
+				issuer = chain[0];
+			}
+			else
+			{
+				throw new ArgumentException($"The chain holds the leaf alone, which is not self-signed, so the check of an OCSP response needs the certificate of its issuer; {nameof(UpdateOcspResponseUnchecked)} sets a response without the check.", nameof(issuer));
+			}
+		}
+
+		Identity.OcspResponse = OcspStaple.Check(ocspResponse, chain[0], issuer, (timeProvider ?? TimeProvider.System).GetUtcNow(), nameof(ocspResponse));
+	}
+
+	/// <summary>Sets the OCSP response that a server staples to <see cref="TargetCertificate" /> without validating it; an empty span clears it.</summary>
+	/// <remarks>
+	/// The server staples the bytes as given, regardless of their validity period, and <see cref="OcspResponseExpiration" /> is null.
+	/// This suits a response that <see cref="UpdateOcspResponse" /> cannot check or refuses, such as one from a responder that the clients trust by configuration (RFC 6960, Section 4.2.2.2) or one without nextUpdate.
+	/// </remarks>
+	/// <param name="ocspResponse">The DER OCSPResponse, of at most <see cref="MaxOcspResponseLength" /> bytes, or an empty span for none.</param>
+	/// <exception cref="ArgumentException"><paramref name="ocspResponse" /> is longer than <see cref="MaxOcspResponseLength" /> bytes.</exception>
+	public void UpdateOcspResponseUnchecked(ReadOnlySpan<byte> ocspResponse)
+	{
+		CheckOcspResponseLength(ocspResponse);
+		Identity.OcspResponse = ocspResponse.IsEmpty ? null : new OcspStaple(ocspResponse.ToArray(), null, null);
+	}
+
+	/// <summary>Validates a chain and the private key of its leaf, and creates a context from them.</summary>
+	/// <remarks>
+	/// <para>
+	/// The chain goes to the peer as given, leaf first, each certificate certified by the next (RFC 9846, Section 4.5.1.2; RFC 5246, Section 7.4.2).
+	/// The context checks the order by issuer and subject names, and neither builds nor reorders the chain.
+	/// </para>
+	/// <para>
+	/// The leaf must be X.509 version 3, have digitalSignature in any key usage extension, and hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519 or Ed448 key, or an RSA key of at least 2048 bits (RFC 9325, Section 4.5).
+	/// The parameters of an id-RSASSA-PSS key, if present, must name SHA-256, SHA-384 or SHA-512 with matching MGF1 and salt length (RFC 9846, Section 4.3.3).
+	/// No certificate may be signed with MD5, SHA-1, SHA-224 or DSA (RFC 9846, Sections 4.3.3 and 4.5.1.2; RFC 9325, Section 4.5), except a self-signed one at the end of the chain.
+	/// </para>
+	/// <para>
+	/// <paramref name="privateKey" /> must match the leaf's SubjectPublicKeyInfo byte for byte, and must sign during validation.
+	/// A key that prompts the user may prompt again for an RSA fallback or a handshake signature.
+	/// A key that allows only some algorithms or hashes, such as one under an HSM policy, is accepted.
+	/// An rsaEncryption key that cannot sign with RSASSA-PSS falls back to RSASSA-PKCS1-v1_5; TLS 1.3 and DTLS 1.3 then use it only for a client CertificateVerify, with RFC 9963's code points, where AllowLegacyRsaPkcs1ClientSignatures allows it.
+	/// </para>
+	/// <para>
+	/// An id-RSASSA-PSS key signs with rsa_pss_pss_* only.
+	/// An SM2 key signs with sm2sig_sm3 in TLS 1.3 only (RFC 8998), so a DTLS configuration refuses the context; it must be CryptoBase's SM2Key, as the signature needs the SM2 identifier.
+	/// The SM suites of <see cref="TlsCipherSuites" /> take such a certificate only when its CA signed it with SM2 and SM3.
+	/// </para>
+	/// <para>
+	/// With <paramref name="requireAcceptableIssuer" />, the context goes only to a peer that names an issuer of a certificate of the chain among the CAs it accepts: a client in certificate_authorities (RFC 9846, Section 4.3.4), a server in its CertificateRequest (RFC 5246, Section 7.4.4).
+	/// Names match byte for byte.
+	/// Without it, a server prefers a certificate from a named CA and falls back to the others, and a client sends a certificate only when the server names no CA or an issuer of the chain.
+	/// It suits a private CA chain listed before a public one, and belongs to the context rather than the options as it is a property of the chain.
+	/// A context that the application chooses at CertificateRequested goes regardless.
+	/// </para>
+	/// </remarks>
+	/// <param name="chain">The chain, leaf first; the context copies the list.</param>
+	/// <param name="privateKey">The private key of the leaf, which the caller keeps and disposes.</param>
+	/// <param name="requireAcceptableIssuer">Whether the context goes only to a peer that names an issuer of the chain among the CAs it accepts, as the remarks describe.</param>
+	/// <exception cref="ArgumentNullException"><paramref name="chain" /> or <paramref name="privateKey" /> is null.</exception>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="chain" /> is empty, holds null, is out of order or exceeds the 2^24-1 bytes of a Certificate message, or <paramref name="privateKey" /> holds no private key, fails to sign, or does not belong to the leaf.
+	/// </exception>
+	/// <exception cref="NotSupportedException">The leaf, its key or a signature of the chain is not one the remarks allow.</exception>
+	/// <exception cref="ObjectDisposedException"><paramref name="privateKey" /> has been disposed.</exception>
+	public static TlsCertificateContext Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer = false)
+	{
+		return new TlsCertificateContext(LocalIdentity.Create(chain, privateKey, requireAcceptableIssuer, nameof(chain), nameof(privateKey)));
+	}
+
+	private static void CheckOcspResponseLength(ReadOnlySpan<byte> ocspResponse)
+	{
+		if (ocspResponse.Length > MaxOcspResponseLength)
+		{
+			throw new ArgumentException($"An OCSP response of {ocspResponse.Length} bytes is longer than the {MaxOcspResponseLength} bytes that the status_request of a TLS 1.3 CertificateEntry carries (RFC 9846, Section 4.5.1).", nameof(ocspResponse));
+		}
+	}
+}

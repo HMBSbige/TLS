@@ -1,0 +1,103 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9155,
+	"title": "Deprecating MD5 and SHA-1 Signature Hashes in TLS 1.2 and DTLS 1.2",
+	"scope": {
+		"include": [
+			"1-8"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: RFC 5246.",
+				"- **How the RFC applies**: to the handshake signatures of (D)TLS 1.2 and to `signature_algorithms`. Both versions share one table of schemes, which has neither SHA-1 nor MD5, and a peer that uses one gets illegal_parameter. For SHA-1 and MD5 in certificate chains, see 9325-4.5-5 in rfc9325.md."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9155-1-1",
+			"sections": [
+				"1"
+			],
+			"quote": "This document updates [RFC5246] in such a way that MD5 and SHA-1 MUST NOT be used for digital signatures.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library signs and accepts only schemes with SHA-256, SHA-384 or SHA-512."
+		},
+		{
+			"id": "9155-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "Clients MUST include the signature_algorithms extension.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Every ClientHello carries it, including PSK-only ones."
+		},
+		{
+			"id": "9155-2-2",
+			"sections": [
+				"2"
+			],
+			"quote": "Clients MUST NOT include MD5 and SHA-1 in this extension.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "Neither `signature_algorithms` nor `signature_algorithms_cert` lists MD5 or SHA-1."
+		},
+		{
+			"id": "9155-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "Servers SHOULD NOT include MD5 and SHA-1 in CertificateRequest messages.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": "CertificateRequest lists `Codes12` in (D)TLS 1.2, and `Codes13` and `CertificateCodes` in (D)TLS 1.3, none of which has SHA-1 or MD5."
+		},
+		{
+			"id": "9155-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Servers MUST NOT include MD5 and SHA-1 in ServerKeyExchange messages.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The server selects only schemes from its own table, which has no SHA-1 or MD5."
+		},
+		{
+			"id": "9155-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "If the client receives a ServerKeyExchange message indicating MD5 or SHA-1, then it MUST abort the connection with an illegal_parameter alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A scheme outside the supported list gets illegal_parameter.",
+				"The test uses a valid signature for each of 0x0101, 0x0201, 0x0103 and 0x0203, so the refusal comes from the scheme alone."
+			]
+		},
+		{
+			"id": "9155-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "Clients MUST NOT include MD5 and SHA-1 in CertificateVerify messages.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client selects from its own table and the CertificateRequest, and sends an empty certificate when nothing fits."
+		},
+		{
+			"id": "9155-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "If a server receives a CertificateVerify message with MD5 or SHA-1, it MUST abort the connection with an illegal_parameter alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The same check as 9155-4-2 applies to the client's CertificateVerify."
+		}
+	]
+}

@@ -1,0 +1,611 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 6066,
+	"title": "Transport Layer Security (TLS) Extensions: Extension Definitions",
+	"scope": {
+		"include": [
+			"1-B"
+		],
+		"exclude": [
+			{
+				"sections": [
+					"5",
+					"6",
+					"7"
+				],
+				"reason": "The library does not support client_certificate_url, trusted_ca_keys or truncated_hmac."
+			},
+			{
+				"sections": [
+					"10"
+				],
+				"reason": "The IANA registrations bind IANA, not an implementation."
+			},
+			{
+				"sections": [
+					"11.3-11.5"
+				],
+				"reason": "These security considerations concern extensions the library does not support."
+			},
+			{
+				"quotes": [
+					"In general, implementers should continue to monitor the state of the art and address any weaknesses identified."
+				],
+				"reason": "This is advice to implementers on following the state of cryptography."
+			},
+			{
+				"quotes": [
+					"If a server name is provided but not recognized, the server should either continue the handshake without an error or send a fatal error.",
+					"Furthermore, this extension should be the same in a session resumption request as it was in the full handshake that established the session.",
+					"Such a resumption request must not be accepted if the server_name extension is different, but instead a full handshake must be done to possibly establish a new session."
+				],
+				"reason": "Appendix A restates rules of Section 3 that other requirements already cover."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Effect of the updates**: RFC 9325 changes one sentence of server_name (6066-3-4), and RFC 8449 deprecates max_fragment_length (6066-4-1). In TLS 1.3, RFC 9846 moves the OCSP response into the CertificateEntry, so the CertificateStatus requirements concern version 1.2 alone",
+				"- **Errata**: 3283 (Verified) aligns Appendix A with Section 3 (6066-3-3). 4817 (Verified, Editorial) changes no requirement. 5658 (Reported) proposes a SHOULD on DNS SRV (6066-3-8)",
+				"- **Scope**: in (D)TLS 1.3 the server answers server_name and max_fragment_length in EncryptedExtensions, which this report reads as \"the server hello\". max_fragment_length is implemented together with record_size_limit; see 8449-5-1 to 8449-5-4 in `rfc8449.md`"
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "6066-1.1-1",
+			"sections": [
+				"1.1"
+			],
+			"quote": "Note that any messages associated with these extensions that are sent during the TLS handshake MUST be included in the hash calculations involved in \"Finished\" messages.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The only such message is the CertificateStatus of 1.2, which enters the transcript like every handshake message, as the server sends it (`EngineCore.AddMessage`) and as the client receives it (`HandleServerFlight12`)."
+		},
+		{
+			"id": "6066-1.1-2",
+			"sections": [
+				"1.1"
+			],
+			"quote": "therefore it SHOULD send the same extensions as it would send if it were not attempting resumption.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "`EngineCore.ClientHandshake.BuildHelloContents` builds the same extensions with or without a ticket."
+		},
+		{
+			"id": "6066-1.1-3",
+			"sections": [
+				"1.1"
+			],
+			"quote": "The server name indication extension MAY be used by the server when deciding whether or not to resume a session as described in Section 3.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "A ticket records a hash of the original server name, and a different name prevents resumption."
+		},
+		{
+			"id": "6066-1.1-4",
+			"sections": [
+				"1.1"
+			],
+			"quote": "If, on the other hand, the older session is resumed, then the server MUST ignore the extensions and send a server hello containing none of the extension types.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"On resumption the server answers neither server_name nor, in (D)TLS 1.2, max_fragment_length (`HandshakeContext.Resumed`).",
+				"In (D)TLS 1.3, max_fragment_length is negotiated in EncryptedExtensions as usual.",
+				"The 1.2 client refuses server_name, max_fragment_length and status_request in a ServerHello that resumes a session with illegal_parameter (`EngineCore.ClientHandshake.HandleServerHello12`)."
+			]
+		},
+		{
+			"id": "6066-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "In order to provide any of the server names, clients MAY include an extension of type \"server_name\" in the (extended) client hello.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"The client sends server_name when `TargetHostName` is a DNS name.",
+				"With ECH, the real name goes only in ClientHelloInner."
+			]
+		},
+		{
+			"id": "6066-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "The \"extension_data\" field of this extension SHALL contain \"ServerNameList\"",
+			"level": "SHALL",
+			"applies": "both",
+			"note": "An empty list or an empty host_name gets decode_error, and a name that parses but is invalid gets illegal_parameter."
+		},
+		{
+			"id": "6066-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "The ServerNameList MUST NOT contain more than one name of the same name_type.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The client writes one host_name, and the server answers a second name of any type with illegal_parameter."
+		},
+		{
+			"id": "6066-3-4",
+			"sections": [
+				"3"
+			],
+			"quote": "If the server understood the ClientHello extension but does not recognize the server name, the server SHOULD take one of two actions: either abort the handshake by sending a fatal-level unrecognized_name(112) alert or continue the handshake.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"RFC 9325, Section 3.7 replaces this sentence and removes the option to continue the handshake.",
+				"The library aborts with unrecognized_name by default and continues only with `AllowUnrecognizedServerName`; see 9325-3.7-2 in `rfc9325.md`."
+			],
+			"supersededBy": "RFC 9325, Section 3.7 (which updates RFC 6066) removes the option of continuing the handshake: with an unrecognized name the server SHOULD NOT continue, and sends a fatal unrecognized_name instead."
+		},
+		{
+			"id": "6066-3-5",
+			"sections": [
+				"3"
+			],
+			"quote": "It is NOT RECOMMENDED to send a warning-level unrecognized_name(112) alert",
+			"level": "NOT RECOMMENDED",
+			"applies": "server",
+			"note": "unrecognized_name is sent only at the fatal level."
+		},
+		{
+			"id": "6066-3-6",
+			"sections": [
+				"3"
+			],
+			"quote": "For backward compatibility, all future data structures associated with new NameTypes MUST begin with a 16-bit length field.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "Parsing skips names of unknown types by their 16-bit length."
+		},
+		{
+			"id": "6066-3-7",
+			"sections": [
+				"3"
+			],
+			"quote": "TLS MAY treat provided server names as opaque data and pass the names and types to the application.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "Only host_name is passed to the application (`TargetHostName`, `ServerConfigurationSelector`), and other name types are skipped."
+		},
+		{
+			"id": "6066-3-8",
+			"sections": [
+				"3"
+			],
+			"quote": "It is RECOMMENDED that clients include an extension of type \"server_name\" in the client hello whenever they locate a server by a supported name type.",
+			"level": "RECOMMENDED",
+			"applies": "client",
+			"note": [
+				"The client sends server_name for every `TargetHost` that is not an IP address, converted to lowercase A-labels.",
+				"The library does no SRV lookup, so erratum 5658 does not affect it."
+			]
+		},
+		{
+			"id": "6066-3-9",
+			"sections": [
+				"3"
+			],
+			"quote": "A server that receives a client hello containing the \"server_name\" extension MAY use the information contained in the extension to guide its selection of an appropriate certificate to return to the client, and/or other aspects of security policy.",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"`ServerConfigurationSelector` can choose a context by `TlsClientHelloInfo.ServerName`, and `ServerCertificateContexts` ranks certificates by the name.",
+				"The server keeps the name in lowercase (`ServerNameTests.ServerNameInAnotherCase_IsTakenInLowercase`)."
+			]
+		},
+		{
+			"id": "6066-3-10",
+			"sections": [
+				"3"
+			],
+			"quote": "In this event, the server SHALL include an extension of type \"server_name\" in the (extended) server hello.",
+			"level": "SHALL",
+			"applies": "server",
+			"note": [
+				"The server acknowledges server_name whenever the name chose the context or certificate (`Rfc6066ServerNameTests.CertificateSelectedByTheServerName_IsAcknowledged`).",
+				"It does not acknowledge a name that settled nothing (`Rfc6066ServerNameTests.ServerNameThatSettledNothing_IsNotAcknowledged`)."
+			]
+		},
+		{
+			"id": "6066-3-11",
+			"sections": [
+				"3"
+			],
+			"quote": "The \"extension_data\" field of this extension SHALL be empty.",
+			"level": "SHALL",
+			"applies": "both",
+			"note": "The server sends an empty extension, and the client answers a non-empty one with decode_error."
+		},
+		{
+			"id": "6066-3-12",
+			"sections": [
+				"3"
+			],
+			"quote": "When the server is deciding whether or not to accept a request to resume a session, the contents of a server_name extension MAY be used in the lookup of the session in the session cache.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "Tickets and cached sessions keep a hash of the lowercased name, and a session resumes only for the same name."
+		},
+		{
+			"id": "6066-3-13",
+			"sections": [
+				"3"
+			],
+			"quote": "The client SHOULD include the same server_name extension in the session resumption request as it did in the full handshake that established the session.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "Tickets are cached by `TargetHostName` and offered only for the same name."
+		},
+		{
+			"id": "6066-3-14",
+			"sections": [
+				"3"
+			],
+			"quote": "A server that implements this extension MUST NOT accept the request to resume the session if the server_name extension contains a different name.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "When the names differ, the server does a full handshake instead of resuming."
+		},
+		{
+			"id": "6066-3-15",
+			"sections": [
+				"3"
+			],
+			"quote": "When resuming a session, the server MUST NOT include a server_name extension in the server hello.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"`TryResume12` and `TryResume13` set `_context.Resumed` before the extensions are written.",
+				"The 1.2 client refuses the extension in a ServerHello that resumes a session (6066-1.1-4)."
+			]
+		},
+		{
+			"id": "6066-3-16",
+			"sections": [
+				"3"
+			],
+			"quote": "If an application negotiates a server name using an application protocol and then upgrades to TLS, and if a server_name extension is sent, then the extension SHOULD contain the same name that was negotiated in the application protocol.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "It constrains applications that upgrade to TLS, and the library only sends the name the application gives."
+		},
+		{
+			"id": "6066-3-17",
+			"sections": [
+				"3"
+			],
+			"quote": "If the server_name is established in the TLS session handshake, the client SHOULD NOT attempt to request a different server name at the application layer.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "It constrains the application layer."
+		},
+		{
+			"id": "6066-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "In order to negotiate smaller maximum fragment lengths, clients MAY include an extension of type \"max_fragment_length\" in the (extended) client hello.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "superseded",
+			"reason": [
+				"RFC 8449, Section 5 deprecates this extension in favor of record_size_limit.",
+				"`TlsClientOptionsBase.MaxFragmentLength` is null by default, and when set the client sends record_size_limit too; RFC 7925 still requires support (7925-15-1)."
+			],
+			"supersededBy": "RFC 8449, Section 5 (which updates RFC 6066) replaces max_fragment_length with record_size_limit and deprecates it, keeping it only for clients that depend on small records."
+		},
+		{
+			"id": "6066-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "The \"extension_data\" field of this extension SHALL contain:",
+			"level": "SHALL",
+			"applies": "both",
+			"note": "The value is one byte from 1 to 4, and any other length gets decode_error."
+		},
+		{
+			"id": "6066-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "Servers that receive an extended client hello containing a \"max_fragment_length\" extension MAY accept the requested maximum fragment length by including an extension of type \"max_fragment_length\" in the (extended) server hello.",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"The server always accepts the request, unless record_size_limit is also present (8449-5-1).",
+				"RFC 8449 overrides this only when both extensions appear, so it is not superseded."
+			]
+		},
+		{
+			"id": "6066-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "The \"extension_data\" field of this extension SHALL contain a \"MaxFragmentLength\" whose value is the same as the requested maximum fragment length.",
+			"level": "SHALL",
+			"applies": "server",
+			"note": "The server echoes the requested value."
+		},
+		{
+			"id": "6066-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "If a server receives a maximum fragment length negotiation request for a value other than the allowed values, it MUST abort the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"Values other than 1 to 4 get illegal_parameter.",
+				"Beside record_size_limit the extension is not parsed (`Rfc6066MaxFragmentLengthTests.InvalidValueBesideRecordSizeLimit_IsIgnored`)."
+			]
+		},
+		{
+			"id": "6066-4-6",
+			"sections": [
+				"4"
+			],
+			"quote": "Similarly, if a client receives a maximum fragment length negotiation response that differs from the length it requested, it MUST also abort the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A response that differs from the request gets illegal_parameter."
+		},
+		{
+			"id": "6066-4-7",
+			"sections": [
+				"4"
+			],
+			"quote": "Once a maximum fragment length other than 2^14 has been successfully negotiated, the client and server MUST immediately begin fragmenting messages (including handshake messages) to ensure that no fragment larger than the negotiated length is sent.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Handshake records, ACKs and application data (`MaxApplicationDataSize`) stay within the negotiated length.",
+				"The DTLS 1.2 ticket keeps the length, and a resumption that asks for another length becomes a full handshake (`Rfc6066MaxFragmentLengthTests.ResumptionAskingForAnotherLength_IsAFullHandshake`)."
+			],
+			"tls": {
+				"note": "`StreamRecordWriter.Write` keeps handshake records and application data within the negotiated length."
+			}
+		},
+		{
+			"id": "6066-4-8",
+			"sections": [
+				"4"
+			],
+			"quote": "a TLS record-layer peer receiving a TLS record-layer message larger than 805 bytes MUST discard the message and send a \"record_overflow\" alert, without decrypting the message.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A protected record longer than the negotiated length is discarded without decryption; where it has an inner content type, the length counts it and the padding (RFC 9846, Section 5.4).",
+				"DTLS sends no record_overflow for it, because it has not passed authentication (6066-4-9)."
+			],
+			"tls": {
+				"note": "`StreamRecords.Open` answers a record longer than the negotiated length with record_overflow before decrypting it."
+			}
+		},
+		{
+			"id": "6066-4-9",
+			"sections": [
+				"4"
+			],
+			"quote": "When this extension is used with Datagram Transport Layer Security (DTLS), implementations SHOULD NOT generate record_overflow alerts unless the packet passes message authentication.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": "Oversized records are discarded silently, and DTLS never sends record_overflow."
+		},
+		{
+			"id": "6066-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "To avoid \"breaking\" existing clients and servers, these alerts MUST NOT be sent unless the sending party has received an extended hello message from the party they are communicating with.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"Of these alerts the library sends only unrecognized_name, and only when the ClientHello has server_name.",
+				"Without server_name, `RejectConfiguration` sends missing_extension or handshake_failure instead."
+			]
+		},
+		{
+			"id": "6066-11.1-1",
+			"sections": [
+				"11.1"
+			],
+			"quote": "application server implementations that rely upon these names being the same MUST check to make sure the client did not present a different name in the application protocol.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "It constrains application servers, and the library exposes the name through `TargetHostName` for them to compare."
+		},
+		{
+			"id": "6066-11.1-2",
+			"sections": [
+				"11.1"
+			],
+			"quote": "Implementations MUST ensure that a buffer overflow does not occur, whatever the values of the length fields in server_name.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Parsing reads bounded spans in managed code, and a length beyond the data gets decode_error."
+		},
+		{
+			"id": "6066-11.2-C1",
+			"kind": "convention",
+			"sections": [
+				"11.2"
+			],
+			"quote": "This must be taken into account when sizing buffers and checking for buffer overflow.",
+			"applies": "both",
+			"note": "`MaxApplicationDataSize` and the record limits include the cipher expansion, and a received record over the limit is discarded (6066-4-8).",
+			"tls": {
+				"note": "TLS sizes its buffers for the protocol maximum plus the expansion (`StreamRecords.MaxCiphertextLength`), so a record within the negotiated length always fits."
+			}
+		},
+		{
+			"id": "6066-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "In order to indicate their desire to receive certificate status information, clients MAY include an extension of type \"status_request\" in the (extended) client hello.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"The client sends status_request when it takes X.509 server certificates, offers a suite that authenticates the server with one, and has a `CertificateValidator` that checks a stapled response (`ICertificateValidator.UsesStapledOcspResponse`).",
+				"A `TrustAnchorCertificateValidator` checks one when its `RevocationMode` is not `NoCheck` and `IgnoreStapledOcspResponse` is not set.",
+				"The default `PlatformCertificateValidator` checks none, so the default ClientHello carries no status_request.",
+				"Every ClientHello of a handshake carries the same request: the one after a HelloRetryRequest or a HelloVerifyRequest, and the ClientHelloInner and ClientHelloOuter of ECH."
+			]
+		},
+		{
+			"id": "6066-8-2",
+			"sections": [
+				"8"
+			],
+			"quote": "The \"extension_data\" field of this extension SHALL contain \"CertificateStatusRequest\" where:",
+			"level": "SHALL",
+			"applies": "both",
+			"note": [
+				"The server parses an OCSP CertificateStatusRequest and answers a malformed one with decode_error (`CertificateStatus.RequestsOcsp`).",
+				"The client sends an OCSP CertificateStatusRequest with an empty responder_id_list and empty request_extensions (`CertificateStatus.EncodeOcspRequest`)."
+			]
+		},
+		{
+			"id": "6066-8-3",
+			"sections": [
+				"8"
+			],
+			"quote": "In the case of the \"id-pkix-ocsp-nonce\" OCSP extension, [RFC2560] is unclear about its encoding; for clarification, the nonce MUST be a DER-encoded OCTET STRING, which is encapsulated as another OCTET STRING (note that implementations based on an existing OCSP client will need to be checked for conformance to this requirement).",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Neither side encodes an OCSP nonce: the client's status_request carries no request_extensions (6066-8-2), because a stapled response is fetched once for all clients and cannot answer the nonce of one, and the server makes no OCSP request."
+		},
+		{
+			"id": "6066-8-4",
+			"sections": [
+				"8"
+			],
+			"quote": "Servers that receive a client hello containing the \"status_request\" extension MAY return a suitable certificate status response to the client along with their certificate.",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"The server staples the OCSP response of its `TlsCertificateContext` when the client asks for OCSP in a full handshake.",
+				"`UpdateOcspResponse` accepts only a current, correctly signed good response with no critical extensions (`OcspResponseCheckTests`), so the server never staples one that a client would reject.",
+				"The server stops stapling a response 5 minutes before its nextUpdate (`OcspResponseExpiration`)."
+			]
+		},
+		{
+			"id": "6066-8-5",
+			"sections": [
+				"8"
+			],
+			"quote": "If OCSP is requested, they SHOULD use the information contained in the extension when selecting an OCSP responder and SHOULD include request_extensions in the OCSP request.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The server makes no OCSP request; it staples the response the application gives (`TlsCertificateContext.UpdateOcspResponse`)."
+		},
+		{
+			"id": "6066-8-6",
+			"sections": [
+				"8"
+			],
+			"quote": "If a server returns a \"CertificateStatus\" message, then the server MUST have included an extension of type \"status_request\" with empty \"extension_data\" in the extended server hello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"`ServerHelloExtensions12` sends an empty status_request exactly when a CertificateStatus follows.",
+				"The client refuses a status_request in the ServerHello that is not empty with decode_error (`ExtensionRules.CheckAnswer`)."
+			]
+		},
+		{
+			"id": "6066-8-C1",
+			"kind": "convention",
+			"sections": [
+				"8"
+			],
+			"quote": "Servers return a certificate response along with their certificate by sending a \"CertificateStatus\" message immediately after the \"Certificate\" message (and before any \"ServerKeyExchange\" or \"CertificateRequest\" messages).",
+			"applies": "server",
+			"note": [
+				"`ContinueClientHello12` sends CertificateStatus right after Certificate.",
+				"The client takes a CertificateStatus only right after the Certificate, and refuses one elsewhere with unexpected_message (`TakesInServerFlight12`)."
+			]
+		},
+		{
+			"id": "6066-8-7",
+			"sections": [
+				"8"
+			],
+			"quote": "Note that a server MAY also choose not to send a \"CertificateStatus\" message, even if has received a \"status_request\" extension in the client hello message and has sent a \"status_request\" extension in the server hello message.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "The server sends status_request in the ServerHello only when it sends a CertificateStatus.",
+			"note": "The client takes a ServerHello that answers status_request and a flight without a CertificateStatus, and the validator checks the certificate without a stapled response (6066-11.6-1)."
+		},
+		{
+			"id": "6066-8-8",
+			"sections": [
+				"8"
+			],
+			"quote": "Note in addition that a server MUST NOT send the \"CertificateStatus\" message unless it received a \"status_request\" extension in the client hello message and sent a \"status_request\" extension in the server hello message.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"CertificateStatus goes only to a client that asked for OCSP, after a ServerHello with status_request (6066-8-6).",
+				"The client refuses a CertificateStatus after a ServerHello without status_request, and a second one, with unexpected_message (`TakesInServerFlight12`)."
+			]
+		},
+		{
+			"id": "6066-8-9",
+			"sections": [
+				"8"
+			],
+			"quote": "Clients requesting an OCSP response and receiving an OCSP response in a \"CertificateStatus\" message MUST check the OCSP response and abort the handshake if the response is not satisfactory with bad_certificate_status_response(113) alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client passes the response of the CertificateStatus, or in 1.3 that of the leaf's CertificateEntry, to the validator (`CertificateValidationContext.StapledOcspResponse`).",
+				"A response that the validator rejects (`InvalidOcspResponse`) fails the handshake with bad_certificate_status_response, unless a fault of the certificates themselves gives another alert (`CertificateValidation.Alert`).",
+				"A response that says that the certificate is revoked gives certificate_revoked, as the response is valid and the certificate revoked.",
+				"A CertificateStatus that does not decode, is of another type than ocsp or carries an empty response gets decode_error; a response stapled to a raw public key, which no CertID can name, gets bad_certificate_status_response."
+			]
+		},
+		{
+			"id": "6066-11.6-C1",
+			"kind": "convention",
+			"sections": [
+				"11.6"
+			],
+			"quote": "If a client requests an OCSP response, it must take into account that an attacker's server using a compromised key could (and probably would) pretend not to support the extension.",
+			"applies": "client",
+			"note": "A server that does not staple gains nothing: the validator gets no stapled response and checks the certificate as it would without stapling (`CertificateValidation.CreateContext`)."
+		},
+		{
+			"id": "6066-11.6-1",
+			"sections": [
+				"11.6"
+			],
+			"quote": "In this case, a client that requires OCSP validation of certificates SHOULD either contact the OCSP server directly or abort the handshake.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"Without a stapled response, a `TrustAnchorCertificateValidator` whose `RevocationMode` is `Online` asks the OCSP responders and CRL distribution points, and one with `Offline` uses only its `RevocationLists`.",
+				"A status that no source determines fails the handshake with certificate_unknown, unless the application sets `IgnoreRevocationUnknown` and so requires no OCSP validation.",
+				"A `PlatformCertificateValidator` that checks revocation asks the responders itself; it takes no stapled response, so the client asks for none (6066-8-1)."
+			]
+		}
+	]
+}

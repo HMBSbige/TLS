@@ -4,25 +4,25 @@ on:
     tags: [ '*' ]
 
 jobs:
-  package:
-    uses: ./.github/workflows/package.yml
+  # The whole of CI on the tagged commit, with its package and NativeAOT smoke test, so that no commit that fails a check of CI is published, whether or not CI ran on it before.
+  ci:
+    uses: ./.github/workflows/ci.yml
     with:
       version: ${{ github.ref_name }}
 
   publish:
-    needs: package
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: write
       packages: write
     steps:
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.x'
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-dotnet
       - uses: actions/download-artifact@v8
         with:
-          name: dtls-package
+          name: tls-package
           path: artifacts/package
       - name: NuGet Login
         uses: NuGet/login@v1

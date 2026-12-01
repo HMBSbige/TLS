@@ -1,0 +1,83 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8442,
+	"title": "ECDHE_PSK with AES-GCM and AES-CCM Cipher Suites for TLS 1.2 and DTLS 1.2",
+	"scope": {
+		"include": [
+			"1-6"
+		]
+	},
+	"prose": [
+		{
+			"body": "- **How the RFC applies**: only to (D)TLS 1.2. The library implements all four cipher suites, with the `ec_diffie_hellman_psk` key exchange of RFC 5489; `TLS_ECDHE_PSK_WITH_AES_128_CCM_8_SHA256` is enabled only when listed in `CipherSuites`. For the other PSK cipher suites, see [rfc4279.md](rfc4279.md)."
+		}
+	],
+	"requirements": [
+		{
+			"id": "8442-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "The cipher suites defined in this document MUST NOT be negotiated for any version of (D)TLS other than version 1.2.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The cipher suite table marks these suites as 1.2 only, and both endpoints use them only in 1.2."
+		},
+		{
+			"id": "8442-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "Servers MUST NOT select one of these cipher suites when selecting a (D)TLS version other than version 1.2.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "Each version selects only from its own cipher suites."
+		},
+		{
+			"id": "8442-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "A client MUST treat the selection of these cipher suites in combination with a different version of (D)TLS as an error and generate a fatal 'illegal_parameter' TLS alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client answers illegal_parameter when the cipher suite of ServerHello or HelloRetryRequest does not match the selected version (`EngineCore.ClientHandshake.HandleHelloRetryRequest`)."
+		},
+		{
+			"id": "8442-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "The pre-shared keys used for authentication MUST have a security level equal to or higher than the cipher suite used, i.e., at least 128-bit security for the AES-128 cipher suites and at least 192-bit security for the AES-256 cipher suites.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"By default every PSK is at least 16 bytes, which gives AES-128 its 128 bits, and AES-256 needs at least 24 bytes.",
+				"With `AllowShortPskKey`, a key of 1 to 15 bytes still works with the AES-128 suites, below the security level this requirement asks for."
+			],
+			"severity": "low",
+			"fix": [
+				"Keep it: dropping those suites would leave short keys only ChaCha20 and pure PSK suites, and pure PSK lets a passive eavesdropper attack the key offline.",
+				"The option is off by default, and DTLS 1.3 never uses a short key."
+			],
+			"note": [
+				"A client with a key shorter than 24 bytes does not offer the AES-256 PSK suites.",
+				"A server that negotiates AES-256 with a shorter key goes on with a random key, as for an unknown identity (4279-2-2), so a prober cannot learn which identities have short keys."
+			]
+		},
+		{
+			"id": "8442-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "As a result, GCM and CCM MUST only be used with a system guaranteeing nonce uniqueness [RFC5116].",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The nonce is the epoch and the sequence number, which increases monotonically, and each epoch has a new key.",
+			"tls": {
+				"note": "In TLS 1.2 the explicit nonce is the 64-bit record sequence number (`RecordProtection.Seal`), which increases monotonically, and each connection has new keys."
+			}
+		}
+	]
+}

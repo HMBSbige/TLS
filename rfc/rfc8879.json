@@ -1,0 +1,216 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8879,
+	"title": "TLS Certificate Compression",
+	"scope": {
+		"include": [
+			"1-8"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: 8753 (Verified) says that `uncompressed_length` and the compression input are the Certificate body without its handshake header, which the library follows (8879-4-3). 8738 (Held for Document Update) exempts the transcript from Section 5, so 8879-5-1 is superseded",
+				"- **How the RFC applies**: the library negotiates `compress_certificate` and sends CompressedCertificate only in TLS 1.3 and DTLS 1.3. It supports zlib and Brotli, and zstd in the build for .NET 11 only. `CertificateCompressionAlgorithms` chooses how the local certificate is compressed, and `CertificateDecompressionAlgorithms` chooses what is offered and accepted. Both default to Brotli and zlib, and an empty list turns that direction off"
+			]
+		},
+		{
+			"heading": "Paragraphs of the security considerations without BCP 14 keywords",
+			"atEnd": true,
+			"body": [
+				"- RFC 8879, Section 5, second paragraph (attacker-controlled certificate content): the library compresses only its own certificate, with no secret or application data, so the attack does not apply.",
+				"- RFC 8879, Section 5, last paragraph (compression changes the length of Certificate): the only record padding is that after Encrypted Client Hello, which pads after compression. A caller concerned about length leaks can turn compression off with an empty list."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "8879-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "This extension is only supported with TLS 1.3 [RFC8446] and newer; if TLS 1.2 [RFC5246] or earlier is negotiated, the peers MUST ignore this extension.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`EngineCore.ClientHandshake` offers the extension only beside 1.3, and a server reads it only in the 1.3 handshake, so a 1.2 connection ignores it.",
+				"A CompressedCertificate in 1.2 gets unexpected_message."
+			]
+		},
+		{
+			"id": "8879-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "The \"extension_data\" field of this extension SHALL contain a CertificateCompressionAlgorithms value:",
+			"level": "SHALL",
+			"applies": "both",
+			"note": [
+				"ClientHello and CertificateRequest write each algorithm once in `algorithms<2..2^8-2>`, and a malformed list gets decode_error.",
+				"The extension in any other message gets illegal_parameter (`CompressCertificateInEncryptedExtensions_IsRefusedWithIllegalParameter`)."
+			]
+		},
+		{
+			"id": "8879-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "If the peer has indicated that it supports compression, server and client MAY compress their corresponding Certificate messages (Section 4.4.2 of [RFC8446]) and send them in the form of the CompressedCertificate message (replacing the Certificate message).",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Each endpoint compresses its Certificate with the first algorithm of `CertificateCompressionAlgorithms` that the peer offers, and sends Certificate when none matches or compression does not help.",
+				"A CompressedCertificate received without an offer gets unexpected_message.",
+				"A compressed reply to a post-handshake CertificateRequest also acknowledges it (`OutgoingFlight.IsAnsweredBy`)."
+			]
+		},
+		{
+			"id": "8879-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "The algorithm MUST be one of the algorithms listed in the peer's compress_certificate extension.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The sender picks only from the peer's list, and the receiver answers illegal_parameter to an algorithm it did not offer."
+		},
+		{
+			"id": "8879-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "If, after decompression, the specified length does not match the actual length, the party receiving the invalid message MUST abort the connection with the \"bad_certificate\" alert.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A decompressed length that differs from `uncompressed_length` gets bad_certificate.",
+				"`Rfc8879CertificateCompressionTests.UncompressedLength_IsThatOfTheCertificateWithoutItsHandshakeHeader` shows that the length and the input are the Certificate body, as erratum 8753 requires."
+			]
+		},
+		{
+			"id": "8879-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "If the specified compression algorithm is zlib, then the Certificate message MUST be compressed with the ZLIB compression algorithm, as defined in [RFC1950].",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`ZLibStream` writes the RFC 1950 format, and decompression checks the Adler-32 checksum."
+		},
+		{
+			"id": "8879-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "If the specified compression algorithm is brotli, the Certificate message MUST be compressed with the Brotli compression algorithm, as defined in [RFC7932].",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`BrotliEncoder` and `BrotliDecoder` implement Brotli."
+		},
+		{
+			"id": "8879-4-6",
+			"sections": [
+				"4"
+			],
+			"quote": "If the specified compression algorithm is zstd, the Certificate message MUST be compressed with the Zstandard compression algorithm, as defined in [RFC8478].",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Only the build for .NET 11 has zstd, through `ZstandardEncoder` and `ZstandardDecoder`.",
+				"zstd is in neither default list, and the build for .NET 10 refuses it with illegal_parameter (8879-4-2)."
+			]
+		},
+		{
+			"id": "8879-4-7",
+			"sections": [
+				"4"
+			],
+			"quote": "If the received CompressedCertificate message cannot be decompressed, the connection MUST be terminated with the \"bad_certificate\" alert.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Corrupt, truncated or trailing data gets bad_certificate for every algorithm (`ZlibDataThatIsNotOneStreamEndingInItsChecksum_IsRefusedWithBadCertificate`).",
+				"Brotli has no checksum, so tampered data that still decodes is caught when Certificate is parsed and validated."
+			]
+		},
+		{
+			"id": "8879-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "After decompression, the Certificate message MUST be processed as if it were encoded without being compressed.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "superseded",
+			"reason": [
+				"Erratum 8738 exempts the handshake transcript from this sentence, because the transcript holds CompressedCertificate in place of Certificate.",
+				"The library follows the amended text: `CertificateMessage.Parse13` and the same checks process a decompressed Certificate (`Rfc8879CertificateCompressionTests.ServerCertificate_IsProcessedTheSameCompressedOrNot`)."
+			],
+			"supersededBy": "Erratum 8738 (Held for Document Update): the transcript includes CompressedCertificate, and is not computed over the uncompressed Certificate."
+		},
+		{
+			"id": "8879-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "In order for certificate compression to function correctly, the underlying compression algorithm MUST output the same data that was provided as input by the peer.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The tests compress and decompress 70,000 random bytes with each algorithm and compare the result."
+		},
+		{
+			"id": "8879-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "Implementations SHOULD bound the memory usage when decompressing the CompressedCertificate message.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The output buffer is `uncompressed_length` + 1 bytes and is limited by `MaxHandshakeMessageSize`.",
+				"Brotli is decoded with the smallest window that holds the certificate, and zstd decodes in one shot into the output buffer (`ZstdFrameDeclaringAWindowOf2GiB_IsDecodedInTheCertificateBufferAlone`).",
+				"A forged window size therefore cannot make the decoder allocate much memory."
+			]
+		},
+		{
+			"id": "8879-5-4",
+			"sections": [
+				"5"
+			],
+			"quote": "Implementations MUST limit the size of the resulting decompressed chain to the specified uncompressed length,",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Decoding stops once it writes one byte past `uncompressed_length`, so a decompression bomb cannot use unbounded memory."
+		},
+		{
+			"id": "8879-5-5",
+			"sections": [
+				"5"
+			],
+			"quote": "and they MUST abort the connection if the size of the output of the decompression function exceeds that limit.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Output longer than `uncompressed_length` gets bad_certificate."
+		},
+		{
+			"id": "8879-5-6",
+			"sections": [
+				"5"
+			],
+			"quote": "TLS framing imposes a 16777216-byte limit on the certificate message size, and implementations MAY impose a limit that is lower than that;",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The limit is `MaxHandshakeMessageSize`, 64 KiB by default."
+		},
+		{
+			"id": "8879-5-7",
+			"sections": [
+				"5"
+			],
+			"quote": "in both cases, they MUST apply the same limit as if no compression were used.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "A CompressedCertificate whose `uncompressed_length` exceeds `MaxHandshakeMessageSize` gets bad_certificate before decompression, and an uncompressed Certificate of that size is refused by `StreamRecords.TryTakeMessage` and DTLS reassembly."
+		}
+	]
+}

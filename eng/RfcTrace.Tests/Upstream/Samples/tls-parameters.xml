@@ -1,0 +1,49 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<registry xmlns="http://www.iana.org/assignments" id="tls-parameters">
+  <title>Transport Layer Security (TLS) Parameters</title>
+  <registry id="tls-parameters-4">
+    <title>TLS Cipher Suites</title>
+    <record>
+      <value>0x00,0x00</value>
+      <description>TLS_NULL_WITH_NULL_NULL</description>
+      <dtls>Y</dtls>
+      <rec>N</rec>
+    </record>
+    <record>
+      <value>0x13,0x01</value>
+      <description>TLS_AES_128_GCM_SHA256</description>
+      <dtls>Y</dtls>
+      <rec>Y</rec>
+      <xref type="rfc" data="rfc9846"/>
+    </record>
+    <record>
+      <value>0x13,0x06-FF</value>
+      <description>Unassigned</description>
+    </record>
+  </registry>
+  <registry id="tls-parameters-6">
+    <title>TLS Alerts</title>
+    <record>
+      <value>0</value>
+      <description>close_notify</description>
+      <dtls>Y</dtls>
+    </record>
+    <record>
+      <value>10</value>
+      <description>unexpected_message</description>
+      <dtls>Y</dtls>
+    </record>
+    <record>
+      <value>11-19</value>
+      <description>Unassigned</description>
+    </record>
+  </registry>
+  <registry id="tls-signaturescheme">
+    <title>TLS SignatureScheme</title>
+    <record>
+      <value>0x0403</value>
+      <description>ecdsa_secp256r1_sha256</description>
+      <recommended>Y</recommended>
+    </record>
+  </registry>
+</registry>

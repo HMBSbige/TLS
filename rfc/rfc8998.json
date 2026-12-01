@@ -1,0 +1,469 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8998,
+	"title": "ShangMi (SM) Cipher Suites for TLS 1.3",
+	"protocols": [
+		"tls"
+	],
+	"scope": {
+		"include": [
+			"1-A.2"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"The following extension MUST conform to the new requirements:",
+					"If a CertificateRequest message is sent by the server to require the client to send its certificate for authentication purposes, for conformance to this profile, the following is REQUIRED:"
+				],
+				"reason": "Each sentence only introduces the list item that follows it (8998-3.3.1.2-5, 8998-3.3.2-2)."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Status**: Informational, Independent Submission; \"The use of these algorithms with TLS 1.3 is not endorsed by the IETF\"",
+				"- **How the RFC applies**: the library implements it for TLS 1.3 only, and only when the application lists TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 in `CipherSuites`. Listing a suite adds curveSM2 and sm2sig_sm3 to the defaults. `TlsKeyExchangeGroup.CurveSM2` and `TlsSignatureScheme.Sm2SigSm3` can also be used without the suites.",
+				"- **The profile**: with one of these suites, both sides use curveSM2 and sm2sig_sm3. The server takes such a suite only from a ClientHello that lists both, and authenticates with an SM2 certificate signed with SM2 and SM3. The client refuses any other group or signature scheme with illegal_parameter.",
+				"- **DTLS**: the requirements concern TLS alone. IANA marks the suites and curveSM2 not DTLS-OK, because RFC 8998 defines no record number encryption for SM4, so a DTLS configuration refuses them (8998-4-C1, 8998-3.2.1-C1).",
+				"- **Algorithms**: CryptoBase provides all of them, including `SM3Core`, `GcmMode<SM4Cipher>`, `CcmMode<SM4Cipher>`, `EcdhSM2` and `SM2Key`. A local SM2 key must be an `SM2Key`, because `ISignatureKey.Sign` cannot pass the SM2 identifier."
+			]
+		},
+		{
+			"body": [
+				"Two things are not as the text has them.",
+				"",
+				"- 8998-3.3.1.2-6 is a **deviation**: a server with no suite in common answers handshake_failure as RFC 9846 requires, not illegal_parameter.",
+				"- The application's validator verifies certificate signatures, so the identifier of 8998-3.2.1-4 is the validator's concern. `TrustAnchorCertificateValidator` verifies SM2 chains, but the platform's `X509Chain` on Windows does not, so a client of these suites sets `CertificateValidator`."
+			]
+		},
+		{
+			"heading": "Interoperability",
+			"body": [
+				"The suites were checked by hand against OpenSSL 4.1.0 in both directions, with a client that sent no signature_algorithms_cert: full handshakes, application data, client certificates and a HelloRetryRequest for curveSM2. No repository test runs these suites against OpenSSL.",
+				"",
+				"OpenSSL 4.1.0, as a server with an SM2-signed certificate, refuses every TLS 1.3 ClientHello that carries signature_algorithms_cert, even one that lists sm2sig_sm3 as Section 3.3.1.1 requires, so it refuses the default ClientHello of the library."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "8998-3.1-1",
+			"sections": [
+				"3.1"
+			],
+			"quote": "Implementations of this document MUST NOT apply these cipher suites to any older versions of TLS.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"The suites are TLS 1.3 suites in `CipherSuiteInfo.All`, so TLS 1.2 never selects them.",
+				"`EngineCore.ClientHandshake.HandleServerHello` refuses a TLS 1.2 ServerHello that names one with illegal_parameter."
+			]
+		},
+		{
+			"id": "8998-3.2.1-1",
+			"sections": [
+				"3.2.1"
+			],
+			"quote": "Unlike other public key algorithms based on elliptic curve cryptography like the Elliptic Curve Digital Signature Algorithm (ECDSA), SM2 MUST NOT select other elliptic curves.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "`SignatureSchemes.Fits` allows sm2sig_sm3 only with an SM2 key, and CryptoBase's `SM2Key` has only the SM2 curve."
+		},
+		{
+			"id": "8998-3.2.1-2",
+			"sections": [
+				"3.2.1"
+			],
+			"quote": "Implementations of the signature scheme and key exchange mechanism defined in this document MUST conform to what [GBT.32918.5-2017] requires; that is to say, the only valid elliptic curve parameter set for the SM2 signature algorithm (a.k.a. curveSM2) is defined as follows:",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"CryptoBase's `SM2Key` and `EcdhSM2` use the standard curve and take no parameters.",
+				"`ShangMiPrimitiveTests.Sm2Signature_MatchesTheExampleOfItsStandardWithTheDefaultIdentifier` verifies the standard's example, which holds only on that curve."
+			]
+		},
+		{
+			"id": "8998-3.2.1-3",
+			"sections": [
+				"3.2.1"
+			],
+			"quote": "In all uses except when a client of a server needs to verify a peer's SM2 certificate in the Certificate message, an implementation of this document MUST use the following ASCII string value as the SM2 identifier when doing a TLS 1.3 key exchange:",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`CertificateKey.Sign` and `CertificateKey.Verify` use TLSv1.3+GM+Cipher+Suite as the identifier of every sm2sig_sm3 CertificateVerify.",
+				"`CertificateKey.FromLocalKey` therefore requires an `SM2Key`, so an SM2 key on a hardware device cannot be used."
+			]
+		},
+		{
+			"id": "8998-3.2.1-4",
+			"sections": [
+				"3.2.1"
+			],
+			"quote": "If either a client or a server needs to verify the peer's SM2 certificate contained in the Certificate message, then the following ASCII string value MUST be used as the SM2 identifier according to [GMT.0009-2012]:",
+			"level": "MUST",
+			"applies": "both",
+			"basis": [
+				"The library verifies no certificate signature: the `ICertificateValidator` of the configuration verifies the chain.",
+				"CryptoBase.X509's `TrustAnchorCertificateValidator` verifies an SM2 signature through `ISignatureKey.Verify` with `SignatureAlgorithm.SM2SM3`, which takes 1234567812345678, `SM2Key.DefaultId`; so does the check of a stapled OCSP response (`OcspStaple`)."
+			],
+			"note": "The platform's `X509Chain` on Windows cannot build an SM2 chain, so such a configuration sets `CertificateValidator`."
+		},
+		{
+			"id": "8998-3.2.1-5",
+			"sections": [
+				"3.2.1"
+			],
+			"quote": "Implementations of this document SHOULD confirm this information by themselves.",
+			"level": "SHOULD",
+			"applies": "both",
+			"basis": "The identifier in the signature of a certificate is that of its CA, which the validator of the application knows: the library fixes none, as it verifies no certificate signature, so an application whose CA signs with another identifier gives a validator of its own in `CertificateValidator`.",
+			"note": "The validators of CryptoBase.X509 support only the default identifier."
+		},
+		{
+			"id": "8998-3.3.1.1-1",
+			"sections": [
+				"3.3.1.1"
+			],
+			"quote": "For the supported_groups extension, \"curveSM2\" MUST be included.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A client that lists one of the suites adds `CurveSM2` to its default groups, and `ContextSettings.SelectGroups` refuses a list without it.",
+				"The server takes such a suite only when the ClientHello lists the group (`ClientHelloVerifier.OffersShangMiProfile`)."
+			]
+		},
+		{
+			"id": "8998-3.3.1.1-2",
+			"sections": [
+				"3.3.1.1"
+			],
+			"quote": "For the signature_algorithms extension, \"sm2sig_sm3\" MUST be included.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A client that lists one of the suites adds sm2sig_sm3 to `EngineCore.ClientHandshake.DefaultSignatureSchemes`, and `ContextSettings.ValidateSignatureAlgorithms` refuses a list without it.",
+				"The server takes such a suite only when the ClientHello lists the scheme."
+			]
+		},
+		{
+			"id": "8998-3.3.1.1-3",
+			"sections": [
+				"3.3.1.1"
+			],
+			"quote": "For the signature_algorithms_cert extension (if present), \"sm2sig_sm3\" MUST be included.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"By default the client sends signature_algorithms_cert with sm2sig_sm3 (`ContextSettings.ValidateCertificateSignatureAlgorithms`), which also refuses a non-empty list without it.",
+				"An empty `CertificateSignatureAlgorithms` sends no such extension."
+			]
+		},
+		{
+			"id": "8998-3.3.1.1-4",
+			"sections": [
+				"3.3.1.1"
+			],
+			"quote": "For the key_share extension, a KeyShareEntry for the \"curveSM2\" group MUST be included.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The default key shares include curveSM2, and `ContextSettings.SelectInitialKeyShareGroups` refuses a list without it.",
+				"The server asks for a missing curveSM2 share with a HelloRetryRequest."
+			]
+		},
+		{
+			"id": "8998-3.3.1.2-1",
+			"sections": [
+				"3.3.1.2"
+			],
+			"quote": "If a TLS 1.3 server receives a ClientHello message containing the algorithms defined in this document, it MAY choose to use them.",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"`ClientHelloVerifier.SelectSuite13` picks the suites by the server's preference when the ClientHello lists curveSM2 and sm2sig_sm3.",
+				"Such a server needs an SM2 credential signed with SM2 and SM3, or its configuration is refused."
+			]
+		},
+		{
+			"id": "8998-3.3.1.2-2",
+			"sections": [
+				"3.3.1.2"
+			],
+			"quote": "If so, then the server MUST put one of the new cipher suites defined in this document into its ServerHello's \"cipher_suites\" array and eventually send it to the client side.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The ServerHello names the selected suite, as does any HelloRetryRequest before it."
+		},
+		{
+			"id": "8998-3.3.1.2-3",
+			"sections": [
+				"3.3.1.2"
+			],
+			"quote": "If a server is not configured to use the cipher suites defined in this document, it SHOULD choose another cipher suite in the list that the TLS 1.3 client provides",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "No default enables the suites, and a server without them picks another suite the client offers."
+		},
+		{
+			"id": "8998-3.3.1.2-5",
+			"sections": [
+				"3.3.1.2"
+			],
+			"quote": "For the key_share extension, a KeyShareEntry with SM2-related values MUST be added if the server wants to conform to this profile.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"With one of the suites the server takes curveSM2 only (`ClientHelloVerifier.TakesGroup`), and asks for a missing share with a HelloRetryRequest.",
+				"A resumption keeps the group (`EngineCore.ServerHandshake.TryResume13`), and the client refuses another group with illegal_parameter."
+			]
+		},
+		{
+			"id": "8998-3.3.1.2-6",
+			"sections": [
+				"3.3.1.2"
+			],
+			"quote": "otherwise, the server MUST abort the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "deviation",
+			"reason": "A server with no suite in common answers handshake_failure, which RFC 9846 requires (9846-4.2.1-4) and which conflicts with this sentence.",
+			"severity": "low",
+			"fix": "Keep it, or answer illegal_parameter in `EngineCore.ServerHandshake.HandleClientHello13` when the ClientHello lists an RFC 8998 suite and no suite is selected."
+		},
+		{
+			"id": "8998-3.3.2-2",
+			"sections": [
+				"3.3.2"
+			],
+			"quote": "The only valid signature algorithm present in \"signature_algorithms\" extension MUST be \"sm2sig_sm3\".",
+			"level": "MUST",
+			"applies": "server",
+			"note": "With one of the suites, `ContextSettings.CertificateRequest13` lists only sm2sig_sm3 and no signature_algorithms_cert."
+		},
+		{
+			"id": "8998-3.3.2-3",
+			"sections": [
+				"3.3.2"
+			],
+			"quote": "That is to say, if the server chooses to conform to this profile, the signature algorithm for the client's certificate MUST use the SM2/SM3 procedure specified by this document.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The server accepts a client CertificateVerify only with sm2sig_sm3 and an SM2 key.",
+				"`EngineCore.ClientHandshake.SelectClientCredential` sends only an SM2 certificate signed with SM2 and SM3."
+			]
+		},
+		{
+			"id": "8998-3.3.3-1",
+			"sections": [
+				"3.3.3"
+			],
+			"quote": "The public key in the certificate MUST be a valid SM2 public key.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"`EngineCore.ServerHandshake.SelectServerCredential13` picks only an SM2 credential for these suites.",
+				"The client imports the key with `SM2Key.ImportSubjectPublicKeyInfo`, which refuses a point off the curve."
+			]
+		},
+		{
+			"id": "8998-3.3.3-2",
+			"sections": [
+				"3.3.3"
+			],
+			"quote": "The signature algorithm used by the CA to sign the current certificate MUST be \"sm2sig_sm3\".",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"With one of the suites the server sends only a certificate signed with SM2 and SM3 (`LocalIdentity.FitsShangMi`).",
+				"The client leaves chain signatures to its validator."
+			]
+		},
+		{
+			"id": "8998-3.3.3-3",
+			"sections": [
+				"3.3.3"
+			],
+			"quote": "The certificate MUST be capable of signing; e.g., the digitalSignature bit of X.509's Key Usage extension is set.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "`LocalIdentity.Create` refuses a certificate whose key usage lacks digitalSignature, and a peer's one gets unsupported_certificate."
+		},
+		{
+			"id": "8998-3.3.4-1",
+			"sections": [
+				"3.3.4"
+			],
+			"quote": "In the CertificateVerify message, the signature algorithm MUST be \"sm2sig_sm3\", indicating that the hash function MUST be SM3 and the signature algorithm MUST be SM2.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"With one of the suites both sides sign with sm2sig_sm3 and accept no other scheme (`EngineCore.ClientHandshake.ServerSignatureSchemes`).",
+				"Another scheme gets illegal_parameter."
+			]
+		},
+		{
+			"id": "8998-3.4-1",
+			"sections": [
+				"3.4"
+			],
+			"quote": "This document does not define an SM2 key exchange protocol, and an SM2 key exchange protocol SHALL NOT be used in the key exchange steps defined in Section 3.3.",
+			"level": "SHALL NOT",
+			"applies": "both",
+			"note": "curveSM2 is a plain ECDHE through CryptoBase's `EcdhSM2`, and the SM2 key exchange protocol (`SM2KeyExchange`) is not used."
+		},
+		{
+			"id": "8998-3.4-2",
+			"sections": [
+				"3.4"
+			],
+			"quote": "Implementations of this document MUST always conform to what TLS 1.3 [RFC8446] and its successors require regarding the key derivation and related methods.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`KeySchedule` runs the TLS 1.3 key schedule with SM3 as its hash.",
+				"External PSKs cannot use these suites, as they hash with SHA-256, but tickets can."
+			]
+		},
+		{
+			"id": "8998-3.5.1-1",
+			"sections": [
+				"3.5.1"
+			],
+			"quote": "An authentication tag conforming to the requirements of TLS 1.3 as specified in Section 5.2 of [RFC8446] MUST be constructed using the details in the TLS record header.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`RecordProtection.SealStream` protects records as TLS 1.3 does, with a 16-byte tag and the record header as additional data."
+		},
+		{
+			"id": "8998-3.5.1-2",
+			"sections": [
+				"3.5.1"
+			],
+			"quote": "The additional data input that forms the authentication tag MUST be the TLS record header.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "A record whose header was changed does not open, and the connection ends with bad_record_mac."
+		},
+		{
+			"id": "8998-3.5.1-3",
+			"sections": [
+				"3.5.1"
+			],
+			"quote": "Within the scope of any authenticated encryption key, the nonce value MUST be unique.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`RecordProtection.BuildXorNonce` XORs the IV with a sequence number that never wraps, because keys are updated before their usage limit."
+		},
+		{
+			"id": "8998-3.5.1-4",
+			"sections": [
+				"3.5.1"
+			],
+			"quote": "That is, the set of nonce values used with any given key MUST NOT contain any duplicates.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "See 8998-3.5.1-3."
+		},
+		{
+			"id": "8998-3.5.1-5",
+			"sections": [
+				"3.5.1"
+			],
+			"quote": "To generate the nonce, implementations of this document MUST conform to TLS 1.3 (see [RFC8446], Section 5.3).",
+			"level": "MUST",
+			"applies": "both",
+			"note": "See 8998-3.5.1-3."
+		},
+		{
+			"id": "8998-3.5.2-1",
+			"sections": [
+				"3.5.2"
+			],
+			"quote": "The generation of the authentication tag MUST conform to TLS 1.3 (See [RFC8446], Section 5.2).",
+			"level": "MUST",
+			"applies": "both",
+			"note": "As 8998-3.5.1-1 and 8998-3.5.1-2."
+		},
+		{
+			"id": "8998-3.5.2-2",
+			"sections": [
+				"3.5.2"
+			],
+			"quote": "To generate the nonce, implementations of this document MUST conform to TLS 1.3 (see [RFC8446], Section 5.3).",
+			"level": "MUST",
+			"applies": "both",
+			"note": "See 8998-3.5.1-3."
+		},
+		{
+			"id": "8998-2-C1",
+			"kind": "convention",
+			"sections": [
+				"2"
+			],
+			"summary": "The code points: TLS_SM4_GCM_SM3 = {0x00,0xC6}, TLS_SM4_CCM_SM3 = {0x00,0xC7}, sm2sig_sm3 = 0x0708 and curveSM2 = 41.",
+			"applies": "both",
+			"note": "The code points are `TlsCipherSuites.TLS_SM4_GCM_SM3`, `TlsCipherSuites.TLS_SM4_CCM_SM3`, `TlsSignatureScheme.Sm2SigSm3` and `TlsKeyExchangeGroup.CurveSM2`."
+		},
+		{
+			"id": "8998-3.2.1-C1",
+			"kind": "convention",
+			"sections": [
+				"3.2.1"
+			],
+			"quote": "This section specifies the use of the SM2 signature algorithm as the authentication method for a TLS 1.3 handshake.",
+			"applies": "both",
+			"note": [
+				"`SignatureSchemes.Fits` and `CertificateKey.Authenticates` limit SM2 keys to TLS 1.3.",
+				"A DTLS configuration refuses `Sm2SigSm3` and SM2 credentials."
+			]
+		},
+		{
+			"id": "8998-3.5-C1",
+			"kind": "convention",
+			"sections": [
+				"3.5"
+			],
+			"quote": "The hash function for both cipher suites is SM3 ([ISO-SM3]).",
+			"applies": "both",
+			"note": "CryptoBase's SM3 matches the two examples of GB/T 32905-2016."
+		},
+		{
+			"id": "8998-3.5.1-C1",
+			"kind": "convention",
+			"sections": [
+				"3.5.1",
+				"A.1"
+			],
+			"summary": "AEAD_SM4_GCM: SM4 in GCM with a key of 16 octets, a nonce of 12 and a tag of 16, with the test vector of Appendix A.1.",
+			"applies": "both",
+			"note": "CryptoBase's `GcmMode<SM4Cipher>` behind `RecordCipher` reproduces the test vector."
+		},
+		{
+			"id": "8998-3.5.2-C1",
+			"kind": "convention",
+			"sections": [
+				"3.5.2",
+				"A.2"
+			],
+			"summary": "AEAD_SM4_CCM: SM4 in CCM with a key of 16 octets, a nonce of 12, a tag of 16 and q = 3, with the test vector of Appendix A.2.",
+			"applies": "both",
+			"note": "CryptoBase's `CcmMode<SM4Cipher>` behind `RecordCipher` reproduces the test vector."
+		},
+		{
+			"id": "8998-4-C1",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"summary": "IANA registers TLS_SM4_GCM_SM3, TLS_SM4_CCM_SM3 and curveSM2 with DTLS-OK \"No\" (Tables 1 and 3).",
+			"applies": "both",
+			"note": [
+				"A DTLS configuration refuses the suites and `CurveSM2` (`ContextSettings.SelectSuites`, `ContextSettings.SelectGroups`).",
+				"RFC 8998 defines no record number encryption for SM4, so DTLS 1.3 could not protect its record numbers with these suites."
+			]
+		}
+	]
+}

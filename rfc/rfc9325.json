@@ -1,0 +1,1166 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9325,
+	"title": "Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS)",
+	"scope": {
+		"include": [
+			"1-A"
+		],
+		"exclude": [
+			{
+				"sections": [
+					"A"
+				],
+				"reason": "Differences from RFC 7525: its keywords restate the requirements of the body, which are covered there."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: it obsoletes RFC 7525 and updates RFC 5288 and RFC 6066.",
+				"- **BCP 195**: <https://www.rfc-editor.org/info/bcp195> lists RFC 9852, RFC 9325 and RFC 8996. RFC 9852 concerns TLS only (\"it pertains to TLS only\"), so its changes to Section 3.1.1 touch only 9325-3.1.1-5 and 9325-3.1.1-6, which are not-applicable here. For RFC 8996, see rfc8996.md.",
+				"- **RFC 10015**: it raises static RSA, static FFDH and FFDHE in (D)TLS 1.2 from SHOULD NOT to MUST NOT, so 9325-4.1-5, 9325-4.1-6 and 9325-4.1-9 are superseded. It also says peers SHOULD NOT use or accept certificates with fixed DH parameters, which the library meets: its CertificateRequest lists only rsa_sign and ecdsa_sign (`CertificateRequestMessage.Encode12`, `SignatureSchemeTests.CertificateRequest_TakesRsaAndEcdsaKeys`).",
+				"- **How the RFC applies**: Section 1 applies each recommendation to both TLS and DTLS unless it says otherwise, so TLS 1.2 and 1.3 recommendations are checked against DTLS 1.2 and 1.3 as well. Requirements about old TLS versions, application protocols or deployment are not-applicable. The TLS assessments check TLS 1.2 and 1.3 directly."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9325-3.1.1-1",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "Implementations MUST NOT negotiate SSL version 2.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Concerns only TLS versions; Section 3.1.2 covers the DTLS versions.",
+			"tls": {
+				"note": [
+					"`TlsProtocols` has only `Tls12` and `Tls13`.",
+					"An SSL 2.0 ClientHello does not start with a TLS content type, so it gets unexpected_message (`StreamRecords.GetRecordLength`)."
+				]
+			}
+		},
+		{
+			"id": "9325-3.1.1-2",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "Implementations MUST NOT negotiate SSL version 3.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above.",
+			"tls": {
+				"note": [
+					"A ClientHello that offers only SSL 3.0 gets protocol_version (`ClientHelloVerifier.SelectProtocol`).",
+					"The client refuses a ServerHello that selects it (`EngineCore.ClientHandshake.HandleServerHello`)."
+				]
+			}
+		},
+		{
+			"id": "9325-3.1.1-3",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "Implementations MUST NOT negotiate TLS version 1.0 [RFC2246].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above.",
+			"tls": {
+				"note": "`TlsProtocols` has no TLS 1.0, and the server selects only TLS 1.2 or 1.3 (8996-4-2)."
+			}
+		},
+		{
+			"id": "9325-3.1.1-4",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "Implementations MUST NOT negotiate TLS version 1.1 [RFC4346].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above; for the corresponding DTLS 1.0, see 9325-3.1.2-1.",
+			"tls": {
+				"note": "`TlsProtocols` has no TLS 1.1, and the server selects only TLS 1.2 or 1.3 (8996-5-2)."
+			}
+		},
+		{
+			"id": "9325-3.1.1-5",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "Implementations MUST support TLS 1.2 [RFC5246].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"Concerns only TLS; 9325-3.1.2-2 covers DTLS 1.2.",
+				"RFC 9852 changes it to MAY for new protocols, which also concerns only TLS."
+			],
+			"tls": {
+				"note": "TLS 1.2 and 1.3 are both enabled by default (`TlsClientOptions.EnabledProtocols`, `TlsServerOptions.EnabledProtocols`)."
+			}
+		},
+		{
+			"id": "9325-3.1.1-6",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "Implementations SHOULD support TLS 1.3 [RFC8446]",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"Concerns only TLS; 9325-3.1.2-3 covers DTLS 1.3.",
+				"RFC 9852 changes it to MUST for new protocols, which also concerns only TLS."
+			],
+			"tls": {
+				"note": "TLS 1.2 and 1.3 are both enabled by default (`TlsClientOptions.EnabledProtocols`, `TlsServerOptions.EnabledProtocols`)."
+			}
+		},
+		{
+			"id": "9325-3.1.1-7",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "if implemented, MUST prefer to negotiate TLS 1.3 over earlier versions of TLS.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Concerns only TLS; for the corresponding DTLS, see 9325-3.1.2-4.",
+			"tls": {
+				"note": "The server selects TLS 1.3 whenever the client offers it (`ClientHelloVerifier.SelectProtocol`), and the client lists TLS 1.3 first."
+			}
+		},
+		{
+			"id": "9325-3.1.1-8",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "To the extent that an implementation supports TLS 1.2 (even if it defaults to TLS 1.3), it MUST follow the recommendations regarding TLS 1.2 specified in this document.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "conforming",
+			"untestable": "It has no behavior of its own; the TLS 1.2 recommendations it sums up are tested one by one.",
+			"note": [
+				"A summary requirement that holds as the requirements of this report hold.",
+				"It keeps their SHOULDs as SHOULDs, so their allowed exceptions, such as 9325-4.4-1 and 9325-4.2-4, still count."
+			],
+			"tls": {
+				"status": "conforming",
+				"untestable": "It has no behavior of its own; the TLS 1.2 recommendations it sums up are tested one by one.",
+				"note": [
+					"A summary requirement that holds as the requirements of this report hold.",
+					"It keeps their SHOULDs as SHOULDs, so their allowed exceptions, such as 9325-4.4-1 and 9325-4.2-4, still count."
+				]
+			}
+		},
+		{
+			"id": "9325-3.1.1-9",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "New transport protocols that integrate the TLS/DTLS handshake protocol and/or record layer MUST use only TLS/DTLS 1.3",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Constrains designers of new transport protocols, not (D)TLS implementations."
+		},
+		{
+			"id": "9325-3.1.1-10",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "New application protocols that employ TLS/DTLS for channel or session encryption MUST integrate with both TLS/DTLS versions 1.2 and 1.3",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"Constrains application protocol design; the library supports both versions.",
+				"RFC 9852 adds a TLS 1.3 default for new protocols, which also constrains protocol design and does not concern DTLS."
+			]
+		},
+		{
+			"id": "9325-3.1.1-11",
+			"sections": [
+				"3.1.1"
+			],
+			"quote": "application protocol designers MAY choose to forego TLS 1.2.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Constrains application protocol design."
+		},
+		{
+			"id": "9325-3.1.2-1",
+			"sections": [
+				"3.1.2"
+			],
+			"quote": "Implementations MUST NOT negotiate DTLS version 1.0 [RFC4347].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": [
+				"The server selects only DTLS 1.2 or 1.3 and otherwise answers protocol_version (`ClientHelloVerifier.SelectProtocol`).",
+				"`ProtocolVersionConformanceTests.PlainClientHelloOfTheVersionBefore12_IsRefusedWithProtocolVersion` covers a DTLS 1.0 ClientHello.",
+				"The same as 8996-6-3."
+			]
+		},
+		{
+			"id": "9325-3.1.2-2",
+			"sections": [
+				"3.1.2"
+			],
+			"quote": "Implementations MUST support DTLS 1.2 [RFC6347].",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": "DTLS 1.2 and 1.3 are both enabled by default."
+		},
+		{
+			"id": "9325-3.1.2-3",
+			"sections": [
+				"3.1.2"
+			],
+			"quote": "Implementations SHOULD support DTLS 1.3 [RFC9147]",
+			"level": "SHOULD",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			]
+		},
+		{
+			"id": "9325-3.1.2-4",
+			"sections": [
+				"3.1.2"
+			],
+			"quote": "if implemented, MUST prefer to negotiate DTLS version 1.3 over earlier versions of DTLS.",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": [
+				"The server selects 1.3 when it can.",
+				"When it negotiates 1.2, it writes the downgrade sentinel, so the client detects a downgrade."
+			]
+		},
+		{
+			"id": "9325-3.1.3-1",
+			"sections": [
+				"3.1.3"
+			],
+			"quote": "TLS/DTLS 1.2 clients MUST NOT fall back to earlier TLS versions",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": [
+				"The client fixes legacy_version at (D)TLS 1.2 and never retries with a lower version.",
+				"The server also honors TLS_FALLBACK_SCSV (`ClientHelloValidationTests.FallbackScsv_IsRefusedByAServerWithAHigherVersion`)."
+			]
+		},
+		{
+			"id": "9325-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "the separate TLS-only method MUST be supported by implementations",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "About application protocols that offer both STARTTLS and a separate port; the library has no plaintext upgrade mode.",
+			"tls": {
+				"status": "not-applicable",
+				"reason": [
+					"About application protocols that offer both STARTTLS and a separate port.",
+					"The library runs TLS over a stream the application gives it (`TlsStream`), so when TLS starts is the application's choice."
+				]
+			}
+		},
+		{
+			"id": "9325-3.2-2",
+			"sections": [
+				"3.2"
+			],
+			"quote": "and MUST be configured by administrators to be used in preference to the dynamic upgrade method.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "A requirement on administrator configuration."
+		},
+		{
+			"id": "9325-3.2-3",
+			"sections": [
+				"3.2"
+			],
+			"quote": "implementations MUST provide a way for administrators to set a strict local policy that forbids use of plaintext in the absence of a negotiated TLS channel",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "About application protocols that have only a dynamic upgrade; the library provides no plaintext channel."
+		},
+		{
+			"id": "9325-3.2-4",
+			"sections": [
+				"3.2"
+			],
+			"quote": "and administrators MUST use this policy.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "A requirement on administrator configuration."
+		},
+		{
+			"id": "9325-3.2-5",
+			"sections": [
+				"3.2"
+			],
+			"quote": "HTTP client and server implementations intended for use in the World Wide Web (see Section 5) MUST support the HTTP Strict Transport Security (HSTS) header field",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "A requirement on HTTP implementations."
+		},
+		{
+			"id": "9325-3.2-6",
+			"sections": [
+				"3.2"
+			],
+			"quote": "Web servers SHOULD use HSTS to indicate that they are willing to accept TLS-only clients",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "A deployment requirement on web servers."
+		},
+		{
+			"id": "9325-3.3-1",
+			"sections": [
+				"3.3"
+			],
+			"quote": "implementations and deployments SHOULD NOT support TLS-level compression",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"Only null compression is offered and accepted.",
+				"A ServerHello with another compression method gets illegal_parameter."
+			]
+		},
+		{
+			"id": "9325-3.4-1",
+			"sections": [
+				"3.4"
+			],
+			"quote": "When it is used, the resumption information MUST be authenticated and encrypted to prevent modification or eavesdropping by an attacker.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"Tickets are sealed with AES-256-GCM, with the header as additional data.",
+				"A ticket that does not open falls back to a full handshake."
+			]
+		},
+		{
+			"id": "9325-3.4-2",
+			"sections": [
+				"3.4"
+			],
+			"quote": "A strong cipher MUST be used when encrypting the ticket (at least as strong as the main TLS cipher suite).",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"AES-256-GCM is at least as strong as any supported cipher suite.",
+				"Its key is derived with HKDF-SHA256 from key material used for tickets alone."
+			]
+		},
+		{
+			"id": "9325-3.4-3",
+			"sections": [
+				"3.4"
+			],
+			"quote": "Ticket-encryption keys MUST be changed regularly, e.g., once every week",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A context's own key rotates once per `TicketLifetime` (2 hours by default, at most 7 days).",
+				"The application rotates shared keys in a `TlsResumptionKeyRing`, and each `TlsResumptionKey` seals for at most seven days."
+			]
+		},
+		{
+			"id": "9325-3.4-4",
+			"sections": [
+				"3.4"
+			],
+			"quote": "Old ticket- encryption keys MUST be destroyed at the end of the validity period.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A context's own key opens tickets for two periods, and a timer destroys it when it expires.",
+				"A shared key opens until its DecryptUntil, when the ring's timer destroys it (`SharedResumptionKeyTests.UpdateWhoseClockFailsAsItSetsTheTimer_LeavesTheRingAsItWas_AndTakesEffectOnceTheClockWorks`)."
+			]
+		},
+		{
+			"id": "9325-3.4-5",
+			"sections": [
+				"3.4"
+			],
+			"quote": "session ticket validity MUST be limited to a reasonable duration (e.g., half as long as ticket-encryption key validity).",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The ticket lifetime is `TicketLifetime`, half the lifetime of a context's own key.",
+				"A ticket of a shared key also expires by the key's DecryptUntil."
+			]
+		},
+		{
+			"id": "9325-3.4-6",
+			"sections": [
+				"3.4"
+			],
+			"quote": "a TLS 1.2 server SHOULD NOT resume sessions that are too old, e.g., sessions that have been open longer than two ticket-encryption key rotation periods.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": [
+				"A chain of (D)TLS 1.2 resumptions ends 2 × `TicketLifetime` after the original full handshake.",
+				"The session state records that end, so another server cannot extend the chain."
+			]
+		},
+		{
+			"id": "9325-3.4-7",
+			"sections": [
+				"3.4"
+			],
+			"quote": "clients SHOULD send a \"key_share\" when initiating session resumption.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The client always sends key_share on resumption, unless `UsePskWithoutForwardSecrecy` is set (`ResumptionTests.ResumingClientHello_CarriesAKeyShare`).",
+				"A client that uses only psk_ke keeps no tickets (`ResumptionTests.ClientWithPskKe_KeepsNoTicket`)."
+			]
+		},
+		{
+			"id": "9325-3.4-8",
+			"sections": [
+				"3.4"
+			],
+			"quote": "server implementations SHOULD select the \"psk_dhe_ke\" PSK key exchange mode and respond with a \"key_share\" to complete an Ephemeral Elliptic Curve Diffie-Hellman (ECDHE) exchange on each session resumption.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The server resumes only with psk_dhe_ke, so every resumption does ECDHE.",
+				"An offer with only psk_ke and no key_share ends with handshake_failure."
+			]
+		},
+		{
+			"id": "9325-3.4-9",
+			"sections": [
+				"3.4"
+			],
+			"quote": "server implementations MAY refrain from responding with a \"key_share\" until a certain amount of time (e.g., measured in hours) has passed since the last ECDHE exchange",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "Every resumption does ECDHE, which is more conservative."
+		},
+		{
+			"id": "9325-3.5-1",
+			"sections": [
+				"3.5"
+			],
+			"quote": "TLS 1.2 clients and servers MUST implement the renegotiation_info extension, as defined in [RFC5746].",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The server recognizes the extension and the SCSV and echoes an empty renegotiation_info.",
+				"Renegotiation itself is not supported, and a request gets no_renegotiation."
+			]
+		},
+		{
+			"id": "9325-3.5-2",
+			"sections": [
+				"3.5"
+			],
+			"quote": "TLS 1.2 clients MUST send renegotiation_info in the Client Hello.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A client that offers (D)TLS 1.2 always sends an empty renegotiation_info and requires the server to echo it."
+		},
+		{
+			"id": "9325-3.5-3",
+			"sections": [
+				"3.5"
+			],
+			"quote": "If the server does not acknowledge the extension, the client MUST generate a fatal handshake_failure alert prior to terminating the connection.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "9325-3.5-4",
+			"sections": [
+				"3.5"
+			],
+			"quote": "TLS 1.2 implementations MUST support the extended_master_secret extension defined in [RFC7627].",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Both endpoints require the extended master secret and answer handshake_failure without it."
+		},
+		{
+			"id": "9325-3.6-1",
+			"sections": [
+				"3.6"
+			],
+			"quote": "Multiplexed protocols SHOULD follow the advice provided for HTTP/2 in Section 9.2.3 of [RFC9113].",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "About multiplexed application protocols."
+		},
+		{
+			"id": "9325-3.7-1",
+			"sections": [
+				"3.7"
+			],
+			"quote": "TLS implementations MUST support the Server Name Indication (SNI) extension defined in Section 3 of [RFC6066] for those higher-level protocols that would benefit from it",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The client sends server_name for DNS names but not for IP literals.",
+				"The server hands it to `ServerConfigurationSelector`."
+			]
+		},
+		{
+			"id": "9325-3.7-2",
+			"sections": [
+				"3.7"
+			],
+			"quote": "a server that does not recognize the presented server name SHOULD NOT continue the handshake",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": [
+				"When the server uses a certificate, the SNI must match one of its subjectAltName DNS names, or the server answers unrecognized_name.",
+				"`AllowUnrecognizedServerName = true` turns this off."
+			]
+		},
+		{
+			"id": "9325-3.7-3",
+			"sections": [
+				"3.7"
+			],
+			"quote": "and instead SHOULD fail with a fatal-level unrecognized_name(112) alert.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"A refusal sends a fatal unrecognized_name.",
+				"When the context is chosen by name and the client sends no SNI, (D)TLS 1.3 sends missing_extension and (D)TLS 1.2 sends handshake_failure."
+			]
+		},
+		{
+			"id": "9325-3.7-4",
+			"sections": [
+				"3.7"
+			],
+			"quote": "the server SHOULD take one of two actions: either abort the handshake by sending a fatal-level unrecognized_name(112) alert or continue the handshake.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"The sentences before it (9325-3.7-2, 9325-3.7-3) update this old RFC 6066 text: the server sends a fatal unrecognized_name.",
+				"The library refuses by default, and with `AllowUnrecognizedServerName = true` it continues, which the old text also allows."
+			],
+			"supersededBy": "The old text of RFC 6066, Section 3 that this section restates, which the sentence before it in the same section (9325-3.7-2, 9325-3.7-3) updates."
+		},
+		{
+			"id": "9325-3.7-5",
+			"sections": [
+				"3.7"
+			],
+			"quote": "Clients SHOULD abort the handshake if the server acknowledges the SNI extension but presents a certificate with a different hostname than the one sent by the client.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The client hands `TargetHost` to the validator (`CertificateValidationContext.HostName`), and the default validator matches it against subjectAltName only.",
+				"A mismatch gets certificate_unknown.",
+				"Without `TargetHost`, the library accepts only a certificate the validator trusts directly, such as one from `FingerprintCertificateValidator`.",
+				"It refuses one that the validator accepts otherwise with NameMismatch, and leaves the errors of one that the validator refuses, such as a certificate that matches no pin, as they are."
+			]
+		},
+		{
+			"id": "9325-3.8-1",
+			"sections": [
+				"3.8"
+			],
+			"quote": "TLS implementations (both client- and server-side) MUST support the Application-Layer Protocol Negotiation (ALPN) extension [RFC7301].",
+			"level": "MUST",
+			"applies": "both"
+		},
+		{
+			"id": "9325-3.8-2",
+			"sections": [
+				"3.8"
+			],
+			"quote": "In the event that the server supports no protocols that the client advertises, then the server SHALL respond with a fatal 'no_application_protocol' alert.",
+			"level": "SHALL",
+			"applies": "server",
+			"note": [
+				"Cites RFC 7301, Section 3.2.",
+				"The server sends it when both sides use ALPN but share no protocol."
+			]
+		},
+		{
+			"id": "9325-3.8-3",
+			"sections": [
+				"3.8"
+			],
+			"quote": "Clients SHOULD abort the handshake if the server acknowledges the ALPN extension but does not select a protocol from the client list.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "A ServerHello that selects a protocol not offered, or more than one, gets illegal_parameter."
+		},
+		{
+			"id": "9325-3.9-1",
+			"sections": [
+				"3.9"
+			],
+			"quote": "To mitigate this threat, service providers SHOULD deploy ALPN (see Section 3.8).",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "A deployment requirement."
+		},
+		{
+			"id": "9325-3.9-2",
+			"sections": [
+				"3.9"
+			],
+			"quote": "they SHOULD ensure that multiple services handling the same domain name provide equivalent levels of security",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "A deployment requirement."
+		},
+		{
+			"id": "9325-3.9-3",
+			"sections": [
+				"3.9"
+			],
+			"quote": "such measures SHOULD include the handling of configurations across multiple TLS servers and protections against compromise of credentials held by those servers.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "A deployment requirement."
+		},
+		{
+			"id": "9325-3.9-4",
+			"sections": [
+				"3.9"
+			],
+			"quote": "service providers SHOULD ensure that all servers providing the same service provide equivalent levels of security",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "A deployment requirement."
+		},
+		{
+			"id": "9325-3.10-1",
+			"sections": [
+				"3.10"
+			],
+			"quote": "applications MUST avoid this feature unless an explicit specification exists for the application protocol in question to clarify when 0-RTT is appropriate and secure.",
+			"level": "MUST",
+			"applies": "both",
+			"basis": "The library deliberately does not support 0-RTT: the client does not send early_data, and the early_data extension in tickets is ignored (`NewSessionTicketMessage.Parse13`)."
+		},
+		{
+			"id": "9325-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations MUST NOT negotiate the cipher suites with NULL encryption.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"Only AEAD cipher suites are implemented.",
+				"Listing another suite in `CipherSuites` makes context creation throw `NotSupportedException`."
+			]
+		},
+		{
+			"id": "9325-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations MUST NOT negotiate RC4 cipher suites.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "As above."
+		},
+		{
+			"id": "9325-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations MUST NOT negotiate cipher suites offering less than 112 bits of security",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "All cipher suites have keys of at least 128 bits, and there are no export suites."
+		},
+		{
+			"id": "9325-4.1-4",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations SHOULD NOT negotiate cipher suites that use algorithms offering less than 128 bits of security.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "As above; every group is at least as strong as X25519 or P-256."
+		},
+		{
+			"id": "9325-4.1-5",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations SHOULD NOT negotiate cipher suites based on RSA key transport, a.k.a. \"static RSA\".",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "superseded",
+			"reason": [
+				"There are no TLS_RSA_* cipher suites.",
+				"RFC 10015 makes this MUST NOT, which the library meets."
+			],
+			"supersededBy": "RFC 10015, Section 4 and Table 6 of RFC 10015, Section 6: static RSA goes from SHOULD NOT to MUST NOT."
+		},
+		{
+			"id": "9325-4.1-6",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations SHOULD NOT negotiate cipher suites based on non- ephemeral (static) finite-field Diffie-Hellman (DH) key agreement.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "superseded",
+			"reason": [
+				"There are no DH cipher suites.",
+				"RFC 10015 makes this MUST NOT, which the library meets."
+			],
+			"supersededBy": "RFC 10015, Section 2 and Table 6 of RFC 10015, Section 6: static FFDH goes from SHOULD NOT to MUST NOT."
+		},
+		{
+			"id": "9325-4.1-7",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Similarly, implementations SHOULD NOT negotiate non-ephemeral Elliptic Curve DH key agreement.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"There are no ECDH_* cipher suites.",
+				"RFC 10015 leaves this requirement unchanged."
+			]
+		},
+		{
+			"id": "9325-4.1-8",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations MUST support and prefer to negotiate cipher suites offering forward secrecy.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Pure PSK cipher suites are off by default and go last when listed.",
+				"A (D)TLS 1.3 server accepts psk_ke only when the client offers nothing else."
+			]
+		},
+		{
+			"id": "9325-4.1-9",
+			"sections": [
+				"4.1"
+			],
+			"quote": "TLS 1.2 implementations SHOULD NOT negotiate cipher suites based on ephemeral finite-field Diffie-Hellman key agreement (i.e., \"TLS_DHE_*\" suites).",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "superseded",
+			"reason": [
+				"There are no DHE cipher suites or ffdhe groups.",
+				"RFC 10015 makes this MUST NOT, which the library meets."
+			],
+			"supersededBy": "RFC 10015, Section 3 and Table 6 of RFC 10015, Section 6: FFDHE goes from SHOULD NOT to MUST NOT."
+		},
+		{
+			"id": "9325-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Given the foregoing considerations, implementation and deployment of the following cipher suites is RECOMMENDED:",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "All four cipher suites are implemented and enabled by default."
+		},
+		{
+			"id": "9325-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "A cipher suite that operates in CBC (cipher block chaining) mode ... SHOULD NOT be used unless the encrypt_then_mac extension [RFC7366] is also successfully negotiated.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "There are no CBC cipher suites."
+		},
+		{
+			"id": "9325-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "When using ECDSA signatures for authentication of TLS peers, it is RECOMMENDED that implementations use the NIST curve P-256.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"P-256 is supported, and `ecdsa_secp256r1_sha256` comes first among the signature schemes.",
+				"The deployment chooses the certificate curve."
+			]
+		},
+		{
+			"id": "9325-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "it is RECOMMENDED that implementations implement \"deterministic ECDSA\" as specified in [RFC6979]",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"The library uses hedged signatures instead of purely deterministic ECDSA, an exception this RECOMMENDED allows.",
+				"A hedged nonce still derives from the private key and the hash, so it resists weak randomness, and its added randomness also resists fault attacks, as this section and 9846-C.3-1 note."
+			],
+			"note": [
+				"The test signs the same content twice through the library and gets two different signatures that both verify.",
+				"RFC 6979, Section 3.6 describes the hedged variant used."
+			]
+		},
+		{
+			"id": "9325-4.2.1-1",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Clients SHOULD include TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 as the first proposal to any server.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"A default client puts TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 first among the (D)TLS 1.2 suites.",
+				"The server still prefers AES-256-GCM."
+			]
+		},
+		{
+			"id": "9325-4.2.1-2",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Servers MUST prefer this cipher suite over weaker cipher suites whenever it is proposed, even if it is not the first proposal.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server selects by its own order, and by default only AES-256-GCM comes before this suite for RSA certificates.",
+				"An explicit `CipherSuites` list is used in the given order."
+			]
+		},
+		{
+			"id": "9325-4.2.1-3",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "when they do, the server SHOULD prefer the stronger cipher suite unless there are compelling reasons (e.g., seriously degraded performance) to choose otherwise.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The ECDHE_ECDSA and ECDHE_RSA families put AES-256-GCM before AES-128-GCM.",
+				"CCM and the PSK families put AES-128 first, for constrained devices and because AES-256 PSK suites need a PSK of at least 192 bits."
+			]
+		},
+		{
+			"id": "9325-4.2.1-4",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "As with other cipher suites that do not provide forward secrecy, implementations SHOULD NOT support this cipher suite.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "TLS_RSA_WITH_AES_128_CBC_SHA is not supported."
+		},
+		{
+			"id": "9325-4.2.1-5",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Both clients and servers SHOULD include the \"Supported Elliptic Curves Extension\" [RFC8422].",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The client sends supported_groups whenever it offers ECDHE cipher suites.",
+				"An offer of only pure PSK suites leaves it out, as RFC 8422 says (`AlgorithmTests.PskOnlyOffer_LeavesOutTheGroupAndPointFormatExtensions`)."
+			]
+		},
+		{
+			"id": "9325-4.2.1-6",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Both clients and servers SHOULD include the \"Supported Elliptic Curves Extension\" [RFC8422].",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": [
+				"A TLS 1.2 ServerHello has no place for supported_groups (RFC 8422, Section 5.2).",
+				"In (D)TLS 1.3 the server sends it in EncryptedExtensions when it prefers another group (`EngineCore.ServerHandshake.ContinueClientHello13`)."
+			]
+		},
+		{
+			"id": "9325-4.2.1-7",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Clients and servers SHOULD support the NIST P-256 (secp256r1) [RFC8422] and X25519 (x25519) [RFC7748] curves.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "Both are enabled by default."
+		},
+		{
+			"id": "9325-4.2.1-8",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "if the client sends an ec_point_formats extension, the ECPointFormatList MUST contain a single element, \"uncompressed\".",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Both sides send only uncompressed (`EngineCore.ServerHandshake.ServerHelloExtensions12`)."
+		},
+		{
+			"id": "9325-4.4-1",
+			"sections": [
+				"4.4"
+			],
+			"quote": "When a sender is approaching CL, the implementation SHOULD initiate a new handshake (in TLS 1.3, this can be achieved by sending a KeyUpdate message on the established session) to rotate the session key.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"DTLS 1.3 does a KeyUpdate halfway to the limit, unless the peer has sent close_notify and so cannot acknowledge it; then the keys close the connection at the limit with `TlsError.KeyUsageLimitReached`.",
+				"DTLS 1.2 does not support renegotiation, an exception this SHOULD allows, so at the limit it sends close_notify and reports `TlsError.KeyUsageLimitReached`.",
+				"The client keeps its tickets, so the application reconnects and resumes with new keys."
+			],
+			"tls": {
+				"status": "conforming",
+				"reason": [
+					"TLS 1.3 does a KeyUpdate halfway to the limit, even after the peer's close_notify, as a TLS KeyUpdate needs no acknowledgement.",
+					"TLS 1.2 does not support renegotiation, an exception this SHOULD allows, so at the limit it sends close_notify and reports `TlsError.KeyUsageLimitReached`.",
+					"The client keeps its session, so the application reconnects and resumes with new keys."
+				]
+			}
+		},
+		{
+			"id": "9325-4.4-2",
+			"sections": [
+				"4.4"
+			],
+			"quote": "When a receiver has reached IL, the implementation SHOULD close the connection.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"At the limit the session closes with `TlsError.ForgeryLimitReached` and no alert, as RFC 9147 advises against alerts for invalid records.",
+				"If the DTLS 1.3 peer has already changed keys, only the old key is discarded."
+			],
+			"tls": {
+				"note": "A TLS record that fails authentication ends the connection with bad_record_mac (`StreamRecords.Open`), so the limit is never reached."
+			}
+		},
+		{
+			"id": "9325-4.4-3",
+			"sections": [
+				"4.4"
+			],
+			"quote": "it is RECOMMENDED that the same limit of 2^24.5 records is used for both versions.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "AES-GCM in (D)TLS 1.2 also uses 2^24.5, and the DTLS 1.2 forgery limit is 2^28."
+		},
+		{
+			"id": "9325-4.5-1",
+			"sections": [
+				"4.5"
+			],
+			"quote": "With a key exchange based on modular exponential (MODP) Diffie- Hellman groups (\"DHE\" cipher suites), DH key lengths of at least 2048 bits are REQUIRED.",
+			"level": "REQUIRED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "DHE cipher suites and ffdhe groups are not supported."
+		},
+		{
+			"id": "9325-4.5-2",
+			"sections": [
+				"4.5"
+			],
+			"quote": "Curves of less than 224 bits MUST NOT be used.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"Only x25519, x448, P-256, P-384, P-521 and hybrids of them are supported.",
+				"The server ignores secp192r1 and answers handshake_failure when it is the only group offered."
+			]
+		},
+		{
+			"id": "9325-4.5-3",
+			"sections": [
+				"4.5"
+			],
+			"quote": "When using RSA, servers MUST authenticate using certificates with at least a 2048-bit modulus for the public key.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A local certificate key under 2048 bits makes `TlsCertificateContext.Create` throw `NotSupportedException`.",
+				"A peer key under 2048 bits gets bad_certificate."
+			]
+		},
+		{
+			"id": "9325-4.5-4",
+			"sections": [
+				"4.5"
+			],
+			"quote": "In addition, the use of the SHA-256 hash algorithm is RECOMMENDED",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "SHA-256 comes first in each family; in (D)TLS 1.3, ECDSA binds the hash to the curve."
+		},
+		{
+			"id": "9325-4.5-5",
+			"sections": [
+				"4.5"
+			],
+			"quote": "SHA-1 or MD5 MUST NOT be used [RFC9155]",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"Handshake signatures never use or accept SHA-1 or MD5.",
+				"A peer chain whose path depends on a SHA-1 or MD5 signature gets bad_certificate, and a local chain with one fails context creation.",
+				"An incomplete chain also has its last signature checked (`CertificateValidation.CheckPath`, `CertificateValidationTests.PartialChain_HasTheSignatureOfItsLastCertificateChecked`)."
+			]
+		},
+		{
+			"id": "9325-4.5-6",
+			"sections": [
+				"4.5"
+			],
+			"quote": "Clients MUST indicate to servers that they request SHA-256 by using the \"Signature Algorithms\" extension defined in TLS 1.2.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Always sent, with the SHA-256 schemes first."
+		},
+		{
+			"id": "9325-4.6-1",
+			"sections": [
+				"4.6"
+			],
+			"quote": "Implementations MUST NOT use the Truncated HMAC Extension, defined in Section 7 of [RFC6066].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "truncated_hmac is not implemented, and it would be useless with AEAD cipher suites."
+		},
+		{
+			"id": "9325-7.1-1",
+			"sections": [
+				"7.1"
+			],
+			"quote": "If the host name is discovered indirectly and insecurely (e.g., by a cleartext DNS query for an SRV or Mail Exchange (MX) record), it SHOULD NOT be used as a reference identifier [RFC6125] even when it matches the presented certificate.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The caller provides the reference identity through `TargetHost`, and the library does no SRV or MX discovery."
+		},
+		{
+			"id": "9325-7.2.1-1",
+			"sections": [
+				"7.2.1"
+			],
+			"quote": "It is therefore RECOMMENDED that TLS 1.2 implementations use the 64-bit sequence number to populate the nonce_explicit part of the GCM nonce",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "The explicit nonce is the 64-bit DTLS record number: the 16-bit epoch and the 48-bit sequence number.",
+			"tls": {
+				"note": "The explicit nonce is the 64-bit sequence number of the record (`RecordProtection.SealStream12`)."
+			}
+		},
+		{
+			"id": "9325-7.4-1",
+			"sections": [
+				"7.4"
+			],
+			"quote": "TLS implementations SHOULD NOT use static finite-field DH keys",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"basis": "Finite-field DH is not supported; RFC 10015, Sections 2 and 3 also forbid (D)TLS 1.2 from using FFDH and FFDHE cipher suites (its changes to RFC 9325 are only in Section 4.1, and this requirement does not change)."
+		},
+		{
+			"id": "9325-7.4-2",
+			"sections": [
+				"7.4"
+			],
+			"quote": "and SHOULD NOT reuse ephemeral finite-field DH keys across multiple connections.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"basis": "Finite-field DH is not supported; ECDHE and ML-KEM keys are also generated anew for each handshake."
+		},
+		{
+			"id": "9325-7.4-3",
+			"sections": [
+				"7.4"
+			],
+			"quote": "Server implementations that want to reuse Elliptic Curve DH keys SHOULD either use a \"safe curve\" [SAFECURVES] (e.g., X25519) or perform the checks described in [NIST.SP.800-56A] on the received points.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": [
+				"The server generates new ECDH keys for each handshake and never reuses them.",
+				"It still checks the peer's point (`KeyShareTests.NistCurveShare_IsAnUncompressedPointAndTakesNoOtherPeerKey`)."
+			]
+		},
+		{
+			"id": "9325-7.5-1",
+			"sections": [
+				"7.5"
+			],
+			"quote": "TLS implementations MUST implement a strategy to distrust revoked certificates.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The validator checks revocation, and the default one (`PlatformCertificateValidator` with `NoCheck`) does not, because many DTLS deployments have no reliable network access.",
+				"An application turns it on with a `PlatformCertificateValidator` whose `X509ChainPolicy` sets `RevocationMode`, or a `TrustAnchorCertificateValidator` whose `RevocationMode` is not `NoCheck`, which also checks the OCSP response that the server staples (6066-8-9); an unknown status then fails validation.",
+				"`DtlsTransport` and `DtlsListener` run the validator outside the lock with a deadline, so online checks do not stall retransmissions."
+			]
+		},
+		{
+			"id": "9325-7.5-2",
+			"sections": [
+				"7.5"
+			],
+			"quote": "servers SHOULD support the following as a best practice ...: OCSP [RFC6960] and OCSP stapling using the status_request extension defined in [RFC6066].",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The server staples the OCSP response that the application gives each `TlsCertificateContext` through `UpdateOcspResponse`.",
+				"The application fetches and refreshes the response; the library makes no OCSP requests."
+			]
+		},
+		{
+			"id": "9325-7.5-3",
+			"sections": [
+				"7.5"
+			],
+			"quote": "As a matter of local policy, server operators MAY request that CAs issue must-staple [RFC7633] certificates",
+			"level": "MAY",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "An operational decision."
+		}
+	]
+}

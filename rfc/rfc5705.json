@@ -1,0 +1,136 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5705,
+	"title": "Keying Material Exporters for Transport Layer Security (TLS)",
+	"scope": {
+		"include": [
+			"1-8"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"This is not a MUST because there are existing uses that have labels which do not begin with this prefix."
+				],
+				"reason": "This explains why the previous rule is a SHOULD; it mentions the keyword without using it."
+			},
+			{
+				"quotes": [
+					"EKM values should be indistinguishable from random data to attackers who don't know the master_secret.",
+					"Knowing one EKM value should not reveal any useful information about the master_secret or about other EKM values.",
+					"Similarly, an attacker who does not know the master secret should not be able to distinguish valid exporter outputs from random values.",
+					"though the sessions must be established simultaneously to get adequate control of the Random values"
+				],
+				"reason": "Security properties that the PRF of Section 4 provides (5705-4-1), and an attack on RSA key exchange, which the library does not have."
+			},
+			{
+				"quotes": [
+					"At a minimum, there should be some mechanism for signaling that an exporter will be used.",
+					"Any new uses of the exporter mechanism should be subject to careful review."
+				],
+				"reason": "Advice to the protocols that use exporters."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: RFC 8446 and RFC 9846 define the TLS 1.3 exporter and leave the TLS 1.2 algorithm unchanged. RFC 8447 changes only the registration procedure",
+				"- **Errata**: only 4395 (Verified), which takes the first length bytes of the PRF output. `HandshakeContext.Export12` already does that",
+				"- **Scope**: (D)TLS 1.2 only. The (D)TLS 1.3 exporter (`KeySchedule.Export`) belongs to RFC 9846, Section 7.5",
+				"",
+				"The 1.2 exporter is `EngineCore.ExportKeyingMaterialCore`. It computes the PRF of the cipher suite over the extended master secret, as the formulas of Section 4 say. After `CompleteKeyingMaterialExport`, the master secret is zeroed (`HandshakeContext.EraseExporterSecrets`, see 9846-F.1.4-1) and later exports throw `InvalidOperationException`."
+			]
+		},
+		{
+			"body": "`Rfc5705ExporterTests.ExporterOf12_MatchesThePrfOfRfc5246` checks the formulas of Section 4 against an independent computation from the wire."
+		}
+	],
+	"requirements": [
+		{
+			"id": "5705-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Label values beginning with \"EXPERIMENTAL\" MAY be used for private use without registration.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Only the length and characters of a label are checked, so labels that begin with EXPERIMENTAL work."
+		},
+		{
+			"id": "5705-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "All other label values MUST be registered via Specification Required as described by RFC 5226 [RFC5226].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the specifications that define labels and their IANA registration; the library passes the caller's label to the PRF."
+		},
+		{
+			"id": "5705-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "In order to prevent this, labels SHOULD begin with \"EXPORTER\".",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains whoever chooses the label, and the RFC itself notes existing labels without the prefix, so the library does not enforce it."
+		},
+		{
+			"id": "5705-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "The context MAY be zero length.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The overload with a context writes the context length into the seed even for an empty context, and the overload without one writes no length, so their outputs differ."
+		},
+		{
+			"id": "5705-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "such an attacker MUST NOT be able to predict the output of the exporter.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The output is the PRF keyed with the extended master secret, which is bound to the handshake, and the context enters only the seed."
+		},
+		{
+			"id": "5705-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "These entries are reserved and MUST NOT be used for the purpose described in RFC 5705",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"`ExportKeyingMaterial` throws ArgumentException for the four reserved labels, in (D)TLS 1.3 too.",
+				"It also refuses \"extended master secret\", which TLS 1.2 passes to the PRF as well (RFC 7627, Section 4)."
+			]
+		},
+		{
+			"id": "5705-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "IANA MUST also verify that one label is not a prefix of any other label.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains IANA, not implementations."
+		},
+		{
+			"id": "5705-1-C1",
+			"kind": "convention",
+			"sections": [
+				"1"
+			],
+			"quote": "It should be possible to export multiple EKM values from the same TLS/DTLS association.",
+			"applies": "both",
+			"note": "`ExportKeyingMaterial` can be called any number of times until `CompleteKeyingMaterialExport` clears its secret."
+		}
+	]
+}

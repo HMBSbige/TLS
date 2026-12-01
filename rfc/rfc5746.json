@@ -1,0 +1,547 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5746,
+	"title": "Transport Layer Security (TLS) Renegotiation Indication Extension",
+	"scope": {
+		"include": [
+			"1-8"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Existing implementations that do not support this extension are widely deployed and, in general, must interoperate with newer implementations that do support it."
+				],
+				"reason": "Background on deployment; RFC 9325, Section 3.5 requires the extension, and the client aborts without it (5746-4.1-1)."
+			},
+			{
+				"quotes": [
+					"In a legitimate renegotiation with an un-upgraded server, that server should ignore both of these signals.",
+					"Especially if the peer presents a different certificate during renegotiation, care is needed when specifying how the application should handle the data."
+				],
+				"reason": "These describe servers that do not implement the extension, and advise on renegotiation, which the library does not do."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **How the RFC applies**:",
+				"  - The library handles this extension only in (D)TLS 1.2.",
+				"  - The library does not support renegotiation, so only the rules for the initial handshake apply (Sections 3.4, 3.6 and 4.3). A HelloRequest or ClientHello after the handshake gets a warning no_renegotiation.",
+				"  - The client always sends an empty renegotiation_info extension and requires it back (RFC 9325, Section 3.5). The server accepts the extension or the SCSV."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "5746-3.4-1",
+			"sections": [
+				"3.4"
+			],
+			"quote": "The client MUST include either an empty \"renegotiation_info\" extension, or the TLS_EMPTY_RENEGOTIATION_INFO_SCSV signaling cipher suite value in the ClientHello.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "superseded",
+			"reason": "RFC 9325, Section 3.5 removes the choice of sending only the SCSV, so every ClientHello that offers (D)TLS 1.2 carries the extension (9325-3.5-2).",
+			"supersededBy": "RFC 9325, Section 3.5 removes the choice of sending only the SCSV: \"TLS 1.2 clients MUST send renegotiation_info in the Client Hello\" (9325-3.5-2 in rfc9325.md)."
+		},
+		{
+			"id": "5746-3.4-2",
+			"sections": [
+				"3.4"
+			],
+			"quote": "Including both is NOT RECOMMENDED.",
+			"level": "NOT RECOMMENDED",
+			"applies": "client",
+			"note": "The cipher suite list has no SCSV."
+		},
+		{
+			"id": "5746-3.4-3",
+			"sections": [
+				"3.4"
+			],
+			"quote": "When a ServerHello is received, the client MUST check if it includes the \"renegotiation_info\" extension",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Without the extension the client aborts, as RFC 9325, Section 3.5 requires, in full and abbreviated handshakes."
+		},
+		{
+			"id": "5746-3.4-4",
+			"sections": [
+				"3.4"
+			],
+			"quote": "The client MUST then verify that the length of the \"renegotiated_connection\" field is zero",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The extension data must be exactly `[0]`."
+		},
+		{
+			"id": "5746-3.4-5",
+			"sections": [
+				"3.4"
+			],
+			"quote": "and if it is not, MUST abort the handshake (by sending a fatal handshake_failure alert)",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5746-3.5-1",
+			"sections": [
+				"3.5"
+			],
+			"quote": "The client MUST include the \"renegotiation_info\" extension in the ClientHello, containing the saved client_verify_data.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "Section 3.5 is only for secure renegotiation, and the library does not renegotiate (README)."
+		},
+		{
+			"id": "5746-3.5-2",
+			"sections": [
+				"3.5"
+			],
+			"quote": "The SCSV MUST NOT be included.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-3.5-1."
+		},
+		{
+			"id": "5746-3.5-3",
+			"sections": [
+				"3.5"
+			],
+			"quote": "When a ServerHello is received, the client MUST verify that the \"renegotiation_info\" extension is present",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-3.5-1."
+		},
+		{
+			"id": "5746-3.5-4",
+			"sections": [
+				"3.5"
+			],
+			"quote": "if it is not, the client MUST abort the handshake",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-3.5-1."
+		},
+		{
+			"id": "5746-3.5-5",
+			"sections": [
+				"3.5"
+			],
+			"quote": "The client MUST then verify that the first half of the \"renegotiated_connection\" field is equal to the saved client_verify_data value, and the second half is equal to the saved server_verify_data value.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-3.5-1."
+		},
+		{
+			"id": "5746-3.5-6",
+			"sections": [
+				"3.5"
+			],
+			"quote": "If they are not, the client MUST abort the handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-3.5-1."
+		},
+		{
+			"id": "5746-3.6-1",
+			"sections": [
+				"3.6"
+			],
+			"quote": "When a ClientHello is received, the server MUST check if it includes the TLS_EMPTY_RENEGOTIATION_INFO_SCSV SCSV.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The client of the library never sends the SCSV, so the test rewrites the ClientHello."
+		},
+		{
+			"id": "5746-3.6-2",
+			"sections": [
+				"3.6"
+			],
+			"quote": "The server MUST check if the \"renegotiation_info\" extension is included in the ClientHello.",
+			"level": "MUST",
+			"applies": "server"
+		},
+		{
+			"id": "5746-3.6-3",
+			"sections": [
+				"3.6"
+			],
+			"quote": "The server MUST then verify that the length of the \"renegotiated_connection\" field is zero",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The extension data must be exactly `[0]`."
+		},
+		{
+			"id": "5746-3.6-4",
+			"sections": [
+				"3.6"
+			],
+			"quote": "and if it is not, MUST abort the handshake",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers handshake_failure, which is how Section 3.4 defines aborting the handshake."
+		},
+		{
+			"id": "5746-3.6-5",
+			"sections": [
+				"3.6"
+			],
+			"quote": "If the secure_renegotiation flag is set to TRUE, the server MUST include an empty \"renegotiation_info\" extension in the ServerHello message.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server sends the extension in full and abbreviated handshakes, including when it received only the SCSV."
+		},
+		{
+			"id": "5746-3.6-6",
+			"sections": [
+				"3.6"
+			],
+			"quote": "TLS servers implementing this specification MUST ignore any unknown extensions offered by the client",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server looks only at the extensions it knows."
+		},
+		{
+			"id": "5746-3.6-7",
+			"sections": [
+				"3.6"
+			],
+			"quote": "they MUST accept version numbers higher than their highest version number and negotiate the highest common version",
+			"level": "MUST",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"This restates the version tolerance of RFC 5246, which RFC 9846 revises: higher versions are negotiated in supported_versions, and a higher legacy_version gets protocol_version.",
+				"The library follows the revised rule (`ClientHelloVerifier.SelectProtocol`)."
+			],
+			"supersededBy": "RFC 9846, Section 4.2.2 and RFC 9846, Appendix E.5, and erratum 9040 (Verified) to RFC 9846, Appendix E.2: a server negotiates a version above 1.2 by supported_versions alone, and aborts with protocol_version on a ClientHello.legacy_version other than 1.2."
+		},
+		{
+			"id": "5746-3.6-8",
+			"sections": [
+				"3.6"
+			],
+			"quote": "TLS implementations MUST continue to comply with Section 7.4.1.4 for all other extensions.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "See 5246-7.4.1.4-1 in rfc5246.md."
+		},
+		{
+			"id": "5746-3.7-1",
+			"sections": [
+				"3.7"
+			],
+			"quote": "When a ClientHello is received, the server MUST verify that it does not contain the TLS_EMPTY_RENEGOTIATION_INFO_SCSV SCSV.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "Section 3.7 is only for secure renegotiation, and the library answers any ClientHello after the handshake with no_renegotiation."
+		},
+		{
+			"id": "5746-3.7-2",
+			"sections": [
+				"3.7"
+			],
+			"quote": "If the SCSV is present, the server MUST abort the handshake.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-3.7-1."
+		},
+		{
+			"id": "5746-3.7-3",
+			"sections": [
+				"3.7"
+			],
+			"quote": "The server MUST verify that the \"renegotiation_info\" extension is present",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-3.7-1."
+		},
+		{
+			"id": "5746-3.7-4",
+			"sections": [
+				"3.7"
+			],
+			"quote": "if it is not, the server MUST abort the handshake",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-3.7-1."
+		},
+		{
+			"id": "5746-3.7-5",
+			"sections": [
+				"3.7"
+			],
+			"quote": "The server MUST verify that the value of the \"renegotiated_connection\" field is equal to the saved client_verify_data value",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-3.7-1."
+		},
+		{
+			"id": "5746-3.7-6",
+			"sections": [
+				"3.7"
+			],
+			"quote": "if it is not, the server MUST abort the handshake",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-3.7-1."
+		},
+		{
+			"id": "5746-3.7-7",
+			"sections": [
+				"3.7"
+			],
+			"quote": "The server MUST include a \"renegotiation_info\" extension containing the saved client_verify_data and server_verify_data in the ServerHello.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-3.7-1."
+		},
+		{
+			"id": "5746-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Such clients MUST generate a fatal \"handshake_failure\" alert prior to terminating the connection.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client aborts when the server does not return the extension, as RFC 9325, Section 3.5 requires."
+		},
+		{
+			"id": "5746-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "It is RECOMMENDED that clients refuse this renegotiation request.",
+			"level": "RECOMMENDED",
+			"applies": "client",
+			"note": "The client never establishes a connection without secure renegotiation (5746-4.1-1), and refuses every HelloRequest.",
+			"tls": {
+				"note": "The client never establishes a connection without secure renegotiation (5746-4.1-1), and refuses every HelloRequest (`EngineCore.ProcessStreamMessages`)."
+			}
+		},
+		{
+			"id": "5746-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Clients that do so MUST respond to such requests with a \"no_renegotiation\" alert (RFC 5246 requires this alert to be at the \"warning\" level).",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The refusal is a warning.",
+				"A HelloRequest during a handshake that may still select DTLS 1.2 is ignored, as RFC 5246, Section 7.4 says (`EngineCore.HandleHandshakeRecord`)."
+			],
+			"tls": {
+				"note": [
+					"The refusal is a warning.",
+					"A HelloRequest during a handshake that may still select TLS 1.2 is ignored, as RFC 5246, Section 7.4 says (`EngineCore.ProcessStreamMessages`)."
+				]
+			}
+		},
+		{
+			"id": "5746-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If clients nevertheless choose to renegotiate, they MUST behave as described below.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The library does not renegotiate."
+		},
+		{
+			"id": "5746-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Clients that choose to renegotiate MUST provide either the TLS_EMPTY_RENEGOTIATION_INFO_SCSV SCSV or \"renegotiation_info\" in their ClientHello.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-4.2-3."
+		},
+		{
+			"id": "5746-4.2-5",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Thus, it is permitted, though NOT RECOMMENDED, for the client to simply send the SCSV.",
+			"level": "NOT RECOMMENDED",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-4.2-3."
+		},
+		{
+			"id": "5746-4.2-6",
+			"sections": [
+				"4.2"
+			],
+			"quote": "When the ServerHello is received, the client MUST verify that it does not contain the \"renegotiation_info\" extension.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-4.2-3."
+		},
+		{
+			"id": "5746-4.2-7",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If it does, the client MUST abort the handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-4.2-3."
+		},
+		{
+			"id": "5746-4.3-1",
+			"sections": [
+				"4.3"
+			],
+			"quote": "In order to enable clients to probe, even servers that do not support renegotiation MUST implement the minimal version of the extension described in this document for initial handshakes, thus signaling that they have been upgraded.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server implements all of Section 3.6, and answers an initial ClientHello with only the SCSV with an empty extension."
+		},
+		{
+			"id": "5746-4.4-1",
+			"sections": [
+				"4.4"
+			],
+			"quote": "It is RECOMMENDED that servers not permit legacy renegotiation.",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"note": "No renegotiation of any kind is allowed.",
+			"tls": {
+				"note": "No renegotiation of any kind is allowed: a ClientHello after the handshake gets a warning no_renegotiation (`EngineCore.ProcessStreamMessages`)."
+			}
+		},
+		{
+			"id": "5746-4.4-2",
+			"sections": [
+				"4.4"
+			],
+			"quote": "If servers nevertheless do permit it, they MUST follow the requirements in this section.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The library does not renegotiate."
+		},
+		{
+			"id": "5746-4.4-3",
+			"sections": [
+				"4.4"
+			],
+			"quote": "When a ClientHello is received, the server MUST verify that it does not contain the TLS_EMPTY_RENEGOTIATION_INFO_SCSV SCSV.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-4.4-2."
+		},
+		{
+			"id": "5746-4.4-4",
+			"sections": [
+				"4.4"
+			],
+			"quote": "If the SCSV is present, the server MUST abort the handshake.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-4.4-2."
+		},
+		{
+			"id": "5746-4.4-5",
+			"sections": [
+				"4.4"
+			],
+			"quote": "The server MUST verify that the \"renegotiation_info\" extension is not present",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-4.4-2."
+		},
+		{
+			"id": "5746-4.4-6",
+			"sections": [
+				"4.4"
+			],
+			"quote": "if it is, the server MUST abort the handshake",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-4.4-2."
+		},
+		{
+			"id": "5746-4.5-1",
+			"sections": [
+				"4.5"
+			],
+			"quote": "Clients that support SSLv3 and offer secure renegotiation (either via SCSV or \"renegotiation_info\") MUST accept the \"renegotiation_info\" extension from the server, even if the server version is {0x03, 0x00}",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The library supports only (D)TLS 1.2 and 1.3, not SSLv3."
+		},
+		{
+			"id": "5746-4.5-2",
+			"sections": [
+				"4.5"
+			],
+			"quote": "TLS servers that support secure renegotiation and support SSLv3 MUST accept SCSV or the \"renegotiation_info\" extension and respond as described in this specification even if the offered client version is {0x03, 0x00}.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 5746-4.5-1."
+		},
+		{
+			"id": "5746-4.5-3",
+			"sections": [
+				"4.5"
+			],
+			"quote": "SSLv3 clients that refuse renegotiation SHOULD use a fatal handshake_failure alert.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 5746-4.5-1."
+		},
+		{
+			"id": "5746-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "Servers SHOULD NOT allow clients to renegotiate without using this extension.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": "No renegotiation of any kind is allowed.",
+			"tls": {
+				"note": "No renegotiation of any kind is allowed: a ClientHello after the handshake gets a warning no_renegotiation (`EngineCore.ProcessStreamMessages`)."
+			}
+		},
+		{
+			"id": "5746-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "TLS implementations SHOULD provide a mechanism to disable and enable renegotiation.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Renegotiation is not supported, so there is nothing to turn on."
+		}
+	]
+}

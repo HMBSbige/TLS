@@ -1,0 +1,57 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5487,
+	"title": "Pre-Shared Key Cipher Suites for TLS with SHA-256/384 and AES Galois Counter Mode",
+	"scope": {
+		"include": [
+			"1-7"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"care should be taken not to send sensitive information (such as passwords) over connections protected with one of the cipher suites with NULL encryption defined in this document"
+				],
+				"reason": "Advice on NULL encryption, which the library does not support."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Effect of the update**: RFC 10015 deprecates the DHE_PSK and RSA_PSK cipher suites, which the library does not support, so it changes no requirement here.",
+				"- **How the RFC applies**: to (D)TLS 1.2. Of the cipher suites of Section 2, the library implements `TLS_PSK_WITH_AES_128_GCM_SHA256` and `TLS_PSK_WITH_AES_256_GCM_SHA384`, which are enabled only when listed in `CipherSuites`; DHE_PSK and RSA_PSK are not supported. Section 3 defines only CBC and NULL cipher suites and has no keywords. For the other PSK cipher suites, see [rfc4279.md](rfc4279.md)."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "5487-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "The Pseudo-Random Function (PRF) algorithms SHALL be as follows:",
+			"level": "SHALL",
+			"applies": "both",
+			"note": [
+				"The `_SHA256` cipher suites use the PRF with SHA-256 and the `_SHA384` ones SHA-384, for the master secret, the key expansion and Finished.",
+				"The tests run between two endpoints of the library, so they cannot catch both sides using the same wrong hash."
+			]
+		},
+		{
+			"id": "5487-2-2",
+			"sections": [
+				"2"
+			],
+			"quote": "Implementations MUST send a TLS Alert 'bad_record_mac' for all types of failures encountered in processing the AES-GCM algorithm.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"DTLS discards records that fail authentication (RFC 6347, Section 4.1.2.7).",
+				"At the forgery limit the library closes the session without an alert, so it never sends an alert other than bad_record_mac."
+			],
+			"tls": {
+				"note": "A TLS record that fails to open ends the connection with bad_record_mac (`StreamRecords.Open`, `RecordProtection.TryOpenStream12`)."
+			}
+		}
+	]
+}

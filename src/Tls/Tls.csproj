@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework />
+    <TargetFrameworks>$(PackageTargetFrameworks)</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <PackageId>TLS</PackageId>
+    <Description>Fully managed TLS and DTLS for .NET</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>tls;dtls</PackageTags>
+    <Copyright>Copyright @ HMBSbige</Copyright>
+    <PackageProjectUrl>https://github.com/HMBSbige/DTLS</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/HMBSbige/DTLS</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <VerifyReferenceAotCompatibility>true</VerifyReferenceAotCompatibility>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CryptoBase" />
+    <PackageReference Include="CryptoBase.X509" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="System.Threading.RateLimiting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tls.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../eng/RfcTrace.Analyzers/RfcTrace.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <AdditionalFiles Include="../../rfc/rfc*.json" Visible="false" />
+  </ItemGroup>
+
+</Project>

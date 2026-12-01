@@ -1,0 +1,1928 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5246,
+	"title": "The Transport Layer Security (TLS) Protocol Version 1.2",
+	"scope": {
+		"include": [
+			"1-F"
+		],
+		"exclude": [
+			{
+				"sections": [
+					"1.2"
+				],
+				"reason": "Major differences from TLS 1.1: a summary of changes, not requirements."
+			},
+			{
+				"sections": [
+					"E.2",
+					"E.3"
+				],
+				"reason": "Compatibility with SSL 2.0, which the library does not support."
+			},
+			{
+				"sections": [
+					"F.1.1.3"
+				],
+				"reason": "Authenticated finite-field Diffie-Hellman key exchange, which the library does not support; it uses ECDHE and PSK."
+			},
+			{
+				"sections": [
+					"6.2.2"
+				],
+				"reason": "Record compression: the library uses only the null compression method."
+			},
+			{
+				"sections": [
+					"6.2.3.1",
+					"6.2.3.2"
+				],
+				"reason": "Stream and CBC block ciphers: the library uses only AEAD cipher suites."
+			},
+			{
+				"sections": [
+					"7.4.7.1",
+					"7.4.7.2"
+				],
+				"reason": "RSA-encrypted premaster secrets and client Diffie-Hellman public values: the library uses only ECDHE and PSK key exchange."
+			},
+			{
+				"quotes": [
+					"RSA RSA public key; the certificate MUST allow the RSA_PSK key to be used for encryption (the keyEncipherment bit MUST be set if the key usage extension is present).",
+					"DHE_DSS DSA public key; the certificate MUST allow the key to be used for signing with the hash algorithm that will be employed in the server key exchange message.",
+					"DH_DSS Diffie-Hellman public key; the keyAgreement bit DH_RSA MUST be set if the key usage extension is present.",
+					"ECDH_ECDSA ECDH-capable public key; the public key MUST ECDH_RSA use a curve and point format supported by the client, as described in [TLSECC].",
+					"Fixed DH certificates MAY be signed with any hash/signature algorithm pair appearing in the extension.",
+					"For example, if the server sends dss_fixed_dh certificate type and {{sha1, dsa}, {sha1, rsa}} signature types, the client MAY reply with a certificate containing a static DH key, signed with RSA-SHA1.",
+					"dss_sign DSA public key; the certificate MUST allow the key to be used for signing with the hash algorithm that will be employed in the certificate verify message.",
+					"rsa_fixed_dh Diffie-Hellman public key; MUST use the same dss_fixed_dh parameters as server's key.",
+					"rsa_fixed_ecdh ECDH-capable public key; MUST use the ecdsa_fixed_ecdh same curve as the server's key, and MUST use a point format supported by the server.",
+					"If the client is sending a certificate containing a static DH exponent (i.e., it is doing fixed_dh client authentication), then this message MUST be sent but MUST be empty."
+				],
+				"reason": "These rules are for RSA key transport, DSS, finite-field DH, static ECDH and fixed_dh certificates, none of which the library supports; its DTLS 1.2 key exchange is ECDHE_ECDSA, ECDHE_RSA, ECDHE_PSK or PSK."
+			},
+			{
+				"quotes": [
+					"Cryptographic security: TLS should be used to establish a secure connection between two parties.",
+					"Interoperability: Independent programmers should be able to develop applications utilizing TLS that can successfully exchange cryptographic parameters without knowledge of one another's code.",
+					"Any protocol designed for use over TLS must be carefully designed to deal with all possible attacks against it.",
+					"As a practical matter, this means that the protocol designer must be aware of what security properties TLS does and does not provide and cannot safely rely on the latter."
+				],
+				"reason": "The goals of TLS, and advice to the designers of the protocols that run over it."
+			},
+			{
+				"quotes": [
+					"Every element of an enumerated must be assigned a value, as demonstrated in the following example.",
+					"The selector must be an enumerated type that defines the possible variants the structure defines.",
+					"There must be a case arm for every element of the enumeration declared in the select."
+				],
+				"reason": "Rules of the presentation language, for the authors of the specifications written in it."
+			},
+			{
+				"quotes": [
+					"This specification must include all information the algorithm requires to do compression.",
+					"The following considerations should be taken into account when designing new extensions:",
+					"In general, error alerts should be used for the former, and a field in the server extension response for the latter.",
+					"Extensions should, as far as possible, be designed to prevent any attack that forces use (or non-use) of a particular feature by manipulation of handshake messages.",
+					"This principle should be followed regardless of whether the feature is believed to cause a security problem.",
+					"Designers and implementors should be aware of the fact that until the handshake has been authenticated, active attackers can modify messages and insert, remove, or replace extensions.",
+					"the possibility of version rollback should be a significant consideration in any major design change"
+				],
+				"reason": "Advice to the authors of compression methods, extensions and new versions of TLS; the Finished messages authenticate the extensions that the library negotiates."
+			},
+			{
+				"quotes": [
+					"See Appendix E for discussion about what record layer version number should be employed for ClientHello.",
+					"No part of this standard should be taken to dictate the manner in which a usage profile for TLS manages its data transport, including when connections are opened or closed.",
+					"Future revisions of DSS [DSS-3] are expected to allow the use of other digest algorithms with DSA, as well as guidance as to which digest algorithms should be used with each key size.",
+					"Earlier versions of the TLS specification were not fully clear on what the record layer version number (TLSPlaintext.version) should contain when sending ClientHello"
+				],
+				"reason": "Pointers to other sections, and statements about earlier versions of TLS and about future documents."
+			},
+			{
+				"quotes": [
+					"Note that higher layers should not be overly reliant on whether TLS always negotiates the strongest possible connection between two peers.",
+					"The fundamental rule is that higher levels must be cognizant of what their security requirements are and never transmit information over a channel less secure than what they require.",
+					"The selection and addition of trusted CAs should be done very carefully.",
+					"Users should be able to view information about the certificate and root CA.",
+					"TLS users desiring Perfect Forward Secrecy should use DHE cipher suites.",
+					"Implementors or users who are concerned with this class of attack should use IPsec AH [AH] or ESP [ESP].",
+					"Short public keys and anonymous servers should be used with great caution.",
+					"Implementations and users must be careful when deciding which certificates and certificate authorities are acceptable; a dishonest certificate authority can do tremendous damage."
+				],
+				"reason": "Advice to applications, users and operators on what to trust, what to choose and what to show; the library offers ECDHE and PSK cipher suites only, none anonymous, refuses RSA keys under 2048 bits (5246-D.3-C1), and leaves the trust anchors to the validator of the context."
+			},
+			{
+				"quotes": [
+					"The client and the server must share knowledge that the connection is ending in order to avoid a truncation attack.",
+					"The client sends a ClientHello message to which the server must respond with a ServerHello message, or else a fatal error will occur and the connection will fail."
+				],
+				"reason": "Give the purpose of the closure alerts, or sum up the handshake, whose rules the text after them states with keywords (5246-7.2.1-1 and the requirements of Section 7.4)."
+			},
+			{
+				"quotes": [
+					"Eavesdroppers who do not know the private values should not be able to find the Diffie-Hellman result (i.e., the pre_master_secret).",
+					"For this attack, an attacker must actively change one or more handshake messages.",
+					"the connection should be secure and effectively independent from previous connections",
+					"Since sequence numbers are 64 bits long, they should never overflow.",
+					"For TLS to be able to provide a secure connection, both the client and server systems, keys, and applications must be secure.",
+					"In addition, the implementation must be free of security errors.",
+					"The system is only as strong as the weakest key exchange and authentication algorithm supported, and only trustworthy cryptographic functions should be used."
+				],
+				"reason": "General statements of the security analysis about what TLS provides and needs; the record number of DTLS 1.2 has 48 bits, and the rule against its wrapping is 6347-4.1-8."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **How the RFC applies**: RFC 6347 brings the requirements of RFC 5246 into DTLS 1.2 (see [rfc6347.md](rfc6347.md)), and this report lists those that constrain the DTLS 1.2 handshake, cipher suites and alerts. They also constrain TLS 1.2 directly; where TLS 1.2 differs, chiefly in its record layer, the requirement has a TLS assessment of its own.",
+				"- **Errata**: those that concern this report are 2865 (Verified; the supported_signature_algorithms of CertificateRequest becomes `<2..2^16-2>`, see 5246-7.4.4-2), 2390 (Held; removes the sentence on padding before 5246-6.2.3.3-3, whose MUST does not change), 4007 (Held; a comment on ChangeCipherSpec without keywords), 4507 (Verified; wording of Section 7.4.1.2 without keywords) and 6572 (Rejected; see 5246-9-1). The others concern sections outside this report or sentences without keywords.",
+				"- **Effect of the updates and obsoletions**: these change requirements of this report: RFC 9155 (5246-7.4.1.4.1-2 and -4); RFC 10015, which forbids the RSA and finite-field DH cipher suites (5246-9-1); RFC 8996, which forbids negotiating DTLS 1.0 (5246-E.1-6); and RFC 9147, Section 5.3 and RFC 9846, Section 4.2.2, which revise client_version (5246-7.4.1.2-4). RFC 7465, 7627, 5746 and 7507 agree with this report and are cited only in notes."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "5246-4.7-1",
+			"sections": [
+				"4.7"
+			],
+			"quote": "the DigestInfo MUST be DER-encoded",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The caller's `ISignatureKey` produces the (D)TLS 1.2 `rsa_pkcs1_*` signatures, and the library only selects the scheme.",
+				"The test signs with `PlatformRsaKey` and checks that the signature on the wire holds a DER DigestInfo with the prefix `3031300D060960864801650304020105000420`."
+			]
+		},
+		{
+			"id": "5246-4.7-2",
+			"sections": [
+				"4.7"
+			],
+			"quote": "the DigestInfo.AlgorithmIdentifier.parameters field MUST be NULL",
+			"level": "MUST",
+			"applies": "both",
+			"note": "As above, with NULL parameters (`0500`)."
+		},
+		{
+			"id": "5246-4.7-3",
+			"sections": [
+				"4.7"
+			],
+			"quote": "implementations MUST accept both without parameters and with NULL parameters",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"CryptoBase's `RsaKey` (`RsaPeerKeys`) verifies RSASSA-PKCS1-v1_5 signatures with the DigestInfo either with or without NULL parameters, and no other variant.",
+				"The tests sign with both encodings, and both verify."
+			]
+		},
+		{
+			"id": "5246-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "Other cipher suites MAY define their own MAC constructions, if needed.",
+			"level": "MAY",
+			"status": "not-applicable",
+			"reason": "Constrains cipher suite specifications."
+		},
+		{
+			"id": "5246-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "New cipher suites MUST explicitly specify a PRF",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "Constrains cipher suite specifications."
+		},
+		{
+			"id": "5246-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "in general, SHOULD use the TLS PRF with SHA-256 or a stronger standard hash function",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "Constrains cipher suite specifications; the implemented cipher suites all use a PRF with SHA-256 or SHA-384."
+		},
+		{
+			"id": "5246-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "Implementations MUST NOT send record types not defined in this document unless negotiated by some extension.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "tls12_cid is sent only after connection_id is negotiated, and return_routability_check only after rrc is negotiated; DTLS 1.2 never sends ACK.",
+			"tls": {
+				"note": "TLS writes only handshake, alert, ChangeCipherSpec and application_data records (`EngineCore.SendStreamFlight`, `RecordProtection.Seal`); connection IDs and return_routability_check exist only in DTLS."
+			}
+		},
+		{
+			"id": "5246-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "If a TLS implementation receives an unexpected record type, it MUST send an unexpected_message alert.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Unexpected content types that pass authentication get unexpected_message (`EngineCore.DeliverDecrypted`, `Dispatch`), including a protected ChangeCipherSpec, which could only start renegotiation.",
+				"Unknown types in plaintext, and records that cannot be framed, are silently discarded as RFC 6347, Section 4.1.2.7 says."
+			],
+			"tls": {
+				"note": "A record of an unknown content type gets unexpected_message (`StreamRecords.GetRecordLength`), and so does a known type where it is not expected (`EngineCore.ProcessStreamRecord`)."
+			}
+		},
+		{
+			"id": "5246-6.1-1",
+			"sections": [
+				"6.1"
+			],
+			"quote": "These current states MUST be updated for each record processed.",
+			"level": "MUST",
+			"applies": "both"
+		},
+		{
+			"id": "5246-6.1-2",
+			"sections": [
+				"6.1"
+			],
+			"quote": "The sequence number MUST be set to zero whenever a connection state is made the active state.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each epoch creates a new `RecordProtection`, and `NextSequence` starts at 0."
+		},
+		{
+			"id": "5246-6.1-3",
+			"sections": [
+				"6.1"
+			],
+			"quote": "the first record transmitted under a particular connection state MUST use sequence number 0",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Epoch 1 starts at 0; the first record of epoch 0 of the server keeps the record number of the ClientHello instead, as RFC 6347, Section 4.2.1 says.",
+			"tls": {
+				"note": "Each TLS 1.2 key starts at sequence number 0 (`RecordProtection.NextSequence`)."
+			}
+		},
+		{
+			"id": "5246-6.2.1-1",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "multiple client messages of the same ContentType MAY be coalesced into a single TLSPlaintext record, or a single message MAY be fragmented across several records",
+			"level": "MAY",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"On sending, adjacent handshake messages of a flight and epoch share records and are fragmented as needed, and each alert goes whole in its own record.",
+				"On receipt, an alert fragmented across records is refused with decode_error (`EngineCore.HandleAlert`), because DTLS gives alert fragments nothing to reassemble them by across lost or reordered datagrams."
+			],
+			"severity": "low",
+			"fix": "Keep it; to reassemble alerts, keep the first byte of an odd DTLS 1.2 alert record only until the record of the same epoch with the next sequence number.",
+			"tls": {
+				"note": [
+					"Handshake messages are combined into and split across records on sending (`EngineCore.SendStreamFlight`, `StreamRecordWriter.Write`) and on receipt (`StreamRecords.TryTakeMessage`).",
+					"In TLS 1.2 a record may carry several alerts, and an alert may span records (`EngineCore.HandleAlert`, `StreamRecords.KeepAlertFragment`).",
+					"Before the version is known, the TLS 1.3 rule of one whole alert per record holds, unless the endpoint can negotiate only TLS 1.2 (`EngineCore.UsesRecordRules12`)."
+				]
+			}
+		},
+		{
+			"id": "5246-6.2.1-2",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "The length MUST NOT exceed 2^14.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"An oversized record received is discarded rather than answered with record_overflow (RFC 6347, Section 4.1.2.7).",
+				"Erratum 5026 (Reported) notes that RFC 6347, Section 4.1 writes this as a lowercase \"should not\"."
+			],
+			"tls": {
+				"note": "Records sent carry at most 2^14 bytes, or less under a negotiated limit (`StreamRecordWriter.Write`), and a longer plaintext received gets record_overflow (`StreamRecords.Open`)."
+			}
+		},
+		{
+			"id": "5246-6.2.1-3",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "Implementations MUST NOT send zero-length fragments of Handshake, Alert, or ChangeCipherSpec content types.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"Empty handshake messages also have the 12-byte header; ChangeCipherSpec is `[1]`; alerts are 2 bytes.",
+				"A protected empty record received gets unexpected_message."
+			],
+			"tls": {
+				"note": "`StreamRecordWriter.Write` never writes an empty record, and an empty handshake record received gets unexpected_message (`EngineCore.ProcessStreamRecord`)."
+			}
+		},
+		{
+			"id": "5246-6.2.1-4",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "Zero-length fragments of Application data MAY be sent",
+			"level": "MAY",
+			"applies": "both",
+			"note": "`Write` accepts empty messages, and `Read` hands over empty messages."
+		},
+		{
+			"id": "5246-6.2.1-5",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "Data of different TLS record layer content types MAY be interleaved.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Each record is handled on its own: handshake fragments are reassembled by offset, and alerts, application data and ACKs between them are handled as they arrive.",
+			"tls": {
+				"status": "partial",
+				"reason": [
+					"Records of different types are handled in arrival order (`EngineCore.ProcessStreamRecord`), but two cases get unexpected_message.",
+					"A ChangeCipherSpec inside a handshake message or an alert is refused, and so is any other record inside a handshake message before the version is known, when the TLS 1.3 rules hold unless the endpoint can negotiate only TLS 1.2 (`EngineCore.UsesRecordRules12`)."
+				],
+				"severity": "low",
+				"fix": "Keep it, since a ChangeCipherSpec inside a message has no defined meaning; to accept what a TLS 1.2 peer interleaves in its first message, apply the TLS 1.2 rules there whenever TLS 1.2 is enabled."
+			}
+		},
+		{
+			"id": "5246-6.2.1-6",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "records MUST be delivered to the network in the same order as they are protected by the record layer",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The output queue of `DtlsEngine` is first in, first out, and `DtlsTransport.SendAsync` sends the queued datagrams before it protects its own records (`Rfc9853ReturnRoutabilityConformanceTests.ChallengeOfTheTransportsOwnCheck_GoesAfterTheRecordsThatTheSessionProtectedBeforeIt`).",
+			"tls": {
+				"note": [
+					"The engine queues records first in, first out, and the outbound pump drains that queue into the transport before it seals more plaintext (`StreamConnection.Fill`).",
+					"Application callbacks that run during a step cannot change the connection (`StepGate.Enter`), so no KeyUpdate can switch the keys under a record being sealed.",
+					"`TlsStreamTests.Write_SendsTheRecordsThatAConcurrentReadQueued_BeforeItsOwn` shows a write's records following a KeyUpdate that a concurrent read queued; out of order, the peer would fail them with bad_record_mac."
+				]
+			}
+		},
+		{
+			"id": "5246-6.2.1-7",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "Recipients MUST receive and process interleaved application layer traffic during handshakes subsequent to the first one on a connection.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Renegotiation is not supported: the first message of a later handshake is refused with a warning no_renegotiation as soon as a record of it arrives (`EngineCore.HandleHandshakeRecord`), so no later handshake is ever under way.",
+			"tls": {
+				"note": "Renegotiation is not supported, and the first message of a later handshake is refused with a warning no_renegotiation (`EngineCore.ProcessStreamMessages`); application data between its records is delivered (`EngineCore.ProcessStreamRecord`)."
+			}
+		},
+		{
+			"id": "5246-6.2.3-1",
+			"sections": [
+				"6.2.3"
+			],
+			"quote": "The length MUST NOT exceed 2^14 + 2048.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The ciphertext is at most the plaintext plus an 8-byte explicit nonce, a 16-byte tag and a 1-byte inner type."
+		},
+		{
+			"id": "5246-6.2.3.3-1",
+			"sections": [
+				"6.2.3.3"
+			],
+			"quote": "Each AEAD cipher suite MUST specify how the nonce supplied to the AEAD operation is constructed",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": [
+				"Constrains cipher suite specifications.",
+				"The library builds AEAD nonces as RFC 5288, RFC 6655 and RFC 7905 say."
+			]
+		},
+		{
+			"id": "5246-6.2.3.3-2",
+			"sections": [
+				"6.2.3.3"
+			],
+			"quote": "the implicit part SHOULD be derived from key_block as client_write_iv and server_write_iv",
+			"level": "SHOULD",
+			"applies": "both"
+		},
+		{
+			"id": "5246-6.2.3.3-3",
+			"sections": [
+				"6.2.3.3"
+			],
+			"quote": "Each AEAD cipher MUST NOT produce an expansion of greater than 1024 bytes.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"At most an 8-byte explicit nonce plus a 16-byte tag.",
+				"Erratum 2390 (Held for Document Update) removes the sentence before it and leaves this one unchanged.",
+				"The test uses .NET `AesCcm` as a reference and is skipped on macOS, where `AesCcm.IsSupported` is false."
+			]
+		},
+		{
+			"id": "5246-6.2.3.3-4",
+			"sections": [
+				"6.2.3.3"
+			],
+			"quote": "If the decryption fails, a fatal bad_record_mac alert MUST be generated.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "RFC 6347, Section 4.1.2.1 lets DTLS discard the record instead, which the library does (6347-4.1.2.1-1).",
+			"tls": {
+				"note": "A TLS 1.2 record that fails to decrypt ends the connection with bad_record_mac (`StreamRecords.Open`, `RecordProtection.TryOpenStream12`)."
+			}
+		},
+		{
+			"id": "5246-7.1-1",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Immediately after sending this message, the sender MUST instruct the record layer to make the write pending state the write active state.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Writing ChangeCipherSpec into a datagram sets `WriteEpochs.ChangeCipherSpecSent`, and the Finished right after it uses epoch 1.",
+			"tls": {
+				"note": "The records of a flight that follow its ChangeCipherSpec go out under the new keys (`EngineCore.SendStreamFlight`), so the Finished right after it uses them."
+			}
+		},
+		{
+			"id": "5246-7.1-2",
+			"sections": [
+				"7.1"
+			],
+			"quote": "once the ChangeCipherSpec has been sent, the new CipherSpec MUST be used",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The test checks the other side: alerts before ChangeCipherSpec use epoch 0."
+		},
+		{
+			"id": "5246-7.1-3",
+			"sections": [
+				"7.1"
+			],
+			"quote": "a small window of time, during which the recipient must buffer the data, MAY exist",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "A descriptive sentence; DTLS discards application data of the new epoch that arrives early, as RFC 6347, Sections 4.1 and 4.2.4 say.",
+			"tls": {
+				"status": "not-applicable",
+				"reason": "A descriptive sentence: TLS reads records in order and switches read keys at the peer's ChangeCipherSpec (`StreamRecords.ActivateAtChangeCipherSpec`), so nothing needs buffering."
+			}
+		},
+		{
+			"id": "5246-7.2-1",
+			"sections": [
+				"7.2"
+			],
+			"quote": "the session identifier MUST be invalidated, preventing the failed session from being used to establish new connections",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A fatal alert, sent or received, removes the session from the client's cache and the server's session cache; the server's tickets are stateless and rely on the client.",
+				"A connection that ends otherwise leaves the session resumable, as Section 7.2.1 allows.",
+				"With a `TlsServerOptionsBase.SessionStore`, the server asks the store to invalidate the session, which `TlsMemorySessionStore` does reliably."
+			]
+		},
+		{
+			"id": "5246-7.2.1-1",
+			"sections": [
+				"7.2.1"
+			],
+			"quote": "The other party MUST respond with a close_notify alert of its own and close down the connection immediately, discarding any pending writes.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "After the handshake, the library answers close_notify with close_notify, after which `Write` returns `Closed` (`TransportLifecycleTests.CloseNotifyInTheDatagramThatCompletesTheHandshake_EndsTheData_AndIsAnsweredOverDtls12`); during the handshake it also answers close_notify first and then ends the handshake.",
+			"tls": {
+				"note": [
+					"The engine answers close_notify with close_notify, which `TlsStream` and `TlsPipe` send on their outbound pump (`Connection.Settle`); during the handshake it also answers first and then ends the handshake.",
+					"Pending writes are then discarded (`StreamConnection.PeerReadsNoMore`), and the answer goes out after the records already sealed (`TlsPipeTests.FlushAfterThePeersCloseNotify_InTls12_SaysThatThePeerReadsNoMore`)."
+				]
+			}
+		},
+		{
+			"id": "5246-7.2.1-2",
+			"sections": [
+				"7.2.1"
+			],
+			"quote": "the implementation MAY choose to close the transport without waiting for the responding close_notify",
+			"level": "MAY",
+			"applies": "both",
+			"note": "`DisposeAsync` sends close_notify and does not wait for an answer.",
+			"tls": {
+				"note": "`TlsStream.ShutdownAsync` sends close_notify without waiting for the answer, and reading may go on until it comes."
+			}
+		},
+		{
+			"id": "5246-7.2.2-1",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "Servers and clients MUST forget any session-identifiers, keys, and secrets associated with a failed connection.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"On failure, the keys are released and the secrets zeroed, and a fatal alert also removes the cached tickets and sessions (5246-7.2-1).",
+				"A resumption erases its copy of the master secret on any failure before the context takes it over (`FittingOrErased`, `SecretLifetimeTests.ResumptionOf12WhoseClockThrowsAsTheSessionIsChecked_ErasesTheMasterSecretItTook`).",
+				"The session cache clears a secret that it fails to keep (`SessionCacheTests.SessionThatTheCacheCannotKeep_AsTheClockThrows_HasItsSecretCleared`)."
+			]
+		},
+		{
+			"id": "5246-7.2.2-2",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "any connection terminated with a fatal alert MUST NOT be resumed",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Server tickets are stateless and rely on the client to remove them, so a client that missed the alert may still resume with its ticket."
+		},
+		{
+			"id": "5246-7.2.2-3",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "Whenever an implementation encounters a condition which is defined as a fatal alert, it MUST send the appropriate alert prior to closing the connection.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"After a fatal alert of the peer, no alert is sent back; invalid records silently discarded as RFC 6347 says do not count.",
+				"`DtlsTransport` sends the alert of a failed session before the failure ends the connection (`Rfc9853ReturnRoutabilityConformanceTests.ChallengeOfTheTransportsOwnCheckThatTheSessionFailsToSeal_EndsTheConnectionAfterItsAlertWentOut`)."
+			],
+			"tls": {
+				"note": [
+					"A fatal error queues its alert (`EngineCore.Fail`), which `TlsStream` and `TlsPipe` write to the transport before the error reaches the caller (`StreamConnectionTests.FatalAlert_IsWrittenToTheTransport_BeforeTheReadThatTheFailureEndsCompletes`).",
+					"The alert is best effort, and disposing waits for it at most `Connection.ClosingTimeout`; after a fatal alert of the peer, none is sent back."
+				]
+			}
+		},
+		{
+			"id": "5246-7.2.2-4",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "For all errors where an alert level is not explicitly specified, the sending party MAY determine at its discretion whether to treat this as a fatal error or not.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Only close_notify, no_renegotiation and user_canceled (followed by close_notify when abandoning the handshake) are sent as warnings; all other alerts are fatal."
+		},
+		{
+			"id": "5246-7.2.2-5",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "If the implementation chooses to send an alert but intends to close the connection immediately afterwards, it MUST send that alert at the fatal alert level.",
+			"level": "MUST",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.2.2-6",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "it SHOULD send a fatal alert to terminate the connection",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library never starts renegotiation, so it never receives no_renegotiation, and (D)TLS 1.2 warnings never end the connection."
+		},
+		{
+			"id": "5246-7.2.2-7",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "This alert also MUST be returned if an alert is sent because a TLSCiphertext decrypted in an invalid way",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "About the block length and padding of CBC; the library uses only AEAD."
+		},
+		{
+			"id": "5246-7.2.2-8",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "decryption_failed_RESERVED This alert was used in some earlier versions of TLS, and may have permitted certain attacks against the CBC mode [CBCATT]. It MUST NOT be sent by compliant implementations.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The enum has no 21."
+		},
+		{
+			"id": "5246-7.2.2-9",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "no_certificate_RESERVED This alert was used in SSLv3 but not any version of TLS. It MUST NOT be sent by compliant implementations.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The enum has no 41."
+		},
+		{
+			"id": "5246-7.2.2-10",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "export_restriction_RESERVED This alert was used in some earlier versions of TLS. It MUST NOT be sent by compliant implementations.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The enum has no 60."
+		},
+		{
+			"id": "5246-7.3-1",
+			"sections": [
+				"7.3"
+			],
+			"quote": "This secret MUST be quite long",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "Constrains specifications of new key exchange methods; RFC 8422, RFC 4279 and RFC 5489 specify the premaster secrets of the implemented suites."
+		},
+		{
+			"id": "5246-7.3-2",
+			"sections": [
+				"7.3"
+			],
+			"quote": "If the server has sent a CertificateRequest message, the client MUST send the Certificate message.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "When there is no suitable certificate, an empty Certificate is sent; the server requires Certificate to be received before it accepts ClientKeyExchange."
+		},
+		{
+			"id": "5246-7.3-3",
+			"sections": [
+				"7.3"
+			],
+			"quote": "Application data MUST NOT be sent prior to the completion of the first handshake",
+			"level": "MUST NOT",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.3-4",
+			"sections": [
+				"7.3"
+			],
+			"quote": "At this point, both client and server MUST send ChangeCipherSpec messages and proceed directly to Finished messages.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The abbreviated handshake; the server sends NewSessionTicket before ChangeCipherSpec, as RFC 5077, Section 3.1 says."
+		},
+		{
+			"id": "5246-7.3-5",
+			"sections": [
+				"7.3"
+			],
+			"quote": "Once the re-establishment is complete, the client and server MAY begin to exchange application layer data.",
+			"level": "MAY",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.4-1",
+			"sections": [
+				"7.4"
+			],
+			"quote": "The handshake protocol messages are presented below in the order they MUST be sent",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Messages are sent in order, and the receiver's state machine refuses messages out of order with unexpected_message."
+		},
+		{
+			"id": "5246-7.4-2",
+			"sections": [
+				"7.4"
+			],
+			"quote": "which SHOULD be ignored by the client if it arrives in the middle of a handshake",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "HelloRequest, while the handshake may still select DTLS 1.2 (5246-7.4.1.1-C2).",
+			"tls": {
+				"note": "A client ignores a HelloRequest during a handshake that may still select TLS 1.2 (`EngineCore.ProcessStreamMessages`, 5246-7.4.1.1-C2)."
+			}
+		},
+		{
+			"id": "5246-7.4.1.1-1",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "The HelloRequest message MAY be sent by the server at any time.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "Renegotiation is not supported (README)."
+		},
+		{
+			"id": "5246-7.4.1.1-2",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "Servers SHOULD NOT send a HelloRequest immediately upon the client's initial connection.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"basis": "HelloRequest is never sent."
+		},
+		{
+			"id": "5246-7.4.1.1-3",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "This message MAY be ignored by the client if it does not wish to renegotiate a session, or the client may, if it wishes, respond with a no_renegotiation alert.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "Ignored during a handshake that may still select DTLS 1.2 (5246-7.4.1.1-C2), and answered with a warning-level no_renegotiation after a DTLS 1.2 handshake.",
+			"tls": {
+				"note": "Ignored during a handshake that may still select TLS 1.2 (5246-7.4.1.1-C2), and answered with a warning-level no_renegotiation after a TLS 1.2 handshake (`EngineCore.ProcessStreamMessages`)."
+			}
+		},
+		{
+			"id": "5246-7.4.1.1-4",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "After sending a HelloRequest, servers SHOULD NOT repeat the request until the subsequent handshake negotiation is complete.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "HelloRequest is never sent."
+		},
+		{
+			"id": "5246-7.4.1.1-5",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "This message MUST NOT be included in the message hashes that are maintained throughout the handshake and used in the Finished messages and the certificate verify message.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "A HelloRequest that is ignored or refused is discarded before reassembly, so it never goes into the handshake records.",
+			"tls": {
+				"note": "A HelloRequest is ignored or refused before it reaches the handshake (`EngineCore.ProcessStreamMessages`), so it never goes into the transcript."
+			}
+		},
+		{
+			"id": "5246-7.4.1.2-1",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "The session identifier MAY be from an earlier connection, this connection, or from another currently active connection.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The client offers the session ID that a TLS 1.2 server gave an earlier connection, and the server resumes a cached session whatever connections still use it."
+		},
+		{
+			"id": "5246-7.4.1.2-2",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "servers MUST NOT place confidential information in session identifiers or let the contents of fake session identifiers cause any breach of security",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "A server session ID is 32 random bytes that only name an entry of its session cache, so a forged one gets a full handshake."
+		},
+		{
+			"id": "5246-7.4.1.2-3",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "the server MUST ignore those cipher suites, and process the remaining ones as usual",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server selects by its own list, and unknown values in the client's list (including SCSVs) do not affect the selection."
+		},
+		{
+			"id": "5246-7.4.1.2-4",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "This SHOULD be the latest (highest valued) version supported by the client.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "superseded",
+			"reason": "The library follows the revised rule, which gives the same result when only DTLS 1.2 is offered.",
+			"supersededBy": "RFC 9147, Section 5.3 (which obsoletes RFC 6347) and RFC 9846, Section 4.2.2 (which obsoletes RFC 5246): client_version no longer stands for the highest version, it \"MUST be set to {254, 253}\", and the version preference goes in supported_versions.",
+			"tls": {
+				"status": "superseded",
+				"reason": "The library follows the revised rule: client_version is always TLS 1.2 (0x0303), and TLS 1.3 goes in supported_versions.",
+				"supersededBy": "RFC 9846, Section 4.2.2 (which obsoletes RFC 5246): legacy_version no longer stands for the highest version, it \"MUST be set to 0x0303\", and the version preference goes in supported_versions."
+			}
+		},
+		{
+			"id": "5246-7.4.1.2-5",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "this vector MUST include at least the cipher_suite from that session",
+			"level": "MUST",
+			"applies": "client",
+			"note": "When the cipher suite of the ticket is not available, the ticket is not sent."
+		},
+		{
+			"id": "5246-7.4.1.2-6",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "it MUST include the compression_method from that session",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Always only null."
+		},
+		{
+			"id": "5246-7.4.1.2-7",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "This vector MUST contain, and all implementations MUST support, CompressionMethod.null.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The first half of the sentence: the list of the client is `[0]`."
+		},
+		{
+			"id": "5246-7.4.1.2-8",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "all implementations MUST support, CompressionMethod.null",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The second half of the sentence: only null is supported, and a ClientHello without null gets illegal_parameter."
+		},
+		{
+			"id": "5246-7.4.1.2-9",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "Clients MAY request extended functionality from servers by sending data in the extensions field.",
+			"level": "MAY",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.1.2-10",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "the client MAY abort the handshake",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The client aborts when the server does not answer extended_master_secret or renegotiation_info."
+		},
+		{
+			"id": "5246-7.4.1.2-11",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "A server MUST accept ClientHello messages both with and without the extensions field",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"Both forms parse, but a (D)TLS 1.2 ClientHello without extensions is refused for lacking extended_master_secret (RFC 7627, Section 5.2).",
+				"Erratum 3917 (Reported) notes that RFC 6347, Section 4.2.1 leaves extensions out of the structure; the library follows RFC 5246."
+			]
+		},
+		{
+			"id": "5246-7.4.1.2-12",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "it MUST check that the amount of data in the message precisely matches one of these formats",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The test is about the extension length, with the same parser."
+		},
+		{
+			"id": "5246-7.4.1.2-13",
+			"sections": [
+				"7.4.1.2"
+			],
+			"quote": "if not, then it MUST send a fatal \"decode_error\" alert",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The session and the stateless `VerifyClientHello` both answer decode_error, and a datagram that does not frame a complete ClientHello gets no answer."
+		},
+		{
+			"id": "5246-7.4.1.3-1",
+			"sections": [
+				"7.4.1.3"
+			],
+			"quote": "This structure is generated by the server and MUST be independently generated from the ClientHello.random.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The random comes from a random number generator; with (D)TLS 1.3 enabled, its last 8 bytes carry the downgrade sentinel of RFC 8446, Section 4.1.3."
+		},
+		{
+			"id": "5246-7.4.1.3-2",
+			"sections": [
+				"7.4.1.3"
+			],
+			"quote": "Clients MUST be prepared to do a full negotiation -- including negotiating new cipher suites -- during any handshake.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.1.4-1",
+			"sections": [
+				"7.4.1.4"
+			],
+			"quote": "An extension type MUST NOT appear in the ServerHello unless the same extension type appeared in the corresponding ClientHello.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"The only exception is renegotiation_info answering a lone SCSV, which RFC 5746, Section 3.6 allows.",
+				"`Rfc6347HandshakeTests.ServerHelloOf12_AnswersOnlyExtensionsOfTheClientHello` leaves each extension out of the ClientHello in turn and checks the ServerHello leaves it out too."
+			]
+		},
+		{
+			"id": "5246-7.4.1.4-2",
+			"sections": [
+				"7.4.1.4"
+			],
+			"quote": "it MUST abort the handshake with an unsupported_extension fatal alert",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Only extension types that the ClientHello had are accepted."
+		},
+		{
+			"id": "5246-7.4.1.4-3",
+			"sections": [
+				"7.4.1.4"
+			],
+			"quote": "the extensions MAY appear in any order",
+			"level": "MAY",
+			"applies": "both",
+			"note": "(D)TLS 1.2 does not restrict the order."
+		},
+		{
+			"id": "5246-7.4.1.4-4",
+			"sections": [
+				"7.4.1.4"
+			],
+			"quote": "There MUST NOT be more than one extension of the same type.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Each extension is sent only once; a duplicate received gets illegal_parameter."
+		},
+		{
+			"id": "5246-7.4.1.4-5",
+			"sections": [
+				"7.4.1.4"
+			],
+			"quote": "it SHOULD send the same extensions as it would send if it were not attempting resumption",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "Only session_ticket carries the ticket, and legacy_session_id carries the session ID or, with a ticket, a random one as RFC 5077, Section 3.4 allows."
+		},
+		{
+			"id": "5246-7.4.1.4.1-1",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "It MUST NOT appear in this extension.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "anonymous is not listed."
+		},
+		{
+			"id": "5246-7.4.1.4.1-2",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "If the client supports only the default hash and signature algorithms (listed in this section), it MAY omit the signature_algorithms extension.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "superseded",
+			"reason": "Every ClientHello carries signature_algorithms (9155-2-1), and the library does not support the SHA-1 defaults either.",
+			"supersededBy": "RFC 9155, Section 2 (which updates RFC 5246): \"Clients MUST include the signature_algorithms extension\"."
+		},
+		{
+			"id": "5246-7.4.1.4.1-3",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "it MUST send the signature_algorithms extension, listing the algorithms it is willing to accept",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.1.4.1-4",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "If the client does not send the signature_algorithms extension, the server MUST do the following:",
+			"level": "MUST",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"RFC 9155 changes this: clients must send signature_algorithms, and servers must not use SHA-1, which all the defaults here use.",
+				"The library treats a missing extension as an empty list, so certificate suites fail with handshake_failure and PSK suites are unaffected."
+			],
+			"supersededBy": "RFC 9155, Sections 2 and 4 (which update RFC 5246): the client must send this extension, and the server must not use SHA-1 in ServerKeyExchange, while the defaults of this requirement are all {sha1,*}."
+		},
+		{
+			"id": "5246-7.4.1.4.1-5",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "Clients MUST NOT offer it if they are offering prior versions.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "Only (D)TLS 1.2 and 1.3 are supported, and no older version is offered (RFC 8996)."
+		},
+		{
+			"id": "5246-7.4.1.4.1-6",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "Servers MUST NOT send this extension.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "ServerHello does not have it; the client answers it with illegal_parameter."
+		},
+		{
+			"id": "5246-7.4.1.4.1-7",
+			"sections": [
+				"7.4.1.4.1"
+			],
+			"quote": "TLS servers MUST support receiving this extension.",
+			"level": "MUST",
+			"applies": "server"
+		},
+		{
+			"id": "5246-7.4.2-1",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "The server MUST send a Certificate message whenever the agreed-upon key exchange method uses certificates for authentication",
+			"level": "MUST",
+			"applies": "server",
+			"note": "Not sent in an abbreviated handshake, as RFC 5077 says."
+		},
+		{
+			"id": "5246-7.4.2-2",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "The certificate MUST be appropriate for the negotiated cipher suite's key exchange algorithm and any negotiated extensions.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.2-3",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "The sender's certificate MUST come first in the list.",
+			"level": "MUST",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.4.2-4",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "Each following certificate MUST directly certify the one preceding it.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The chain is sent in the order given to `TlsCertificateContext.Create`, which throws `ArgumentException` when an issuer does not match the next subject."
+		},
+		{
+			"id": "5246-7.4.2-5",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "the self-signed certificate that specifies the root certificate authority MAY be omitted from the chain",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The caller decides whether to include the root, and the chain is sent as given."
+		},
+		{
+			"id": "5246-7.4.2-6",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "Note that a client MAY send no certificates if it does not have an appropriate certificate to send in response to the server's authentication request.",
+			"level": "MAY",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.2-7",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "The certificate type MUST be X.509v3, unless explicitly negotiated otherwise",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The certificate type is X.509v3, unless RawPublicKey is negotiated (see `rfc7250.md`).",
+				"`TlsCertificateContext.Create` refuses a local certificate that is not v3, and a client answers a non-v3 server leaf with unsupported_certificate before validation.",
+				"The versions of intermediate and root certificates are left to the validator."
+			]
+		},
+		{
+			"id": "5246-7.4.2-8",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "The end entity certificate's public key (and associated restrictions) MUST be compatible with the selected key exchange algorithm.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.2-9",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "RSA public key; the certificate MUST allow the ... key to be used for signing",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.2-10",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "the digitalSignature bit MUST be set if the key usage extension is present",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.2-11",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "ECDSA-capable public key; the certificate MUST allow the key to be used for signing with the hash algorithm that will be employed in the server key exchange message",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.2-12",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "The public key MUST use a curve and point format supported by the client, as described in [TLSECC].",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The only point format is uncompressed (RFC 8422, Section 5.1.2)."
+		},
+		{
+			"id": "5246-7.4.2-13",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "If the client provided a \"signature_algorithms\" extension, then all certificates provided by the server MUST be signed by a hash/signature algorithm pair that appears in that extension.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The library enforces this as a MUST: each certificate of the chain that is not self-signed must use a signature algorithm in the client's signature_algorithms_cert, or else signature_algorithms (`CanNegotiate12`).",
+				"A certificate whose chain fails this is skipped, and when none passes, the server answers handshake_failure.",
+				"(D)TLS 1.3 is not bound by this, see 9846-4.5.1.2-11."
+			]
+		},
+		{
+			"id": "5246-7.4.2-14",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "a certificate containing a key for one signature algorithm MAY be signed using a different signature algorithm",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The validator of the context (by default `PlatformCertificateValidator`) validates the chain and does not require the signature algorithm to match the key algorithm."
+		},
+		{
+			"id": "5246-7.4.2-15",
+			"sections": [
+				"7.4.2"
+			],
+			"quote": "If the server has a single certificate, it SHOULD attempt to validate that it meets these criteria.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"`TlsCertificateContext.Create` checks the version, key type, curve, RSA length and KeyUsage of each certificate.",
+				"Each handshake checks the conditions that depend on the client, and takes the first certificate that meets them (`SelectSuite12`)."
+			]
+		},
+		{
+			"id": "5246-7.4.3-1",
+			"sections": [
+				"7.4.3"
+			],
+			"quote": "Other key exchange algorithms, such as those defined in [TLSECC], MUST specify whether the ServerKeyExchange message is sent or not",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "Constrains key exchange specifications."
+		},
+		{
+			"id": "5246-7.4.3-2",
+			"sections": [
+				"7.4.3"
+			],
+			"quote": "If the client has offered the \"signature_algorithms\" extension, the signature algorithm and hash algorithm MUST be a pair listed in that extension.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When an RSA key cannot sign RSASSA-PSS, as on some TPMs and smart cards, it signs again with an `rsa_pkcs1_*` scheme that the client also lists (`SignatureSchemes.SelectRsaPkcs1`), and fails with internal_error when there is none (`HandshakeContext.Sign`)."
+		},
+		{
+			"id": "5246-7.4.3-3",
+			"sections": [
+				"7.4.3"
+			],
+			"quote": "the server MUST check any candidate cipher suites against the \"signature_algorithms\" extension before selecting them",
+			"level": "MUST",
+			"applies": "server",
+			"note": "`CanNegotiate12` requires a usable signature scheme, and otherwise skips the cipher suite."
+		},
+		{
+			"id": "5246-7.4.3-4",
+			"sections": [
+				"7.4.3"
+			],
+			"quote": "the hash and signature algorithms MUST be compatible with the key in the server's end-entity certificate",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The client also checks, and answers illegal_parameter when it does not match."
+		},
+		{
+			"id": "5246-7.4.3-5",
+			"sections": [
+				"7.4.3"
+			],
+			"quote": "RSA keys MAY be used with any permitted hash algorithm, subject to restrictions in the certificate, if any.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "SHA-256, SHA-384 and SHA-512; id-RSASSA-PSS keys are limited by their parameters."
+		},
+		{
+			"id": "5246-7.4.4-1",
+			"sections": [
+				"7.4.4"
+			],
+			"quote": "If the certificate_authorities list is empty, then the client MAY send any certificate of the appropriate ClientCertificateType",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"The server sends an empty CA list unless `TlsServerOptionsBase.ClientCertificateIssuers` is set (`EngineCore.ServerHandshake.ContinueClientHello12`).",
+				"The client answers an empty name in the list with decode_error."
+			]
+		},
+		{
+			"id": "5246-7.4.4-2",
+			"sections": [
+				"7.4.4"
+			],
+			"quote": "Any certificates provided by the client MUST be signed using a hash/signature algorithm pair found in supported_signature_algorithms.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A (D)TLS 1.2 client certificate whose chain uses a signature pair that CertificateRequest does not list is not suitable, so the client sends an empty Certificate as Section 7.4.6 says.",
+				"The server lists all the schemes it supports.",
+				"Erratum 2865 (Verified) makes the list `<2..2^16-2>`, and the client answers an empty or odd-length list with decode_error (`CertificateRequestMessage.Parse12`)."
+			]
+		},
+		{
+			"id": "5246-7.4.4-3",
+			"sections": [
+				"7.4.4"
+			],
+			"quote": "The end-entity certificate provided by the client MUST contain a key that is compatible with certificate_types.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "rsa_sign for RSA and ecdsa_sign for ECDSA; otherwise an empty certificate."
+		},
+		{
+			"id": "5246-7.4.4-4",
+			"sections": [
+				"7.4.4"
+			],
+			"quote": "If the key is a signature key, it MUST be usable with some hash/signature algorithm pair in supported_signature_algorithms.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.5-1",
+			"sections": [
+				"7.4.5"
+			],
+			"quote": "Upon receipt of the ServerHelloDone message, the client SHOULD verify that the server provided a valid certificate, if required, and check that the server hello parameters are acceptable.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "After ServerHelloDone, the certificate goes to the caller for validation through `NeedsCertificateValidation`."
+		},
+		{
+			"id": "5246-7.4.6-1",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "If no suitable certificate is available, the client MUST send a certificate message containing no certificates.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.6-2",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "the server MAY at its discretion either continue the handshake without client authentication, or respond with a fatal handshake_failure alert",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"Both behaviors are available: with `ClientCertificateRequired`, an empty certificate gets handshake_failure, and with only `ClientCertificateRequested`, the handshake goes on unauthenticated and `GetRemoteCertificate` returns null.",
+				"(D)TLS 1.2 has no certificate_required, so a refusal gets handshake_failure."
+			]
+		},
+		{
+			"id": "5246-7.4.6-3",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "the server MAY at its discretion either continue the handshake (considering the client unauthenticated) or send a fatal alert",
+			"level": "MAY",
+			"applies": "server",
+			"note": "A failed validation gets the Section 7.2.2 alert for its cause, such as unknown_ca or certificate_expired, and certificate_unknown for `CertificateValidationError.Unspecified`; see 9846-4.5.1.2-14."
+		},
+		{
+			"id": "5246-7.4.6-4",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "The certificate MUST be appropriate for the negotiated cipher suite's key exchange algorithm, and any negotiated extensions.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.6-5",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "The certificate type MUST be X.509v3, unless explicitly negotiated otherwise",
+			"level": "MUST",
+			"applies": "client",
+			"note": "As 5246-7.4.2-7: client certificates must also be v3 (`TlsCertificateContext.Create`), and a server answers a non-v3 client certificate with unsupported_certificate."
+		},
+		{
+			"id": "5246-7.4.6-6",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "RSA public key; the certificate MUST allow the key to be used for signing with the signature scheme and hash algorithm that will be employed in the certificate verify message",
+			"level": "MUST",
+			"applies": "client",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.6-7",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "ECDSA-capable public key; the certificate MUST allow the key to be used for signing with the hash algorithm that will be employed in the certificate verify message",
+			"level": "MUST",
+			"applies": "client",
+			"note": "When the KeyUsage of the local certificate lacks digitalSignature, `TlsCertificateContext.Create` refuses it at once."
+		},
+		{
+			"id": "5246-7.4.6-8",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "the public key MUST use a curve and point format supported by the server",
+			"level": "MUST",
+			"applies": "client",
+			"status": "partial",
+			"reason": "The (D)TLS 1.2 CertificateRequest has no list of curves, so the client cannot know which curves the server supports and does not check.",
+			"severity": "low",
+			"fix": "None is needed, because the client has no way to check.",
+			"untestable": "The client does not check the curve of its key against the server, so there is no behavior to test."
+		},
+		{
+			"id": "5246-7.4.6-9",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "one of the certificates in the certificate chain SHOULD be issued by one of the listed CAs",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"When the CA list is not empty, the client sends the first certificate of its context whose chain has an issuer in the list, or an empty Certificate when none does.",
+				"When the list is empty, it sends its certificate anyway, as Section 7.4.6 allows.",
+				"`ClientAuthenticationTests.ClientCertificateIssuers_AreTheAuthoritiesThatGuideTheClient` tests the selection end to end, and a caller can choose per server with `GetAcceptableIssuers` and `SetClientCertificateContext`."
+			]
+		},
+		{
+			"id": "5246-7.4.6-10",
+			"sections": [
+				"7.4.6"
+			],
+			"quote": "The certificates MUST be signed using an acceptable hash/signature algorithm pair, as described in Section 7.4.4.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "As 5246-7.4.4-2: when this cannot be met, the client sends an empty certificate, as this section allows."
+		},
+		{
+			"id": "5246-7.4.7-1",
+			"sections": [
+				"7.4.7"
+			],
+			"quote": "It MUST immediately follow the client certificate message, if it is sent.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.7-2",
+			"sections": [
+				"7.4.7"
+			],
+			"quote": "Otherwise, it MUST be the first message sent by the client after it receives the ServerHelloDone message.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "5246-7.4.8-1",
+			"sections": [
+				"7.4.8"
+			],
+			"quote": "When sent, it MUST immediately follow the client key exchange message.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The server requires ClientKeyExchange to be received first, and does not accept Finished before it receives CertificateVerify."
+		},
+		{
+			"id": "5246-7.4.8-2",
+			"sections": [
+				"7.4.8"
+			],
+			"quote": "The hash and signature algorithms used in the signature MUST be one of those present in the supported_signature_algorithms field of the CertificateRequest message.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The server records the schemes it listed in CertificateRequest (`EngineCore.ServerHandshake._requestedSignatureSchemes`), and verification answers any other scheme with illegal_parameter.",
+				"A client RSA key that cannot sign RSASSA-PSS falls back to a listed `rsa_pkcs1_*` scheme, as in 5246-7.4.3-2."
+			]
+		},
+		{
+			"id": "5246-7.4.8-3",
+			"sections": [
+				"7.4.8"
+			],
+			"quote": "the hash and signature algorithms MUST be compatible with the key in the client's end-entity certificate",
+			"level": "MUST",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.4.8-4",
+			"sections": [
+				"7.4.8"
+			],
+			"quote": "RSA keys MAY be used with any permitted hash algorithm, subject to restrictions in the certificate, if any.",
+			"level": "MAY",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.4.9-1",
+			"sections": [
+				"7.4.9"
+			],
+			"quote": "Recipients of Finished messages MUST verify that the contents are correct.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "A constant-time comparison; a mismatch gets decrypt_error."
+		},
+		{
+			"id": "5246-7.4.9-2",
+			"sections": [
+				"7.4.9"
+			],
+			"quote": "For the PRF defined in Section 5, the Hash MUST be the Hash used as the basis for the PRF.",
+			"level": "MUST",
+			"applies": "both"
+		},
+		{
+			"id": "5246-7.4.9-3",
+			"sections": [
+				"7.4.9"
+			],
+			"quote": "Any cipher suite which defines a different PRF MUST also define the Hash to use in the Finished computation.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "Constrains cipher suite specifications."
+		},
+		{
+			"id": "5246-7.4.9-4",
+			"sections": [
+				"7.4.9"
+			],
+			"quote": "Future cipher suites MAY specify other lengths",
+			"level": "MAY",
+			"status": "not-applicable",
+			"reason": "Constrains cipher suite specifications."
+		},
+		{
+			"id": "5246-7.4.9-5",
+			"sections": [
+				"7.4.9"
+			],
+			"quote": "but such length MUST be at least 12 bytes",
+			"level": "MUST",
+			"applies": "both",
+			"note": "All cipher suites use 12 bytes."
+		},
+		{
+			"id": "5246-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "a TLS-compliant application MUST implement the cipher suite TLS_RSA_WITH_AES_128_CBC_SHA",
+			"level": "MUST",
+			"applies": "both",
+			"status": "superseded",
+			"reason": [
+				"RFC 10015, Section 4 forbids RSA key exchange cipher suites in (D)TLS 1.2, this one included, as they have no forward secrecy.",
+				"The library implements only AEAD ECDHE and PSK suites, and configuring this one makes creating the context throw `NotSupportedException`.",
+				"Erratum 6572 (Rejected) wanted to replace it with TLS_RSA_WITH_AES_128_GCM_SHA256."
+			],
+			"supersededBy": "RFC 10015, Section 4 (which updates RFC 5246): \"Clients MUST NOT offer and servers MUST NOT select RSA cipher suites in (D)TLS 1.2 connections\"; RFC 9325, Section 4.2.1 had already stated \"SHOULD NOT support this cipher suite\"."
+		},
+		{
+			"id": "5246-A.5-1",
+			"sections": [
+				"A.5"
+			],
+			"quote": "TLS_NULL_WITH_NULL_NULL is specified and is the initial state of a TLS connection during the first handshake on that channel, but MUST NOT be negotiated",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Not in the cipher suite table; the client refuses cipher suites that it did not offer."
+		},
+		{
+			"id": "5246-A.5-2",
+			"sections": [
+				"A.5"
+			],
+			"quote": "These cipher suites MUST NOT be used by TLS 1.2 implementations unless the application layer has specifically requested to allow anonymous key exchange.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Anonymous cipher suites are not supported."
+		},
+		{
+			"id": "5246-E.1-1",
+			"sections": [
+				"E.1"
+			],
+			"quote": "If the version chosen by the server is not supported by the client (or not acceptable), the client MUST send a \"protocol_version\" alert message and close the connection.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "In (D)TLS, `HandleServerHello` answers an unoffered version in legacy_version with protocol_version; an unoffered version in supported_versions gets illegal_parameter (RFC 9846, Section 4.3.1)."
+		},
+		{
+			"id": "5246-E.1-2",
+			"sections": [
+				"E.1"
+			],
+			"quote": "it MUST reply according to the highest version supported by the server",
+			"level": "MUST",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"RFC 9846 revises the rule: versions above TLS 1.2 are negotiated by supported_versions, and legacy_version stays 0x0303 ({254, 253} in DTLS).",
+				"The library follows it: it negotiates the highest common version in supported_versions, and a legacy_version above 1.2 gets protocol_version (`ClientHelloVerifier.SelectProtocol`)."
+			],
+			"supersededBy": "RFC 9846, Section 4.2.2 and RFC 9846, Appendix E.5, and erratum 9040 (Verified) to RFC 9846, Appendix E.2: a server negotiates a version above 1.2 by supported_versions alone, and aborts with protocol_version on a ClientHello.legacy_version other than 1.2."
+		},
+		{
+			"id": "5246-E.1-3",
+			"sections": [
+				"E.1"
+			],
+			"quote": "If server supports (or is willing to use) only versions greater than client_version, it MUST send a \"protocol_version\" alert message and close the connection.",
+			"level": "MUST",
+			"applies": "server"
+		},
+		{
+			"id": "5246-E.1-4",
+			"sections": [
+				"E.1"
+			],
+			"quote": "it SHOULD initiate the connection in that native protocol",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "conforming",
+			"reason": [
+				"This SHOULD allows the exception, which RFC 9846, Appendix E.1 restates for tickets: with a DTLS 1.2 ticket and DTLS 1.3 enabled, the client still prefers DTLS 1.3 and uses the ticket only if the server selects DTLS 1.2.",
+				"A server that has moved to DTLS 1.3 then negotiates it with a full handshake instead of resuming."
+			],
+			"tls": {
+				"status": "conforming",
+				"reason": [
+					"This SHOULD allows the exception, which RFC 9846, Appendix E.1 restates for tickets: with a TLS 1.2 session and TLS 1.3 enabled, the client still prefers TLS 1.3 and uses the session only if the server selects TLS 1.2.",
+					"A server that has moved to TLS 1.3 then negotiates it with a full handshake instead of resuming."
+				]
+			}
+		},
+		{
+			"id": "5246-E.1-5",
+			"sections": [
+				"E.1"
+			],
+			"quote": "TLS servers compliant with this specification MUST accept any value {03,XX} as the record layer version number for ClientHello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "In DTLS this is {254,XX}; the version field of plaintext records is not checked.",
+			"tls": {
+				"note": "The record version of unprotected records is not checked (`StreamRecords.GetRecordLength`), so a ClientHello in a record of any {03,XX} is read."
+			}
+		},
+		{
+			"id": "5246-E.1-6",
+			"sections": [
+				"E.1"
+			],
+			"quote": "TLS clients that wish to negotiate with older servers MAY send any value {03,XX} as the record layer version number.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"In DTLS this is {254,XX}: the records of the initial ClientHello say DTLS 1.0, and every other record says DTLS 1.2 (`OutgoingFlight.InitialClientHello`, `WriteEpochs.Write`).",
+				"The ClientHello never offers DTLS 1.0, which RFC 8996 forbids."
+			],
+			"tls": {
+				"note": [
+					"The record of the initial ClientHello says TLS 1.0 (0x0301), and every later record says TLS 1.2 (`EngineCore.SendStreamFlight`).",
+					"The ClientHello never offers TLS 1.0 or 1.1 (8996-4-2, 8996-5-2)."
+				]
+			}
+		},
+		{
+			"id": "5246-5-C1",
+			"kind": "convention",
+			"sections": [
+				"5"
+			],
+			"quote": "It should be included in the exact form it is given without a length byte or trailing null character.",
+			"applies": "both",
+			"note": "Each label goes into `HashFunctions.Prf` as its ASCII bytes alone, and `Rfc5705ExporterTests` checks the exporter against an independent PRF."
+		},
+		{
+			"id": "5246-6.1-C1",
+			"kind": "convention",
+			"sections": [
+				"6.1"
+			],
+			"quote": "If a TLS implementation would need to wrap a sequence number, it must renegotiate instead.",
+			"applies": "both",
+			"note": "RFC 6347, Section 4.1 turns this into abandoning or rehandshaking (6347-4.1-8), and the library, which does not renegotiate, ends the connection before the record number wraps.",
+			"tls": {
+				"note": "The connection ends with close_notify at the usage limit of the key (`RecordProtection.Seal`), long before the sequence number could wrap."
+			}
+		},
+		{
+			"id": "5246-7.2.1-C1",
+			"kind": "convention",
+			"sections": [
+				"7.2.1"
+			],
+			"quote": "the TLS implementation must receive the responding close_notify alert before indicating to the application layer that the TLS connection has ended",
+			"applies": "both",
+			"note": "As 9846-6.1-9: `DtlsEngine` returns `Closed` only after close_notify, and `DtlsTransport.ReceiveAsync` returns -1 only then.",
+			"tls": {
+				"note": [
+					"`TlsEngine` returns Closed only after close_notify (`EngineCore.StreamRead`), and only then does a read of `TlsStream` return 0 or a read of `TlsPipe` return IsCompleted.",
+					"The end of the transport without close_notify throws IOException (`StreamConnection.ReadRecords`, `TlsPipe.Core.PipeInput.ReadAsync`), so truncation is never mistaken for a clean end."
+				]
+			}
+		},
+		{
+			"id": "5246-7.2.2-C1",
+			"kind": "convention",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "is always fatal and should never be observed in communication between proper implementations",
+			"applies": "both",
+			"note": [
+				"Said of unexpected_message, bad_record_mac, record_overflow, decompression_failure and decode_error.",
+				"The library sends unexpected_message and decode_error only as fatal alerts, and never sends the others, since DTLS discards such records and only null compression is supported."
+			],
+			"tls": {
+				"note": [
+					"Said of unexpected_message, bad_record_mac, record_overflow, decompression_failure and decode_error.",
+					"TLS sends all but decompression_failure, and only as fatal alerts (5246-7.2.2-4)."
+				]
+			}
+		},
+		{
+			"id": "5246-7.2.2-C2",
+			"kind": "convention",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "This alert should be followed by a close_notify.",
+			"applies": "both",
+			"note": "Said of user_canceled: `DtlsEngine.Shutdown` during the handshake writes user_canceled and close_notify in one datagram (9846-6.1-7)."
+		},
+		{
+			"id": "5246-7.2.2-C3",
+			"kind": "convention",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "Either of these would normally lead to renegotiation; when that is not appropriate, the recipient should respond with this alert.",
+			"applies": "both",
+			"note": [
+				"Said of no_renegotiation: after a DTLS 1.2 handshake, a client answers a HelloRequest, and a server a ClientHello, with a warning no_renegotiation.",
+				"A HelloRequest that a server receives, or a ClientHello that a client receives, is an unexpected message (`EngineCore.HandleHandshakeRecord`).",
+				"No warning follows this end's close_notify (`SessionTests.RenegotiationOf12_ThatArrivesAfterTheCloseNotify_IsNotRefused`)."
+			],
+			"tls": {
+				"note": [
+					"After a TLS 1.2 handshake, a client answers a HelloRequest, and a server a ClientHello, with a warning no_renegotiation (`EngineCore.ProcessStreamMessages`); the opposite messages are unexpected (`EngineCore.HandlePostHandshake`).",
+					"Requests that arrive while the last warning still waits to go out share it (`StreamRecordWriter.IsWaiting`), so a peer that never reads cannot queue up warnings.",
+					"No warning follows this end's close_notify (`SessionTests.RenegotiationOf12_ThatArrivesAfterTheCloseNotify_IsNotRefused`)."
+				]
+			}
+		},
+		{
+			"id": "5246-7.2.2-C4",
+			"kind": "convention",
+			"sections": [
+				"7.2.2"
+			],
+			"quote": "This message is always a warning.",
+			"applies": "both",
+			"note": "Said of no_renegotiation: it goes out at the warning level only, and the connection goes on (5246-7.2.2-C3, 5746-4.2-2).",
+			"tls": {
+				"note": "Said of no_renegotiation: it goes out at the warning level only, and the connection goes on (`EngineCore.ProcessStreamMessages`, 5246-7.2.2-C3, 5746-4.2-2)."
+			}
+		},
+		{
+			"id": "5246-7.4.1.1-C1",
+			"kind": "convention",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "HelloRequest is a simple notification that the client should begin the negotiation process anew. In response, the client should send a ClientHello message when convenient.",
+			"applies": "client",
+			"status": "conforming",
+			"reason": [
+				"The client does not renegotiate, which 5246-7.4.1.1-3 allows: it ignores or refuses a HelloRequest (5246-7.4.1.1-C2, 5246-7.2.2-C3).",
+				"A server that wants new keys or a client certificate has to start a new connection."
+			]
+		},
+		{
+			"id": "5246-7.4.1.1-C2",
+			"kind": "convention",
+			"sections": [
+				"7.4.1.1"
+			],
+			"quote": "This message will be ignored by the client if the client is currently negotiating a session.",
+			"applies": "client",
+			"note": [
+				"A client ignores a HelloRequest that arrives before its handshake completes while the handshake may still select DTLS 1.2 (`EngineCore.HandleHandshakeRecord`).",
+				"Once DTLS 1.3 is certain, the message goes to the handshake like any other (9846-4-2)."
+			],
+			"tls": {
+				"note": [
+					"A client ignores a HelloRequest that arrives before its handshake completes while the handshake may still select TLS 1.2 (`EngineCore.ProcessStreamMessages`).",
+					"Once TLS 1.3 is certain, the handshake refuses it with unexpected_message (9846-4-2)."
+				]
+			}
+		},
+		{
+			"id": "5246-7.4.1.3-C1",
+			"kind": "convention",
+			"sections": [
+				"7.4.1.3"
+			],
+			"quote": "This indicates a resumed session and dictates that the parties must proceed directly to the Finished messages.",
+			"applies": "both",
+			"note": "A server that resumes sends ServerHello, the NewSessionTicket it promised if any, ChangeCipherSpec and Finished (`EngineCore.ServerHandshake.TryResume12`); a client that sees its session resumed waits for them (`EngineCore.ClientHandshake.ResumeSession12`)."
+		},
+		{
+			"id": "5246-7.4.1.3-C2",
+			"kind": "convention",
+			"sections": [
+				"7.4.1.3"
+			],
+			"quote": "If a session is resumed, it must be resumed using the same cipher suite it was originally negotiated with.",
+			"applies": "both",
+			"note": "The server resumes only when the ClientHello offers the session's cipher suite, and a client answers a resumption with another suite with illegal_parameter (`EngineCore.ClientHandshake.ResumeSession12`)."
+		},
+		{
+			"id": "5246-8.1-C1",
+			"kind": "convention",
+			"sections": [
+				"8.1"
+			],
+			"quote": "The pre_master_secret should be deleted from memory once the master_secret has been computed.",
+			"applies": "both",
+			"note": "`HandshakeContext.DeriveKeys12` zeroes it, and the shared secret it came from, as soon as the extended master secret is derived."
+		},
+		{
+			"id": "5246-A.5-C1",
+			"kind": "convention",
+			"sections": [
+				"A.5"
+			],
+			"quote": "Any Diffie-Hellman certificate provided by the client must use the parameters (group and generator) described by the server.",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There are no DH cipher suites and no fixed_dh client certificate types: the (D)TLS 1.2 cipher suites are ECDHE and PSK ones."
+		},
+		{
+			"id": "5246-D.1-C1",
+			"kind": "convention",
+			"sections": [
+				"D.1"
+			],
+			"quote": "Care must be taken in designing and seeding PRNGs.",
+			"applies": "both",
+			"untestable": "The source of random numbers cannot be observed from outside the library.",
+			"note": "As 9846-C.1-1: the library takes its random numbers from `RandomNumberGenerator`, which the operating system seeds."
+		},
+		{
+			"id": "5246-D.2-C1",
+			"kind": "convention",
+			"sections": [
+				"D.2"
+			],
+			"quote": "Implementations are responsible for verifying the integrity of certificates and should generally support certificate revocation messages.",
+			"applies": "both",
+			"note": "The `ICertificateValidator` of the context verifies the peer's chain, and checks revocation only when its policy asks (9325-7.5-1)."
+		},
+		{
+			"id": "5246-D.2-C2",
+			"kind": "convention",
+			"sections": [
+				"D.2"
+			],
+			"quote": "Certificates should always be verified to ensure proper signing by a trusted Certificate Authority (CA).",
+			"applies": "both",
+			"note": "Every peer chain goes through the validator of the context before the handshake goes on, and a raw public key goes to `RawPublicKeyValidationCallback` instead."
+		},
+		{
+			"id": "5246-D.3-C1",
+			"kind": "convention",
+			"sections": [
+				"D.3"
+			],
+			"quote": "Applications should also enforce minimum and maximum key sizes.",
+			"applies": "both",
+			"note": "An RSA key of the peer needs 2048 to 16384 bits, and a local one 2048 bits at least (9325-4.5-3, 9846-C.2-1); EC keys are on P-256, P-384 or P-521, or Ed25519 or Ed448."
+		},
+		{
+			"id": "5246-F.1.1-C1",
+			"kind": "convention",
+			"sections": [
+				"F.1.1"
+			],
+			"quote": "If the server is authenticated, its certificate message must provide a valid certificate chain leading to an acceptable certificate authority.",
+			"applies": "client",
+			"note": "The client validates the chain of the server with the validator of the context, and fails the handshake when it does not lead to a trust anchor."
+		},
+		{
+			"id": "5246-F.1.1-C2",
+			"kind": "convention",
+			"sections": [
+				"F.1.1"
+			],
+			"quote": "Similarly, authenticated clients must supply an acceptable certificate to the server.",
+			"applies": "server",
+			"note": "The server validates the chain of a client that sends one with the validator of the context, and fails the handshake when it is not acceptable; with `ClientCertificateRequired`, a client without one fails too."
+		},
+		{
+			"id": "5246-F.1.4-C1",
+			"kind": "convention",
+			"sections": [
+				"F.1.4"
+			],
+			"quote": "If either party suspects that the session may have been compromised, or that certificates may have expired or been revoked, it should force a full handshake.",
+			"applies": "both",
+			"note": [
+				"A ticket or session does not resume past the expiry of either certificate, nor after a fatal alert (5246-7.2-1).",
+				"Revocation is not checked again on resumption, so a revoked certificate stays resumable until the ticket or session expires."
+			]
+		},
+		{
+			"id": "5246-F.1.4-C2",
+			"kind": "convention",
+			"sections": [
+				"F.1.4"
+			],
+			"quote": "Applications that may be run in relatively insecure environments should not write session IDs to stable storage.",
+			"applies": "both",
+			"basis": [
+				"Session IDs and tickets live in the memory of the context that keeps them (`ResumptionCache`, `SessionCache`).",
+				"A `TlsServerOptionsBase.SessionStore` receives the session ID and the session sealed by the resumption keys, never the master secret in the clear; an application in an insecure environment gives no store, or `TlsMemorySessionStore`, which keeps sessions in memory."
+			],
+			"untestable": "The library never writes to stable storage, and any store that does belongs to the application."
+		}
+	]
+}

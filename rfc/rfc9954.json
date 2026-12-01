@@ -1,0 +1,144 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9954,
+	"title": "Hybrid Key Exchange in TLS 1.3",
+	"scope": {
+		"include": [
+			"1-A"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Concatenation**: the order of Section 3.3 is set by RFC 10024, which defines its three groups in this framework; see rfc10024.md.",
+				"- **Errata**: 9136 (Verified) corrects a section number in Section 3.2 and changes no requirement.",
+				"- **How the RFC applies**: to (D)TLS 1.3. The library implements X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 with the hybrid KEMs of CryptoBase (src/Tls/Crypto/KemKeyShare.cs). By default the first ClientHello carries the key share of the remembered group or else of the first non-hybrid group, and in TLS also that of the first hybrid group; `UseGrease` adds a GREASE entry (`EngineCore.ClientHandshake.BuildHelloContents`). A server that prefers a hybrid group asks for it with a HelloRetryRequest (`EngineCore.ClientHandshake.HandleHelloRetryRequest`)."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9954-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "As a result, any KEM used in the manner described in this document MUST explicitly be designed to be secure in the event that the public key is reused.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The only KEMs are ML-KEM-768 and ML-KEM-1024, which are IND-CCA2, and ECDH, which the same section says meets the condition.",
+				"The test can only check one consequence of the FO transform: a changed ciphertext decapsulates to a different secret."
+			]
+		},
+		{
+			"id": "9954-2-2",
+			"sections": [
+				"2"
+			],
+			"quote": "While it is recommended that implementations avoid reuse of KEM public keys, implementations that do reuse KEM public keys MUST ensure that the number of reuses of a KEM public key abides by any bounds in the specification of the KEM or subsequent security analyses.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The premise does not hold: the client generates a new ML-KEM key pair for each handshake and destroys the private key once it has the shared secret."
+		},
+		{
+			"id": "9954-2-3",
+			"sections": [
+				"2"
+			],
+			"quote": "Implementations MUST NOT reuse randomness in the generation of KEM ciphertexts.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "Each ServerHello calls `KeyShare.Respond` once, whose `TKem.Encapsulate` makes a new random shared secret."
+		},
+		{
+			"id": "9954-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "the representation and length of elements MUST be fixed once the algorithm is fixed.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The length of each part comes from constants of the KEM types, and a key_exchange of the wrong total length gets illegal_parameter."
+		},
+		{
+			"id": "9954-3.2-2",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The order of shares in the concatenation MUST be the same as the order of algorithms indicated in the definition of the NamedGroup.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "RFC 10024 puts the ML-KEM part first in X25519MLKEM768 and the ECDHE part first in the other two groups, and the tests check this order against the RFC."
+		},
+		{
+			"id": "9954-3.2-3",
+			"sections": [
+				"3.2"
+			],
+			"quote": "Section 4.2.8 of [TLS13] requires that \"The key_exchange values for each KeyShareEntry MUST be generated independently.\"",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"This restates RFC 9846, Section 4.3.8 (9846-4.3.8-8).",
+				"Each KeyShareEntry has its own key pair, generated for each session (9846-4.3.8-8), so the library meets even the unrelaxed rule: the classical and hybrid shares that TLS sends by default have different X25519 keys."
+			]
+		},
+		{
+			"id": "9954-3.2-4",
+			"sections": [
+				"3.2"
+			],
+			"quote": "However, key_exchange values for different algorithms MUST be generated independently.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"`TKem.GenerateKey()` of CryptoBase generates the private key of each part on its own, so neither part derives from the other.",
+				"The tests check that neither part repeats across connections; independence of seeds cannot be observed and rests on the CryptoBase documentation."
+			]
+		},
+		{
+			"id": "9954-3.2-5",
+			"sections": [
+				"3.2"
+			],
+			"quote": "Explicitly, if the NamedGroup is the hybrid key exchange MyECDHMyPQKEM, the KeyShareEntry.key_exchange values MUST be generated in one of the following two ways:",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client sends one hybrid entry with independently generated parts, which is the first way of the RFC.",
+				"The test checks that the X25519 part after a HelloRetryRequest differs from the X25519 share of the first ClientHello."
+			]
+		},
+		{
+			"id": "9954-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "In addition, the \"Recommended\" column SHOULD be \"N\", and the \"DTLS-OK\" column SHOULD be \"Y\".",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "This constrains the values that IANA registers."
+		},
+		{
+			"id": "9954-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "As noted in Section 2, KEMs used in the manner described in this document MUST explicitly be designed to be secure in the event that the public key is reused, such as achieving IND-CCA2 security or having a transform like the Fujisaki-Okamoto transform applied.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "This restates 9954-2-1, with the same basis and test."
+		},
+		{
+			"id": "9954-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "Therefore, this specification MUST only be used with algorithms that have fixed-length shared secrets (after the variant has been fixed by the algorithm identifier in the NamedGroup negotiation in Section 3.1).",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each shared secret has a fixed length, and the tests check that the hybrid secrets are 64, 64 and 80 bytes."
+		}
+	]
+}

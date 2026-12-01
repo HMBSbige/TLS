@@ -1,0 +1,138 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9963,
+	"title": "Legacy RSASSA-PKCS1-v1_5 Code Points for TLS 1.3",
+	"scope": {
+		"include": [
+			"1-6"
+		]
+	},
+	"prose": [
+		{
+			"body": "- **How the RFC applies**: to (D)TLS 1.3, where the `_legacy` code points 0x0420, 0x0520 and 0x0620 serve only the client's CertificateVerify. (D)TLS 1.2 already signs with 0x0401 and the like. `AllowLegacyRsaPkcs1ClientSignatures` turns the code points on, and is off by default on both endpoints. When it is on, the server lists them in its (D)TLS 1.3 CertificateRequest (`SignatureSchemes.CertificateRequestCodes13`) and accepts only DigestInfo with NULL parameters (`RsaPeerKeys.VerifyPkcs1WithNullParameters`). The client uses them only when the server lists them and the key cannot sign with RSASSA-PSS (`EngineCore.ClientHandshake.SelectScheme`). This holds for certificates and raw public keys alike."
+		},
+		{
+			"body": "The tests use an `ISignatureKey` that refuses RSASSA-PSS to stand for a device key (`LegacyDeviceKey.CreateContext`); no real TPM or smart card was tested."
+		}
+	],
+	"requirements": [
+		{
+			"id": "9963-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "Clients MUST NOT advertise these values in the signature_algorithms extension of the ClientHello.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "No list in a ClientHello has 0x0420, 0x0520 or 0x0620, even with `AllowLegacyRsaPkcs1ClientSignatures` on."
+		},
+		{
+			"id": "9963-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "They MUST NOT accept these values in the server CertificateVerify message.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client accepts only the schemes of its own `signature_algorithms`, which has no `_legacy` code points, so a server that uses one gets illegal_parameter."
+		},
+		{
+			"id": "9963-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "Servers that wish to support clients authenticating with legacy RSASSA-PKCS1-v1_5-only keys MAY send these values in the signature_algorithms extension of the CertificateRequest message and accept them in the client CertificateVerify message.",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"With `TlsServerOptionsBase.AllowLegacyRsaPkcs1ClientSignatures` on, the (D)TLS 1.3 CertificateRequest lists the three code points last in `signature_algorithms`.",
+				"The server verifies such a CertificateVerify with RSASSA-PKCS1-v1_5."
+			]
+		},
+		{
+			"id": "9963-3-4",
+			"sections": [
+				"3"
+			],
+			"quote": "Servers MUST NOT accept these code points if not offered in the CertificateRequest message.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"The server accepts only the schemes its own CertificateRequest listed, and answers illegal_parameter otherwise.",
+				"A default server refuses 0x0420 both in the handshake and after it."
+			]
+		},
+		{
+			"id": "9963-3-5",
+			"sections": [
+				"3"
+			],
+			"quote": "Clients with such legacy keys MAY negotiate the use of these signature algorithms if offered by the server.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"With `TlsClientOptionsBase.AllowLegacyRsaPkcs1ClientSignatures` on, a (D)TLS 1.3 client uses a listed `_legacy` code point when its RSA key does not support RSASSA-PSS or fails to sign with it.",
+				"Without the option, such a key sends an empty certificate or fails the handshake."
+			]
+		},
+		{
+			"id": "9963-3-6",
+			"sections": [
+				"3"
+			],
+			"quote": "Clients SHOULD NOT negotiate the use of these signature algorithms with keys that support RSASSA-PSS, though this may not be practical to determine in all applications.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": [
+				"The client always tries RSASSA-PSS first and falls back only after the key refuses it, so it never probes the key with an extra signature.",
+				"The cost is one failed RSASSA-PSS signature on a key that may prompt the user."
+			]
+		},
+		{
+			"id": "9963-3-7",
+			"sections": [
+				"3"
+			],
+			"quote": "TLS implementations SHOULD disable these code points by default.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "`AllowLegacyRsaPkcs1ClientSignatures` is false by default on both endpoints, so by default neither side offers or uses the code points."
+		},
+		{
+			"id": "9963-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Implementations producing or verifying signatures with these algorithms MUST implement RSASSA-PKCS1-v1_5 as specified in Section 8.2 of [RFC8017].",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The caller's `ISignatureKey` makes the signature, for example `RsaKey` or `PlatformRsaKey`.",
+				"For the `_legacy` code points, verification compares the result with the EMSA-PKCS1-v1_5 encoding with NULL parameters only (`RsaPeerKeys.VerifyPkcs1WithNullParameters`)."
+			]
+		},
+		{
+			"id": "9963-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "In particular, clients MUST include the mandatory NULL parameter in the DigestInfo structure and produce a valid DER [X690] encoding.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client signs with the caller's `ISignatureKey`.",
+				"The test recovers the client's 0x0420 signature and checks its DigestInfo byte for byte; platform keys were not tested on a real device."
+			]
+		},
+		{
+			"id": "9963-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "Servers MUST reject signatures which do not meet these requirements.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The `_legacy` code points accept only a DigestInfo with NULL parameters, and any other encoding gets decrypt_error."
+		}
+	]
+}

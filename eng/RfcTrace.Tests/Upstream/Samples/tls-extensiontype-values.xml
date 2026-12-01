@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<registry xmlns="http://www.iana.org/assignments" id="tls-extensiontype-values">
+  <title>Transport Layer Security (TLS) Extensions</title>
+  <registry id="tls-extensiontype-values-1">
+    <title>TLS ExtensionType Values</title>
+    <record>
+      <value>0</value>
+      <name>server_name</name>
+      <tls13>CH, EE, CR</tls13>
+      <dtls-only>N</dtls-only>
+      <rec>Y</rec>
+    </record>
+    <record>
+      <value>1</value>
+      <name>max_fragment_length</name>
+      <tls13>CH, EE</tls13>
+      <dtls-only>N</dtls-only>
+      <rec>N</rec>
+    </record>
+  </registry>
+</registry>

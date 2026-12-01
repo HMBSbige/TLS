@@ -15,5 +15,24 @@
   ],
   "labels": [
     "Automatic"
+  ],
+  "packageRules": [
+    {
+      "description": "The CryptoBase packages are released together, at one version.",
+      "matchPackageNames": [
+        "CryptoBase*"
+      ],
+      "groupName": "CryptoBase"
+    },
+    {
+      "description": "An analyzer loads only in compilers at least as new as the Roslyn it references, so this one stays on an old version.",
+      "matchFileNames": [
+        "eng/RfcTrace.Analyzers/**"
+      ],
+      "matchPackageNames": [
+        "Microsoft.CodeAnalysis.CSharp"
+      ],
+      "enabled": false
+    }
   ]
 }

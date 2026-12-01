@@ -1,0 +1,2346 @@
+{
+	"textUrl": "https://www.rfc-editor.org/rfc/rfc{0}.txt",
+	"rfcs": {
+		"4055": {
+			"sha256": "b8a1ef3fb135c32aed4eee121264f3ec83a46def746c8fe68e05bd1b60324e9a",
+			"updates": [
+				3279
+			],
+			"updatedBy": [
+				5756
+			],
+			"errata": {
+				"1468": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "3"
+				},
+				"1676": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "3.1, 4.1"
+				},
+				"1677": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "6, pg. 18"
+				},
+				"2724": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "2.1"
+				},
+				"5199": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4.1"
+				},
+				"5325": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4055"
+				}
+			}
+		},
+		"4279": {
+			"sha256": "448e6ccacec7f2430e039d1551a828235c3506228ead65a7a900c2d80efa8656",
+			"updatedBy": [
+				8996,
+				10015
+			]
+		},
+		"5077": {
+			"sha256": "e9f9cb247c4930a773dadf87b4cedf06cad9bbeec5e364d08fd5a83f678817ef",
+			"updatedBy": [
+				8447
+			],
+			"obsoletedBy": [
+				8446,
+				9846
+			],
+			"errata": {
+				"4800": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4"
+				}
+			}
+		},
+		"5246": {
+			"sha256": "2ebe1b8e651696aeacc8ab3848bedb465505737901ea3b691acf40c392958feb",
+			"updates": [
+				4492
+			],
+			"updatedBy": [
+				5746,
+				5878,
+				6176,
+				7465,
+				7507,
+				7568,
+				7627,
+				7685,
+				7905,
+				7919,
+				8447,
+				9155,
+				10015
+			],
+			"obsoletedBy": [
+				8446,
+				9846
+			],
+			"errata": {
+				"1585": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.4.2"
+				},
+				"2165": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "6.2.3.2"
+				},
+				"2390": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "6.2.3.3"
+				},
+				"2643": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "E.3"
+				},
+				"2864": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.4.2"
+				},
+				"2865": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "7.4.4"
+				},
+				"3122": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.4."
+				},
+				"3123": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.4.2."
+				},
+				"3191": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "Meta-Data"
+				},
+				"4007": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "7.3."
+				},
+				"4109": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.4.2"
+				},
+				"4382": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.3"
+				},
+				"4507": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "7.4.1.2"
+				},
+				"4750": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.3 Vectors"
+				},
+				"4885": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "6.1."
+				},
+				"4912": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.4.1"
+				},
+				"5036": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "7.4.1.2"
+				},
+				"5352": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "6.2.3.3."
+				},
+				"5409": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "Appendix A.5"
+				},
+				"5535": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.7"
+				},
+				"6244": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "6.2.3.2"
+				},
+				"6572": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "9"
+				}
+			}
+		},
+		"5280": {
+			"sha256": "a2f2628c0a83b873fc4786abd921f9b2c02395954b655d190bf16b831633345d",
+			"updatedBy": [
+				6818,
+				8398,
+				8399,
+				9549,
+				9598,
+				9608,
+				9618,
+				9925,
+				10007
+			],
+			"errata": {
+				"1774": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "6.3"
+				},
+				"3085": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "A.1"
+				},
+				"3200": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.1.2.2"
+				},
+				"3466": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4.2.1.6"
+				},
+				"3579": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "4.2.1.4"
+				},
+				"3674": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "6.3.3"
+				},
+				"3693": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.2.1.10"
+				},
+				"3754": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "A.1"
+				},
+				"3986": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.1.1.3"
+				},
+				"4274": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "A.1"
+				},
+				"4847": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "A.1"
+				},
+				"5802": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2.1.12"
+				},
+				"5876": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.2.1.6"
+				},
+				"5938": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "6.1"
+				},
+				"5967": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.2.2.1."
+				},
+				"5997": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.2.1.10"
+				},
+				"6414": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2.1.12"
+				},
+				"6830": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "Appendix A.1"
+				},
+				"7164": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "5.2.5"
+				},
+				"7634": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.1"
+				},
+				"7658": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "7.1"
+				},
+				"7661": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "3.5"
+				},
+				"8561": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.1.2.8"
+				},
+				"9259": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "6.1.5"
+				}
+			}
+		},
+		"5487": {
+			"sha256": "f02293e7bcf5784fb98e1a0c9fcd98f9fae9cc8bd1a854add965cfd5ebd50d26",
+			"updatedBy": [
+				10015
+			]
+		},
+		"5489": {
+			"sha256": "99cdfff24bb302a12dcf10c14f6d0ae0f59a4ae056fa549e729e5ab456e4c8a4"
+		},
+		"5705": {
+			"sha256": "29c829cbdf29f4f6a1a0f59eacddf0503bfa67c22af28f127e25b502b3eb2c7a",
+			"updatedBy": [
+				8446,
+				8447,
+				9846
+			],
+			"errata": {
+				"4395": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4"
+				}
+			}
+		},
+		"5746": {
+			"sha256": "fb894a464bffd123ef7be802b63d7309b7af2bc34091683873c311556de2036d",
+			"updates": [
+				2246,
+				4346,
+				4347,
+				4366,
+				5246
+			]
+		},
+		"5764": {
+			"sha256": "52a16add6006166ac3bff7898d46289b5e0b132843a19d09bd10edc59b1bab1c",
+			"updatedBy": [
+				7983,
+				9443
+			],
+			"errata": {
+				"3913": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "5.1.2"
+				},
+				"3971": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.1.3"
+				},
+				"4788": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2"
+				},
+				"4873": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "5.1.1"
+				}
+			}
+		},
+		"6066": {
+			"sha256": "6a33cceaa5e1b6518923d9d04ffaa738bad0417806b3c94a995484e140f5cbc0",
+			"updatedBy": [
+				8446,
+				8449,
+				9325,
+				9846
+			],
+			"errata": {
+				"3283": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "Appendix A"
+				},
+				"4817": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "8"
+				},
+				"5658": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3"
+				}
+			}
+		},
+		"6347": {
+			"sha256": "16c851f2ee94586e653566cc3276c6c58256f0b54f3331a68784a6d55357104b",
+			"updatedBy": [
+				7507,
+				7905,
+				8996,
+				9146,
+				10015
+			],
+			"obsoletedBy": [
+				9147
+			],
+			"errata": {
+				"3917": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.1"
+				},
+				"4103": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.1"
+				},
+				"4104": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "4.1"
+				},
+				"4105": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "4.1.2.1"
+				},
+				"4642": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "4.1"
+				},
+				"5026": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "4.1"
+				},
+				"5186": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.4"
+				},
+				"5903": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "1"
+				},
+				"8089": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.2"
+				}
+			}
+		},
+		"7250": {
+			"sha256": "834f7695e5258237efd4638f573203b325dbe8bce66a5690f6ff730fb00538dd",
+			"errata": {
+				"5013": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "7"
+				}
+			}
+		},
+		"7301": {
+			"sha256": "ba122aee58871c604c9e98e2c9f81d5042e4056bd497cd41e23ad80fe3123222",
+			"updatedBy": [
+				8447
+			],
+			"errata": {
+				"5176": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "6"
+				}
+			}
+		},
+		"7507": {
+			"sha256": "540854df66a35bf656e912969cb091ab9ff9e48cf31671eb32ad5bc6add8b691",
+			"updates": [
+				2246,
+				4346,
+				4347,
+				5246,
+				6347
+			],
+			"obsoletedBy": [
+				8996
+			]
+		},
+		"7627": {
+			"sha256": "3e908b1a511f5894b64b2c7867c5e0e8db43896add4d99a340fe67a07ee11a59",
+			"updates": [
+				5246
+			],
+			"obsoletedBy": [
+				9846
+			]
+		},
+		"7685": {
+			"sha256": "872478b60fa383c204f3de4596648d5f8eeb27a07287725fc5e5ee14d2f61c1b",
+			"updates": [
+				5246
+			]
+		},
+		"7714": {
+			"sha256": "342116b69f55f905522c358e3711cfc3d88a445f5361a8728bb49f72655b5350",
+			"errata": {
+				"4938": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "11"
+				},
+				"7858": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "17"
+				}
+			}
+		},
+		"7748": {
+			"sha256": "279ca0ecc5e92e2962e27b846986aeb74729d9dd34bd4a04a362f80dcb596ad3",
+			"errata": {
+				"4730": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.1"
+				},
+				"5028": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "5.2"
+				},
+				"5568": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "5.2"
+				},
+				"5651": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "5"
+				},
+				"7095": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "Appendix A says:"
+				},
+				"7096": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "Appendix A"
+				},
+				"7625": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "5"
+				},
+				"7824": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "5.2"
+				},
+				"7879": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "5"
+				}
+			}
+		},
+		"7925": {
+			"sha256": "eecea1d9d8c4206a95d9fc7a2001d17b87d73bb7cfc0a98b3ce6da33c505f5e3"
+		},
+		"7932": {
+			"sha256": "394abd1879e016f4eac89512c2acaf92f7b2d67feb8ab58b6b118c213be07146",
+			"updatedBy": [
+				9841
+			],
+			"errata": {
+				"5948": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "3.5"
+				},
+				"6977": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "9.3"
+				}
+			}
+		},
+		"7983": {
+			"sha256": "be205744e19a0bb4d83f9a37c9d0662d2bfc6f373d1551c468397af46ea4cecc",
+			"updates": [
+				5764
+			],
+			"updatedBy": [
+				9443
+			]
+		},
+		"8017": {
+			"sha256": "1e72dc473d18df3fc5598cdc12795a9f18f36f1aef15abc23a55eb0d58151d11",
+			"errata": {
+				"5111": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.2.3"
+				},
+				"5154": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "A.2.4"
+				},
+				"5235": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "8.1.1"
+				},
+				"5576": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "B.1"
+				},
+				"5577": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "B.1"
+				},
+				"7405": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "11.2, 7.2"
+				}
+			}
+		},
+		"8085": {
+			"sha256": "9fc8fa172098ef296040c6e3708d56ff5941fdeda3faf4071c58c68059629f3c",
+			"updatedBy": [
+				8899
+			],
+			"errata": {
+				"7106": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "3.4"
+				}
+			}
+		},
+		"8422": {
+			"sha256": "cac45754399e5115342cf1d773a51ac5a77ad221e9336e43ceadd8f294712350",
+			"updatedBy": [
+				8996,
+				10015
+			],
+			"obsoletedBy": [
+				9846
+			],
+			"errata": {
+				"5466": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "5.3"
+				},
+				"5468": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "5.4"
+				},
+				"5703": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "5.10."
+				},
+				"6002": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "9"
+				},
+				"8179": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "5.4.  Server Key Exc"
+				}
+			}
+		},
+		"8442": {
+			"sha256": "4c8ae40be4f9250ee036a122e2c1e535b1a2201b2cbd1a7a0433a03ec87a1730"
+		},
+		"8446": {
+			"sha256": "47871bc8820a2c3b6ea89f061055577058862cf543686b82d10131239702b3bd",
+			"updates": [
+				5705,
+				6066
+			],
+			"obsoletedBy": [
+				9846
+			],
+			"errata": {
+				"5483": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2.8.2"
+				},
+				"5627": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4.2.11"
+				},
+				"5682": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.3.2, B.3.2"
+				},
+				"5717": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "2.2."
+				},
+				"5868": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2.3"
+				},
+				"5874": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "5.1"
+				},
+				"5976": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "11"
+				},
+				"6120": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "1"
+				},
+				"6121": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "1"
+				},
+				"6122": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "1.2"
+				},
+				"6123": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "2"
+				},
+				"6124": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "2"
+				},
+				"6125": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "GLOBAL"
+				},
+				"6126": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "4.1.1"
+				},
+				"6127": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "4.1.2."
+				},
+				"6128": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "GLOBAL"
+				},
+				"6135": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "Global"
+				},
+				"6136": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.1.4"
+				},
+				"6137": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "4.2.10"
+				},
+				"6138": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4.2.10"
+				},
+				"6139": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "4.4.2.2."
+				},
+				"6140": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.4.2.2."
+				},
+				"6141": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "4.4.3"
+				},
+				"6142": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.6.1."
+				},
+				"6143": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.2.7"
+				},
+				"6144": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "4.2.8."
+				},
+				"6145": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.2.10."
+				},
+				"6146": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2.10."
+				},
+				"6147": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4.2.10."
+				},
+				"6148": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "4.2.10"
+				},
+				"6150": {
+					"status": "Rejected",
+					"type": "Editorial",
+					"section": "GLOBAL"
+				},
+				"6151": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.4"
+				},
+				"6152": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4"
+				},
+				"6204": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "E.1"
+				},
+				"6205": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "4.3.2"
+				},
+				"6401": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.6.2"
+				},
+				"6820": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "6.2"
+				},
+				"7003": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.6.1."
+				},
+				"7073": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "4.4"
+				},
+				"7250": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.6.1"
+				},
+				"7303": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "6.1"
+				},
+				"7620": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "6.1"
+				},
+				"7774": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "4.1.3"
+				},
+				"8411": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "4.2.7"
+				},
+				"8423": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.1.2"
+				},
+				"8794": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "2.3"
+				},
+				"8795": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.6.2"
+				},
+				"8799": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "2.2"
+				},
+				"8803": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "E.1"
+				}
+			}
+		},
+		"8447": {
+			"sha256": "45ea188a76b41dffce472324923dd208b9440732f9003271242131b6f74deb6a",
+			"updates": [
+				3749,
+				4680,
+				5077,
+				5246,
+				5705,
+				5878,
+				6520,
+				7301
+			],
+			"updatedBy": [
+				9847
+			],
+			"errata": {
+				"6009": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "14"
+				}
+			}
+		},
+		"8449": {
+			"sha256": "b67744f9a9fbca30eaa0580ea51ccd455dd1448e75a7c244559954c175e84724",
+			"updates": [
+				6066
+			]
+		},
+		"8701": {
+			"sha256": "47334d907d7c269e4bcc8257a87116ecae0bf8e0a90ccbd5a8f62ae38e8921e6"
+		},
+		"8878": {
+			"sha256": "8ee6be03534113f5689cda75b9539a02e0704a2506d420814223e506420aeea4",
+			"updatedBy": [
+				9659
+			],
+			"errata": {
+				"6441": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "Appendix A"
+				},
+				"6442": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "3.1.1.5"
+				},
+				"7297": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "3.1.1.3.1.1"
+				},
+				"7567": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3.1.1.3.1"
+				},
+				"8085": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3.1.1.5"
+				},
+				"8195": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.2"
+				},
+				"8668": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3.1.1.3.1.4"
+				},
+				"9223": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3.1.1.1.3"
+				},
+				"9227": {
+					"status": "Rejected",
+					"type": "Technical",
+					"section": "3.1.1.3.2.1"
+				},
+				"9228": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3"
+				},
+				"9266": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "5"
+				},
+				"9267": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3.1.1.3.2.1"
+				}
+			}
+		},
+		"8879": {
+			"sha256": "8e30b047e20762ea3de13fb3487d93ee416712b62cab2993900368438c8d20db",
+			"errata": {
+				"8738": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "5"
+				},
+				"8753": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4"
+				}
+			}
+		},
+		"8996": {
+			"sha256": "a8250792df7fc533328f2021dbdcce847bbdfbc703de89a93e18ce165d4b8d14",
+			"updates": [
+				3261,
+				3329,
+				3436,
+				3470,
+				3501,
+				3552,
+				3568,
+				3656,
+				3749,
+				3767,
+				3856,
+				3871,
+				3887,
+				3903,
+				3943,
+				3983,
+				4097,
+				4111,
+				4162,
+				4168,
+				4217,
+				4235,
+				4261,
+				4279,
+				4497,
+				4513,
+				4531,
+				4540,
+				4582,
+				4616,
+				4642,
+				4680,
+				4681,
+				4712,
+				4732,
+				4743,
+				4744,
+				4785,
+				4791,
+				4823,
+				4851,
+				4964,
+				4975,
+				4976,
+				4992,
+				5018,
+				5019,
+				5023,
+				5024,
+				5049,
+				5054,
+				5091,
+				5158,
+				5216,
+				5238,
+				5263,
+				5281,
+				5364,
+				5415,
+				5422,
+				5456,
+				5734,
+				5878,
+				5953,
+				6012,
+				6042,
+				6083,
+				6084,
+				6176,
+				6347,
+				6353,
+				6367,
+				6460,
+				6614,
+				6739,
+				6749,
+				6750,
+				7030,
+				7465,
+				7525,
+				7562,
+				7568,
+				8261,
+				8422
+			],
+			"errata": {
+				"7103": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "GLOBAL"
+				},
+				"7769": {
+					"status": "Held for Document Update",
+					"type": "Editorial",
+					"section": "1.1"
+				},
+				"7796": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "10.2"
+				}
+			}
+		},
+		"8998": {
+			"sha256": "de2b7d694de1981464dacb6c3e5aaf45583a26e702fe523f25be4fd28eb85d78"
+		},
+		"9146": {
+			"sha256": "b6a4a2ace20ceefb4c8c6c2433b21fb39bc4d7279f52030d960f981a29aac1be",
+			"updates": [
+				6347
+			],
+			"updatedBy": [
+				9853
+			]
+		},
+		"9147": {
+			"sha256": "04e2142333923e36268eb565ec44bdda4db06390114897b819c2f022cb351ebe",
+			"updatedBy": [
+				9853
+			],
+			"errata": {
+				"8047": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "8"
+				},
+				"8048": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "5.2"
+				},
+				"8050": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "8"
+				},
+				"8051": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "6.1"
+				},
+				"8066": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "5"
+				},
+				"8067": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "5.3"
+				},
+				"8100": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "4.1"
+				},
+				"8107": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "7"
+				},
+				"8108": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "7.2"
+				},
+				"8141": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4"
+				}
+			}
+		},
+		"9155": {
+			"sha256": "87c859e927ab6bbf245f4f3cd909852b28c5d253e2305cbdd715e93aa79db7d2",
+			"updates": [
+				5246
+			]
+		},
+		"9180": {
+			"sha256": "f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6",
+			"errata": {
+				"6941": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "6.1"
+				},
+				"7121": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "Appendix A"
+				},
+				"7251": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "7.2.1"
+				},
+				"7790": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "9.1.2"
+				},
+				"7932": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "5.2"
+				},
+				"7933": {
+					"status": "Held for Document Update",
+					"type": "Technical",
+					"section": "5.1"
+				},
+				"7934": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "Sections 5.1 and 7.2.1 say:"
+				},
+				"7937": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "7.1.3"
+				}
+			}
+		},
+		"9257": {
+			"sha256": "de6e69654cdbc21c115db159d5aef3b7ba60176d8e8443041ad50aaa7a7a88ed",
+			"errata": {
+				"7643": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "6.1. Stack Interface"
+				}
+			}
+		},
+		"9258": {
+			"sha256": "38664f5a729711082fa8f486da73a2d40da6b2fe0371381b85aa0fa7b19ff5d0"
+		},
+		"9325": {
+			"sha256": "e3475381d056bde1eed65252954cce68250168454387f6799b38660806f215bc",
+			"updates": [
+				5288,
+				6066
+			],
+			"updatedBy": [
+				9852,
+				10015
+			]
+		},
+		"9846": {
+			"sha256": "b1bee06a814f92ca4677c85b97519be53869b2bf8edc79ade955fb51c0402b17",
+			"updates": [
+				5705,
+				6066
+			],
+			"errata": {
+				"9040": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "E.2"
+				},
+				"9042": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.3"
+				},
+				"9043": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.3"
+				},
+				"9157": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "Appendix F.1"
+				},
+				"9161": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "1.2"
+				}
+			}
+		},
+		"9847": {
+			"sha256": "5f26e46fdda1b04860afef42b8e3162d861fdf86dad6ec200cd21fff9f279c6f",
+			"updates": [
+				8447
+			]
+		},
+		"9849": {
+			"sha256": "56cf7f40c41b2566bfe9c3df18e73cd649b7c0e33690439a43582a65a3b3a0cc"
+		},
+		"9853": {
+			"sha256": "88b0e4322763defc5d9219d3f1405fb6d488f1c3101c4e60d5b36ff3fa8d70d0",
+			"updates": [
+				9146,
+				9147
+			]
+		},
+		"9954": {
+			"sha256": "db5b9f76fa7182dd02e05e1e0640f095cb51ccc8dd035fca38d66f9189d55ad0",
+			"errata": {
+				"9136": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "3.2"
+				}
+			}
+		},
+		"9963": {
+			"sha256": "e55c7e2124e5d974db18ed971ea6243a91135c347f4bf873d003ef6d403ad697"
+		},
+		"10015": {
+			"sha256": "1cc53f068b7c02e7c49c77816d16d6453b6f094762fb16e361d358da96ac1086",
+			"updates": [
+				4162,
+				4279,
+				4346,
+				4785,
+				5246,
+				5288,
+				5289,
+				5469,
+				5487,
+				5932,
+				6209,
+				6347,
+				6367,
+				6655,
+				7905,
+				8422,
+				9325
+			]
+		},
+		"10024": {
+			"sha256": "5efcfacef53549ec4ff57450dfec28085b34cf3f34d829c541c0ddbe19230dfe"
+		}
+	},
+	"registries": [
+		{
+			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
+			"id": "tls-parameters-4",
+			"title": "TLS Cipher Suites",
+			"entries": [
+				{
+					"value": "0x00,0xA8",
+					"name": "TLS_PSK_WITH_AES_128_GCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0x00,0xA9",
+					"name": "TLS_PSK_WITH_AES_256_GCM_SHA384",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0x00,0xC6",
+					"name": "TLS_SM4_GCM_SM3",
+					"dtlsOk": "N",
+					"recommended": "N"
+				},
+				{
+					"value": "0x00,0xC7",
+					"name": "TLS_SM4_CCM_SM3",
+					"dtlsOk": "N",
+					"recommended": "N"
+				},
+				{
+					"value": "0x13,0x01",
+					"name": "TLS_AES_128_GCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x13,0x02",
+					"name": "TLS_AES_256_GCM_SHA384",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x13,0x03",
+					"name": "TLS_CHACHA20_POLY1305_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x13,0x04",
+					"name": "TLS_AES_128_CCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x13,0x05",
+					"name": "TLS_AES_128_CCM_8_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0x2B",
+					"name": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xC0,0x2C",
+					"name": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xC0,0x2F",
+					"name": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xC0,0x30",
+					"name": "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xC0,0xA4",
+					"name": "TLS_PSK_WITH_AES_128_CCM",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xA5",
+					"name": "TLS_PSK_WITH_AES_256_CCM",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xA8",
+					"name": "TLS_PSK_WITH_AES_128_CCM_8",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xA9",
+					"name": "TLS_PSK_WITH_AES_256_CCM_8",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xAC",
+					"name": "TLS_ECDHE_ECDSA_WITH_AES_128_CCM",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xAD",
+					"name": "TLS_ECDHE_ECDSA_WITH_AES_256_CCM",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xAE",
+					"name": "TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xC0,0xAF",
+					"name": "TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xCC,0xA8",
+					"name": "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xCC,0xA9",
+					"name": "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xCC,0xAB",
+					"name": "TLS_PSK_WITH_CHACHA20_POLY1305_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xCC,0xAC",
+					"name": "TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xD0,0x01",
+					"name": "TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xD0,0x02",
+					"name": "TLS_ECDHE_PSK_WITH_AES_256_GCM_SHA384",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "0xD0,0x03",
+					"name": "TLS_ECDHE_PSK_WITH_AES_128_CCM_8_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "0xD0,0x05",
+					"name": "TLS_ECDHE_PSK_WITH_AES_128_CCM_SHA256",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
+			"id": "tls-parameters-5",
+			"title": "TLS ContentType",
+			"entries": [
+				{
+					"value": "20",
+					"name": "change_cipher_spec",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "21",
+					"name": "alert",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "22",
+					"name": "handshake",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "23",
+					"name": "application_data",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "25",
+					"name": "tls12_cid",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "26",
+					"name": "ACK",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "27",
+					"name": "return_routability_check",
+					"dtlsOk": "Y"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
+			"id": "tls-parameters-6",
+			"title": "TLS Alerts",
+			"entries": [
+				{
+					"value": "0",
+					"name": "close_notify",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "10",
+					"name": "unexpected_message",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "20",
+					"name": "bad_record_mac",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "22",
+					"name": "record_overflow",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "40",
+					"name": "handshake_failure",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "42",
+					"name": "bad_certificate",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "43",
+					"name": "unsupported_certificate",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "44",
+					"name": "certificate_revoked",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "45",
+					"name": "certificate_expired",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "46",
+					"name": "certificate_unknown",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "47",
+					"name": "illegal_parameter",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "48",
+					"name": "unknown_ca",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "49",
+					"name": "access_denied",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "50",
+					"name": "decode_error",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "51",
+					"name": "decrypt_error",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "52",
+					"name": "too_many_cids_requested",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "70",
+					"name": "protocol_version",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "71",
+					"name": "insufficient_security",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "80",
+					"name": "internal_error",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "86",
+					"name": "inappropriate_fallback",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "90",
+					"name": "user_canceled",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "100",
+					"name": "no_renegotiation_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "109",
+					"name": "missing_extension",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "110",
+					"name": "unsupported_extension",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "112",
+					"name": "unrecognized_name",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "113",
+					"name": "bad_certificate_status_response",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "115",
+					"name": "unknown_psk_identity",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "116",
+					"name": "certificate_required",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "117",
+					"name": "general_error",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "120",
+					"name": "no_application_protocol",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "121",
+					"name": "ech_required",
+					"dtlsOk": "Y"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
+			"id": "tls-parameters-7",
+			"title": "TLS HandshakeType",
+			"entries": [
+				{
+					"value": "0",
+					"name": "hello_request_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "1",
+					"name": "client_hello",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "2",
+					"name": "server_hello",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "3",
+					"name": "hello_verify_request_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "4",
+					"name": "new_session_ticket (renamed from \"NewSessionTicket\")",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "8",
+					"name": "encrypted_extensions",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "9",
+					"name": "request_connection_id",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "10",
+					"name": "new_connection_id",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "11",
+					"name": "certificate",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "12",
+					"name": "server_key_exchange_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "13",
+					"name": "certificate_request",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "14",
+					"name": "server_hello_done_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "15",
+					"name": "certificate_verify",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "16",
+					"name": "client_key_exchange_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "20",
+					"name": "finished",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "22",
+					"name": "certificate_status_RESERVED",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "24",
+					"name": "key_update",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "25",
+					"name": "compressed_certificate",
+					"dtlsOk": "Y"
+				},
+				{
+					"value": "254",
+					"name": "message_hash",
+					"dtlsOk": "Y"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
+			"id": "tls-parameters-8",
+			"title": "TLS Supported Groups",
+			"entries": [
+				{
+					"value": "23",
+					"name": "secp256r1",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "24",
+					"name": "secp384r1",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "25",
+					"name": "secp521r1",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "29",
+					"name": "x25519",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "30",
+					"name": "x448",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "41",
+					"name": "curveSM2",
+					"dtlsOk": "N",
+					"recommended": "N"
+				},
+				{
+					"value": "4587",
+					"name": "SecP256r1MLKEM768",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "4588",
+					"name": "X25519MLKEM768",
+					"dtlsOk": "Y",
+					"recommended": "Y"
+				},
+				{
+					"value": "4589",
+					"name": "SecP384r1MLKEM1024",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
+			"id": "tls-signaturescheme",
+			"title": "TLS SignatureScheme",
+			"entries": [
+				{
+					"value": "0x0401",
+					"name": "rsa_pkcs1_sha256",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0403",
+					"name": "ecdsa_secp256r1_sha256",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0420",
+					"name": "rsa_pkcs1_sha256_legacy",
+					"recommended": "N"
+				},
+				{
+					"value": "0x0501",
+					"name": "rsa_pkcs1_sha384",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0503",
+					"name": "ecdsa_secp384r1_sha384",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0520",
+					"name": "rsa_pkcs1_sha384_legacy",
+					"recommended": "N"
+				},
+				{
+					"value": "0x0601",
+					"name": "rsa_pkcs1_sha512",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0603",
+					"name": "ecdsa_secp521r1_sha512",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0620",
+					"name": "rsa_pkcs1_sha512_legacy",
+					"recommended": "N"
+				},
+				{
+					"value": "0x0708",
+					"name": "sm2sig_sm3",
+					"recommended": "N"
+				},
+				{
+					"value": "0x0804",
+					"name": "rsa_pss_rsae_sha256",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0805",
+					"name": "rsa_pss_rsae_sha384",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0806",
+					"name": "rsa_pss_rsae_sha512",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0807",
+					"name": "ed25519",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0808",
+					"name": "ed448",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x0809",
+					"name": "rsa_pss_pss_sha256",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x080A",
+					"name": "rsa_pss_pss_sha384",
+					"recommended": "Y"
+				},
+				{
+					"value": "0x080B",
+					"name": "rsa_pss_pss_sha512",
+					"recommended": "Y"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-extensiontype-values/tls-extensiontype-values.xml",
+			"id": "tls-extensiontype-values-1",
+			"title": "TLS ExtensionType Values",
+			"entries": [
+				{
+					"value": "0",
+					"name": "server_name",
+					"recommended": "Y",
+					"tls13": "CH, EE, CR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "1",
+					"name": "max_fragment_length",
+					"recommended": "N",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "5",
+					"name": "status_request",
+					"recommended": "Y",
+					"tls13": "CH, CR, CT",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "10",
+					"name": "supported_groups (renamed from \"elliptic_curves\")",
+					"recommended": "Y",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "11",
+					"name": "ec_point_formats",
+					"recommended": "Y",
+					"tls13": "-",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "13",
+					"name": "signature_algorithms",
+					"recommended": "Y",
+					"tls13": "CH, CR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "14",
+					"name": "use_srtp",
+					"recommended": "Y",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "16",
+					"name": "application_layer_protocol_negotiation",
+					"recommended": "Y",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "19",
+					"name": "client_certificate_type",
+					"recommended": "Y",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "20",
+					"name": "server_certificate_type",
+					"recommended": "Y",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "21",
+					"name": "padding",
+					"recommended": "Y",
+					"tls13": "CH",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "23",
+					"name": "extended_main_secret",
+					"recommended": "Y",
+					"tls13": "-",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "27",
+					"name": "compress_certificate",
+					"recommended": "Y",
+					"tls13": "CH, CR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "28",
+					"name": "record_size_limit",
+					"recommended": "Y",
+					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "35",
+					"name": "session_ticket (renamed from \"SessionTicket TLS\")",
+					"recommended": "Y",
+					"tls13": "-",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "41",
+					"name": "pre_shared_key",
+					"recommended": "Y",
+					"tls13": "CH, SH",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "43",
+					"name": "supported_versions",
+					"recommended": "Y",
+					"tls13": "CH, SH, HRR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "44",
+					"name": "cookie",
+					"recommended": "Y",
+					"tls13": "CH, HRR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "45",
+					"name": "psk_key_exchange_modes",
+					"recommended": "Y",
+					"tls13": "CH",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "47",
+					"name": "certificate_authorities",
+					"recommended": "Y",
+					"tls13": "CH, CR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "49",
+					"name": "post_handshake_auth",
+					"recommended": "Y",
+					"tls13": "CH",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "50",
+					"name": "signature_algorithms_cert",
+					"recommended": "Y",
+					"tls13": "CH, CR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "51",
+					"name": "key_share",
+					"recommended": "Y",
+					"tls13": "CH, SH, HRR",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "54",
+					"name": "connection_id",
+					"recommended": "N",
+					"tls13": "CH, SH",
+					"dtlsOnly": "Y"
+				},
+				{
+					"value": "61",
+					"name": "rrc",
+					"recommended": "N",
+					"tls13": "CH, SH",
+					"dtlsOnly": "Y"
+				},
+				{
+					"value": "64768",
+					"name": "ech_outer_extensions",
+					"recommended": "Y",
+					"tls13": "CH",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "65037",
+					"name": "encrypted_client_hello",
+					"recommended": "Y",
+					"tls13": "CH, HRR, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "65281",
+					"name": "renegotiation_info",
+					"recommended": "Y",
+					"tls13": "-",
+					"dtlsOnly": "N"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-extensiontype-values/tls-extensiontype-values.xml",
+			"id": "tls-extensiontype-values-3",
+			"title": "TLS Certificate Types",
+			"entries": [
+				{
+					"value": "0",
+					"name": "X509",
+					"recommended": "Y"
+				},
+				{
+					"value": "2",
+					"name": "Raw Public Key",
+					"recommended": "Y"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/tls-extensiontype-values/tls-extensiontype-values.xml",
+			"id": "tls-certificate-compression-algorithm-ids",
+			"title": "TLS Certificate Compression Algorithm IDs",
+			"entries": [
+				{
+					"value": "1",
+					"name": "zlib"
+				},
+				{
+					"value": "2",
+					"name": "brotli"
+				},
+				{
+					"value": "3",
+					"name": "zstd"
+				}
+			]
+		},
+		{
+			"url": "https://www.iana.org/assignments/srtp-protection/srtp-protection.xml",
+			"id": "srtp-protection-1",
+			"title": "DTLS-SRTP Protection Profiles",
+			"entries": [
+				{
+					"value": "{0x00, 0x01}",
+					"name": "SRTP_AES128_CM_HMAC_SHA1_80"
+				},
+				{
+					"value": "{0x00, 0x02}",
+					"name": "SRTP_AES128_CM_HMAC_SHA1_32"
+				},
+				{
+					"value": "{0x00, 0x07}",
+					"name": "SRTP_AEAD_AES_128_GCM"
+				},
+				{
+					"value": "{0x00, 0x08}",
+					"name": "SRTP_AEAD_AES_256_GCM"
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,242 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9257,
+	"title": "Guidance for External Pre-Shared Key (PSK) Usage in TLS",
+	"scope": {
+		"include": [
+			"1-10"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: 7643 corrects a description of OpenSSL and affects no requirement.",
+				"- **How the RFC applies**: the library supports external PSKs in (D)TLS 1.3 (`psk_dhe_ke`, and `psk_ke` when enabled) and (D)TLS 1.2 (ECDHE_PSK, and pure PSK when enabled). The client sets the identity and key in `TlsClientOptionsBase.PskIdentity` and `TlsClientOptionsBase.PskKey`, and the server looks up keys through `PskKeyResolver` or `NeedsPreSharedKey`. Key generation and distribution are up to the deployment, so those requirements are not-applicable, and the README gives the advice. `UsePskImporter` enables the RFC 9258 importer for (D)TLS 1.3, and `PskImporterContext` sets its context."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9257-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The Open Mobile Alliance Lightweight Machine-to-Machine (LwM2M) Technical Specification [LwM2M] states that LwM2M servers MUST support the PSK mode of DTLS.",
+			"level": "MUST",
+			"applies": "server",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "This restates what LwM2M requires of its servers; for the PSK modes of the library, see rfc4279.md and rfc8442.md."
+		},
+		{
+			"id": "9257-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "When PSK sharing happens, other accommodations SHOULD be used as discussed in Section 6.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"Whether a PSK is shared, and how, is up to the deployment.",
+				"The library offers one of the two measures of Section 6: identities in the importer context (`UsePskImporter`, `PskImporterContext`)."
+			]
+		},
+		{
+			"id": "9257-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "Each PSK SHOULD be derived from at least 128 bits of entropy",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The caller generates the key, so the library cannot check its entropy; the README asks for at least 128 bits."
+		},
+		{
+			"id": "9257-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "MUST be at least 128 bits long",
+			"level": "MUST",
+			"applies": "both",
+			"note": "DTLS 1.3 never uses a key shorter than 16 bytes, and the shorter keys that `AllowShortPskKey` allows in DTLS 1.2 are outside this document (4279-5.3-2).",
+			"tls": {
+				"note": "TLS 1.3 never uses a key shorter than 16 bytes, and the shorter keys that `TlsClientOptionsBase.AllowShortPskKey` and `TlsServerOptionsBase.AllowShortPskKey` allow in TLS 1.2 are outside this document (4279-5.3-2)."
+			}
+		},
+		{
+			"id": "9257-6-3",
+			"sections": [
+				"6"
+			],
+			"quote": "and SHOULD be combined with an ephemeral key exchange, e.g., by using the \"psk_dhe_ke\" Pre- Shared Key Exchange Mode in TLS 1.3 for forward secrecy.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "By default (D)TLS 1.3 offers only `psk_dhe_ke` and (D)TLS 1.2 only ECDHE_PSK, and a server offered both kinds selects the one with forward secrecy."
+		},
+		{
+			"id": "9257-6-4",
+			"sections": [
+				"6"
+			],
+			"quote": "low-entropy PSKs (i.e., those derived from less than 128 bits of entropy) are subject to attack and SHOULD be avoided.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The caller chooses the key; the README warns that short or human-chosen keys fall to dictionary attacks."
+		},
+		{
+			"id": "9257-6-5",
+			"sections": [
+				"6"
+			],
+			"quote": "If only low-entropy keys are available, then key establishment mechanisms such as PAKE that mitigate the risk of offline dictionary attacks SHOULD be employed.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Such mechanisms are not standardized, and (D)TLS has no PAKE to implement."
+		},
+		{
+			"id": "9257-6-6",
+			"sections": [
+				"6"
+			],
+			"quote": "Unless other accommodations are made to mitigate the risks of PSKs known to a group, each PSK MUST be restricted in its use to at most two logical nodes",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"Key distribution is a deployment decision, and the library cannot tell how many nodes share a key.",
+				"The README asks for one key per client."
+			]
+		},
+		{
+			"id": "9257-6-7",
+			"sections": [
+				"6"
+			],
+			"quote": "(The two logical nodes MAY be the same, in different roles.)",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a deployment choice."
+		},
+		{
+			"id": "9257-6-8",
+			"sections": [
+				"6"
+			],
+			"quote": "Nodes SHOULD use external PSK importers [RFC9258] when configuring PSKs for a client-server pair when applicable.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The library implements RFC 9258, Section 5 for DTLS 1.3, and the server accepts only imported identities whose context, protocol and KDF all match.",
+				"DTLS 1.2 uses the external PSK directly.",
+				"The tests check the derivation step by step against independent vectors."
+			],
+			"tls": {
+				"note": [
+					"The library implements RFC 9258, Section 5 for TLS 1.3 (`PskImporter.EncodeIdentity`, `PskImporter.Import`), and the server accepts only imported identities whose context, protocol and KDF all match.",
+					"TLS 1.2 uses the external PSK directly, and both endpoints must enable `TlsClientOptionsBase.UsePskImporter` and `TlsServerOptionsBase.UsePskImporter`."
+				]
+			}
+		},
+		{
+			"id": "9257-6-9",
+			"sections": [
+				"6"
+			],
+			"quote": "Where possible, the main PSK (that which is fed into the importer) SHOULD be deleted after the imported keys have been generated.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The client zeroes the main PSK after importing it, unless (D)TLS 1.2 PSK suites still need it, and disposing the context zeroes the rest.",
+				"The server zeroes its copy of the main PSK once imported, and the imported PSK once the early secret exists.",
+				"The library cannot clear the caller's copies (`TlsClientOptionsBase.PskKey`), and its documentation reminds the caller to."
+			]
+		},
+		{
+			"id": "9257-6.1.1-1",
+			"sections": [
+				"6.1.1"
+			],
+			"quote": "The PSK identity MAY be a user-configured string when used in protocols like Extensible Authentication Protocol (EAP) [RFC3748].",
+			"level": "MAY",
+			"applies": "both",
+			"note": "An identity is any byte string of 1 to 65535 bytes."
+		},
+		{
+			"id": "9257-6.1.1-2",
+			"sections": [
+				"6.1.1"
+			],
+			"quote": "PSK identities MAY have a domain name suffix for roaming and federation.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application chooses the identity format, and the library does not interpret identities."
+		},
+		{
+			"id": "9257-6.1.1-3",
+			"sections": [
+				"6.1.1"
+			],
+			"quote": "In applications and settings where the domain name suffix is privacy sensitive, this practice is NOT RECOMMENDED.",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is up to the application; the README warns that the identity is sent in plaintext."
+		},
+		{
+			"id": "9257-6.1.2-1",
+			"sections": [
+				"6.1.2"
+			],
+			"quote": "it is RECOMMENDED that these identifiers be assigned in a manner that lets resumption PSKs be distinguished from external PSKs to avoid concerns with collisions altogether.",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"note": [
+				"Only identities that the server's ticket key can open count as its tickets.",
+				"Any other identity goes to the resolver, so tickets and external identities never collide."
+			]
+		},
+		{
+			"id": "9257-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "It is NOT RECOMMENDED to share the same PSK between more than one client and server.",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a deployment requirement, as 9257-6-6."
+		},
+		{
+			"id": "9257-8-2",
+			"sections": [
+				"8"
+			],
+			"quote": "Each endpoint SHOULD know the identifier of the other endpoint with which it wants to connect",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "Each endpoint writes both identities into `PskImporterContext`, so it must know the peer's identity in advance."
+		},
+		{
+			"id": "9257-8-3",
+			"sections": [
+				"8"
+			],
+			"quote": "and SHOULD compare it with the other endpoint's identifier used in ImportedIdentity.context.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The server compares the received context byte for byte with its own, so a ClientHello forwarded or reflected to another node cannot complete the handshake.",
+				"Nodes that share a set of PSKs can still impersonate each other, as the RFC says."
+			]
+		}
+	]
+}

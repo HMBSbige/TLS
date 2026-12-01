@@ -1,0 +1,865 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7925,
+	"title": "Transport Layer Security (TLS) / Datagram Transport Layer Security (DTLS) Profiles for the Internet of Things",
+	"scope": {
+		"include": [
+			"1-C"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"However, since DTLS operates on top of an unreliable datagram transport, it must explicitly cope with the absence of reliable and ordered delivery assumptions made by TLS.",
+					"since each DTLS record must fit within a single transport layer datagram",
+					"Applications must arrange to multiplex between associations on the same endpoint which, when using UDP/IP, is usually done with the host/port number."
+				],
+				"reason": "This is background on DTLS that restates RFC 6347, Section 4.1.1."
+			},
+			{
+				"quotes": [
+					"A client must first and foremost discover the server before initiating a connection to it.",
+					"If possible, developers should try to develop strategies to react to those fatal errors, such as restarting the handshake or informing the user using the (often limited) user interface.",
+					"IoT devices using TLS/DTLS must offer ways to generate quality random numbers."
+				],
+				"reason": "These sentences address the application, its developers and the device, not the library."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Levels**: the REQUIRES of Section 17 and the RECOMMENDS of Section 21 count as REQUIRED and RECOMMENDED.",
+				"- **Successor draft**: draft-ietf-uta-tls13-iot-profile-25 is in the RFC Editor queue; it is noted where relevant but is not a basis.",
+				"- **How the RFC applies**: RFC 7925 is an IoT profile of (D)TLS 1.2, and the library does not claim to conform to it; this report only records how far it meets the profile. Raw public keys and max_fragment_length are implemented, and cached_info, client_certificate_url, trusted_ca_keys, heartbeat and False Start are not planned. Requirements on certificate contents, device provisioning or SMS transport are not-applicable."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "7925-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Whatever process is chosen for generating these initial device credentials, it MUST be ensured that a different key pair is provisioned for each device",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It constrains the device provisioning process."
+		},
+		{
+			"id": "7925-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "For use with this profile, the PSK identities SHOULD NOT assume a structured format (such as domain names, distinguished names, or IP addresses)",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The deployment chooses the identity format."
+		},
+		{
+			"id": "7925-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "and a byte-by-byte comparison operation MUST be used by the server for any operation related to the PSK identity.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The library passes identities unchanged to `PskKeyResolver` or `NeedsPreSharedKey`, so the application compares them as bytes."
+		},
+		{
+			"id": "7925-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Implementations in compliance with this profile MAY use PSK identities up to 128 octets in length and arbitrary PSKs up to 64 octets in length.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Identities may be up to 65535 bytes, and keys shorter than 16 bytes need `AllowShortPskKey` (4279-5.3-2).",
+			"tls": {
+				"note": "Identities may be up to 65535 bytes, and keys shorter than 16 bytes need `TlsClientOptionsBase.AllowShortPskKey` or `TlsServerOptionsBase.AllowShortPskKey` (4279-5.3-2)."
+			}
+		},
+		{
+			"id": "7925-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "The use of shorter PSK identities is RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The identity length is a deployment choice."
+		},
+		{
+			"id": "7925-4.2-5",
+			"sections": [
+				"4.2"
+			],
+			"quote": "RFC 5246 states that \"New cipher suites MUST explicitly specify a PRF",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It constrains the authors of cipher suite specifications."
+		},
+		{
+			"id": "7925-4.2-6",
+			"sections": [
+				"4.2"
+			],
+			"quote": "and, in general, SHOULD use the TLS PRF with SHA-256 or a stronger standard hash function.\"",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As 7925-4.2-5; all cipher suites of the library use SHA-256 or SHA-384 in their PRF."
+		},
+		{
+			"id": "7925-4.2-7",
+			"sections": [
+				"4.2"
+			],
+			"quote": "A device compliant with the profile in this section MUST implement TLS_PSK_WITH_AES_128_CCM_8 and follow the guidance from this section.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The cipher suite is implemented and is enabled when listed in `CipherSuites`."
+		},
+		{
+			"id": "7925-4.3-1",
+			"sections": [
+				"4.3"
+			],
+			"quote": "A device compliant with the profile in this section MUST implement TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8 and follow the guidance from this section.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The cipher suite and raw public keys (`rfc7250.md`) are implemented."
+		},
+		{
+			"id": "7925-4.4-1",
+			"sections": [
+				"4.4"
+			],
+			"quote": "Support of the \"cached_info\" extension is REQUIRED.",
+			"level": "REQUIRED",
+			"applies": "both",
+			"status": "unimplemented",
+			"reason": "RFC 7924 is not supported, and certificate compression and raw public keys shorten the certificate flight instead.",
+			"severity": "low",
+			"fix": "Implement RFC 7924 if a deployment needs it."
+		},
+		{
+			"id": "7925-4.4-2",
+			"sections": [
+				"4.4"
+			],
+			"quote": "A device compliant with the profile in this section MUST implement TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8 and follow the guidance from this section.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The cipher suite is implemented and must be enabled explicitly."
+		},
+		{
+			"id": "7925-4.4.1-1",
+			"sections": [
+				"4.4.1"
+			],
+			"quote": "If a server node is provisioned with a fully qualified DNS domain, then the server certificate MUST contain the fully qualified DNS domain name or \"FQDN\" as dNSName [RFC5280].",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": [
+				"It constrains certificate contents.",
+				"The default validator matches only the dNSName of subjectAltName (`CertificateValidation.CreateContext`), which is stricter than this section."
+			]
+		},
+		{
+			"id": "7925-4.4.1-2",
+			"sections": [
+				"4.4.1"
+			],
+			"quote": "Certificates MUST NOT use DNS domain names in the CN of certificates and instead use the subjectAltName attribute",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It constrains certificate contents."
+		},
+		{
+			"id": "7925-4.4.1-3",
+			"sections": [
+				"4.4.1"
+			],
+			"quote": "Certificates MUST NOT contain domain names with wildcard characters.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It constrains certificate contents; the library matches names as RFC 9525 says."
+		},
+		{
+			"id": "7925-4.4.1-4",
+			"sections": [
+				"4.4.1"
+			],
+			"quote": "Certificates MUST NOT contain multiple names (e.g., more than one dNSName field).",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It constrains certificate contents."
+		},
+		{
+			"id": "7925-4.4.2-1",
+			"sections": [
+				"4.4.2"
+			],
+			"quote": "For client certificates, the identifier used in the SubjectAltName or in the leftmost CN component of subject name MUST be an EUI-64.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "It constrains certificate contents, and the application decides how to use the client identity."
+		},
+		{
+			"id": "7925-4.4.4-1",
+			"sections": [
+				"4.4.4"
+			],
+			"quote": "All certificate elements listed in Table 1 MUST be implemented by clients and servers claiming support for certificate-based authentication.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The default validator `PlatformCertificateValidator` handles the elements of Table 1, and the library also checks that KeyUsage allows digitalSignature."
+		},
+		{
+			"id": "7925-4.4.4-2",
+			"sections": [
+				"4.4.4"
+			],
+			"quote": "When using certificates, IoT devices MUST provide support for a server certificate chain of at least 3, not including the trust anchor",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The library hands every certificate of the chain to the validator (`CertificateValidationContext.PresentedCertificates`) and sets no length limit."
+		},
+		{
+			"id": "7925-4.4.4-3",
+			"sections": [
+				"4.4.4"
+			],
+			"quote": "and MAY reject connections from servers offering chains longer than 3.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "optional-unimplemented",
+			"reason": "The library does not limit the chain length; an application can use `TrustAnchorCertificateValidator` with `MaxPathLength` to do so."
+		},
+		{
+			"id": "7925-4.4.4-4",
+			"sections": [
+				"4.4.4"
+			],
+			"quote": "IoT devices MAY have client certificate chains of any length.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The library sends every intermediate certificate, limited only by the peer's `MaxHandshakeMessageSize`."
+		},
+		{
+			"id": "7925-4.4.4-5",
+			"sections": [
+				"4.4.4 table 1"
+			],
+			"quote": "The KeyUsage field MAY have the following values in the context of this profile: digitalSignature or keyAgreement, keyCertSign for verifying signatures on public key certificates.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "`TlsCertificateContext.Create` refuses a local certificate whose KeyUsage lacks digitalSignature."
+		},
+		{
+			"id": "7925-4.4.4-6",
+			"sections": [
+				"4.4.4 table 1"
+			],
+			"quote": "The ExtKeyUsageSyntax field MAY have the ... following values in context of this profile: id-kp-serverAuth for server authentication, id-kp-clientAuth for client authentication, id-kp-codeSigning for code signing (for software update mechanism), and id-kp-OCSPSigning for future OCSP usage in TLS.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It permits certificate contents; the validator requires serverAuth or clientAuth by role."
+		},
+		{
+			"id": "7925-4.4.5-1",
+			"sections": [
+				"4.4.5"
+			],
+			"quote": "TLS/DTLS clients MUST implement support for client certificate URLs for those environments where client-side certificates are used and the server-side is not constrained.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "unimplemented",
+			"reason": "client_certificate_url is not supported, as TLS 1.3 does not define it and it makes the server fetch a URL that an unauthenticated client names.",
+			"severity": "low",
+			"fix": "Implement client_certificate_url for DTLS 1.2 if a deployment needs it.",
+			"tls": {
+				"status": "unimplemented",
+				"reason": "client_certificate_url is not supported, as TLS 1.3 does not define it and it makes the server fetch a URL that an unauthenticated client names.",
+				"severity": "low",
+				"fix": "Implement client_certificate_url for TLS 1.2 if a deployment needs it."
+			}
+		},
+		{
+			"id": "7925-4.4.5-2",
+			"sections": [
+				"4.4.5"
+			],
+			"quote": "For constrained servers this functionality is NOT RECOMMENDED",
+			"level": "NOT RECOMMENDED",
+			"applies": "server",
+			"note": "The server does not support the extension and ignores it."
+		},
+		{
+			"id": "7925-4.4.6-1",
+			"sections": [
+				"4.4.6"
+			],
+			"quote": "For these deployments where IoT devices interact with a fixed, preconfigured set of servers, this extension is NOT RECOMMENDED.",
+			"level": "NOT RECOMMENDED",
+			"applies": "client",
+			"note": "The client does not send trusted_ca_keys."
+		},
+		{
+			"id": "7925-4.4.6-2",
+			"sections": [
+				"4.4.6"
+			],
+			"quote": "In cases where clients interact with dynamically discovered TLS/DTLS servers ... the use of this extension is RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"applies": "client",
+			"status": "unimplemented",
+			"reason": "trusted_ca_keys is not supported; TLS 1.3 uses certificate_authorities instead, which `RankServerCredentials` follows.",
+			"severity": "low",
+			"fix": "Implement trusted_ca_keys for 1.2 if a deployment needs it."
+		},
+		{
+			"id": "7925-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "The client MUST send this extension to select the use of SHA-256",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client always sends signature_algorithms, with SHA-256 schemes first."
+		},
+		{
+			"id": "7925-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "All error messages marked as RESERVED are only supported for backwards compatibility with the Secure Socket Layer (SSL) and MUST NOT be used with this profile.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The alert enum has no RESERVED values."
+		},
+		{
+			"id": "7925-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "A number of the error messages MUST only be used for certificate- based ciphersuites.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"A PSK handshake can get unsupported_certificate when the server selects a certificate type that the client did not offer (`RawPublicKeyTests.PskHandshake_ServerAnswerThatTheClientDidNotOffer_IsUnsupportedCertificate`).",
+				"No other certificate alert is reachable in a PSK handshake."
+			],
+			"severity": "low",
+			"fix": "Keep as is, because RFC 7250 requires this alert and it names the server's mistake."
+		},
+		{
+			"id": "7925-6-3",
+			"sections": [
+				"6"
+			],
+			"quote": "the following error messages MUST NOT be used with PSK and raw public key authentication:",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"Raw public key authentication uses certificate alerts by design, as RFC 7250 and RFC 9846 select them by cause.",
+				"The alerts affect only diagnosis, and handshake_failure would hide the cause."
+			],
+			"severity": "low",
+			"fix": "Keep as is, for the same reason as 7925-6-2."
+		},
+		{
+			"id": "7925-6-4",
+			"sections": [
+				"6"
+			],
+			"quote": "Since this profile does not make use of compression at the TLS layer, the decompression_failure error message MUST NOT be used either.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The alert enum has no decompression_failure."
+		},
+		{
+			"id": "7925-6-5",
+			"sections": [
+				"6"
+			],
+			"quote": "For this profile, the TLS server MUST return the decrypt_error error message instead of the unknown_psk_identity",
+			"level": "MUST",
+			"applies": "server",
+			"status": "deviation",
+			"reason": [
+				"The server never sends unknown_psk_identity, but does not send decrypt_error either: an unknown identity fails as a wrong key does (4279-2-2), at the client's Finished, which TLS answers with bad_record_mac and DTLS drops.",
+				"decrypt_error at the ClientKeyExchange would tell a prober that the identity is unknown, since a wrong key cannot be detected before the Finished, whose record must fail with bad_record_mac (RFC 5246, Section 6.2.3.3) or be dropped (RFC 6347, Section 4.1.2.7)."
+			],
+			"severity": "low",
+			"fix": "Keep it: the sentence aims to hide unknown identities, which answering as for a wrong key does."
+		},
+		{
+			"id": "7925-6-6",
+			"sections": [
+				"6"
+			],
+			"quote": "implementations MUST be prepared to process these errors to deal with servers that are not compliant to the profiles in this document:",
+			"level": "MUST",
+			"applies": "client",
+			"note": "protocol_version and insufficient_security end the session as fatal alerts, and user_canceled is handled by its level."
+		},
+		{
+			"id": "7925-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "Constrained clients MUST implement session resumption to improve the performance of the handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "(D)TLS 1.2 resumes with tickets or session IDs, and (D)TLS 1.3 with PSK tickets after certificate handshakes."
+		},
+		{
+			"id": "7925-7-2",
+			"sections": [
+				"7"
+			],
+			"quote": "For cases where the server is constrained (but not the client), the client MUST implement RFC 5077 [RFC5077].",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "7925-7-3",
+			"sections": [
+				"7"
+			],
+			"quote": "If both the client and the server are constrained devices, both devices SHOULD implement RFC 5077",
+			"level": "SHOULD",
+			"applies": "both"
+		},
+		{
+			"id": "7925-7-4",
+			"sections": [
+				"7"
+			],
+			"quote": "and MUST implement basic session resumption.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"(D)TLS 1.2 resumes by session ID in both roles, through `TlsServerOptionsBase.SessionCacheSize` or a shared `TlsServerOptionsBase.SessionStore`.",
+				"External PSK sessions resume the same way (`ResumptionTests.ExternalPskSessionOf12_ResumesBySessionId`)."
+			]
+		},
+		{
+			"id": "7925-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "TLS/DTLS layer compression is NOT RECOMMENDED by this TLS/DTLS profile.",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"note": "Only null compression is used."
+		},
+		{
+			"id": "7925-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "implementations SHOULD NOT reuse ephemeral DH keys over multiple protocol exchanges.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "Each handshake generates a new ECDHE key pair."
+		},
+		{
+			"id": "7925-9-2",
+			"sections": [
+				"9"
+			],
+			"quote": "Client implementations claiming support of this profile MUST implement the ciphersuites listed in Section 4 according to the selected credential type.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Both cipher suites and raw public keys are implemented (7925-4.3-1)."
+		},
+		{
+			"id": "7925-10-1",
+			"sections": [
+				"10"
+			],
+			"quote": "For server-initiated messages, the heartbeat extension is RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"The library does not support heartbeat, which this RECOMMENDED allows.",
+				"Keep-alive is left to the application, which knows its own traffic, and `DtlsEngine.HandleDatagramTooBig` handles path MTU instead."
+			],
+			"note": "The library ignores a heartbeat extension, and a heartbeat record ends TLS with unexpected_message (`StreamRecords.GetRecordLength`) and is discarded in DTLS (`RecordFramer.TryRead`)."
+		},
+		{
+			"id": "7925-11-1",
+			"sections": [
+				"11"
+			],
+			"quote": "An initial timer value of 9 seconds with exponential back off up to no less then 60 seconds is therefore RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "conforming",
+			"reason": [
+				"The backoff to 60 seconds is followed, but the initial timer defaults to 1 second as RFC 9147 says.",
+				"`DtlsEngineOptions.InitialRetransmissionTimeout` can set 9 seconds for constrained networks."
+			],
+			"note": "The successor draft lowers the initial timer to 1 second, and this requirement becomes superseded once it is published."
+		},
+		{
+			"id": "7925-11-2",
+			"sections": [
+				"11"
+			],
+			"quote": "If this is the case, the implementation MUST keep into account the considerations about network stability described in this section.",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": "The timer doubles on each retransmission up to 60 seconds, and uses 1.5 times the RTT once it is measured."
+		},
+		{
+			"id": "7925-12-1",
+			"sections": [
+				"12"
+			],
+			"quote": "it is RECOMMENDED that the receiver of a ClientHello or ServerHello does not assume that the value in \"Random.gmt_unix_time\" is an accurate representation of the current time and instead treats it as an opaque random string.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "random is fully random and is never read as a time."
+		},
+		{
+			"id": "7925-13-1",
+			"sections": [
+				"13"
+			],
+			"quote": "Implementations conformant to this specification MUST use AEAD ciphers.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Only AEAD cipher suites are implemented."
+		},
+		{
+			"id": "7925-13-2",
+			"sections": [
+				"13"
+			],
+			"quote": "RFC 7366 (\"encrypt-then-MAC\") and RFC 6066 (\"truncated MAC extension\") are not applicable to this specification and MUST NOT be used.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Neither extension is implemented."
+		},
+		{
+			"id": "7925-14-1",
+			"sections": [
+				"14"
+			],
+			"quote": "Implementing the Server Name Indication extension is REQUIRED unless it is known that a TLS/DTLS client does not interact with a server in a hosting environment.",
+			"level": "REQUIRED",
+			"applies": "both"
+		},
+		{
+			"id": "7925-15-1",
+			"sections": [
+				"15"
+			],
+			"quote": "Client implementations MUST support this extension.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"`TlsClientOptionsBase.MaxFragmentLength` requests max_fragment_length, and both directions then fragment by it (6066-4-1 to 6066-4-9).",
+				"It is off by default because RFC 8449 deprecates it."
+			],
+			"tls": {
+				"note": [
+					"`TlsClientOptionsBase.MaxFragmentLength` requests max_fragment_length, and records sent and received then respect it (6066-4-8).",
+					"It is off by default because RFC 8449 deprecates it."
+				]
+			}
+		},
+		{
+			"id": "7925-16-1",
+			"sections": [
+				"16"
+			],
+			"quote": "Client implementations SHOULD implement this extension even though the ciphersuites recommended by this profile are not vulnerable to this attack.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The client always offers the extended master secret (9325-3.5-4)."
+		},
+		{
+			"id": "7925-17-1",
+			"sections": [
+				"17"
+			],
+			"quote": "this specification REQUIRES the TLS renegotiation feature to be disabled.",
+			"level": "REQUIRED",
+			"applies": "both",
+			"note": "The library does not support renegotiation.",
+			"tls": {
+				"note": "The library does not support renegotiation, and `EngineCore.ProcessStreamMessages` answers a HelloRequest or a new ClientHello with no_renegotiation."
+			}
+		},
+		{
+			"id": "7925-17-2",
+			"sections": [
+				"17"
+			],
+			"quote": "Clients MUST respond to server-initiated renegotiation attempts with an alert message (no_renegotiation)",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A HelloRequest after the handshake gets a no_renegotiation warning, and so does a client's renegotiation attempt.",
+			"tls": {
+				"note": "`EngineCore.ProcessStreamMessages` answers a HelloRequest after the handshake, or a ClientHello at the server, with a no_renegotiation warning."
+			}
+		},
+		{
+			"id": "7925-17-3",
+			"sections": [
+				"17"
+			],
+			"quote": "and clients MUST NOT initiate them.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"basis": "There is no code path that starts renegotiation.",
+			"untestable": "No code path starts a renegotiation, so there is nothing to trigger."
+		},
+		{
+			"id": "7925-18-1",
+			"sections": [
+				"18"
+			],
+			"quote": "the version negotiation MUST use TLS/DTLS version 1.2 (or higher).",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Only (D)TLS 1.2 and 1.3 are negotiated."
+		},
+		{
+			"id": "7925-18-2",
+			"sections": [
+				"18"
+			],
+			"quote": "Clients MUST NOT send a TLS/DTLS version lower than version 1.2 in the ClientHello.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "legacy_version is (D)TLS 1.2, and supported_versions lists only 1.3 and 1.2."
+		},
+		{
+			"id": "7925-18-3",
+			"sections": [
+				"18"
+			],
+			"quote": "Clients MUST NOT retry a failed negotiation offering a TLS/DTLS version lower than 1.2.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"basis": "There is no code path that retries with a downgrade."
+		},
+		{
+			"id": "7925-18-4",
+			"sections": [
+				"18"
+			],
+			"quote": "Servers MUST fail the handshake by sending a protocol_version fatal alert if a TLS/DTLS version >= 1.2 cannot be negotiated.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers with protocol_version when no common version exists (`NoCommonVersion_FailsTheHandshake`, `PlainClientHelloOfTheVersionBefore12_IsRefusedWithProtocolVersion`)."
+		},
+		{
+			"id": "7925-21-1",
+			"sections": [
+				"21"
+			],
+			"quote": "Based on the improvement over a full round-trip for the full TLS/DTLS exchange, this specification RECOMMENDS the use of the False Start mechanism when clients send application data first.",
+			"level": "RECOMMENDED",
+			"applies": "client",
+			"status": "conforming",
+			"reason": [
+				"The library does not implement False Start, which this RECOMMENDED allows.",
+				"A (D)TLS 1.2 client that sends first therefore waits one more round trip in a full handshake."
+			],
+			"note": "`EngineCore.EnsureHandshakeComplete` refuses a write before the handshake completes."
+		},
+		{
+			"id": "7925-A.1-1",
+			"sections": [
+				"A.1"
+			],
+			"quote": "In fact, DTLS records are never fragmented and MUST fit within a single transport layer datagram.",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": "Each datagram stays within `DatagramMtu`, and no record spans datagrams."
+		},
+		{
+			"id": "7925-A.1-2",
+			"sections": [
+				"A.1"
+			],
+			"quote": "the Concatenated short messages mechanism SHOULD NOT be used during handshake to avoid redundant overhead.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport."
+		},
+		{
+			"id": "7925-A.1-3",
+			"sections": [
+				"A.1"
+			],
+			"quote": "Before starting the handshake phase (either actively or passively), the DTLS implementation MUST be explicitly configured with the Path MTU (PMTU) of the SMS transport",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport, and `DatagramMtu` cannot be set below 256 bytes."
+		},
+		{
+			"id": "7925-A.1-4",
+			"sections": [
+				"A.1"
+			],
+			"quote": "The PMTU SHALL be 133 bytes if multiplexing based on the Wireless Datagram Protocol (WDP) is used (see Appendix A.3); 140 bytes otherwise.",
+			"level": "SHALL",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport."
+		},
+		{
+			"id": "7925-A.1-5",
+			"sections": [
+				"A.1"
+			],
+			"quote": "It is RECOMMENDED that the established security context over the longest possible period be used",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It is advice on how the application keeps the connection."
+		},
+		{
+			"id": "7925-A.2-1",
+			"sections": [
+				"A.2"
+			],
+			"quote": "the Concatenated short messages mechanism SHOULD NOT be used",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport."
+		},
+		{
+			"id": "7925-A.2-2",
+			"sections": [
+				"A.2"
+			],
+			"quote": "it is RECOMMENDED to leave the same PMTU settings used during the handshake phase",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport."
+		},
+		{
+			"id": "7925-A.4-1",
+			"sections": [
+				"A.4"
+			],
+			"quote": "Therefore, it MUST NOT be taken into account by the DTLS timeout and retransmission function.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "SMS-STATUS-REPORT is part of the SMS transport."
+		},
+		{
+			"id": "7925-A.4-2",
+			"sections": [
+				"A.4"
+			],
+			"quote": "Handshake messages MUST carry a validity period (TP-VP parameter in a SMS-SUBMIT TPDU) that is not less than the current value of the retransmission timeout.",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport."
+		},
+		{
+			"id": "7925-A.4-3",
+			"sections": [
+				"A.4"
+			],
+			"quote": "handshake messages SHOULD carry a validity period that is the same as, or just slightly higher than, the current value of the retransmission timeout.",
+			"level": "SHOULD",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"status": "not-applicable",
+			"reason": "It constrains the SMS transport."
+		},
+		{
+			"id": "7925-B-1",
+			"sections": [
+				"B"
+			],
+			"quote": "the 64-bit none_explicit value MUST be the 16-bit epoch concatenated with the 48-bit seq_num.",
+			"level": "MUST",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": [
+				"The explicit nonce is `Epoch << 48 | sequence`.",
+				"The CCM test is skipped on macOS, which lacks `AesCcm`, but the GCM test covers the same nonce."
+			]
+		},
+		{
+			"id": "7925-3.1-C1",
+			"kind": "convention",
+			"sections": [
+				"3.1"
+			],
+			"quote": "Stream ciphers must not be used with DTLS.",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": "All cipher suites are AEAD, so no stream cipher is used (6347-4.1.2.2-1)."
+		}
+	]
+}

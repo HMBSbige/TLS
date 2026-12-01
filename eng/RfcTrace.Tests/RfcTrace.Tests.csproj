@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../RfcTrace/RfcTrace.csproj" />
+    <ProjectReference Include="../RfcTrace.Analyzers/RfcTrace.Analyzers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../RfcTrace/*.schema.json" Link="Schemas/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Upstream/Samples/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

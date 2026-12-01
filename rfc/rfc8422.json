@@ -1,0 +1,627 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8422,
+	"title": "Elliptic Curve Cryptography (ECC) Cipher Suites for Transport Layer Security (TLS) Versions 1.2 and Earlier",
+	"scope": {
+		"include": [
+			"1-B"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Effect of the updates and the obsoletion**: RFC 9846 specifies only TLS 1.3 and does not replace the ECC rules of 1.2, so the 1.2 cipher suites are still checked against this RFC, as `rfc6347.md` does for RFC 6347. RFC 10015 and RFC 8996 deprecate only things the library does not support",
+				"- **Errata**: 5703 (Verified) names RSASSA-PKCS1-v1_5 for RSA signatures, which the library uses. 8179 (Reported) questions the ServerKeyExchange structure for TLS 1.2, and the library uses the TLS 1.2 digitally-signed form (8422-2.1-2). 6002, 5466 and 5468 are editorial or concern IANA only",
+				"- **Scope**: (D)TLS 1.2 only; RFC 9846 specifies the key exchange and signatures of 1.3"
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "8422-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "Applications using TLS with this algorithm SHOULD provide authentication by other means.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not support ECDH_anon, whose suites are all NULL or CBC, and RFC 10015 discourages them."
+		},
+		{
+			"id": "8422-2.1-1",
+			"sections": [
+				"2.1"
+			],
+			"quote": "In ECDHE_ECDSA, the server's certificate MUST contain an ECDSA- or EdDSA-capable public key.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The server considers ECDHE_ECDSA suites only for ECDSA, Ed25519 or Ed448 keys (`CertificateKey.Authenticates`), and the client answers a mismatched certificate with unsupported_certificate."
+		},
+		{
+			"id": "8422-2.1-2",
+			"sections": [
+				"2.1"
+			],
+			"quote": "These parameters MUST be signed with ECDSA or EdDSA using the private key corresponding to the public key in the server's Certificate.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The server signs the ECDH parameters with the certificate key, and the client verifies them with the certificate public key.",
+				"A changed signature or replaced point gets decrypt_error, and a scheme that does not fit the key gets illegal_parameter."
+			]
+		},
+		{
+			"id": "8422-2.2-1",
+			"sections": [
+				"2.2"
+			],
+			"quote": "the server's certificate MUST contain an RSA public key authorized for signing",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`TlsCertificateContext.Create` refuses a local certificate whose KeyUsage lacks digitalSignature.",
+				"`HandshakeContext.LoadChain` answers such a peer certificate with unsupported_certificate."
+			]
+		},
+		{
+			"id": "8422-2.3-1",
+			"sections": [
+				"2.3"
+			],
+			"quote": "In ECDH_anon, the server's Certificate, the CertificateRequest, the client's Certificate, and the CertificateVerify messages MUST NOT be sent.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "ECDH_anon is not supported (8422-2-1)."
+		},
+		{
+			"id": "8422-2.3-2",
+			"sections": [
+				"2.3"
+			],
+			"quote": "The server MUST send an ephemeral ECDH public key and a specification of the corresponding curve in the ServerKeyExchange message.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "ECDH_anon is not supported (8422-2-1)."
+		},
+		{
+			"id": "8422-2.3-3",
+			"sections": [
+				"2.3"
+			],
+			"quote": "These parameters MUST NOT be signed.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "ECDH_anon is not supported (8422-2-1)."
+		},
+		{
+			"id": "8422-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "If these conditions are not met, the client SHOULD send a client Certificate message containing no certificates.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The client sends an empty Certificate when its key type is not in certificate_types or no signature scheme matches."
+		},
+		{
+			"id": "8422-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "In this case, the ClientKeyExchange MUST be sent as described in Section 2",
+			"level": "MUST",
+			"applies": "client",
+			"note": "ClientKeyExchange is always sent."
+		},
+		{
+			"id": "8422-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "and the CertificateVerify MUST NOT be sent.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "CertificateVerify is sent only when a certificate and a scheme were selected."
+		},
+		{
+			"id": "8422-3.1-1",
+			"sections": [
+				"3.1"
+			],
+			"quote": "To use this authentication mechanism, the client MUST possess a certificate containing an ECDSA- or EdDSA-capable public key.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "ECDSA, Ed25519 and Ed448 keys map only to ecdsa_sign (`Ed25519SignatureTests.Ed25519Client_SignsItsCertificateVerifyWithEd25519`, `Ed448SignatureTests.Ed448Client_SignsItsCertificateVerifyWithEd448`)."
+		},
+		{
+			"id": "8422-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "A TLS client that proposes ECC cipher suites in its ClientHello message SHOULD include these extensions.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "supported_groups and ec_point_formats are sent whenever 1.2 ECDHE suites are offered."
+		},
+		{
+			"id": "8422-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "Servers implementing ECC cipher suites MUST support these extensions",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server parses both extensions and uses them in the selection (8422-5.1-4, 8422-5.1-6)."
+		},
+		{
+			"id": "8422-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "when a client uses these extensions, servers MUST NOT negotiate the use of an ECC cipher suite unless they can complete the handshake while respecting the choice of curves specified by the client",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The ECDHE group and the curve of the ECDSA certificate must both be in the client's supported_groups."
+		},
+		{
+			"id": "8422-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "The client MUST NOT include these extensions in the ClientHello message if it does not propose any ECC cipher suites.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "ec_point_formats is sent only with 1.2 ECDHE suites, and supported_groups is also sent for 1.3, which requires it."
+		},
+		{
+			"id": "8422-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The extensions SHOULD be sent along with any ClientHello message that proposes ECC cipher suites.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "As 8422-4-1."
+		},
+		{
+			"id": "8422-5.1-2",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Clients SHOULD send both the Supported Elliptic Curves Extension and the Supported Point Formats Extension.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The two extensions are always sent together."
+		},
+		{
+			"id": "8422-5.1-3",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If the Supported Point Formats Extension is indeed sent, it MUST contain the value 0 (uncompressed) as one of the items in the list of point formats.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The list holds only 0."
+		},
+		{
+			"id": "8422-5.1-4",
+			"sections": [
+				"5.1"
+			],
+			"quote": "A server that receives a ClientHello containing one or both of these extensions MUST use the client's enumerated capabilities to guide its selection of an appropriate cipher suite.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "Both extensions guide the selection, and `SelectGroup12` gives no group when ec_point_formats lacks uncompressed (8422-5.1-6)."
+		},
+		{
+			"id": "8422-5.1-5",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The server MUST consider the extensions in both cases.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The curve of the certificate and the ECDHE curve are each checked against the client's list."
+		},
+		{
+			"id": "8422-5.1-6",
+			"sections": [
+				"5.1"
+			],
+			"quote": "or is unable to complete the ECC handshake while restricting itself to the enumerated curves and point formats, it MUST NOT negotiate the use of an ECC cipher suite.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"`SelectGroup12` gives no group when ec_point_formats lacks 0, so no ECDHE suite is negotiated.",
+				"The server then picks a non-ECC suite or answers handshake_failure, or illegal_parameter as 8422-5.1.2-4 requires."
+			]
+		},
+		{
+			"id": "8422-5.1.2-1",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "Implementations of this document MUST support the uncompressed format for all of their supported curves",
+			"level": "MUST",
+			"applies": "both",
+			"note": "NIST curves use uncompressed points (`EcdhP256`, `EcdhP384`, `EcdhP521`), and x25519 and x448 use the encodings of RFC 7748."
+		},
+		{
+			"id": "8422-5.1.2-2",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "and MUST NOT support other formats for curves defined in this specification.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "`TryDeriveSharedSecret` accepts only uncompressed points, so compressed and hybrid points are refused."
+		},
+		{
+			"id": "8422-5.1.2-3",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "the point format list extension MAY still be included and contain exactly one value: the uncompressed point format (0).",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Both endpoints send a list that holds only 0."
+		},
+		{
+			"id": "8422-5.1.2-4",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "If the client sends the extension and the extension does not contain the uncompressed point format, and the client has used the Supported Groups extension to indicate support for any of the curves defined in this specification, then the server MUST abort the handshake and return an illegal_parameter alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The curves of this specification are groups 23 to 25, 29 and 30."
+		},
+		{
+			"id": "8422-5.1.2-5",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "A client compliant with this specification that supports no other curves MUST send the following octets",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client sends `00 0B 00 02 01 00`, and the test checks the extension data."
+		},
+		{
+			"id": "8422-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Note that the server MAY include items that were not found in the client's list.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "superseded",
+			"reason": [
+				"RFC 8422 carries this sentence over from RFC 4492 but allows only the uncompressed format (8422-5.1.2-2), so there is no other format to list.",
+				"The server lists only uncompressed."
+			],
+			"supersededBy": "The option it allows has been deprecated: this sentence is carried over from RFC 4492, and RFC 8422 deprecates the point formats other than uncompressed, so there is none left to list."
+		},
+		{
+			"id": "8422-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The Supported Point Formats Extension, when used, MUST contain the value 0 (uncompressed) as one of the items in the list of point formats.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers ec_point_formats with a list that holds only 0."
+		},
+		{
+			"id": "8422-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "A client that receives a ServerHello message containing a Supported Point Formats Extension MUST respect the server's choice of point formats during the handshake",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client sends only uncompressed points, and answers a server list without 0 with illegal_parameter."
+		},
+		{
+			"id": "8422-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "ECC public keys MUST be encoded in certificates as described in Section 5.9.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Only id-ecPublicKey with the named curves P-256, P-384 and P-521 is accepted, and other peer keys get unsupported_certificate.",
+				"`ImportSubjectPublicKeyInfo` accepts only uncompressed points, and other encodings get bad_certificate."
+			]
+		},
+		{
+			"id": "8422-5.3-2",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Certificate MUST contain an ECDSA- or EdDSA-capable public key.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "As 8422-2.1-1."
+		},
+		{
+			"id": "8422-5.3-3",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Certificate MUST contain an RSA public key.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The ECDHE_RSA row of Table 2."
+		},
+		{
+			"id": "8422-5.3-4",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If the client has used a Supported Elliptic Curves Extension, the public key in the server's certificate MUST respect the client's choice of elliptic curves.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The curve of an ECDSA server key must be in supported_groups, and the client refuses one that is not (8422-5.3-C1)."
+		},
+		{
+			"id": "8422-5.3-5",
+			"sections": [
+				"5.3"
+			],
+			"quote": "A server that cannot satisfy this requirement MUST NOT choose an ECC cipher suite in its ServerHello message.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The server skips such a suite, and answers handshake_failure when none remains."
+		},
+		{
+			"id": "8422-5.4-1",
+			"sections": [
+				"5.4"
+			],
+			"quote": "This structure MUST NOT be used with Ed25519 and Ed448 public keys.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"basis": "The ECPoint of a ServerKeyExchange or ClientKeyExchange is always written from the ephemeral key share of the negotiated ECDHE group, which is never an Ed25519 or Ed448 key.",
+			"untestable": "ECPoint holds only an ephemeral ECDHE key share, which can never be an Ed25519 or Ed448 key."
+		},
+		{
+			"id": "8422-5.6-1",
+			"sections": [
+				"5.6"
+			],
+			"quote": "The certificate MUST contain an ECDSA- or EdDSA-capable public key.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Under ECDSA_sign the client sends only ECDSA, Ed25519 or Ed448 certificates."
+		},
+		{
+			"id": "8422-5.9-1",
+			"sections": [
+				"5.9"
+			],
+			"quote": "X.509 certificates containing ECC public keys or signed using ECDSA MUST comply with [RFC3279] or another RFC that replaces or extends it.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The leaf key is parsed as RFC 5480 says, and the validator (`CertificateValidation.DefaultValidator`) verifies the chain signatures."
+		},
+		{
+			"id": "8422-5.9-2",
+			"sections": [
+				"5.9"
+			],
+			"quote": "X.509 certificates containing ECC public keys or signed using EdDSA MUST comply with [RFC8410].",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`CertificateKey.GetKeyType` takes Ed25519 and Ed448 keys only in the form of RFC 8410, and refuses an invalid point with bad_certificate.",
+				"The validator verifies EdDSA chain signatures; the platform validator on Windows cannot, but CryptoBase.X509's TrustAnchorCertificateValidator can."
+			]
+		},
+		{
+			"id": "8422-5.9-3",
+			"sections": [
+				"5.9"
+			],
+			"quote": "Clients SHOULD use the elliptic curve domain parameters recommended in ANSI X9.62, FIPS 186-4, and SEC 2 [SECG-SEC2], or in [RFC8032].",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "(D)TLS 1.2 uses only secp256r1, secp384r1, secp521r1, x25519 and x448."
+		},
+		{
+			"id": "8422-5.9-4",
+			"sections": [
+				"5.9"
+			],
+			"quote": "EdDSA keys using the Ed25519 algorithm MUST use the ed25519 signature algorithm",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`SignatureSchemes.Fits` pairs an Ed25519 key with ed25519 alone."
+		},
+		{
+			"id": "8422-5.9-5",
+			"sections": [
+				"5.9"
+			],
+			"quote": "and Ed448 keys MUST use the ed448 signature algorithm.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`SignatureSchemes.Fits` pairs an Ed448 key with ed448 alone."
+		},
+		{
+			"id": "8422-5.9-6",
+			"sections": [
+				"5.9"
+			],
+			"quote": "Ed25519, Ed25519ph, Ed448, and Ed448ph keys MUST NOT be used with ECDSA.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Only id-ecPublicKey keys count as ECDSA keys, and Ed25519 or Ed448 keys fit no ECDSA scheme."
+		},
+		{
+			"id": "8422-5.10-1",
+			"sections": [
+				"5.10"
+			],
+			"quote": "leading zeros found in this octet string MUST NOT be truncated.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "`EcdhP256` and the other curves write the x-coordinate at the full curve length, and the test uses a secret whose first byte is 0."
+		},
+		{
+			"id": "8422-5.10-2",
+			"sections": [
+				"5.10"
+			],
+			"quote": "if either party obtains all-zeroes x_S, it MUST abort the handshake",
+			"level": "MUST",
+			"applies": "both",
+			"note": "An all-zero x_S gets illegal_parameter."
+		},
+		{
+			"id": "8422-5.10-3",
+			"sections": [
+				"5.10"
+			],
+			"quote": "All ECDSA computations MUST be performed according to ANSI X9.62 or its successors.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`EcdsaP256`, `EcdsaP384`, `EcdsaP521` and `PlatformEcdsaKey` sign as ANSI X9.62 says, and verification accepts only DER with r and s in [1, n - 1].",
+				"The tests cross-check signatures with the BCL in both directions."
+			]
+		},
+		{
+			"id": "8422-5.10-4",
+			"sections": [
+				"5.10"
+			],
+			"quote": "A secure hash function such as SHA-256, SHA-384, or SHA-512 from [FIPS.180-4] MUST be used.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Only schemes with SHA-256, SHA-384 and SHA-512 are used, and SHA-1 gets illegal_parameter."
+		},
+		{
+			"id": "8422-5.10-5",
+			"sections": [
+				"5.10"
+			],
+			"quote": "All EdDSA computations MUST be performed according to [RFC8032] or its successors.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`SignatureAlgorithm.Ed25519` and `SignatureAlgorithm.Ed448` implement PureEdDSA, and the tests check the vectors of RFC 8032 through `CertificateKey`."
+		},
+		{
+			"id": "8422-5.10-6",
+			"sections": [
+				"5.10"
+			],
+			"quote": "The context parameter for Ed448 MUST be set to the empty string.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`SignatureAlgorithm.Ed448` uses the empty context, and the test shows that a signature made with a context does not verify."
+		},
+		{
+			"id": "8422-5.10-7",
+			"sections": [
+				"5.10"
+			],
+			"quote": "EdDSA signatures MUST have HashAlgorithm of 8 (Intrinsic).",
+			"level": "MUST",
+			"applies": "both",
+			"note": "ed25519 is 0x0807 and ed448 is 0x0808, both with HashAlgorithm Intrinsic (8)."
+		},
+		{
+			"id": "8422-5.11-1",
+			"sections": [
+				"5.11"
+			],
+			"quote": "With the NIST curves, each party MUST validate the public key sent by its peer in the ClientKeyExchange and ServerKeyExchange messages.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`TryDeriveSharedSecret` validates the peer's point, and a failure gets illegal_parameter."
+		},
+		{
+			"id": "8422-5.11-2",
+			"sections": [
+				"5.11"
+			],
+			"quote": "A receiving party MUST check that the x and y parameters from the peer's public value satisfy the curve equation, y^2 = x^3 + ax + b mod p.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`TryDeriveSharedSecret` checks the curve equation and that both coordinates are below p."
+		},
+		{
+			"id": "8422-5.11-3",
+			"sections": [
+				"5.11"
+			],
+			"quote": "With X25519 and X448, a receiving party MUST check whether the computed premaster secret is the all-zero value and abort the handshake if so",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase's X25519 and X448 refuse an all-zero secret, which gets illegal_parameter (`KeyShareTests`)."
+		},
+		{
+			"id": "8422-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "Server implementations SHOULD support all of the following cipher suites",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "conforming",
+			"reason": [
+				"The two GCM suites are supported, but the library has no CBC suites, which RFC 9325 discourages.",
+				"A client that offers ECDHE only with these CBC suites cannot connect."
+			],
+			"note": "No later RFC deprecates the two ECDHE CBC suites, so this is not superseded."
+		},
+		{
+			"id": "8422-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "and client implementations SHOULD support at least one of them",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "Both GCM suites are in the default list."
+		},
+		{
+			"id": "8422-4-C1",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "In this case, the server is free to choose any one of the elliptic curves or point formats listed in Section 5.",
+			"applies": "server",
+			"note": [
+				"Without supported_groups, `EngineCore.ServerHandshake.SelectGroup12` assumes secp256r1, and `EngineCore.ServerHandshake.ListsCurveOf` accepts any curve for an ECDSA key.",
+				"Without ec_point_formats, the server sends uncompressed points."
+			]
+		},
+		{
+			"id": "8422-5.3-C1",
+			"kind": "convention",
+			"sections": [
+				"5.3"
+			],
+			"quote": "A possible reason for a fatal handshake failure is that the client's capabilities for handling elliptic curves and point formats are exceeded; cf. Section 5.1.",
+			"applies": "client",
+			"note": "`EngineCore.ClientHandshake.ReadServerCertificate12` answers an ECDSA server key on a curve the client did not offer with illegal_parameter, before validating the certificate."
+		},
+		{
+			"id": "8422-5.4-C1",
+			"kind": "convention",
+			"sections": [
+				"5.4"
+			],
+			"quote": "A possible reason for a fatal handshake failure is that the client's capabilities for handling elliptic curves and point formats are exceeded; cf. Section 5.1.",
+			"applies": "client",
+			"note": "`EngineCore.ClientHandshake.ReadServerKeyExchange12` answers a group the client did not offer, or a non-ECDHE group, with illegal_parameter before verifying the signature."
+		}
+	]
+}

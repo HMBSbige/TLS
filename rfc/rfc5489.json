@@ -1,0 +1,50 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5489,
+	"title": "ECDHE_PSK Cipher Suites for Transport Layer Security (TLS)",
+	"scope": {
+		"include": [
+			"1-8"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"care should be taken not to send sensitive information (such as passwords) over connections protected with one of the cipher suites with NULL encryption defined in Section 4 of this document",
+					"Implementers and administrators should monitor the general statements on recommended cryptographic algorithms"
+				],
+				"reason": "Advice on NULL encryption, which the library does not support, and on following the state of cryptography."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": "- **How the RFC applies**: to (D)TLS 1.2. The library uses the `ec_diffie_hellman_psk` key exchange of Section 2 for the ECDHE_PSK cipher suites of RFC 8442 ([rfc8442.md](rfc8442.md)), and supports none of the CBC and NULL cipher suites that RFC 5489 defines. For the other PSK cipher suites, see [rfc4279.md](rfc4279.md)."
+		}
+	],
+	"requirements": [
+		{
+			"id": "5489-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "When the cipher suites defined in this document are used, the 'ec_diffie_hellman_psk' case inside the ServerKeyExchange and ClientKeyExchange structure MUST be used instead of the 'psk' case defined in [RFC4279]",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"ServerKeyExchange carries the identity hint and the ECDH parameters, and is sent even without a hint.",
+				"The test compares the premaster secret byte for byte with the layout of RFC 5489, Section 2."
+			]
+		},
+		{
+			"id": "5489-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The above two cipher suites are the same as the corresponding Advanced Encryption Standard (AES) cipher suites in Section 3.1 above, except for the hash and PRF algorithms, which SHALL be as follows:",
+			"level": "SHALL",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "These are CBC cipher suites, which the library does not support."
+		}
+	]
+}

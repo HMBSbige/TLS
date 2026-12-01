@@ -1,0 +1,85 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 10024,
+	"title": "Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3",
+	"scope": {
+		"include": [
+			"1-8"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Concatenation**: the rules of Sections 4.1 to 4.3 have no keywords. The ML-KEM part comes first in X25519MLKEM768, and the ECDHE part first in the other two. `KeyShareTests.HybridClient_FollowsTheByteOrderOfRfc10024` and `KeyShareTests.HybridServer_FollowsTheByteOrderOfRfc10024` check this order against the RFC.",
+				"- **How the RFC applies**: to (D)TLS 1.3. The library implements X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 with the hybrid KEMs of CryptoBase (`KemKeyShare<TKem>`)."
+			]
+		},
+		{
+			"body": "A key share that fails a check is refused at the `KeyShare` layer, and the handshake answers illegal_parameter (`Rfc10024HybridKeyExchangeTests.HybridShareThatFailsACheck_IsRefusedWithIllegalParameter`)."
+		}
+	],
+	"requirements": [
+		{
+			"id": "10024-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "For all groups, the server MUST perform the encapsulation key check described in Section 7.2 of [NIST-FIPS-203] on the client's encapsulation key and abort with an illegal_parameter alert if it fails.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "`ImportEncapsulationKey` of CryptoBase does the check of FIPS 203, Section 7.2, and a failure or a wrong length makes the handshake answer illegal_parameter."
+		},
+		{
+			"id": "10024-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "For all groups, the client MUST check if the ciphertext length matches the selected group and abort with an illegal_parameter alert if it fails.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The key_exchange of the server must be the ECDHE public key plus the ciphertext of the group.",
+				"The test truncates it by one byte for each group, and the client answers illegal_parameter."
+			]
+		},
+		{
+			"id": "10024-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If ML-KEM decapsulation fails for any other reason, the connection MUST be aborted with an internal_error alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A ciphertext of the right length always decapsulates, because of the implicit rejection of FIPS 203.",
+				"Any other failure in `KemKeyShare.DeriveSharedSecret` ends the handshake with internal_error (`Rfc10024HybridKeyExchangeTests.FailedDecapsulation_EndsTheHandshakeWithInternalError`)."
+			]
+		},
+		{
+			"id": "10024-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "For all groups, both client and server MUST process the ECDHE part as described in Section 4.3.8.2 of [RFC9846], including all validity checks, and abort with an illegal_parameter alert if it fails.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The hybrid KEMs of CryptoBase refuse an X25519 key of small order and any P-256 or P-384 point that is not an uncompressed point on the curve.",
+				"A failure refuses the whole key_exchange with illegal_parameter."
+			]
+		},
+		{
+			"id": "10024-4.3-1",
+			"sections": [
+				"4.3"
+			],
+			"quote": "For all groups, both client and server MUST calculate the ECDHE part of the shared secret as described in Section 7.4.2 of [RFC9846], including the all-zero shared secret check for X25519, and abort the connection with an illegal_parameter alert if it fails.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The ECDHE secret is the x-coordinate or the X25519 output, and an all-zero X25519 secret fails with illegal_parameter.",
+				"The two shared secrets are concatenated in the order of the group."
+			]
+		}
+	]
+}

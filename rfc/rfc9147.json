@@ -1,0 +1,2659 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9147,
+	"title": "The Datagram Transport Layer Security (DTLS) Protocol Version 1.3",
+	"protocols": [
+		"dtls"
+	],
+	"scope": {
+		"include": [
+			"1-C"
+		]
+	},
+	"reports": [
+		{
+			"name": "rfc9147-part1",
+			"title": "conformance (part 1)",
+			"sections": [
+				"1-5.7"
+			],
+			"prose": [
+				{
+					"body": [
+						"- **Updates**: RFC 9147 obsoletes RFC 6347, which still defines DTLS 1.2 ([rfc6347.md](rfc6347.md)). RFC 9853 updates it with a return routability check for address changes with CIDs and does not rewrite Sections 1 to 5.7.",
+						"- **Successor draft**: draft-ietf-tls-rfc9147bis-02 (2026-07-06) adopts all ten errata (see \"Errata\"). Its editor's copy also clarifies that errors in the content of records, unprotected handshake records included, count as the peer's, and the library follows it (9147-4.5.2-1)."
+					]
+				},
+				{
+					"heading": "How the RFC applies",
+					"body": [
+						"The library implements both the DTLS 1.3 client and server. The protocol logic is in `DtlsEngine`, which does no I/O, and `DtlsTransport` and `DtlsListener` send and receive UDP. The rules of the record layer and the transport are judged on these layers together, and on the public API of `DtlsEngine` when the caller does its own I/O.",
+						"",
+						"- Rules that constrain only DTLS 1.2 (RFC 6347) are not in this report.",
+						"- 0-RTT, reliable transport (RFC 6083), renegotiation and compression are not supported, so their rules are not-applicable. ECH is in [rfc9849.md](rfc9849.md).",
+						"- record_size_limit, max_fragment_length, certificate compression and raw public keys have their own reports and no rules in Sections 1 to 5.7."
+					]
+				},
+				{
+					"heading": "Errata",
+					"body": [
+						"| Erratum | Status | Concerns | Effect on this report |",
+						"| --- | --- | --- | --- |",
+						"| 8100 | Verified (Editorial) | RFC 9147, Section 4.1 | Changes \"ack(proposed, 26)\" to \"ack(26)\". The library uses 26. |",
+						"| 8141 | Reported | RFC 9147, Section 4 | Removes the claim that the 128-bit RecordNumber is the AEAD input. The library uses the 64-bit sequence number (9147-4-C4). |",
+						"| 8066 | Reported | RFC 9147, Section 5 | Has a DTLS 1.3 client refuse a non-empty legacy_session_id_echo with illegal_parameter. The library does so (`EngineCore.ClientHandshake.HandleServerHello13`). |",
+						"| 8067 | Reported | RFC 9147, Section 5.3 | Changes \"cached session ID\" to \"cached session\", so a DTLS 1.2 ticket session fills in legacy_session_id. The library follows it, which makes 9147-5.3-3 a deviation. |",
+						"| 8048 | Reported | RFC 9147, Section 5.2 | Forbids message_seq from wrapping. The sender ends the connection when message_seq is used up (`EngineCore.AddMessage`), and the receiver takes no new message after 65535 (`Reassembler.NextSequence`). |",
+						"",
+						"None of these errata supersedes a requirement in this part, and the library meets all but 8067 under both texts. The other errata concern Section 5.8 onward; see [part 2](rfc9147-part2.md)."
+					]
+				},
+				{
+					"heading": "Referenced conventions (without BCP 14 keywords)",
+					"beforeConventions": true,
+					"body": "These sentences have no keywords but specify a wire format or a computation, or are cited by the requirements above. Their IDs are `9147-<section>-C<n>`, and they are not counted in the statistics above."
+				}
+			]
+		},
+		{
+			"name": "rfc9147-part2",
+			"title": "conformance (part 2)",
+			"sections": [
+				"5.8-C"
+			],
+			"prose": [
+				{
+					"body": [
+						"- **Effect of RFC 9853**: it adds a return routability check for address changes with CIDs (9147-9-9, 9147-11-6) and does not rewrite the requirements of this part.",
+						"- **How the RFC applies**: the library implements both the DTLS 1.3 client and server, so the requirements apply to both endpoints. DTLS 1.2 still follows RFC 6347. Sections 10, 13 and the appendices have no keywords, and their constraints are in \"Constraints without keywords\". 0-RTT, renegotiation and compression are not supported. For several CIDs per session, see `DtlsEngineOptions.SpareConnectionIdCount`.",
+						"- **Successor draft**: draft-ietf-tls-rfc9147bis-02 (2026-07-06) adopts all ten errata (see \"Errata\") and adds rules on ACKs before DTLS 1.3 is selected, which the library meets (`EngineCore.HandleHandshakeRecord`, `EngineCore.GetPlaintextDiscardReason`)."
+					]
+				},
+				{
+					"heading": "Errata",
+					"body": [
+						"The errata of this part supersede no requirement. The library follows 8047 and 8108, which the successor draft adopts; this changes the status of no requirement.",
+						"",
+						"| Erratum | Status | Concerns | Effect on this report |",
+						"| --- | --- | --- | --- |",
+						"| 8047 | Reported | RFC 9147, Section 8 | Has new keys wait until the KeyUpdate and all prior messages are acknowledged, and forbids other post-handshake messages after a KeyUpdate in its epoch. The library follows it (`EngineCore.KeyUpdates.TryActivateNextWriteKeys`, `EngineCore.SendWhenIdle`) and answers such a message of the peer with unexpected_message (`Reassembler.EndEpoch`). A peer that follows RFC 9147 alone can therefore lose the connection; see \"DTLS follows the revision of RFC 9147\" in docs/design.md. |",
+						"| 8050 | Reported | RFC 9147, Section 8 | Proposes to drop 9147-8-8 and let both endpoints limit the epoch to 2^16-1. The library follows the RFC text, which conforms under both texts. |",
+						"| 8051 | Reported | RFC 9147, Section 6.1 | Changes \"initial handshake\" to \"handshake\" in the description of epoch 2. No requirement changes. |",
+						"| 8107 | Reported | RFC 9147, Section 7 | Keeps ACKs out of epoch 1. The library never installs epoch 1, so it is not affected (9147-7-6). |",
+						"| 8108 | Reported | RFC 9147, Section 7.2 | Has an ACK that lists a record of a higher epoch end the connection with illegal_parameter. The library does so during the handshake (`EngineCore.HandleAck`), but not after it, where the epochs of the two sides move independently. |"
+					]
+				},
+				{
+					"heading": "Constraints without keywords",
+					"atEnd": true,
+					"body": [
+						"These have no BCP 14 keywords and are not counted in the statistics above, but they constrain the implementation.",
+						"",
+						"| Section | Content | Implementation | Result |",
+						"| --- | --- | --- | --- |",
+						"| RFC 9147, Section 14 | The ContentType of ACK is 26 | `ContentType.Ack` | Matches. |",
+						"| RFC 9147, Section 14 | \"IANA has reserved the content type range 32-63\" | `RecordFramer.TryRead` | A first byte of 32 to 63 is always parsed as a unified header. |",
+						"| RFC 9147, Section 14 | too_many_cids_requested is 52 | `TlsAlertDescription.TooManyCidsRequested` | Matches. |",
+						"| RFC 9147, Section 14 | request_connection_id is 9, and new_connection_id is 10 | `HandshakeType.RequestConnectionId`, `HandshakeType.NewConnectionId` | Matches. |",
+						"| RFC 9147, Appendix A.3 | `RecordNumber record_numbers<0..2^16-1>`, two uint64 each | `EngineCore.HandleAck`, `Acknowledgements.Take` | Matches; a length that is not a multiple of 16 gets decode_error. |",
+						"| RFC 9147, Appendix A.4 | The structures of NewConnectionId and RequestConnectionId | `EngineCore.ConnectionIds.HandleNewConnectionId`, `EngineCore.ConnectionIds.HandleRequestConnectionId` | Matches. |",
+						"| RFC 9147, Appendix B | CCM protects at most 2^23 records per key with at most 2^23.5 authentication failures, and CCM_8 allows 2^7 failures | `RecordProtection.RecordProtection` | Matches; 2^23.5 is rounded down. |",
+						"| RFC 9147, Appendix C | Handles several epochs during a key change | `ReadEpochs.FindByLowBits`, `EngineCore.KeyUpdates.Handle` | Yes; see 9147-8-4. |",
+						"| RFC 9147, Appendix C | Resends unacknowledged handshake messages | `EngineCore.RetransmitDue` | Yes. |",
+						"| RFC 9147, Appendix C | Out-of-order fragments and messages | `Engine/Reassembler.cs` | Buffers up to 16 messages; see 9147-7-1. |",
+						"| RFC 9147, Appendix C | Limits the data sent to the peer before the address is validated | `ClientHelloVerifier.Verify`, `DatagramConnection.PathValidation.Track` | Cookie exchange by default, and only path_challenge goes to an unvalidated new address. |",
+						"| RFC 9147, Appendix C | An explicit record length does not exceed its datagram | `RecordFramer.TryRead` | When it does, the rest of the datagram is discarded. |",
+						"| RFC 9147, Section 11 | \"The primary additional security consideration raised by DTLS is that of denial of service by excessive resource consumption.\" | `Reassembler.AddRecord`, `DtlsClientHelloAssembler` | Reassembly budgets the memory actually used, so forged small fragments neither amplify memory nor make the cost quadratic. A failed handshake of `DtlsListener` holds no slot of `MaxPendingHandshakes` once reported. |",
+						"| RFC 9147, Section 13 | DTLS 1.2 also adopts the downgrade protection of TLS 1.3 | `EngineCore.ServerHandshake.NewServerRandom12`, `EngineCore.ClientHandshake.HandleServerHello` | The server writes the downgrade sentinel, and the client checks it. |"
+					]
+				},
+				{
+					"heading": "Observations on non-normative text",
+					"atEnd": true,
+					"body": [
+						"- **Empty ACK** (RFC 9147, Section 7.1): the library resends its flight when it receives a plaintext empty ACK (`EngineCore.Dispatch`), but it sends none itself for records that it cannot decrypt before the ServerHello, because it finds no key for them (`EngineCore.ProcessUnifiedRecord`).",
+						"- **ACK list** (RFC 9147, Section 7): the next handshake flight clears the list, and after the handshake the list keeps the latest record numbers that fit in one datagram; see 9147-7-4 and 9147-7.1-9.",
+						"- **Answer to a repeated flight** (RFC 9147, Section 5.8.1): the library resends its own flight at most once per half retransmission timer, because a repeated flight spans several datagrams and can be forged (`EngineCore.MayAnswerPeerRetransmission`).",
+						"- **Independent state machines** (RFC 9147, Section 5.8.4): each kind of post-handshake message has its own state machine (`Engine/OutgoingFlights.cs`), and the kinds do not wait for each other. The exception is a pending KeyUpdate, which holds the other kinds back until its keys apply, as erratum 8047 has it (`EngineCore.SendWhenIdle`)."
+					]
+				}
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9147-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Plaintext records MUST NOT be sent with sequence numbers that would exceed 2^48-1",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"A plaintext sequence number above 2^48-1 fails the session without an alert (`SessionTests.ClientHelloAtTheLastRecordNumber_FailsRatherThanOverflowing`).",
+				"A ClientHello within 2^16 of 2^48-1 gets no stateless answer, because a forger could otherwise leave the handshake too few record numbers."
+			]
+		},
+		{
+			"id": "9147-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "This value MUST be set to {254, 253} for all records other than the initial ClientHello",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Every DTLSPlaintext record carries 0xfefd, except the records of the client's initial ClientHello, which carry {254, 255} as the exception allows (`OutgoingFlight.InitialClientHello`, `WriteEpochs.Write`).",
+				"This value is not an offer of DTLS 1.0: legacy_version stays {254, 253}."
+			]
+		},
+		{
+			"id": "9147-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "It MUST be ignored for all purposes.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The field is not checked after parsing, and the DTLS 1.3 path never reads it."
+		},
+		{
+			"id": "9147-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "Implementations MAY mix sequence numbers of different lengths on the same connection.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The receiver handles 8-bit and 16-bit sequence numbers per record by the S bit, and the sender always uses 16 bits (`RecordProtection.Seal13`)."
+		},
+		{
+			"id": "9147-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "The length field MAY be omitted by clearing the L bit",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The receiver treats a record without a length field as taking the rest of the datagram, and the sender always includes the length."
+		},
+		{
+			"id": "9147-4-6",
+			"sections": [
+				"4"
+			],
+			"quote": "Omitting the length field MUST only be used for the last record in a datagram.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library never omits the length: the header always has L=1."
+		},
+		{
+			"id": "9147-4-7",
+			"sections": [
+				"4"
+			],
+			"quote": "Implementations MAY mix records with and without length fields on the same connection.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The receiver handles the L bit per record."
+		},
+		{
+			"id": "9147-4-8",
+			"sections": [
+				"4"
+			],
+			"quote": "If a Connection ID is negotiated, then it MUST be contained in all datagrams.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Every write key installed after negotiation carries the peer's CID, so every record from epoch 2 on carries it.",
+				"The receiver discards ciphertext records without a CID or with a wrong CID."
+			]
+		},
+		{
+			"id": "9147-4-9",
+			"sections": [
+				"4"
+			],
+			"quote": "Sending implementations MUST NOT mix records from multiple DTLS associations in the same datagram.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "No API can join the output of two sessions in one datagram, so no test can break the rule.",
+			"note": "Each session has its own output queue, and a datagram holds only records of its own session."
+		},
+		{
+			"id": "9147-4-10",
+			"sections": [
+				"4"
+			],
+			"quote": "If the second or later record has a connection ID which does not correspond to the same association used for previous records, the rest of the datagram MUST be discarded.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "When the CID does not match or the record cannot be framed, the rest of the datagram is discarded."
+		},
+		{
+			"id": "9147-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "If the first byte is alert(21), handshake(22), or ack(proposed, 26), the record MUST be interpreted as a DTLSPlaintext record.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Content types 20 to 27, except 24, are parsed with the 13-byte DTLSPlaintext header.",
+				"Erratum 8100 changes only the notation of the ack type, not the requirement."
+			]
+		},
+		{
+			"id": "9147-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "If the first byte is any other value, then receivers MUST check to see if the leading bits of the first byte are 001.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`(first & 0xE0) == 0x20`"
+		},
+		{
+			"id": "9147-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "If so, the implementation MUST process the record as DTLSCiphertext",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The real content type is read from the decrypted DTLSInnerPlaintext (`RecordProtection.ReadInnerContentType`)."
+		},
+		{
+			"id": "9147-4.1-4",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Otherwise, the record MUST be rejected as if it had failed deprotection",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Other first bytes cannot be framed, and the rest of the datagram is silently discarded.",
+				"Types 20, 23 and 27 are framed as DTLS 1.2 records for dual-stack use, and a DTLS 1.3 association discards them (`RecordFramer.TryRead`)."
+			]
+		},
+		{
+			"id": "9147-4.2.1-1",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Implementations SHOULD discard records from earlier epochs",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The previous application epoch is kept for one MSL after the first record of the new epoch decrypts, and then its read key is released.",
+				"The server keeps epoch 2 for 2 × MSL so that it can acknowledge a resent final flight of the client."
+			]
+		},
+		{
+			"id": "9147-4.2.1-2",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "but MAY choose to retain keying material from previous epochs for up to the default MSL specified for TCP [RFC0793] to allow for packet reordering",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"The previous application epoch is kept for 2 minutes, the MSL of RFC 9293, and released by the timer of `GetNextTimeout`/`HandleTimeout`.",
+				"The forgery limit can release an old read key earlier (`EngineCore.CheckForgeryLimit`)."
+			]
+		},
+		{
+			"id": "9147-4.2.1-3",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Implementations MAY either buffer or discard such records",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"The library discards such records.",
+				"Epoch 3 records that arrive before the client has the key find no key, and the server discards records under the client's epoch 3 key until it verifies the client's Finished."
+			]
+		},
+		{
+			"id": "9147-4.2.1-4",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "when DTLS is used over reliable transports (e.g., SCTP [RFC4960]), they SHOULD be buffered and processed once the handshake completes",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not support reliable transports (RFC 6083), and the README says it must run over an unreliable datagram transport."
+		},
+		{
+			"id": "9147-4.2.1-5",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Implementations MUST send retransmissions of lost messages using the same epoch and keying material as the original transmission.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Each flight message keeps its own epoch, and retransmission uses the key of that epoch from `EngineCore._writeEpochs`.",
+				"An old write key is released only when no unacknowledged flight uses it (`EngineCore.ReleaseUnusedWriteKeys`)."
+			]
+		},
+		{
+			"id": "9147-4.2.1-6",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Implementations MUST either abandon an association or rekey prior to allowing the sequence number to wrap.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Each key has a record limit far below 2^64, and the association ends with close_notify at the limit (`TlsError.KeyUsageLimitReached`).",
+				"DTLS 1.3 sends a KeyUpdate at half the limit."
+			]
+		},
+		{
+			"id": "9147-4.2.1-7",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "Implementations MUST NOT allow the epoch to wrap",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "Reaching the epoch limit takes about 2^48 KeyUpdates, and no API sets the epoch.",
+			"note": "Once the write epoch reaches 2^48-1, no further KeyUpdate is started, so the epoch never wraps."
+		},
+		{
+			"id": "9147-4.2.1-8",
+			"sections": [
+				"4.2.1"
+			],
+			"quote": "but instead MUST establish a new association, terminating the old association.",
+			"level": "MUST",
+			"applies": "both",
+			"untestable": "The last epoch takes about 2^48 KeyUpdates to reach.",
+			"note": "At the last epoch, the association ends with close_notify when the record limit is reached (`TlsError.KeyUsageLimitReached`), and the application must connect again."
+		},
+		{
+			"id": "9147-4.2.2-1",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "implementations MAY use a mechanism of their choice to determine the full values",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The library uses the recommended algorithm."
+		},
+		{
+			"id": "9147-4.2.2-2",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "This section provides an algorithm which is comparatively simple and which implementations are RECOMMENDED to follow.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "See the next two requirements."
+		},
+		{
+			"id": "9147-4.2.2-3",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "If the epoch bits match those of the current epoch, then implementations SHOULD reconstruct the sequence number by computing the full sequence number which is numerically closest to one plus the sequence number of the highest successfully deprotected record in the current epoch.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The expected value is the highest number in the window plus 1, and the closest candidate is taken."
+		},
+		{
+			"id": "9147-4.2.2-4",
+			"sections": [
+				"4.2.2"
+			],
+			"quote": "After the handshake is complete, if the epoch bits do not match those from the current epoch, implementations SHOULD use the most recent past epoch which has matching bits, and then reconstruct the sequence number for that epoch as described above.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The receiver searches back from the newest read key for an epoch whose low 2 bits match."
+		},
+		{
+			"id": "9147-4.2.3-1",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "Receivers MUST reject shorter records as if they had failed deprotection",
+			"level": "MUST",
+			"applies": "both",
+			"note": "A ciphertext shorter than max(16, tag+1) bytes is silently discarded before the mask is removed."
+		},
+		{
+			"id": "9147-4.2.3-2",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "Senders MUST pad short plaintexts out (using the conventional record padding mechanism) in order to make a suitable-length ciphertext.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "DTLSInnerPlaintext is padded with zeros to at least 16 − tag bytes, which matters only for CCM_8."
+		},
+		{
+			"id": "9147-4.2.3-3",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "Future cipher suites, which are not based on AES or ChaCha20, MUST define their own record sequence number encryption in order to be used with DTLS.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the specifications of future cipher suites, not the implementation."
+		},
+		{
+			"id": "9147-4.3-1",
+			"sections": [
+				"4.3"
+			],
+			"quote": "DTLS messages MAY be fragmented into multiple DTLS records.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Handshake messages are fragmented to fit the space left in the datagram."
+		},
+		{
+			"id": "9147-4.3-2",
+			"sections": [
+				"4.3"
+			],
+			"quote": "Each DTLS record MUST fit within a single datagram.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Handshake records are packed by the MTU, and an ACK holds only the record numbers that fit.",
+				"Application data must not exceed `MaxApplicationDataSize`."
+			]
+		},
+		{
+			"id": "9147-4.3-3",
+			"sections": [
+				"4.3"
+			],
+			"quote": "clients of the DTLS record layer SHOULD attempt to size records so that they fit within any Path MTU (PMTU) estimates obtained from the record layer",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The handshake layer fragments by `HandshakeMtu`, and `Write` refuses messages larger than `MaxApplicationDataSize`."
+		},
+		{
+			"id": "9147-4.3-4",
+			"sections": [
+				"4.3"
+			],
+			"quote": "Multiple DTLS records MAY be placed in a single datagram.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The sender packs the records of a flight together, and the receiver handles the records of a datagram one by one."
+		},
+		{
+			"id": "9147-4.3-5",
+			"sections": [
+				"4.3"
+			],
+			"quote": "The first byte of the datagram payload MUST be the beginning of a record.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Every datagram starts with a record."
+		},
+		{
+			"id": "9147-4.3-6",
+			"sections": [
+				"4.3"
+			],
+			"quote": "Records MUST NOT span datagrams.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The sender starts a new datagram when a record does not fit, and the receiver discards the rest of a datagram when a record is longer than the datagram."
+		},
+		{
+			"id": "9147-4.4-1",
+			"kind": "rollup",
+			"sections": [
+				"4.4"
+			],
+			"quote": "In order to deal with the first two issues, the DTLS record layer SHOULD behave as described below.",
+			"level": "SHOULD",
+			"applies": "both",
+			"children": [
+				"9147-4.4-2",
+				"9147-4.4-3",
+				"9147-4.4-4",
+				"9147-4.4-5",
+				"9147-4.4-6",
+				"9147-4.4-7",
+				"9147-4.4-8",
+				"9147-4.4-9",
+				"9147-4.4-10",
+				"9147-4.4-11"
+			],
+			"note": "Rollup: each requirement is conforming or not-applicable."
+		},
+		{
+			"id": "9147-4.4-2",
+			"sections": [
+				"4.4"
+			],
+			"quote": "For DTLS over UDP, the upper layer protocol SHOULD be allowed to obtain the PMTU estimate maintained in the IP layer.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`DtlsTransport.TryGetPathMtu` reads the estimate of the IP layer on Windows and Linux.",
+				"Other systems and a caller's `IDatagramTransport` return false, and the caller then reads the PMTU itself."
+			]
+		},
+		{
+			"id": "9147-4.4-3",
+			"sections": [
+				"4.4"
+			],
+			"quote": "For DTLS over DCCP, the upper layer protocol SHOULD be allowed to obtain the current estimate of the PMTU.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The only built-in transport is UDP, and .NET has no DCCP socket."
+		},
+		{
+			"id": "9147-4.4-4",
+			"sections": [
+				"4.4"
+			],
+			"quote": "the upper layer protocol MUST NOT write any record that exceeds the maximum record size of 2^14 bytes",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "`Write` and handshake fragments are limited to 2^14 bytes on every transport."
+		},
+		{
+			"id": "9147-4.4-5",
+			"sections": [
+				"4.4"
+			],
+			"quote": "The DTLS record layer SHOULD also allow the upper layer protocol to discover the amount of record expansion expected by the DTLS processing",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The next requirement's alternative applies: `MaxApplicationDataSize` is the MTU minus the record overhead."
+		},
+		{
+			"id": "9147-4.4-6",
+			"sections": [
+				"4.4"
+			],
+			"quote": "alternately, it MAY report PMTU estimates minus the estimated expansion from the transport layer and DTLS record framing",
+			"level": "MAY",
+			"applies": "both",
+			"note": "`MaxApplicationDataSize` follows the MTU."
+		},
+		{
+			"id": "9147-4.4-7",
+			"sections": [
+				"4.4"
+			],
+			"quote": "implementations SHOULD ignore any such messages that indicate PMTUs below the IPv4 and IPv6 minimums of 576 and 1280 bytes, respectively",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The library never reads the PMTU that ICMP reports, and on EMSGSIZE it only falls back to a fixed 548 bytes.",
+				"So a forged ICMP message cannot make records any smaller."
+			]
+		},
+		{
+			"id": "9147-4.4-8",
+			"sections": [
+				"4.4"
+			],
+			"quote": "then the DTLS record layer MUST inform the upper layer protocol of the error",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A MessageSize error for application data reaches the caller of `SendAsync`, one for close_notify the caller of `ShutdownAsync`, and one for a handshake datagram goes to `HandleDatagramTooBig`.",
+				"`DtlsTransport` passes it on only for a datagram that went to the peer (`DatagramConnection.SendEnded`)."
+			]
+		},
+		{
+			"id": "9147-4.4-9",
+			"sections": [
+				"4.4"
+			],
+			"quote": "The DTLS record layer SHOULD NOT interfere with upper layer protocols performing PMTU discovery",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "The application can raise or lower `DatagramMtu` at any time to probe, and `DtlsTransport` keeps the value for the life of the connection."
+		},
+		{
+			"id": "9147-4.4-10",
+			"sections": [
+				"4.4"
+			],
+			"quote": "the upper layer protocol SHOULD be allowed to set the state of the Don't Fragment (DF) bit (in IPv4) or prohibit local fragmentation (in IPv6)",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`DtlsEngineOptions.DontFragment` makes the sockets of `ConnectAsync` and `DtlsListener` set DF on IPv4 and IPV6_DONTFRAG on IPv6.",
+				"On macOS a dual-stack socket sets only IPV6_DONTFRAG, because macOS refuses IPv4 options on an IPv6 socket."
+			]
+		},
+		{
+			"id": "9147-4.4-11",
+			"sections": [
+				"4.4"
+			],
+			"quote": "If the underlying transport protocol allows the application to request PMTU probing (e.g., DCCP), the DTLS record layer SHOULD honor this request.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "UDP provides no PMTU probe requests, and the library does not support DCCP."
+		},
+		{
+			"id": "9147-4.4-12",
+			"kind": "rollup",
+			"sections": [
+				"4.4"
+			],
+			"quote": "DTLS implementations SHOULD follow the following rules",
+			"level": "SHOULD",
+			"applies": "both",
+			"children": [
+				"9147-4.4-13",
+				"9147-4.4-14"
+			],
+			"note": "Rollup: -13 and -14 are both conforming."
+		},
+		{
+			"id": "9147-4.4-13",
+			"sections": [
+				"4.4"
+			],
+			"quote": "If the DTLS record layer informs the DTLS handshake layer that a message is too big, the handshake layer SHOULD immediately attempt to fragment the message, using any existing information about the PMTU.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`DtlsEngine.HandleDatagramTooBig()` shrinks handshake records to 548 bytes at once and sends the unacknowledged flights again in smaller fragments (`PathMtuTests.DatagramTooBig_SendsTheFlightAgainAtOnceInSmallerDatagrams`).",
+				"`DtlsTransport` calls it when it gets EMSGSIZE for a datagram that went to the peer (`DatagramConnection.SendEnded`)."
+			]
+		},
+		{
+			"id": "9147-4.4-14",
+			"sections": [
+				"4.4"
+			],
+			"quote": "If repeated retransmissions do not result in a response, and the PMTU is unknown, subsequent retransmissions SHOULD back off to a smaller record size, fragmenting the handshake message as appropriate.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The library falls back to 548 bytes after two retransmissions without an answer, within the 2 to 3 that the RFC suggests (`EngineCore.RetransmitDue`)."
+		},
+		{
+			"id": "9147-4.5.1-1",
+			"sections": [
+				"4.5.1"
+			],
+			"quote": "Sequence number verification SHOULD be performed using the following sliding window procedure",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"Each protected read epoch uses an RFC 4303 bitmap window.",
+				"Epoch 0 keeps the numbers of its latest records instead (`RecentRecordNumbers`), because one forged record far ahead would move a window past every genuine record of the peer."
+			],
+			"note": "Each protected read epoch has its own window."
+		},
+		{
+			"id": "9147-4.5.1-2",
+			"sections": [
+				"4.5.1"
+			],
+			"quote": "The received record counter for an epoch MUST be initialized to zero when that epoch is first used.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The window of a new epoch is empty, and record number reconstruction starts at 0."
+		},
+		{
+			"id": "9147-4.5.1-3",
+			"sections": [
+				"4.5.1"
+			],
+			"quote": "For each received record, the receiver MUST verify that the record contains a sequence number that does not duplicate the sequence number of any other record received in that epoch during the lifetime of the association.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "partial",
+			"reason": [
+				"Protected epochs refuse duplicates within and to the left of the window.",
+				"Epoch 0 refuses only the numbers of its latest records (`RecentRecordNumbers`), so an old copy pushed out of them is taken again."
+			],
+			"severity": "low",
+			"fix": "Keep it: replay detection is optional, and unprotected records prove nothing about their sender, so no check of their numbers stops a forger."
+		},
+		{
+			"id": "9147-4.5.1-4",
+			"sections": [
+				"4.5.1"
+			],
+			"quote": "This check SHOULD happen after deprotecting the record",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The receiver decrypts first and then checks the window."
+		},
+		{
+			"id": "9147-4.5.1-5",
+			"sections": [
+				"4.5.1"
+			],
+			"quote": "The receiver SHOULD pick a window large enough to handle any plausible reordering, which depends on the data rate.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"DTLS 1.3 uses a window of 1024 records by default, and `DtlsEngineOptions.ReplayWindowSize` sets it between 64 and 65536.",
+				"The window does not adjust to the rate automatically."
+			]
+		},
+		{
+			"id": "9147-4.5.1-6",
+			"sections": [
+				"4.5.1"
+			],
+			"quote": "The window MUST NOT be updated due to a received record until that record has been deprotected successfully.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"For protected epochs, only `AcceptRecord` updates the window, and only after a successful decryption.",
+				"Epoch 0 keeps a record's number only once the record layer takes the record (`EngineCore.GetPlaintextDiscardReason`)."
+			]
+		},
+		{
+			"id": "9147-4.5.2-1",
+			"sections": [
+				"4.5.2"
+			],
+			"quote": "In general, invalid records SHOULD be silently discarded, thus preserving the association",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Records that the record layer cannot process are silently discarded: bad framing, a wrong CID, an epoch outside the receive range, a disallowed type, a bad length, a replay or a failed authentication.",
+				"Errors in the content of records are not invalid records here, as the editor's copy of draft-ietf-tls-rfc9147bis clarifies, so they end the handshake with the alert that the TLS rules name (`EngineCore.CountsUnprotectedContent`, `RecordValidationTests.MalformedProtectedAlert_EndsTheSessionWithDecodeError`).",
+				"Once the peer protects its records, faulty unprotected records are discarded, so a forger cannot end the session (`UnprotectedContentTests.FaultyUnprotectedRecordsAfterTheDtls13ServerHello_AreDiscarded`)."
+			]
+		},
+		{
+			"id": "9147-4.5.2-2",
+			"sections": [
+				"4.5.2"
+			],
+			"quote": "however, an error MAY be logged for diagnostic purposes.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Invalid records are silently discarded and logged at Debug as event 8 (`RecordDiscarded`), because anyone can send them."
+		},
+		{
+			"id": "9147-4.5.2-3",
+			"sections": [
+				"4.5.2"
+			],
+			"quote": "Implementations which choose to generate an alert instead MUST generate fatal alerts",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Every alert the library sends on failure has level 2.",
+				"The library sends no alert for records the record layer cannot process."
+			]
+		},
+		{
+			"id": "9147-4.5.2-4",
+			"sections": [
+				"4.5.2"
+			],
+			"quote": "Thus, generating fatal alerts is NOT RECOMMENDED for such transports",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"Records that the record layer cannot process never get an alert, and the forgery limit closes the connection without bad_record_mac.",
+				"An error in the content of an unprotected record still gets an alert, which gives a forger nothing, because a forged plaintext fatal alert already ends the handshake."
+			]
+		},
+		{
+			"id": "9147-4.5.3-1",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Implementations SHOULD NOT protect more records than allowed by the limit specified for the negotiated AEAD.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "The limits are AES-GCM 2^24.5, CCM and CCM_8 2^23, and ChaCha20 2^48-1."
+		},
+		{
+			"id": "9147-4.5.3-2",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Implementations SHOULD initiate a key update before reaching this limit.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The library sends a KeyUpdate once a write key has protected half its record limit (`WriteEpochs.KeyUpdateDue`, `EngineCore.KeyUpdates.AfterKeysHalfUsed`).",
+				"The KeyUpdate follows the record or flight that reaches half, whatever kind of record it is (`KeyUpdateTests.FlightThatTakesTheKeysToHalfTheirRecords_IsFollowedByAKeyUpdateOverDtls`)."
+			]
+		},
+		{
+			"id": "9147-4.5.3-3",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Implementations MUST count the number of received packets that fail authentication with each key.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each read key (a `RecordProtection` instance) counts its own failures."
+		},
+		{
+			"id": "9147-4.5.3-4",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "If the number of packets that fail authentication exceeds a limit that is specific to the AEAD in use, an implementation SHOULD immediately close the connection.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"At the limit the session closes at once without an alert and reports `TlsError.ForgeryLimitReached`, because the failing records may all be forged.",
+				"When the peer has already moved to a newer key, only the old key is discarded."
+			]
+		},
+		{
+			"id": "9147-4.5.3-5",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Implementations SHOULD initiate a key update with update_requested before reaching this limit.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"At half the failure limit of a key, the library sends one KeyUpdate with update_requested.",
+				"Handshake keys cannot be updated, so none is sent for them."
+			]
+		},
+		{
+			"id": "9147-4.5.3-6",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Therefore, TLS_AES_128_CCM_8_SHA256 MUST NOT be used in DTLS without additional safeguards against forgery.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "CCM_8 suites are enabled only when listed explicitly in `CipherSuites`, and the README says the deployment must supply the extra forgery protection."
+		},
+		{
+			"id": "9147-4.5.3-7",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Implementations MUST set usage limits for AEAD_AES_128_CCM_8 based on an understanding of any additional forgery protections that are used.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library always uses the most conservative limit of 2^7."
+		},
+		{
+			"id": "9147-4.5.3-8",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "Any TLS cipher suite that is specified for use with DTLS MUST define limits on the use of the associated AEAD function that preserves margins for both confidentiality and integrity.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the specifications of cipher suites, not the implementation."
+		},
+		{
+			"id": "9147-4.5.3-9",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "That is, limits MUST be specified for the number of packets that can be authenticated and for the number of packets that can fail authentication before a key update is required.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the specifications of cipher suites, not the implementation."
+		},
+		{
+			"id": "9147-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "DTLS servers MUST NOT echo the \"legacy_session_id\" value from the client",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"Neither the DTLS 1.3 ServerHello nor the HelloRetryRequest echoes a session ID.",
+				"The client also refuses a non-empty echo (`EngineCore.ClientHandshake.HandleServerHello13`), as erratum 8066 proposes."
+			]
+		},
+		{
+			"id": "9147-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "endpoints MUST NOT send ChangeCipherSpec messages.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Only the four DTLS 1.2 paths add ChangeCipherSpec."
+		},
+		{
+			"id": "9147-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "When the client sends its ClientHello message to the server, the server MAY respond with a HelloRetryRequest message.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "The server sends a HelloRetryRequest for a cookie or a missing key share."
+		},
+		{
+			"id": "9147-5.1-2",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The client MUST send a new ClientHello with the cookie added as an extension.",
+			"level": "MUST",
+			"applies": "client"
+		},
+		{
+			"id": "9147-5.1-3",
+			"sections": [
+				"5.1"
+			],
+			"quote": "In this case, the \"cookie\" extension is omitted and the legacy_cookie field in the ClientHello message MUST be set to a zero-length vector (i.e., a zero-valued single byte length field).",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The first ClientHello has no cookie extension and an empty legacy_cookie.",
+				"legacy_cookie is filled in only after a DTLS 1.2 HelloVerifyRequest (`EngineCore.ClientHandshake.HandleHelloVerifyRequest`)."
+			]
+		},
+		{
+			"id": "9147-5.1-4",
+			"sections": [
+				"5.1"
+			],
+			"quote": "When responding to a HelloRetryRequest, the client MUST create a new ClientHello message following the description in Section 4.1.2 of [TLS13].",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The second ClientHello changes only key_share, the cookie and the PSK fields, and keeps the random, the session ID, the cipher suites and the other extensions."
+		},
+		{
+			"id": "9147-5.1-5",
+			"sections": [
+				"5.1"
+			],
+			"quote": "It is RECOMMENDED that servers implement a key rotation scheme that allows the server to manage keys with overlapping lifetimes.",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"note": "The cookie key rotates every 30 seconds, and both the current and the previous key verify cookies."
+		},
+		{
+			"id": "9147-5.1-6",
+			"sections": [
+				"5.1"
+			],
+			"quote": "DTLS servers SHOULD perform a cookie exchange whenever a new handshake is being performed.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "`DtlsListener` always does the cookie exchange, and so does a session by default."
+		},
+		{
+			"id": "9147-5.1-7",
+			"sections": [
+				"5.1"
+			],
+			"quote": "the server MAY be configured not to perform a cookie exchange.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "`CookieRequired = false` turns it off, and the documentation allows that only when ICE or similar has validated the address."
+		},
+		{
+			"id": "9147-5.1-8",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The default SHOULD be that the exchange is performed, however.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "`CookieRequired` is `true` by default."
+		},
+		{
+			"id": "9147-5.1-9",
+			"sections": [
+				"5.1"
+			],
+			"quote": "the server MAY choose not to do a cookie exchange when a session is resumed or, more generically, when the DTLS handshake uses a PSK-based key exchange and the IP address matches one associated with the PSK.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "Resumption and PSK handshakes also do the cookie exchange."
+		},
+		{
+			"id": "9147-5.1-10",
+			"sections": [
+				"5.1"
+			],
+			"quote": "A server SHOULD limit the amount of data it sends toward a client address to three times the amount of data sent by the client before it verifies that the client is able to receive data at that address.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"By default only a HelloRetryRequest goes back before the address is validated, and it is no larger than 3 times the ClientHello.",
+				"`CookieRequired = false` is documented for transports such as ICE that have already validated the address, which the library cannot verify."
+			]
+		},
+		{
+			"id": "9147-5.1-11",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Clients MUST be prepared to do a cookie exchange with every handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "HelloRetryRequest handling is the same for a full handshake, resumption and PSK."
+		},
+		{
+			"id": "9147-5.1-12",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If a server receives a ClientHello with an invalid cookie, it MUST terminate the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "Both the stateless path and the session path answer with illegal_parameter."
+		},
+		{
+			"id": "9147-5.1-13",
+			"sections": [
+				"5.1"
+			],
+			"quote": "clients MUST abort the handshake with an \"unexpected_message\" alert in response to any second HelloRetryRequest which was sent in the same connection (i.e., where the ClientHello was itself in response to a HelloRetryRequest).",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A second HelloRetryRequest throws unexpected_message, and a retransmission of the first is discarded by reassembly."
+		},
+		{
+			"id": "9147-5.1-14",
+			"sections": [
+				"5.1"
+			],
+			"quote": "DTLS clients which do not want to receive a Connection ID SHOULD still offer the \"connection_id\" extension [RFC9146] unless there is an application profile to the contrary.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The client always sends the extension by default, with an empty list when it wants no CID.",
+				"It omits it only when `DtlsEngineOptions.ConnectionIdProtocols` refuses CIDs for an offered version."
+			]
+		},
+		{
+			"id": "9147-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If the sequence number is less than next_receive_seq, the message MUST be discarded.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Such a message counts only as a retransmission by the peer and is neither buffered nor handled.",
+				"next_receive_seq does not wrap, as erratum 8048 asks."
+			]
+		},
+		{
+			"id": "9147-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If the sequence number is greater than next_receive_seq, the implementation SHOULD queue the message",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The receiver buffers up to 16 messages ahead, within a memory budget (`Reassembler.MemoryFor`).",
+				"Before the server accepts a ClientHello, it buffers only the next message."
+			]
+		},
+		{
+			"id": "9147-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "but MAY discard it.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Messages beyond the window or the budget are discarded and not acknowledged.",
+				"An unprotected record that carries only later messages may belong to another handshake, so its faulty fragments are dropped instead of ending the handshake (`Reassembler.IsDetached`, `Rfc9147HandshakeTests.ServerFlightOfAnotherHandshakeAheadOfTheAnswerOfAServerWithoutCookies_IsDropped_AndTheHandshakeCompletes`)."
+			]
+		},
+		{
+			"id": "9147-5.2-4",
+			"sections": [
+				"5.2"
+			],
+			"quote": "DTLS 1.3-compliant implementations MUST NOT use the HelloVerifyRequest to execute a return-routability check.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"A DTLS 1.3 server uses only HelloRetryRequest, and the client accepts a HelloVerifyRequest only when it offered DTLS 1.2.",
+				"After a HelloVerifyRequest, the client refuses DTLS 1.3 with protocol_version (`Rfc9147HandshakeTests.Dtls13AfterAHelloVerifyRequest_IsRefusedWithProtocolVersion`)."
+			]
+		},
+		{
+			"id": "9147-5.2-5",
+			"sections": [
+				"5.2"
+			],
+			"quote": "A dual-stack DTLS 1.2 / DTLS 1.3 client MUST, however, be prepared to interact with a DTLS 1.2 server.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client handles HelloVerifyRequest and the DTLS 1.2 ServerHello, and checks the downgrade sentinel."
+		},
+		{
+			"id": "9147-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "the legacy_version field MUST be set to {254, 253}, which was the version number for DTLS 1.2.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "`ClientHelloValidationTests.ClientHelloOf13WithAnotherLegacyVersion_IsRefusedWithProtocolVersion` covers the reverse check on the server."
+		},
+		{
+			"id": "9147-5.3-2",
+			"sections": [
+				"5.3"
+			],
+			"quote": "A client which has a cached session ID set by a pre-DTLS 1.3 server SHOULD set this field to that value.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The client offers a DTLS 1.2 server's session ID in legacy_session_id also when it offers DTLS 1.3 (`SessionIdResumptionTests.SessionId_GoesBesideAnOfferOf13`).",
+				"A ticket session without a session ID goes with a random one, as erratum 8067 has it (9147-5.3-3)."
+			]
+		},
+		{
+			"id": "9147-5.3-3",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Otherwise, it MUST be set as a zero-length vector (i.e., a zero-valued single byte length field).",
+			"level": "MUST",
+			"applies": "client",
+			"status": "deviation",
+			"reason": [
+				"A DTLS 1.2 ticket session without a session ID goes with a random 32-byte session ID, also when the ClientHello offers DTLS 1.3.",
+				"Erratum 8067 and draft-ietf-tls-rfc9147bis-02 ask for this, because otherwise the client cannot reliably detect an abbreviated handshake in DTLS."
+			],
+			"severity": "low",
+			"fix": "Keep it; the requirement becomes conforming once the successor of RFC 9147 is published."
+		},
+		{
+			"id": "9147-5.3-4",
+			"sections": [
+				"5.3"
+			],
+			"quote": "A DTLS 1.3-only client MUST set the legacy_cookie field to zero length.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "When only DTLS 1.3 is offered, a HelloVerifyRequest is an unexpected message, so legacy_cookie stays empty."
+		},
+		{
+			"id": "9147-5.3-5",
+			"sections": [
+				"5.3"
+			],
+			"quote": "If a DTLS 1.3 ClientHello is received with any other value in this field, the server MUST abort the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"Both the stateless path and the session path check these fields.",
+				"When ECH is accepted, the ClientHelloInner is checked."
+			]
+		},
+		{
+			"id": "9147-5.5-1",
+			"sections": [
+				"5.5"
+			],
+			"quote": "The ranges MUST NOT overlap.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Within one send, fragment offsets are contiguous and do not overlap."
+		},
+		{
+			"id": "9147-5.5-2",
+			"sections": [
+				"5.5"
+			],
+			"quote": "Each handshake message fragment that is placed into a record MUST be delivered in a single UDP datagram.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Adjacent fragments of the same epoch can share a record, and a record never spans datagrams.",
+				"`DatagramMtu` refuses a value too small for the longest stateless answer, which must fit one datagram (`Rfc9849EchServerTests.StatelessAnswerLongerThanTheDatagramMtu_IsRefusedWhenTheApplicationSetsTheMtu`)."
+			]
+		},
+		{
+			"id": "9147-5.5-3",
+			"sections": [
+				"5.5"
+			],
+			"quote": "it MUST process it, either by buffering it until it has the entire handshake message or by processing any in-order portions of the message.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The receiver buffers fragments until the message is complete, and the budget counts the memory the fragments take, so forged small fragments cannot amplify memory.",
+				"Before the cookie exchange, `DtlsClientHelloAssembler` reassembles a fragmented ClientHello (`DtlsClientHelloAssemblerTests.ReassembledClientHello_ReachesTheVerifierAndAnEngineWhole_UpToWhatOneRecordHolds`).",
+				"Refusing a message larger than `MaxHandshakeMessageSize` is a resource limit that Section 11 allows."
+			]
+		},
+		{
+			"id": "9147-5.5-4",
+			"sections": [
+				"5.5"
+			],
+			"quote": "DTLS implementations MUST be able to handle overlapping fragment ranges.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "A per-block bitmap records the bytes received, so overlapping fragments take no extra memory."
+		},
+		{
+			"id": "9147-5.5-5",
+			"sections": [
+				"5.5"
+			],
+			"quote": "Senders MUST NOT change handshake message bytes upon retransmission.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"A retransmission slices the same saved message body, so the bytes do not change.",
+				"A stateless HelloRetryRequest is generated again for a repeated ClientHello, and within one cookie key period it is the same byte for byte (`CookieProtector.Create`, `ContextSettings.EchKeysForFirstHello`)."
+			]
+		},
+		{
+			"id": "9147-5.5-6",
+			"sections": [
+				"5.5"
+			],
+			"quote": "Receivers MAY check that retransmitted bytes are identical",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Buffered messages compare overlapping parts byte by byte.",
+				"Handled messages are not kept, so there is nothing to compare them with."
+			]
+		},
+		{
+			"id": "9147-5.5-7",
+			"sections": [
+				"5.5"
+			],
+			"quote": "and SHOULD abort the handshake with an \"illegal_parameter\" alert if the value of a byte changes.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"A fragment that changes bytes already received aborts the handshake with illegal_parameter (`ReassemblerTests.UnprotectedFragmentThatChangesAByte_IsRefusedWithIllegalParameter`).",
+				"An unprotected one is discarded instead where its content may not be the peer's: before the server accepts a ClientHello, in a record of only later messages, and once the peer protects its records (`ServerHandshake.ClientHelloAccepted`)."
+			]
+		},
+		{
+			"id": "9147-5.6-1",
+			"sections": [
+				"5.6"
+			],
+			"quote": "Servers SHOULD NOT accept records from epoch 1 indefinitely once they are able to process records from epoch 3.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "0-RTT is not supported, so keys of epoch 1 are never installed."
+		},
+		{
+			"id": "9147-1-C1",
+			"kind": "convention",
+			"sections": [
+				"1"
+			],
+			"quote": "[DEPRECATE] forbids the use of DTLS 1.0.",
+			"applies": "both",
+			"note": "The client offers only 0xfefc and 0xfefd, and the server refuses any legacy_version other than {254, 253} with protocol_version."
+		},
+		{
+			"id": "9147-2-C1",
+			"kind": "convention",
+			"sections": [
+				"2"
+			],
+			"quote": "DTLS 1.3 uses network byte order (big-endian) format for encoding messages",
+			"applies": "both"
+		},
+		{
+			"id": "9147-3.1-C1",
+			"kind": "convention",
+			"sections": [
+				"3.1"
+			],
+			"quote": "The server also maintains a retransmission timer for messages it sends (other than HelloRetryRequest) and retransmits when that timer expires.",
+			"applies": "server",
+			"note": "The HelloRetryRequest starts no timer; it is sent again only when a repeated ClientHello arrives."
+		},
+		{
+			"id": "9147-4-C1",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "The sequence number is set to be the low order 48 bits of the 64 bit sequence number.",
+			"applies": "both",
+			"note": "DTLS 1.3 uses DTLSPlaintext only in epoch 0."
+		},
+		{
+			"id": "9147-4-C2",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "The three high bits of the first byte of the unified header are set to 001.",
+			"applies": "both",
+			"note": "The C, S, L and E bits follow Figure 3, and the sender always uses S=1 and L=1."
+		},
+		{
+			"id": "9147-4-C3",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "The entire header value shown in Figure 4 (but prior to record number encryption; see Section 4.2.3) is used as the additional data value for the AEAD function.",
+			"applies": "both",
+			"note": "The sender encrypts with the plaintext header and then applies the mask, and the receiver removes the mask on a copy of the header and uses it as the AAD."
+		},
+		{
+			"id": "9147-4-C4",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "In DTLS 1.3 the 64-bit sequence_number is used as the sequence number for the AEAD computation; unlike DTLS 1.2, the epoch is not included.",
+			"applies": "both",
+			"note": "Erratum 8141 removes the contradicting statement about the 128-bit RecordNumber and agrees with this requirement."
+		},
+		{
+			"id": "9147-4.2-C1",
+			"kind": "convention",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Sequence numbers are maintained separately for each epoch, with each sequence_number initially being 0 for each epoch.",
+			"applies": "both",
+			"note": "Each epoch has one `RecordProtection` instance."
+		},
+		{
+			"id": "9147-4.2.3-C1",
+			"kind": "convention",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "Mask = AES-ECB(sn_key, Ciphertext[0..15])",
+			"applies": "both",
+			"note": "The test compares the mask with an independent AES-ECB construction."
+		},
+		{
+			"id": "9147-4.2.3-C2",
+			"kind": "convention",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "Mask = ChaCha20(sn_key, Ciphertext[0..3], Ciphertext[4..15])",
+			"applies": "both",
+			"note": [
+				"The first 4 bytes are the little-endian block counter and the last 12 bytes are the nonce.",
+				"The tests compare with the keystream of RFC 8439, Section 2.3.2 and of the platform's ChaCha20-Poly1305."
+			]
+		},
+		{
+			"id": "9147-4.2.3-C3",
+			"kind": "convention",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "[sender]_sn_key = HKDF-Expand-Label(Secret, \"sn\", \"\", key_length)",
+			"applies": "both",
+			"note": "The test decrypts the record number with an independently derived sn_key."
+		},
+		{
+			"id": "9147-4.2.3-C4",
+			"kind": "convention",
+			"sections": [
+				"4.2.3"
+			],
+			"quote": "sequence number encryption is only applied to the DTLSCiphertext structure and not to the DTLSPlaintext structure",
+			"applies": "both",
+			"note": "Only DTLS 1.3 keys create a mask, and plaintext records are not masked."
+		},
+		{
+			"id": "9147-4.5.3-C1",
+			"kind": "convention",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "For AEAD_AES_128_GCM, AEAD_AES_256_GCM, and AEAD_CHACHA20_POLY1305, the limit on the number of records that fail authentication is 2^36.",
+			"applies": "both",
+			"note": [
+				"AES-128-CCM uses 2^23.5 rounded down, CCM_8 uses 2^7, and AES-GCM in DTLS 1.2 uses 2^28.",
+				"`RecordValidationTests.ForgeryLimit_ClosesTheSessionWithoutAnAlert` reaches the CCM_8 limit."
+			]
+		},
+		{
+			"id": "9147-4.5.3-C2",
+			"kind": "convention",
+			"sections": [
+				"4.5.3"
+			],
+			"quote": "the analysis in Appendix B shows that a limit of 2^23 packets can be used to obtain the same confidentiality protection as the limits specified in TLS",
+			"applies": "both",
+			"note": "CCM uses 2^23, and AES-GCM uses 2^24.5 as RFC 9846, Section 5.5 says."
+		},
+		{
+			"id": "9147-5-C1",
+			"kind": "convention",
+			"sections": [
+				"5"
+			],
+			"quote": "DTLS implementations do not use the TLS 1.3 \"compatibility mode\" described in Appendix D.4 of [TLS13].",
+			"applies": "both",
+			"basis": "See 9147-5-1 and 9147-5-2.",
+			"note": "The client also refuses a non-empty legacy_session_id_echo in a HelloRetryRequest (`Rfc9846ServerHelloTests.Dtls13HelloRetryRequestEchoingASessionId_IsRefusedWithIllegalParameter`)."
+		},
+		{
+			"id": "9147-5.1-C1",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If the HelloRetryRequest message is used, the initial ClientHello and the HelloRetryRequest are included in the calculation of the transcript hash.",
+			"applies": "both",
+			"note": [
+				"The first ClientHello is replaced with message_hash as RFC 9846, Section 4.1 says.",
+				"A stateless server restores the transcript from the hash in the cookie."
+			]
+		},
+		{
+			"id": "9147-5.1-C2",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If the client's apparent IP address is embedded in the cookie, this prevents an attacker from generating an acceptable ClientHello apparently from another user.",
+			"applies": "server"
+		},
+		{
+			"id": "9147-5.1-C3",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "the cookie field in the ClientHello is present in DTLS 1.3 but is ignored by a DTLS 1.3-compliant server implementation",
+			"applies": "server",
+			"note": "This conflicts with the MUST of Section 5.3, and the library enforces the stricter rule (9147-5.3-5)."
+		},
+		{
+			"id": "9147-5.1-C4",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "the server can store timestamps in the cookie and reject cookies that were generated outside a certain interval of time",
+			"applies": "server",
+			"note": "The cookie carries the number of its key period and stays valid for at most about 60 seconds (`CookieProtector.RotationSeconds`)."
+		},
+		{
+			"id": "9147-5.1-C5",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Note that cookies are only valid for the existing handshake and cannot be stored for future handshakes.",
+			"applies": "client",
+			"note": "The cookie goes only in the second ClientHello of the handshake and is not cached."
+		},
+		{
+			"id": "9147-5.2-C1",
+			"kind": "convention",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The first message each side transmits in each association always has message_seq = 0.",
+			"applies": "both",
+			"note": [
+				"message_seq increases by 1 per new message, keeps its value on retransmission, and is not reset after the handshake.",
+				"When it is used up, the connection ends instead of wrapping, as erratum 8048 asks."
+			]
+		},
+		{
+			"id": "9147-5.2-C2",
+			"kind": "convention",
+			"sections": [
+				"5.2"
+			],
+			"quote": "In DTLS 1.3, the message transcript is computed over the original TLS 1.3-style Handshake messages without the message_seq, fragment_offset, and fragment_length values.",
+			"applies": "both",
+			"note": "The test computes the transcript hash and keys independently with TLS-style headers and decrypts the library's records."
+		},
+		{
+			"id": "9147-5.2-C3",
+			"kind": "convention",
+			"sections": [
+				"5.2"
+			],
+			"quote": "From the perspective of the DTLS record layer, the retransmission is a new record.",
+			"applies": "both",
+			"note": "A retransmission takes a new record sequence number."
+		},
+		{
+			"id": "9147-5.3-C1",
+			"kind": "convention",
+			"sections": [
+				"5.3"
+			],
+			"quote": "The value 0xfefc is used to indicate DTLS 1.3.",
+			"applies": "both"
+		},
+		{
+			"id": "9147-5.3-C2",
+			"kind": "convention",
+			"sections": [
+				"5.3"
+			],
+			"quote": "the downgrade sentinels described in Section 4.1.3 of [TLS13] when TLS 1.2 and TLS 1.1 and below are negotiated apply to DTLS 1.2 and DTLS 1.0, respectively",
+			"applies": "both",
+			"note": "The server writes the sentinel when it negotiates DTLS 1.2, and the client recognizes both sentinels."
+		},
+		{
+			"id": "9147-5.3-C3",
+			"kind": "convention",
+			"sections": [
+				"5.3"
+			],
+			"quote": "only suites with DTLS-OK=Y may be used",
+			"applies": "both",
+			"note": "A DTLS configuration refuses cipher suites that are not DTLS-OK with `NotSupportedException` (`ContextSettings.SelectSuites`)."
+		},
+		{
+			"id": "9147-5.4-C1",
+			"kind": "convention",
+			"sections": [
+				"5.4"
+			],
+			"quote": "the legacy_version field is set to 0xfefd, indicating DTLS 1.2",
+			"applies": "both",
+			"note": "Both ServerHello and HelloRetryRequest carry 0xfefd, and the client checks both."
+		},
+		{
+			"id": "9147-5.6-C1",
+			"kind": "convention",
+			"sections": [
+				"5.6"
+			],
+			"quote": "the EndOfEarlyData message is omitted both from the wire and the handshake transcript",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "0-RTT is not supported."
+		},
+		{
+			"id": "9147-5.7-C1",
+			"kind": "convention",
+			"sections": [
+				"5.7"
+			],
+			"quote": "the flight must be acknowledged with an ACK message",
+			"applies": "both",
+			"note": "The server acknowledges the client's last flight, and the client acknowledges NewSessionTicket, KeyUpdate and the CID messages."
+		},
+		{
+			"id": "9147-5.8.1-1",
+			"sections": [
+				"5.8.1"
+			],
+			"quote": "If the implementation has received one or more ACKs (see Section 7) from the peer, then it SHOULD omit any messages or message fragments which have already been acknowledged.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "A resend skips acknowledged messages and fragment ranges."
+		},
+		{
+			"id": "9147-5.8.1-2",
+			"sections": [
+				"5.8.1"
+			],
+			"quote": "for at least twice the default MSL defined for [RFC0793], when in the FINISHED state, the server MUST respond to retransmission of the client's final flight with a retransmit of its ACK.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server keeps its handshake read key for 2 × MSL after the handshake, so it can acknowledge a repeated final flight of the client.",
+				"After close_notify the endpoint sends no more ACKs (`DtlsEngine.Shutdown`)."
+			]
+		},
+		{
+			"id": "9147-5.8.1-3",
+			"sections": [
+				"5.8.1"
+			],
+			"quote": "Implementations MUST either discard or buffer all application data records for epoch 3 and above until they have received the Finished message from the peer.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The library discards such records.",
+				"The client has no epoch 3 read key before it verifies the server's Finished, and the server uses the client's epoch 3 key only after it verifies the client's Finished."
+			]
+		},
+		{
+			"id": "9147-5.8.1-4",
+			"sections": [
+				"5.8.1"
+			],
+			"quote": "Implementations MAY treat receipt of application data with a new epoch prior to receipt of the corresponding Finished message as evidence of reordering or packet loss and retransmit their final flight immediately, shortcutting the retransmission timer.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Only the server meets this case, because the client cannot decrypt the server's epoch 3 records before it verifies the server's Finished.",
+				"The server holds the client's epoch 3 key aside (`ReadEpochs.Staged`), and application data under it brings the retransmission timer forward to a quarter of its value (`EngineCore.AckDelay`).",
+				"A short delay instead of an immediate resend lets a merely reordered Finished arrive first."
+			]
+		},
+		{
+			"id": "9147-5.8.2-1",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "Unless implementations have deployment-specific and/or external information about the round trip time, implementations SHOULD use an initial timer value of 1000 ms and double the value at each retransmission, up to no less than 60 seconds",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The initial timer is 1 second by default and doubles at each retransmission up to 60 seconds."
+		},
+		{
+			"id": "9147-5.8.2-2",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "Application-specific profiles MAY recommend shorter or longer timer values.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"This constrains application profiles, not the implementation.",
+				"A profile's value can be set through `InitialRetransmissionTimeout`."
+			]
+		},
+		{
+			"id": "9147-5.8.2-3",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "Profiles for specific deployment environments, such as in low-power, multi-hop mesh scenarios as used in some Internet of Things (IoT) networks, MAY specify longer timeouts.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains deployment profiles, not the implementation."
+		},
+		{
+			"id": "9147-5.8.2-4",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "Real-time protocols MAY specify shorter timeouts.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains real-time protocols, not the implementation."
+		},
+		{
+			"id": "9147-5.8.2-5",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "It is RECOMMENDED that for DTLS-SRTP [RFC5764], a default timeout of 400 ms be used",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "The initial timer is 400 ms when the context configures `SrtpProfiles` and the caller gives no value."
+		},
+		{
+			"id": "9147-5.8.2-6",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "In settings where there is external information (for instance, from an ICE [RFC8445] handshake, or from previous connections to the same server) about the RTT, implementations SHOULD use 1.5 times that RTT estimate as the retransmit timer.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The documentation of `InitialRetransmissionTimeout` asks the caller to pass 1.5 times an external RTT such as that of ICE.",
+				"Without one, a ticket resumption starts from the RTT measured on the connection that got the ticket."
+			]
+		},
+		{
+			"id": "9147-5.8.2-7",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "Implementations SHOULD retain the current timer value until a message is transmitted and acknowledged without having to be retransmitted",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "All flights share one timer value, and the doubled value stays until a flight is acknowledged without retransmission (`CompleteFlight`, `Measure`)."
+		},
+		{
+			"id": "9147-5.8.2-8",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "at which time the value SHOULD be adjusted to 1.5 times the measured round trip time for that message",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The RTT is measured when a flight that was never retransmitted is acknowledged, and the timer becomes 1.5 × RTT, between 100 ms and 60 seconds.",
+				"A flight sent in several transmissions measures no RTT, because the waits for ACKs would inflate it (`EngineCore.Transmit`)."
+			]
+		},
+		{
+			"id": "9147-5.8.2-9",
+			"sections": [
+				"5.8.2"
+			],
+			"quote": "After a long period of idleness, no less than 10 times the current timer value, implementations MAY reset the timer to the initial value.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"After 10 timer values without a waiting flight, the next flight resets a larger timer value to the initial value.",
+				"The reset never lengthens the timer, so a measured RTT shorter than the initial value stays."
+			]
+		},
+		{
+			"id": "9147-5.8.3-1",
+			"sections": [
+				"5.8.3"
+			],
+			"quote": "DTLS stacks SHOULD NOT send more than 10 records in a single transmission.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"A DTLS 1.3 transmission has at most 10 records, and the rest goes out when an ACK acknowledges part of it or at the next timer expiry (`EngineCore.RetransmitDue`, `EngineCore.SendGathered`).",
+				"Flights due together take turns at the 10 records, so no flight holds back the others (`FlightTests.FlightsDueAtOneExpiry_TakeTurnsAtItsTenRecords`).",
+				"DTLS 1.2 has no ACK, so its flights go out whole."
+			]
+		},
+		{
+			"id": "9147-5.8.4-1",
+			"sections": [
+				"5.8.4"
+			],
+			"quote": "a server MAY send multiple NewSessionTicket messages at once without awaiting ACKs for earlier NewSessionTicket messages first",
+			"level": "MAY",
+			"applies": "server",
+			"note": "After a DTLS 1.3 handshake, the server sends `TlsServerOptionsBase.TicketsPerHandshake` tickets in one NewSessionTicket flight without waiting for ACKs between them."
+		},
+		{
+			"id": "9147-5.8.4-2",
+			"sections": [
+				"5.8.4"
+			],
+			"quote": "a server MAY send multiple CertificateRequest messages at once without having completed earlier client authentication requests before",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "Client authentication has only one unacknowledged flight at a time, and further requests are queued (`EngineCore.SendWhenIdle`)."
+		},
+		{
+			"id": "9147-5.8.4-3",
+			"sections": [
+				"5.8.4"
+			],
+			"quote": "implementations MUST NOT send KeyUpdate, NewConnectionId, or RequestConnectionId messages if an earlier message of the same type has not yet been acknowledged",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"`KeyUpdates.Start` returns false while a KeyUpdate is unacknowledged.",
+				"`KeyUpdateTests.SecondKeyUpdateInOneEpoch_EndsTheSessionWithUnexpectedMessage` covers the receiving side."
+			]
+		},
+		{
+			"id": "9147-5.8.4-4",
+			"sections": [
+				"5.8.4"
+			],
+			"quote": "implementations MUST NOT send KeyUpdate, NewConnectionId, or RequestConnectionId messages if an earlier message of the same type has not yet been acknowledged",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "NewConnectionId goes only in answer to RequestConnectionId and waits in `SendWhenIdle` until the previous flight of its kind is acknowledged."
+		},
+		{
+			"id": "9147-5.8.4-5",
+			"sections": [
+				"5.8.4"
+			],
+			"quote": "implementations MUST NOT send KeyUpdate, NewConnectionId, or RequestConnectionId messages if an earlier message of the same type has not yet been acknowledged",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "A new RequestConnectionId waits in `SendWhenIdle` until the previous one is acknowledged."
+		},
+		{
+			"id": "9147-5.9-1",
+			"sections": [
+				"5.9"
+			],
+			"quote": "For DTLS 1.3, that label SHALL be \"dtls13\".",
+			"level": "SHALL",
+			"applies": "both",
+			"note": "HKDF-Expand-Label uses the prefix \"dtls13\" without a trailing space."
+		},
+		{
+			"id": "9147-5.10-1",
+			"sections": [
+				"5.10"
+			],
+			"quote": "a DTLS implementation which would ordinarily issue an alert SHOULD generate a new alert message if the offending record is received again (e.g., as a retransmitted handshake message)",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"After `DtlsEngine` fails, it keeps the fatal alert and resends it when input arrives, at least 100 ms apart (`EngineCore.ThrowIfUnavailableForInput`).",
+				"After `DtlsTransport` fails, also through a validator that rejects during a pause, it keeps answering repeated records with that alert for 3 retransmission timeouts, at most 60 seconds (`DatagramConnection.Failed`).",
+				"For a connection of `DtlsListener`, the listener answers with the alert alone, for at most `MaxPendingHandshakes` connections at a time (`ListenerTests.FailedConnections_AnswerWithTheirAlertInPlaceOfTheirTransports_NoMoreAtOnceThanHandshakesMayRun`)."
+			]
+		},
+		{
+			"id": "9147-5.10-2",
+			"sections": [
+				"5.10"
+			],
+			"quote": "Implementations SHOULD detect when a peer is persistently sending bad messages and terminate the local connection state after such misbehavior is detected.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"Authentication failures are counted per key, and the session closes at the AEAD's forgery limit (`TlsError.ForgeryLimitReached`).",
+				"A malformed message that passes authentication is a fatal error at once."
+			]
+		},
+		{
+			"id": "9147-5.10-3",
+			"sections": [
+				"5.10"
+			],
+			"quote": "implementations SHOULD NOT depend on receiving alerts in order to signal errors or connection closure",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"The handshake ends with `HandshakeTimeout`, and an unacknowledged flight after the handshake ends with `AcknowledgementTimeout`.",
+				"A post-handshake flight's deadline counts from each ACK that acknowledges new bytes of it (`OutgoingFlight.ProgressedAt`).",
+				"After the handshake, a peer that silently disappears is not noticed, so the application needs its own keepalives."
+			]
+		},
+		{
+			"id": "9147-5.10-4",
+			"sections": [
+				"5.10"
+			],
+			"quote": "Any data received with an epoch/sequence number pair after that of a valid received closure alert MUST be ignored.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The receiver records the record number of close_notify and ignores only records numbered after it, so late data with smaller numbers is still read.",
+				"DTLS 1.3 ignores user_canceled and keeps reading (`EngineCore.HandleAlert`)."
+			]
+		},
+		{
+			"id": "9147-5.11-1",
+			"sections": [
+				"5.11"
+			],
+			"quote": "In cases where a server believes it has an existing association on a given host/port quartet and it receives an epoch=0 ClientHello, it SHOULD proceed with a new handshake",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "partial",
+			"reason": "A server `DtlsTransport` ends its association with `TlsError.AssociationReplaced` but runs no new handshake: operations under way would not know which session they meant, and its inner transport has a single reader.",
+			"severity": "low",
+			"fix": "Keep it: a server whose clients may start over uses `DtlsListener`, which routes the new association to a new connection.",
+			"note": [
+				"For a ClientHello with a new random on an existing association, `DtlsListener` and a server `DtlsTransport` first do a stateless cookie exchange (`DatagramConnection.CheckNewAssociation`).",
+				"Once the cookie passes, the listener starts a new connection and the old one fails with `TlsError.AssociationReplaced` (`DtlsListener.ClientPath.TryReplace`).",
+				"A `DtlsEngine` driven directly treats it as a retransmission, and the caller dispatches it."
+			]
+		},
+		{
+			"id": "9147-5.11-2",
+			"sections": [
+				"5.11"
+			],
+			"quote": "but MUST NOT destroy the existing association until the client has demonstrated reachability either by completing a cookie exchange or by completing a complete handshake including delivering a verifiable Finished message",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"Both end the old association only after `VerifyClientHello` returns Accepted, which needs a valid cookie (`DtlsListener.ClientPath.TryReplace`).",
+				"Otherwise only a stateless answer goes out, at most one of which waits for the transport of a server `DtlsTransport` (`DatagramConnection._statelessAnswer`), and the old association continues."
+			]
+		},
+		{
+			"id": "9147-5.11-3",
+			"sections": [
+				"5.11"
+			],
+			"quote": "After a correct Finished message is received, the server MUST abandon the previous association to avoid confusion between two valid associations with overlapping epochs.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The old association is retired as soon as the cookie exchange passes, before Finished (`DtlsListener.Route`).",
+				"Its operations then throw `TlsError.AssociationReplaced` (`TransportLifecycleTests.ClientStartingOver_EndsTheAssociationOnceItProvesReachable`)."
+			]
+		},
+		{
+			"id": "9147-6.1-1",
+			"sections": [
+				"6.1"
+			],
+			"quote": "Implementations that receive a record with an epoch value for which no corresponding cipher state can be determined SHOULD handle it as a record which fails deprotection.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "A record whose epoch has no read key is silently discarded and not counted as a forgery."
+		},
+		{
+			"id": "9147-6.1-2",
+			"sections": [
+				"6.1"
+			],
+			"quote": "If a DTLS implementation would need to wrap the epoch value, it MUST terminate the connection.",
+			"level": "MUST",
+			"applies": "both",
+			"untestable": "The receiving side would need about 2^64 KeyUpdates from the peer, each with an acknowledgment round trip.",
+			"note": "The send epoch stops at 2^48-1 (9147-8-7), so it never wraps."
+		},
+		{
+			"id": "9147-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "Implementations MUST NOT acknowledge records containing handshake messages or fragments which have not been processed or buffered.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"During the handshake, a record enters the ACK list only when all its fragments are handled or buffered.",
+				"While the handshake is paused, the session consumes no input, so nothing is acknowledged (`DtlsEngine.Handshake`)."
+			]
+		},
+		{
+			"id": "9147-7-2",
+			"sections": [
+				"7"
+			],
+			"quote": "implementations MUST NOT send ACKs for handshake messages which they discard because they are not the next expected message",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Out-of-order messages within the window are buffered and acknowledged, and those discarded outside it are not."
+		},
+		{
+			"id": "9147-7-3",
+			"sections": [
+				"7"
+			],
+			"quote": "For post-handshake messages, ACKs SHOULD be sent once for each received and processed handshake record (potentially subject to some delay)",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"After a DTLS 1.3 handshake, buffered records are acknowledged when the ACK timer expires, a quarter of the retransmission timer (`Acknowledgements.ListBuffered`).",
+				"A record with a fragment of a KeyUpdate or a Finished is acknowledged only after its messages are handled (`EngineCore.IsAcknowledgedOnceProcessed`).",
+				"So the peer never moves to an epoch that the local endpoint cannot read yet."
+			]
+		},
+		{
+			"id": "9147-7-4",
+			"sections": [
+				"7"
+			],
+			"quote": "and MAY cover more than one flight",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"After the handshake, the ACK list is not cleared, and it keeps the latest record numbers that fit in one datagram.",
+				"During the handshake, the next flight clears the list, because it implicitly acknowledges the peer's flight."
+			]
+		},
+		{
+			"id": "9147-7-5",
+			"sections": [
+				"7"
+			],
+			"quote": "During the handshake, ACK records MUST be sent with an epoch which is equal to or higher than the record which is being acknowledged.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"During the handshake, ACKs go in the current highest write epoch.",
+				"The client schedules its ACK only after it installs epoch 2, so an ACK always goes in an epoch at least as high as the records it acknowledges."
+			]
+		},
+		{
+			"id": "9147-7-6",
+			"sections": [
+				"7"
+			],
+			"quote": "Implementations SHOULD simply use the highest current sending epoch, which will generally be the highest available.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The same mechanism as 9147-7-5 applies.",
+				"Erratum 8107 proposes an exception for epoch 1, which the library never installs."
+			]
+		},
+		{
+			"id": "9147-7-7",
+			"sections": [
+				"7"
+			],
+			"quote": "After the handshake, implementations MUST use the highest available sending epoch.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "After the handshake, ACKs use `_writeEpochs.Application`, the newest enabled write key."
+		},
+		{
+			"id": "9147-7.1-1",
+			"sections": [
+				"7.1"
+			],
+			"quote": "When an implementation detects a disruption in the receipt of the current incoming flight, it SHOULD generate an ACK that covers the messages from that flight which it has received and processed so far.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"A fragment after a gap counts as a disruption, and the library sends an ACK at once when the input ends.",
+				"At most one immediate ACK goes out per ACK interval, so that one loss does not draw an ACK for every later datagram."
+			]
+		},
+		{
+			"id": "9147-7.1-2",
+			"sections": [
+				"7.1"
+			],
+			"quote": "it is RECOMMENDED that they generate ACKs under two circumstances: […] When they receive a message or fragment which is out of order, either because it is not the next expected message or because it is not the next piece of the current message.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"A message is out of order when earlier messages are incomplete or a gap precedes the fragment.",
+				"This applies only to protected DTLS 1.3 records."
+			]
+		},
+		{
+			"id": "9147-7.1-3",
+			"sections": [
+				"7.1"
+			],
+			"quote": "it is RECOMMENDED that they generate ACKs under two circumstances: […] When they have received part of a flight and do not immediately receive the rest of the flight (which may be in the same UDP datagram).",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"The ACK timer starts at a record of the peer's flight and runs for a quarter of the retransmission timer, as the RFC suggests (`GetNextTimeout`).",
+				"When the local endpoint's next flight goes out first, it implicitly acknowledges the peer's flight, and no ACK is sent.",
+				"The server schedules ACKs only for protected records (`EngineCore.HandleHandshakeRecord`)."
+			]
+		},
+		{
+			"id": "9147-7.1-4",
+			"sections": [
+				"7.1"
+			],
+			"quote": "In general, flights MUST be ACKed unless they are implicitly acknowledged.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The receiver acknowledges every flight that needs an explicit ACK (`NeedsAck`) once it has handled it."
+		},
+		{
+			"id": "9147-7.1-5",
+			"sections": [
+				"7.1"
+			],
+			"quote": "ACKs SHOULD NOT be sent for these flights unless the responding flight cannot be generated immediately.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"The handshake flight of the reply clears the list awaiting acknowledgment and cancels the ACK timer.",
+				"A post-handshake CertificateRequest that the client answers at once gets no separate ACK (`AcknowledgementTests.LargeCertificateRequest_IsAcknowledgedInPart_AndAnsweredOnceWhole`)."
+			]
+		},
+		{
+			"id": "9147-7.1-6",
+			"kind": "rollup",
+			"sections": [
+				"7.1"
+			],
+			"quote": "All other flights MUST be ACKed.",
+			"level": "MUST",
+			"applies": "both",
+			"children": [
+				"9147-7.1-4"
+			],
+			"note": "This is the same requirement as 9147-7.1-4."
+		},
+		{
+			"id": "9147-7.1-7",
+			"sections": [
+				"7.1"
+			],
+			"quote": "implementations MAY send explicit ACKs for the complete received flight even though it will eventually also be implicitly acknowledged through the responding flight",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"The ACK timer keeps running while the handshake waits for the application, and `GetNextTimeout`/`HandleTimeout` and `DtlsTransport` drive it.",
+				"So the peer gets an ACK for its whole flight and resends none of it."
+			]
+		},
+		{
+			"id": "9147-7.1-8",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Implementations MAY acknowledge the records corresponding to each transmission of each flight or simply acknowledge the most recent one.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "The library takes the former: the record numbers of every transmission enter the list."
+		},
+		{
+			"id": "9147-7.1-9",
+			"sections": [
+				"7.1"
+			],
+			"quote": "implementations SHOULD ACK as many received packets as can fit into the ACK record",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "An ACK lists as many record numbers as fit in one datagram, about 73 at the default MTU of 1200 bytes."
+		},
+		{
+			"id": "9147-7.1-10",
+			"sections": [
+				"7.1"
+			],
+			"quote": "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "When not all fit, the newest record numbers go in the ACK."
+		},
+		{
+			"id": "9147-7.1-11",
+			"sections": [
+				"7.1"
+			],
+			"quote": "ACKs MUST NOT be sent for records of any content type other than handshake",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Only Handshake records enter the ACK list, through `HandleHandshakeRecord`."
+		},
+		{
+			"id": "9147-7.1-12",
+			"sections": [
+				"7.1"
+			],
+			"quote": "ACKs MUST NOT be sent […] for records which cannot be deprotected.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Records that fail decryption, find no key or are replayed are dropped before dispatch and never enter the ACK list."
+		},
+		{
+			"id": "9147-7.2-1",
+			"sections": [
+				"7.2"
+			],
+			"quote": "When an implementation receives an ACK, it SHOULD record that the messages or message fragments sent in the records being ACKed were received and omit them from any future retransmissions.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The fragment ranges of each record are kept by record number and are left out of retransmission once acknowledged (`OutgoingFlight`).",
+				"For erratum 8108, the library ends the handshake with illegal_parameter when an ACK lists a record of a later epoch (`EngineCore.HandleAck`)."
+			]
+		},
+		{
+			"id": "9147-7.2-2",
+			"sections": [
+				"7.2"
+			],
+			"quote": "Upon receipt of an ACK that leaves it with only some messages from a flight having been acknowledged, an implementation SHOULD retransmit the unacknowledged messages or fragments.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"After a partial acknowledgment, the rest is resent at once and the timer restarts.",
+				"An ACK that acknowledges no new bytes resends nothing (`EngineCore.AcknowledgeRecords`, `AcknowledgementTests.LateAckOfACopyWhoseBytesAreAcknowledged_ResendsNothing`)."
+			]
+		},
+		{
+			"id": "9147-7.2-3",
+			"sections": [
+				"7.2"
+			],
+			"quote": "Once all the messages in a flight have been acknowledged, the implementation MUST cancel all retransmissions of that flight.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Once everything is acknowledged, `CompleteFlight` runs, and the timer stops when no other flight awaits acknowledgment."
+		},
+		{
+			"id": "9147-7.2-4",
+			"sections": [
+				"7.2"
+			],
+			"quote": "Implementations MUST treat a record as having been acknowledged if it appears in any ACK",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Acknowledged ranges stay recorded on the message, so a later ACK that omits them does not undo them."
+		},
+		{
+			"id": "9147-7.2-5",
+			"sections": [
+				"7.2"
+			],
+			"quote": "the receipt of any record responding to a given flight MUST be taken as an implicit acknowledgement for the entire flight to which it is responding",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"In DTLS 1.3, a buffered fragment of the peer's reply implicitly acknowledges the whole flight of the local endpoint.",
+				"A forged plaintext fragment can stop the ClientHello retransmissions, which adds no attack surface, because a forger can end the handshake anyway until the server protects its records."
+			]
+		},
+		{
+			"id": "9147-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "KeyUpdates MUST be acknowledged",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The receiver sends an ACK after it handles a KeyUpdate, and acknowledges a repeated KeyUpdate again."
+		},
+		{
+			"id": "9147-8-2",
+			"sections": [
+				"8"
+			],
+			"quote": "implementations MUST NOT send records with the new keys or send a new KeyUpdate until the previous KeyUpdate has been acknowledged",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"The new write key is enabled only once the KeyUpdate is acknowledged.",
+				"As erratum 8047 proposes, it also waits for every flight sent before the KeyUpdate (`EngineCore.KeyUpdates.TryActivateNextWriteKeys`, `KeyUpdateTests.KeyUpdate_HasItsKeysWaitForTheFlightsSentBeforeIt`)."
+			]
+		},
+		{
+			"id": "9147-8-3",
+			"sections": [
+				"8"
+			],
+			"quote": "implementations MUST NOT send records with the new keys or send a new KeyUpdate until the previous KeyUpdate has been acknowledged",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "No new KeyUpdate starts while one is pending, as in 9147-5.8.4-3 (`KeyUpdateTests.RecordPastHalfTheRecordsOfTheKeysWithAKeyUpdatePending_ReadsNoClock`)."
+		},
+		{
+			"id": "9147-8-4",
+			"sections": [
+				"8"
+			],
+			"quote": "They SHOULD attempt to process those records with that epoch",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The receiver keeps the previous epoch's read key and selects the key by the epoch bits of the header."
+		},
+		{
+			"id": "9147-8-5",
+			"sections": [
+				"8"
+			],
+			"quote": "but MAY opt to discard such out-of-epoch records",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"The old application epoch is kept for one MSL after the first record of the new epoch decrypts, for late records, and is then released.",
+				"Older epochs are released at once."
+			]
+		},
+		{
+			"id": "9147-8-6",
+			"sections": [
+				"8"
+			],
+			"quote": "receivers MUST retain the pre-update keying material until receipt and successful decryption of a message using the new keys",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The old read key is kept until the new key decrypts a record, and then for one MSL.",
+				"It goes earlier only when its forgery limit is reached and a newer key exists, as Section 4.5.3 allows."
+			]
+		},
+		{
+			"id": "9147-8-7",
+			"sections": [
+				"8"
+			],
+			"quote": "sending implementations MUST NOT allow the epoch to exceed 2^48-1",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "Reaching the epoch limit takes about 2^48 KeyUpdates, and no API sets the epoch.",
+			"note": "No KeyUpdate is sent once the write epoch is 2^48-1."
+		},
+		{
+			"id": "9147-8-8",
+			"sections": [
+				"8"
+			],
+			"quote": "receiving implementations MUST NOT enforce this rule",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "Reaching the epoch limit takes about 2^48 KeyUpdates, and no API sets the epoch.",
+			"note": [
+				"The receiver does not check the epoch limit.",
+				"Erratum 8050 would drop this sentence, and the successor draft makes a receiver limit optional, so the library conforms under both texts."
+			]
+		},
+		{
+			"id": "9147-8-9",
+			"sections": [
+				"8"
+			],
+			"quote": "If a sending implementation receives a KeyUpdate with request_update set to \"update_requested\", it MUST NOT send its own KeyUpdate if that would cause it to exceed these limits",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "Reaching the epoch limit takes about 2^48 KeyUpdates, and no API sets the epoch.",
+			"note": "`KeyUpdates.Start` returns false at the limit and sends nothing."
+		},
+		{
+			"id": "9147-8-10",
+			"sections": [
+				"8"
+			],
+			"quote": "and SHOULD instead ignore the \"update_requested\" flag",
+			"level": "SHOULD",
+			"applies": "both",
+			"untestable": "Reaching the epoch limit takes about 2^48 KeyUpdates, and no API sets the epoch.",
+			"note": "When `KeyUpdates.Start` returns false, nothing else happens, so the flag is ignored."
+		},
+		{
+			"id": "9147-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "If usage is set to \"cid_immediate\", then one of the new CIDs MUST be used immediately for all future records.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The library writes the first CID of the list into every write key at once, so every later record uses it.",
+				"The CIDs given before are retired (`Rfc9147ConnectionIdUpdateTests.ImmediateConnectionIds_RetireTheSparesGivenBefore`).",
+				"An empty list or an empty first CID gets illegal_parameter."
+			]
+		},
+		{
+			"id": "9147-9-2",
+			"sections": [
+				"9"
+			],
+			"quote": "If it is set to \"cid_spare\", then either an existing or new CID MAY be used.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "With cid_spare, the current CID stays in use, and the new CIDs become spares for a new path."
+		},
+		{
+			"id": "9147-9-3",
+			"sections": [
+				"9"
+			],
+			"quote": "Endpoints SHOULD use receiver-provided CIDs in the order they were provided.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "Spare CIDs are queued in order, and a new path takes the earliest."
+		},
+		{
+			"id": "9147-9-4",
+			"sections": [
+				"9"
+			],
+			"quote": "Implementations which receive more spare CIDs than they wish to maintain MAY simply discard any extra CIDs.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "At most 8 spare CIDs are kept; empty CIDs, duplicates and CIDs that leave no room for a handshake fragment at the current DatagramMtu are discarded."
+		},
+		{
+			"id": "9147-9-5",
+			"sections": [
+				"9"
+			],
+			"quote": "Endpoints MUST NOT have more than one NewConnectionId message outstanding.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "NewConnectionId waits in `SendWhenIdle` until the previous one is acknowledged."
+		},
+		{
+			"id": "9147-9-6",
+			"sections": [
+				"9"
+			],
+			"quote": "Implementations which either did not negotiate the \"connection_id\" extension or which have negotiated receiving an empty CID MUST NOT send NewConnectionId.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library sends NewConnectionId only in answer to RequestConnectionId, and only when it negotiated a non-empty receive CID."
+		},
+		{
+			"id": "9147-9-7",
+			"sections": [
+				"9"
+			],
+			"quote": "Implementations MUST NOT send RequestConnectionId when sending an empty Connection ID.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library requests CIDs only when it writes a non-empty CID."
+		},
+		{
+			"id": "9147-9-8",
+			"sections": [
+				"9"
+			],
+			"quote": "Implementations which detect a violation of these rules MUST terminate the connection with an \"unexpected_message\" alert.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "NewConnectionId with an empty write CID, or RequestConnectionId with an empty receive CID, gets unexpected_message."
+		},
+		{
+			"id": "9147-9-9",
+			"sections": [
+				"9"
+			],
+			"quote": "Implementations SHOULD use a new CID whenever sending on a new path",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"In DTLS 1.3, `UseNewPeerConnectionId` switches to an unused spare CID of the peer (`EngineCore.ConnectionIds.UseNew`).",
+				"A connection of `DtlsListener` that follows its client through RRC uses a spare CID on the new address.",
+				"Without a spare, the current CID stays and new ones are requested."
+			]
+		},
+		{
+			"id": "9147-9-10",
+			"sections": [
+				"9"
+			],
+			"quote": "and SHOULD request new CIDs for this purpose if path changes are anticipated",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "`SpareConnectionIdCount` (2 by default) sets how many spare CIDs to hold, and the library requests the missing ones after the handshake and whenever a new path uses one."
+		},
+		{
+			"id": "9147-9-11",
+			"sections": [
+				"9"
+			],
+			"quote": "Endpoints SHOULD respond to RequestConnectionId by sending a NewConnectionId with usage \"cid_spare\" containing num_cids CIDs as soon as possible.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The library answers cid_spare with a NewConnectionId of num_cids CIDs from `ConnectionIdGenerator`, within the limit of 9147-9-13.",
+				"After either side's close_notify a request gets no answer (`EngineCore.ConnectionIds.HandleRequestConnectionId`)."
+			]
+		},
+		{
+			"id": "9147-9-12",
+			"sections": [
+				"9"
+			],
+			"quote": "Endpoints MUST NOT send a RequestConnectionId message when an existing request is still unfulfilled",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "After a request goes out, no new one is made until a NewConnectionId arrives, even when the request is acknowledged (`EngineCore.ConnectionIds.RequestSpares`)."
+		},
+		{
+			"id": "9147-9-13",
+			"sections": [
+				"9"
+			],
+			"quote": "An endpoint MAY handle requests which it considers excessive by responding with a NewConnectionId message containing fewer than num_cids CIDs, including no CIDs at all.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"An answer has at most 8 CIDs and a session at most 16 in all, because DTLS 1.3 cannot retire CIDs.",
+				"A session without a generator gives none."
+			]
+		},
+		{
+			"id": "9147-9-14",
+			"sections": [
+				"9"
+			],
+			"quote": "Endpoints MAY handle an excessive number of RequestConnectionId messages by terminating the connection using a \"too_many_cids_requested\" (alert number 52) alert.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "A request that arrives while two answers are unacknowledged gets too_many_cids_requested (`ConnectionIdTests.RequestConnectionIdBeyondTheUnfulfilled_IsRefusedWithTooManyCidsRequested`)."
+		},
+		{
+			"id": "9147-9-15",
+			"sections": [
+				"9"
+			],
+			"quote": "Endpoints MUST NOT send either of these messages if they did not negotiate a CID.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Without a negotiated CID, both CIDs are empty, so neither message is sent."
+		},
+		{
+			"id": "9147-9-16",
+			"sections": [
+				"9"
+			],
+			"quote": "If an implementation receives these messages when CIDs were not negotiated, it MUST abort the connection with an \"unexpected_message\" alert.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Without a negotiated CID, both messages get unexpected_message."
+		},
+		{
+			"id": "9147-9.1-1",
+			"sections": [
+				"9.1"
+			],
+			"quote": "If no CID is negotiated, then the receiver MUST reject any records it receives that contain a CID.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"Without receive CIDs, records with a CID cannot be framed, and the rest of the datagram is discarded.",
+				"`RecordValidationTests.RecordWithAnotherConnectionId_DiscardsTheRestOfTheDatagram` covers a CID that does not match."
+			]
+		},
+		{
+			"id": "9147-11-1",
+			"sections": [
+				"11"
+			],
+			"quote": "DTLS servers SHOULD use the cookie exchange unless there is good reason to believe that amplification is not a threat in their environment.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "`CookieRequired` is true by default, and `DtlsListener` always does a stateless cookie exchange first."
+		},
+		{
+			"id": "9147-11-2",
+			"sections": [
+				"11"
+			],
+			"quote": "Clients MUST be prepared to do a cookie exchange with every handshake.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client handles HelloVerifyRequest and HelloRetryRequest cookies, for resumption too."
+		},
+		{
+			"id": "9147-11-3",
+			"sections": [
+				"11"
+			],
+			"quote": "The cookie MUST depend on the client's address.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The cookie MAC covers the client's address, as copied from `DtlsEngineOptions.RemoteAddress` when the session is created.",
+				"Without `RemoteAddress`, it binds a random identifier of the session, which serves only one address."
+			]
+		},
+		{
+			"id": "9147-11-4",
+			"sections": [
+				"11"
+			],
+			"quote": "It MUST NOT be possible for anyone other than the issuing entity to generate cookies that are accepted as valid by that entity.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"The cookie MAC is HMAC-SHA256 truncated to 16 bytes and compared in constant time.",
+				"Its key comes from a random secret that `CookieProtector` replaces every 30 seconds."
+			]
+		},
+		{
+			"id": "9147-11-5",
+			"sections": [
+				"11"
+			],
+			"quote": "it SHOULD be constructed so that knowledge of the cookie is insufficient to reproduce the ClientHello contents",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The DTLS 1.3 cookie holds only the cipher suite, the requested group, the hash of the first ClientHello and the ECH state (`EchCookieState`), and its payload is encrypted.",
+				"The DTLS 1.2 cookie has no payload."
+			]
+		},
+		{
+			"id": "9147-11-6",
+			"sections": [
+				"11"
+			],
+			"quote": "DTLS implementations MUST NOT update the address they send to in response to packets from a different address unless they first perform some reachability test",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"The send address changes only after an RFC 9853 path_challenge gets a path_response.",
+				"The session layer only exposes `CanUpdatePeerAddress`, and the caller decides."
+			]
+		},
+		{
+			"id": "9147-11-7",
+			"sections": [
+				"11"
+			],
+			"quote": "Unlike TLS implementations, DTLS implementations SHOULD NOT respond to invalid records by terminating the connection.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"Invalid records are silently discarded, and only the forgery limit of Section 4.5.3 disconnects.",
+				"Errors in the content of records end the handshake with the TLS alert, because they are not invalid records (9147-4.5.2-1)."
+			]
+		},
+		{
+			"id": "9147-11-8",
+			"sections": [
+				"11"
+			],
+			"quote": "implementations SHOULD attempt to use fresh CIDs whenever they change local addresses or ports (though this is not always possible to detect)",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The library's own sockets never change the local address.",
+				"An application that does calls `DtlsTransport.UseNewPeerConnectionId` or `DtlsEngine.UseNewPeerConnectionId` before it sends on the new path."
+			]
+		},
+		{
+			"id": "9147-14-1",
+			"sections": [
+				"14"
+			],
+			"quote": "Any TLS cipher suite that is specified for use with DTLS MUST define limits on the use of the associated AEAD function that preserves margins for both confidentiality and integrity, as specified in Section 4.5.3 of RFC 9147.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the specifications of cipher suites for DTLS, not the implementation."
+		}
+	]
+}

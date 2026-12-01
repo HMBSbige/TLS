@@ -1,0 +1,604 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7714,
+	"title": "AES-GCM Authenticated Encryption in the Secure Real-time Transport Protocol (SRTP)",
+	"protocols": [
+		"dtls"
+	],
+	"scope": {
+		"include": [
+			"1-18"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Even if the Plaintext field is empty, AEAD encryption must still be performed, with the resulting cipher consisting solely of the authentication tag.",
+					"The originator must perform any required header extension encryption before the AEAD algorithm is invoked.",
+					"In order to prevent IV reuse, we must ensure that the (ROC,SEQ,SSRC) triple is never used twice with the same master key.",
+					"SSRC Management: For a given master key, the set of all SSRC values used with that master key must be partitioned into disjoint pools, one pool for each endpoint using that master key to originate outbound data.",
+					"Ideally, a rekey should be performed and a new master key put in place well before the SRTCP index cycles back to the starting value.",
+					"In this section, we describe the constraints on the parameter lengths that any AEAD algorithm must support to be used in AEAD-SRTP.",
+					"As with any security process, the implementer must take care to ensure that cryptographically sensitive parameters are properly handled.",
+					"Ideally, a rekey should be done well before any of these counters cycle.",
+					"In an SRTCP packet, a 1-bit Encryption flag is prepended to the 31-bit SRTCP index to form a 32-bit value we shall call the \"ESRTCP word\"."
+				],
+				"reason": "SRTP and SRTCP packet processing and keying belong to the SRTP implementation; the library only negotiates the profiles and exports their keys."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: both, 4938 and 7858, concern only SRTP implementations or editorial text",
+				"- **Scope**: the library negotiates the profiles and exports their keys as [rfc5764.md](rfc5764.md) describes. SRTP and SRTCP packet protection, the AEAD parameters and rekeying belong to the application's SRTP stack, so requirements on those are not-applicable",
+				"",
+				"Field labels in the packet figures are merged into the requirements of the body text."
+			]
+		},
+		{
+			"section": "1",
+			"body": "Almost every requirement of RFC 7714 constrains the SRTP implementation. Only its two DTLS-SRTP profiles concern the library, which negotiates them as `DtlsSrtpProfile.AeadAes128Gcm` (0x0007) and `DtlsSrtpProfile.AeadAes256Gcm` (0x0008). The application exports 56 bytes of keying material for 0x0007 and 88 bytes for 0x0008."
+		}
+	],
+	"requirements": [
+		{
+			"id": "7714-1-1",
+			"sections": [
+				"1"
+			],
+			"quote": "In this specification, the authentication tag MUST NOT be truncated.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation; the library does not handle SRTP packets."
+		},
+		{
+			"id": "7714-1-2",
+			"sections": [
+				"1"
+			],
+			"quote": "The authentications tags MUST be a full 16 octets in length.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-1-3",
+			"sections": [
+				"1"
+			],
+			"quote": "The key size is set when the session is initiated and SHOULD NOT be altered.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": "The profile, and so the key length, is fixed by the handshake and does not change within a connection, also after a DTLS 1.3 KeyUpdate."
+		},
+		{
+			"id": "7714-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "Any given master key MAY be used simultaneously by several endpoints to originate SRTP/SRTCP packets",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP deployment."
+		},
+		{
+			"id": "7714-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "The master key MUST be at least as large as the encryption key derived from it.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The profile sets the master key length, and the application exports accordingly."
+		},
+		{
+			"id": "7714-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "AEAD requires that all incoming packets MUST pass AEAD authentication before any other action takes place.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "7714-5.3-2",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Plaintext and Associated Data MUST NOT be released until the AEAD authentication tag has been validated.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-5.3-3",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Further, the ciphertext MUST NOT be decrypted until the AEAD tag has been validated.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-7.1-1",
+			"sections": [
+				"7.1"
+			],
+			"quote": "The AEAD message authentication mechanism MUST be the primary message authentication mechanism for AEAD SRTP/SRTCP.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-7.1-2",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Additional SRTP/SRTCP authentication mechanisms SHOULD NOT be used with any AEAD algorithm",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-7.1-3",
+			"sections": [
+				"7.1"
+			],
+			"quote": "and the optional SRTP/SRTCP authentication tags are NOT RECOMMENDED",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-7.1-4",
+			"sections": [
+				"7.1"
+			],
+			"quote": "and SHOULD NOT be present.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-7.2-1",
+			"sections": [
+				"7.2"
+			],
+			"quote": "It is RECOMMENDED that the RTP padding mechanism not be used unless it is necessary to disguise the length of the underlying Plaintext.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the RTP sender."
+		},
+		{
+			"id": "7714-8.2-1",
+			"sections": [
+				"8.2"
+			],
+			"quote": "All SRTP packets MUST be both authenticated and encrypted.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "7714-8.2-2",
+			"sections": [
+				"8.2"
+			],
+			"quote": "The optional variable-length SRTP Master Key Identifier (MKI) and SRTP authentication tag (whose use is NOT RECOMMENDED).",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP packet format, and the library never negotiates an MKI."
+		},
+		{
+			"id": "7714-8.3-1",
+			"sections": [
+				"8.3"
+			],
+			"quote": "For the AEAD_AES_128_GCM algorithm, this keystream MUST be generated in the manner defined in [RFC6904], using the AES Counter Mode (AES-CM) transform.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "7714-8.3-2",
+			"sections": [
+				"8.3"
+			],
+			"quote": "For the AEAD_AES_256_GCM algorithm, the keystream MUST be generated in the manner defined for the AES_256_CM transform.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-1",
+			"sections": [
+				"8.4"
+			],
+			"quote": "A rekey MUST be performed to establish a new master key before the (ROC,SEQ) pair cycles back to its original value.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation; a new master key needs a new DTLS session, which the application starts."
+		},
+		{
+			"id": "7714-8.4-2",
+			"sections": [
+				"8.4"
+			],
+			"quote": "For GCM, the (ROC,SEQ) and SSRC values used MUST be generated or checked by either the SRTP implementation or a module (e.g., the RTP application) that can be considered equally trustworthy.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation or the RTP application."
+		},
+		{
+			"id": "7714-8.4-3",
+			"sections": [
+				"8.4"
+			],
+			"quote": "SRTP using GCM with shared master keys MUST prevent an SSRC collision from happening even once.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-4",
+			"sections": [
+				"8.4"
+			],
+			"quote": "Each such originating endpoint MUST only issue SSRC values from the pool it has been assigned.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-5",
+			"sections": [
+				"8.4"
+			],
+			"quote": "Further, each originating endpoint MUST maintain a history of outbound SSRC identifiers that it has issued within the lifetime of the current master key",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-6",
+			"sections": [
+				"8.4"
+			],
+			"quote": "and when a new SSRC requests an SSRC identifier it MUST NOT be given an identifier that has been previously issued.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-7",
+			"sections": [
+				"8.4"
+			],
+			"quote": "A rekey MUST be performed before any of the originating endpoints using that master key exhaust their pools of SSRC values.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-8",
+			"sections": [
+				"8.4"
+			],
+			"quote": "Further, the identity of the entity giving out SSRC values MUST be verified",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-8.4-9",
+			"sections": [
+				"8.4"
+			],
+			"quote": "and the SSRC signaling MUST be integrity protected.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the signaling of SSRCs, which the application does."
+		},
+		{
+			"id": "7714-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "All SRTCP compound packets MUST be authenticated",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "7714-9.2-1",
+			"sections": [
+				"9.2"
+			],
+			"quote": "The optional variable-length SRTCP MKI and SRTCP authentication tag (whose use is NOT RECOMMENDED).",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTCP packet format."
+		},
+		{
+			"id": "7714-9.3-1",
+			"sections": [
+				"9.3"
+			],
+			"quote": "The variable-length optional SRTCP MKI and SRTCP authentication tag (whose use is NOT RECOMMENDED).",
+			"level": "NOT RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the format of unencrypted SRTCP packets."
+		},
+		{
+			"id": "7714-9.4-1",
+			"sections": [
+				"9.4"
+			],
+			"quote": "A new master key MUST be established before the 31-bit SRTCP index cycles back to its original value.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation; a new master key needs a new DTLS session."
+		},
+		{
+			"id": "7714-10-1",
+			"sections": [
+				"10"
+			],
+			"quote": "All AEAD algorithms used with SRTP/SRTCP MUST satisfy the five constraints listed below:",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-2",
+			"sections": [
+				"10"
+			],
+			"quote": "MUST be at least 12 octets.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-3",
+			"sections": [
+				"10"
+			],
+			"quote": "MUST be 12 octets.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-4",
+			"sections": [
+				"10"
+			],
+			"quote": "MUST be 12 octets.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-5",
+			"sections": [
+				"10"
+			],
+			"quote": "GCM: MUST be <= 2^36 - 32 octets.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-6",
+			"sections": [
+				"10"
+			],
+			"quote": "GCM: MUST be <= 2^36 - 16 octets.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-7",
+			"sections": [
+				"10"
+			],
+			"quote": "MUST be 16 octets",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-8",
+			"sections": [
+				"10"
+			],
+			"quote": "SRTP: MUST be at most 2^48",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-9",
+			"sections": [
+				"10"
+			],
+			"quote": "SRTCP: MUST be at most 2^31",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-10-10",
+			"sections": [
+				"10"
+			],
+			"quote": "GCM: MUST be 32 bits",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a parameter of the AEAD algorithm of SRTP."
+		},
+		{
+			"id": "7714-11-1",
+			"sections": [
+				"11"
+			],
+			"quote": "The AEAD_AES_128_GCM algorithm MUST use the (128-bit) AES_CM PRF KDF described in [RFC3711].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP key derivation; the library only exports the master key and salt."
+		},
+		{
+			"id": "7714-11-2",
+			"sections": [
+				"11"
+			],
+			"quote": "AEAD_AES_256_GCM MUST use the AES_256_CM_PRF KDF described in [RFC6188].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-12-1",
+			"sections": [
+				"12"
+			],
+			"quote": "Any implementation of AES-GCM SRTP MUST support both AEAD_AES_128_GCM and AEAD_AES_256_GCM.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Both profiles can be negotiated in use_srtp."
+		},
+		{
+			"id": "7714-13.1-1",
+			"sections": [
+				"13.1"
+			],
+			"quote": "If the master salt is to be kept secret, it MUST be properly erased when no longer needed.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The exported keys live in the application's buffer, and the library keeps no copy (`HandshakeContext.Export13` zeroes its intermediate values)."
+		},
+		{
+			"id": "7714-13.1-2",
+			"sections": [
+				"13.1"
+			],
+			"quote": "The secret master key and all keys derived from it MUST be kept secret.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The SRTP master key belongs to the application once exported."
+		},
+		{
+			"id": "7714-13.1-3",
+			"sections": [
+				"13.1"
+			],
+			"quote": "All keys MUST be properly erased when no longer needed.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-13.1-4",
+			"sections": [
+				"13.1"
+			],
+			"quote": "At the start of each packet, the Block Counter MUST be reset to 1.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "7714-13.1-5",
+			"sections": [
+				"13.1"
+			],
+			"quote": "The Block Counter is incremented after each block key has been produced, but it MUST NOT be allowed to exceed 2^32 - 1 for GCM.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-13.1-6",
+			"sections": [
+				"13.1"
+			],
+			"quote": "Each time a rekey occurs, the initial values of both the 31-bit SRTCP index and the 48-bit SRTP packet index (ROC||SEQ) MUST be saved in order to prevent IV reuse.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-13.1-7",
+			"sections": [
+				"13.1"
+			],
+			"quote": "Processing MUST cease if either the 31-bit SRTCP index or the 48-bit SRTP packet index (ROC||SEQ) cycles back to its initial value.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7714-13.1-8",
+			"sections": [
+				"13.1"
+			],
+			"quote": "Processing MUST NOT resume until a new SRTP/SRTCP session has been established using a new SRTP master key.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation; a new master key needs a new DTLS session."
+		}
+	]
+}

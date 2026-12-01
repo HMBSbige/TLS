@@ -1,0 +1,244 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9847,
+	"title": "IANA Registry Updates for TLS and DTLS",
+	"scope": {
+		"include": [
+			"1-19"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **What constrains the implementation**: only 9847-3-3, 9847-3.1-1 and 9847-5-1; the other requirements constrain IANA or applicants and are not-applicable.",
+				"- **Updates**: it updates RFC 8447. RFC 10015 marks more items D; see rfc10015.md.",
+				"- **How the RFC applies**: to (D)TLS 1.2 and 1.3. The requirements forbid the items marked \"D\", so the section below checks them item by item. The library implements none of them. Unknown extensions from a peer are ignored, and in ServerHello they get unsupported_extension. Unknown cipher suites, groups and signature schemes are never selected, and a peer that selects one gets illegal_parameter."
+			]
+		},
+		{
+			"body": "9847-3-3 and 9847-3.1-1 are general, and their tests are those of the items below. Some items are not tested one by one, as they take the same path as the tested ones: what is not in a table of the library is never offered or selected."
+		},
+		{
+			"heading": "The items marked D, one by one",
+			"beforeConventions": true,
+			"body": "They are counted as conventions, not as requirements."
+		}
+	],
+	"requirements": [
+		{
+			"id": "9847-D1",
+			"kind": "convention",
+			"sections": [
+				"4 table 1"
+			],
+			"summary": "ExtensionType (Section 4, Table 1): 4 truncated_hmac",
+			"note": "Not implemented: the library never sends it and ignores it from a client, and it would have no use with AEAD cipher suites."
+		},
+		{
+			"id": "9847-D2",
+			"kind": "convention",
+			"sections": [
+				"4 table 1"
+			],
+			"summary": "ExtensionType (Section 4, Table 1): 40, 46 Reserved",
+			"note": "The library sends only the extensions in `ExtensionType`, ignores these in a ClientHello and answers them in a ServerHello with unsupported_extension."
+		},
+		{
+			"id": "9847-D3",
+			"kind": "convention",
+			"sections": [
+				"4 table 1"
+			],
+			"summary": "ExtensionType (Section 4, Table 1): 53 connection_id (deprecated)",
+			"note": "The library uses 54 (`connection_id`) as RFC 9146 says, ignores 53 from a client and answers 53 in a ServerHello with unsupported_extension."
+		},
+		{
+			"id": "9847-D4",
+			"kind": "convention",
+			"sections": [
+				"5 table 2"
+			],
+			"summary": "Cipher Suites (Section 5, Table 2): KRB5, TLS_PSK_WITH_NULL_*, RC4, TLS_ECDHE_*_WITH_NULL_*, TLS_ECDHE_PSK_WITH_NULL_*, TLS_SHA256_SHA256, TLS_SHA384_SHA384",
+			"note": "None of these is in the cipher suite table, so configuring one throws `NotSupportedException` and a ServerHello that selects one gets illegal_parameter."
+		},
+		{
+			"id": "9847-D5",
+			"kind": "convention",
+			"sections": [
+				"rfc10015#5.1",
+				"rfc10015#5.2",
+				"rfc10015#5.3",
+				"rfc10015#5.4"
+			],
+			"summary": "Cipher Suites (RFC 10015, Sections 5.1 to 5.4): non-ephemeral FFDH, static ECDH, FFDHE and static RSA cipher suites",
+			"note": "None of these is in the cipher suite table (`CipherSuiteConformanceTests.ForbiddenSuites`); see rfc10015.md."
+		},
+		{
+			"id": "9847-D6",
+			"kind": "convention",
+			"sections": [
+				"6 table 3"
+			],
+			"summary": "Supported Groups (Section 6, Table 3): 1 to 8, sect163k1 to sect239k1; 15 to 21, secp160k1 to secp224r1",
+			"note": [
+				"The library implements only secp256r1, secp384r1, secp521r1, x25519, x448 and three hybrid groups.",
+				"`KeyExchangeGroups` throws `ArgumentOutOfRangeException` for other values (`KeyExchangeGroups_AreValidated`)."
+			]
+		},
+		{
+			"id": "9847-D7",
+			"kind": "convention",
+			"sections": [
+				"9 table 4"
+			],
+			"summary": "HashAlgorithm (Section 9, Table 4): 1 md5, 2 sha1, 3 sha224",
+			"note": [
+				"Handshake signatures use only SHA-256, SHA-384 and SHA-512, and a peer that uses another hash gets illegal_parameter.",
+				"Certificate signatures with MD5 are always refused, and SHA-1 and SHA-224 are refused on validated paths (9325-4.5-5).",
+				"On macOS the last certificate of an incomplete chain is checked too (`CertificateValidationTests.PartialChain_HasTheSignatureOfItsLastCertificateChecked`)."
+			]
+		},
+		{
+			"id": "9847-D8",
+			"kind": "convention",
+			"sections": [
+				"10 table 5"
+			],
+			"summary": "SignatureAlgorithm (Section 10, Table 5): no items marked D",
+			"status": "not-applicable",
+			"reason": "Table 5 marks no item D.",
+			"note": "The handshake does not use DSA, and certificate chains refuse DSA signatures by default."
+		},
+		{
+			"id": "9847-D9",
+			"kind": "convention",
+			"sections": [
+				"11 table 6"
+			],
+			"summary": "ClientCertificateType (Section 11, Table 6): 5 rsa_ephemeral_dh_RESERVED, 6 dss_ephemeral_dh_RESERVED, 20 fortezza_dms_RESERVED",
+			"note": "A (D)TLS 1.2 CertificateRequest lists only types 1 and 64, and the client answers only those; see 10015-2-5 for the fixed DH types."
+		},
+		{
+			"id": "9847-D10",
+			"kind": "convention",
+			"sections": [
+				"7",
+				"8",
+				"12",
+				"13"
+			],
+			"summary": "Exporter Labels, Certificate Types, PskKeyExchangeMode, SignatureScheme (Sections 7, 8, 12 and 13): no items marked D",
+			"status": "not-applicable",
+			"reason": "The table marks no item D."
+		},
+		{
+			"id": "9847-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "Y: Indicates that the IETF has consensus that the item is RECOMMENDED.",
+			"level": "RECOMMENDED",
+			"status": "not-applicable",
+			"reason": "This defines the \"Y\" value of the registry for IANA, and requires nothing of implementations."
+		},
+		{
+			"id": "9847-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "When marking a registry entry as \"D\", either the \"Reference\" or the \"Comment\" column MUST include sufficient information to determine why the marking has been applied.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "This constrains the content of the registries."
+		},
+		{
+			"id": "9847-3-3",
+			"kind": "rollup",
+			"sections": [
+				"3"
+			],
+			"quote": "Implementers and users SHOULD consult the linked references associated with the item to determine the conditions under which the item SHOULD NOT or MUST NOT be used.",
+			"level": "SHOULD",
+			"applies": "both",
+			"children": [
+				"9847-D1",
+				"9847-D2",
+				"9847-D3",
+				"9847-D4",
+				"9847-D5",
+				"9847-D6",
+				"9847-D7",
+				"9847-D8",
+				"9847-D9",
+				"9847-D10"
+			],
+			"note": [
+				"Each item is checked against its reference: RFC 9325 for RC4, NULL, truncated_hmac and curves, RFC 9155 for MD5 and SHA-1, and RFC 10015 for key exchange.",
+				"The library implements no item marked D, so it conforms whether the reference says SHOULD NOT or MUST NOT."
+			]
+		},
+		{
+			"id": "9847-3.1-1",
+			"kind": "rollup",
+			"sections": [
+				"3.1"
+			],
+			"quote": "If the \"Recommended\" column is set to \"D\", the item is discouraged and SHOULD NOT or MUST NOT be used, depending upon the situation; consult the item's references for clarity.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"children": [
+				"9847-D1",
+				"9847-D2",
+				"9847-D3",
+				"9847-D4",
+				"9847-D5",
+				"9847-D6",
+				"9847-D7",
+				"9847-D8",
+				"9847-D9",
+				"9847-D10"
+			],
+			"note": "The level is the weaker SHOULD NOT of the sentence, and the library does not offer, select or accept any item marked D."
+		},
+		{
+			"id": "9847-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "These cipher suites MUST NOT be used in those cases.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library supports no NULL cipher suites at all, which is stricter than this sentence."
+		},
+		{
+			"id": "9847-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "IANA MUST also verify that one label is not a prefix of any other label.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "This constrains the registration of exporter labels; the library defines no labels."
+		},
+		{
+			"id": "9847-16-1",
+			"sections": [
+				"16"
+			],
+			"quote": "Registration requests MUST be submitted in one of two ways:",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "This constrains how applicants submit registration requests."
+		},
+		{
+			"id": "9847-16-2",
+			"sections": [
+				"16"
+			],
+			"quote": "this email SHOULD use an appropriate subject (e.g., \"Request to register value in TLS bar registry\").",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "This constrains registration applicants."
+		}
+	]
+}

@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
+    <!-- The frameworks of the package, newest first; Tls.Tests and the NativeAOT smoke test build for each, and .github/actions/setup-dotnet installs a runtime for each. -->
+    <PackageTargetFrameworks>net11.0;net10.0</PackageTargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
@@ -9,6 +11,11 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <Authors>HMBSbige</Authors>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- The package ships its XML documentation, and command-line builds report IDE0005 only when the documentation file is generated. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -26,5 +33,10 @@
   <PropertyGroup Condition="'$(Configuration)' != 'Debug'">
     <DebugType>embedded</DebugType>
   </PropertyGroup>
+
+  <ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Tests'))">
+    <PackageReference Include="TUnit" />
+    <Compile Include="$(MSBuildThisFileDirectory)eng/Testing/*.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
 
 </Project>

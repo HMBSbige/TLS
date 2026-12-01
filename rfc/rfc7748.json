@@ -1,0 +1,200 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7748,
+	"title": "Elliptic Curves for Security",
+	"scope": {
+		"include": [
+			"1-A"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Protocol designers using Diffie-Hellman over the curves defined in this document must not assume \"contributory behaviour\".",
+					"Designers using these curves should be aware that for each public key, there are several publicly computable public keys that are equivalent to it, i.e., they produce the same shared secrets.",
+					"Designers should also be aware that implementations of these curves might not use the Montgomery ladder as specified in this document, but could use generic, elliptic-curve libraries instead."
+				],
+				"reason": "Advice to protocol designers; the library checks for the all-zero shared secret (7748-6.1-2)."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Listed rules**: only the rules that constrain users of the curves. Clamping and key generation have no keywords but define X25519 and X448, so they are listed as conventions.",
+				"- **Errata**: none changes a requirement here.",
+				"- **How the RFC applies**: X25519 and X448 serve the key_share of (D)TLS 1.3, the ECDHE of (D)TLS 1.2 and the DHKEMs of HPKE for ECH, and X25519 also serves X25519MLKEM768. The implementation is CryptoBase's (see rfc9180.md)."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "7748-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "When receiving such an array, implementations of X25519 (but not X448) MUST mask the most significant bit in the final byte.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"CryptoBase's X25519 drops bit 255 of a u-coordinate, and its X448 takes all 448 bits.",
+				"`KeyShareTests.X25519Share_TakesPeerKeysMaskedAndReducedModuloP` and `KeyShareTests.X448Share_TakesPeerKeysReducedModuloP` check both."
+			]
+		},
+		{
+			"id": "7748-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "Implementations MUST accept non-canonical values and process them as if they had been reduced modulo the field prime.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase reduces a non-canonical u-coordinate modulo p, and the tests give X25519 p + 9 and X448 p + 5."
+		},
+		{
+			"id": "7748-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "For X25519, the unused, most significant bit MUST be zero.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase's X25519 reduces its output modulo p, so bit 255 is always 0 (`KeyShareTests.X25519_MatchesRfc7748`)."
+		},
+		{
+			"id": "7748-5-4",
+			"sections": [
+				"5"
+			],
+			"quote": "The cswap function SHOULD be implemented in constant time (i.e., independent of the swap argument).",
+			"level": "SHOULD",
+			"applies": "both",
+			"untestable": "Constant time is a timing property that functional tests cannot falsify.",
+			"note": [
+				"CryptoBase's ladder swaps with a masked XOR, without a branch or memory access that depends on the swap bit.",
+				"Its vector kernels do not branch on or index by secret values either."
+			]
+		},
+		{
+			"id": "7748-5-5",
+			"kind": "convention",
+			"sections": [
+				"5"
+			],
+			"quote": "For X25519, in order to decode 32 random bytes as an integer scalar, set the three least significant bits of the first byte and the most significant bit of the last to zero, set the second most significant bit of the last byte to 1 and, finally, decode as little-endian.",
+			"applies": "both",
+			"note": [
+				"CryptoBase's X25519 clamps a copy of the private key and clears it after use.",
+				"`HpkeTests.PrivateKey_AndItsClampedForm_AreOneKey` checks that a key and its clamped form are one key."
+			]
+		},
+		{
+			"id": "7748-5-6",
+			"kind": "convention",
+			"sections": [
+				"5"
+			],
+			"quote": "Likewise, for X448, set the two least significant bits of the first byte to 0, and the most significant bit of the last byte to 1.",
+			"applies": "both",
+			"note": [
+				"CryptoBase's X448 clamps a copy of the private key and clears it after use.",
+				"`KeyShareTests.X448_MatchesRfc7748` uses scalars that clamping changes."
+			]
+		},
+		{
+			"id": "7748-6.1-1",
+			"kind": "convention",
+			"sections": [
+				"6.1"
+			],
+			"quote": "Alice generates 32 random bytes in a[0] to a[31] and transmits K_A = X25519(a, 9) to Bob",
+			"applies": "both",
+			"note": "CryptoBase's X25519 draws each private key from the system random source, and each handshake generates a new key pair (`KeyShare.Generate`)."
+		},
+		{
+			"id": "7748-6.1-2",
+			"sections": [
+				"6.1"
+			],
+			"quote": "Both MAY check, without leaking extra information about the value of K, whether K is the all-zero value and abort if so",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"CryptoBase's X25519 detects an all-zero shared secret, which only a small-order peer key gives, so the check reveals nothing secret.",
+				"Both versions answer it with illegal_parameter."
+			]
+		},
+		{
+			"id": "7748-6.2-1",
+			"sections": [
+				"6.2"
+			],
+			"quote": "As with X25519, both sides MAY check, without leaking extra information about the value of K, whether the resulting shared K is the all-zero value and abort if so.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "CryptoBase's X448 detects an all-zero shared secret, and both versions answer it with illegal_parameter."
+		},
+		{
+			"id": "7748-6.2-2",
+			"kind": "convention",
+			"sections": [
+				"6.2"
+			],
+			"quote": "If X448 is to be used, the only differences are that Alice and Bob generate 56 random bytes (not 32) and calculate K_A = X448(a, 5) or K_B = X448(b, 5)",
+			"applies": "both",
+			"note": "CryptoBase's X448 draws each private key from the system random source, and each handshake generates a new key pair (`KeyShare.Generate`)."
+		},
+		{
+			"id": "7748-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "This situation can be detected by checking for the all- zero output, which implementations MAY do, as specified in Section 6.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "As 7748-6.1-2 and 7748-6.2-1."
+		},
+		{
+			"id": "7748-A-1",
+			"sections": [
+				"A"
+			],
+			"quote": "The trace of Frobenius MUST NOT be in {0, 1}",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "These criteria constrain curve designers, not users."
+		},
+		{
+			"id": "7748-A-2",
+			"sections": [
+				"A"
+			],
+			"quote": "MOV Degree [reducing]: the embedding degree MUST be greater than (order - 1) / 100",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7748-A-3",
+			"sections": [
+				"A"
+			],
+			"quote": "CM Discriminant: discriminant D MUST be greater than 2^100",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "7748-5-C1",
+			"kind": "convention",
+			"sections": [
+				"5"
+			],
+			"quote": "Here, the \"bits\" parameter should be set to 255 for X25519 and 448 for X448:",
+			"applies": "both",
+			"basis": "CryptoBase's X25519 decodes u-coordinates and scalars with bits = 255 (7748-5-1, 7748-5-5), and its X448 with bits = 448, which leave no bit unused (7748-5-1, 7748-5-6)."
+		}
+	]
+}

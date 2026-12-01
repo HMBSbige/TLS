@@ -1,0 +1,111 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7507,
+	"title": "TLS Fallback Signaling Cipher Suite Value (SCSV) for Preventing Protocol Downgrade Attacks",
+	"scope": {
+		"include": [
+			"1-8"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Thus, if a client intends to use retries to work around network glitches, it should then retry with the highest version it supports.",
+					"so implementors must take into account whether the protocol version given by ClientHello.client_version still provides an acceptable level of protection"
+				],
+				"reason": "These rules concern clients that fall back to lower versions, and the client of the library never falls back (7507-4-1)."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Effect of the obsoletion**: RFC 8996 and RFC 9325 say that the downgrade marker of (D)TLS 1.3 makes the SCSV unnecessary, but neither changes its rules, so no requirement is superseded. The library checks the SCSV and also implements the marker (`EngineCore.ServerHandshake.NewServerRandom12`, `EngineCore.ClientHandshake.HandleServerHello`)",
+				"- **Scope**: the server checks the SCSV only when it negotiates (D)TLS 1.2 with 1.3 enabled. The client never retries with a fallback, so it does not send TLS_FALLBACK_SCSV"
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "7507-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "If TLS_FALLBACK_SCSV appears in ClientHello.cipher_suites and the highest protocol version supported by the server is higher than the version indicated in ClientHello.client_version, the server MUST respond with a fatal inappropriate_fallback alert (unless it responds with a fatal protocol_version alert because the version indicated in ClientHello.client_version is unsupported).",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A server with (D)TLS 1.3 enabled answers inappropriate_fallback when it would negotiate 1.2 and the ClientHello contains 0x5600.",
+				"With only 1.2 enabled, the handshake goes on."
+			]
+		},
+		{
+			"id": "7507-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "The record layer version number for this alert MUST be set to either ClientHello.client_version (as it would for the Server Hello message if the server was continuing the handshake) or to the record layer version number used by the client.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The plaintext records of the server say DTLS 1.2, which is the client_version of any ClientHello that reaches this check.",
+			"tls": {
+				"note": "The unprotected records of the server say TLS 1.2 (`WriteEpochs.PlaintextVersion`), which is the client_version of any ClientHello that reaches this check."
+			}
+		},
+		{
+			"id": "7507-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "If a client sends a ClientHello.client_version containing a lower value than the latest (highest-valued) version supported by the client, it SHOULD include the TLS_FALLBACK_SCSV cipher suite value in ClientHello.cipher_suites",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": [
+				"The SCSV is for clients that retry with a lower version, and the client of the library always offers all enabled versions.",
+				"RFC 9325, Section 3.1.3 forbids such fallbacks."
+			]
+		},
+		{
+			"id": "7507-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "The client SHOULD put TLS_FALLBACK_SCSV after all cipher suites that it actually intends to negotiate.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The client does not send TLS_FALLBACK_SCSV, for the same reason as 7507-4-1."
+		},
+		{
+			"id": "7507-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "when a client intends to resume a session and sets ClientHello.client_version to the protocol version negotiated for that session, it MUST NOT include TLS_FALLBACK_SCSV in ClientHello.cipher_suites.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The cipher suites come only from `CipherSuites`, and `CipherSuiteInfo` does not know 0x5600, so the client can never send it."
+		},
+		{
+			"id": "7507-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "If a client sets ClientHello.client_version to its highest supported protocol version, it MUST NOT include TLS_FALLBACK_SCSV in ClientHello.cipher_suites.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client never sends 0x5600 (7507-4-3)."
+		},
+		{
+			"id": "7507-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "if the client receives an inappropriate_fallback alert from that server, it MUST clear the memorized highest supported protocol version.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The client does not track the versions that servers support, and always offers all enabled versions (`ResumptionTests.TicketOf12_BesideVersion13_GoesWithARandomSessionId_WhichTheServerEchoes`)."
+		}
+	]
+}

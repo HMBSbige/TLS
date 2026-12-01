@@ -1,0 +1,267 @@
+using CryptoBase.X509;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+namespace Tls.Engine;
+
+/// <summary>
+/// Validates the peer's certificates: the context's validator decides, then the library applies rules that no validator can relax.
+/// A raw public key goes to the raw public key callback instead.
+/// </summary>
+internal static class CertificateValidation
+{
+	/// <summary>The system's trusted roots, without revocation checks and without certificate downloads.</summary>
+	/// <remarks>
+	/// Disabling issuer downloads avoids requests to peer-supplied URLs and delays on offline nodes.
+	/// The policy is explicit because the validator's default allows downloads.
+	/// </remarks>
+	//= 5246-7.4.2-14 5246-D.2-C1 5246-D.2-C2 5246-F.1.1-C1 5246-F.1.1-C2 7925-4.4.4-1 8422-5.9-1 9325-7.5-1 9846-4.5.1.3-7 9846-9.1-4
+	public static ICertificateValidator DefaultValidator { get; } = new PlatformCertificateValidator(new X509ChainPolicy { RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true });
+
+	private static CertificateValidationResult NoCertificate { get; } = CertificateValidationResult.Invalid(CertificateValidationError.Unspecified, "The peer sent no certificate.");
+
+	/// <remarks>
+	/// <paramref name="hostName" /> is the name the server's certificate must identify.
+	/// A server checks no name, since a client certificate identifies no host.
+	/// <paramref name="stapledOcspResponse" /> carries the server's stapled OCSP response (RFC 6066, Section 8), or is empty when absent or validating a client certificate.
+	/// A validator checks a certificate without one as it would without stapling, so a server that omits it to hide a revocation gains nothing (RFC 6066, Section 11.6).
+	/// </remarks>
+	//= 6066-8-9 6066-11.6-C1 6066-11.6-1 7925-4.4.4-2 7925-4.4.4-6 9325-3.7-5 9846-4.5.1-12 9846-4.5.1-13 9849-6.1.7-1 9849-6.1.7-4
+	public static CertificateValidationContext CreateContext(bool isServer, IReadOnlyList<Certificate> certificates, string? hostName, byte[] stapledOcspResponse, DateTimeOffset deadline, TimeProvider timeProvider)
+	{
+		return new CertificateValidationContext(certificates, isServer ? CertificateUsage.ClientAuthentication : CertificateUsage.ServerAuthentication)
+		{
+			HostName = isServer ? null : hostName,
+			StapledOcspResponse = stapledOcspResponse,
+			Deadline = deadline,
+			TimeProvider = timeProvider
+		};
+	}
+
+	/// <summary>
+	/// Applies the library's own rules to the validator's <paramref name="result" /> and picks the alert that refuses the certificates.
+	/// <paramref name="stapled" /> tells whether the server stapled an OCSP response; false on a server.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The reported path must not rely on MD5 (RFC 9846, Section 4.5.1.3), SHA-1, SHA-224 or DSA signatures, nor on an RSA key that is invalid, under 2048 bits or not a whole number of bytes long, an EC key off P-256, P-384, P-521 and the SM2 curve, or a DSA key (RFC 9846, Section 4.5.1.3 and Appendix C.2; RFC 9325, Section 4.5).
+	/// A result without a path, such as a pinned certificate, leaves the algorithms to the validator.
+	/// </para>
+	/// <para>
+	/// With a host name, a subjectAltName that does not decode makes the certificate corrupt (RFC 9846, Section 6.2).
+	/// Without one, nothing binds the certificate to the server, so a result that accepts it must trust the leaf itself: a one-certificate path that ends at a trust anchor.
+	/// RFC 9525 leaves such pinning to the application.
+	/// </para>
+	/// <para>
+	/// A refused result gets no NameMismatch for the missing name: a name would not make it acceptable, and the hint to set one would hide the validator's own reason, such as a certificate that matches no pin.
+	/// </para>
+	/// </remarks>
+	/// <returns>
+	/// The result with the added errors, the alert (null when accepted), and the added reasons alone for <see cref="Describe" />; they name no host and no certificate.
+	/// </returns>
+	//= 5246-7.4.6-3 7925-4.4.4-1 9325-3.7-5 9846-4.5.1.2-14 9846-C.5-1 9846-E-5
+	public static (CertificateValidationResult Result, TlsAlertDescription? Alert, string Reason) Review(CertificateValidationResult result, IReadOnlyList<Certificate> certificates, bool isServer, string? hostName, bool stapled)
+	{
+		Certificate leaf = certificates[0];
+		List<CertificateValidationError> errors = [.. result.Errors];
+		List<string> reasons = [];
+		if (CheckPath(result.Path, result.PathEnd, result.IsValid) is { } weakness)
+		{
+			errors.Add(CertificateValidationError.WeakAlgorithm);
+			reasons.Add(weakness);
+		}
+
+		if (!isServer && hostName is null && result.IsValid && !TrustsItself(result, leaf))
+		{
+			errors.Add(CertificateValidationError.NameMismatch);
+			reasons.Add("No host name binds the certificate to the server: set TargetHost, or validate with a validator that trusts the server's certificate itself.");
+		}
+
+		if (!isServer && hostName is not null && !HasDecodableSubjectAlternativeName(leaf))
+		{
+			errors.Add(CertificateValidationError.Malformed);
+			reasons.Add("The subjectAltName extension does not decode.");
+		}
+
+		if (errors.Count == result.Errors.Count)
+		{
+			return (result, result.IsValid ? null : Alert(result.Errors, stapled), "");
+		}
+
+		string reason = string.Join(" ", reasons);
+		string? reviewedMessage = result.Message is { Length: > 0 } message ? reason.Length is 0 ? message : $"{message} {reason}" : reason;
+		CertificateValidationResult reviewed = CertificateValidationResult.Create(errors, result.Path, result.PathEnd, reviewedMessage);
+		return (reviewed, Alert(reviewed.Errors, stapled), reason);
+	}
+
+	/// <summary>Describes a refused result for an exception message: its errors, then the library's added <paramref name="reason" />.</summary>
+	/// <remarks>
+	/// Validator messages may contain the ECH-protected host name or a certificate subject that may name a person, so exception logs include only the errors and library-generated reason.
+	/// </remarks>
+	public static string Describe(CertificateValidationResult result, string reason = "")
+	{
+		string errors = string.Join(", ", result.Errors);
+		return reason.Length is not 0 ? $"{errors}. {reason}" : $"{errors}.";
+	}
+
+	/// <summary>The certificate alert of RFC 9846, Section 6.2 (as in RFC 5246, Section 7.2.2) for a refused result with <paramref name="errors" />.</summary>
+	/// <remarks>
+	/// <para>
+	/// Precedence: a corrupt certificate or a bad or refused signature gives bad_certificate (RFC 9846, Section 4.5.1.3 names it for MD5 and SHA-1); then an untrusted root, since nothing else about the path can be relied on; then revocation before expiry.
+	/// A disallowed usage gives unsupported_certificate (RFC 9846, Section 4.5.1.2).
+	/// Then a stapled OCSP response that the validator refuses gives bad_certificate_status_response (RFC 6066, Section 8): the response is checked only for a path that passes every other check, and a revoked status in it is a revocation.
+	/// Everything else gives certificate_unknown.
+	/// </para>
+	/// <para>
+	/// An unknown revocation status never outranks another error: PlatformCertificateValidator reports every status of a refused chain, including ones the policy ignores, so it must not hide the real reason.
+	/// </para>
+	/// <para>
+	/// InvalidOcspResponse maps to bad_certificate_status_response only when <paramref name="stapled" /> is true (RFC 9846, Section 6.2).
+	/// </para>
+	/// </remarks>
+	//= 5246-7.4.6-3 9846-4.5.1.2-14 9846-6.2-9 9849-6.1.7-2
+	internal static TlsAlertDescription Alert(IReadOnlyList<CertificateValidationError> errors, bool stapled)
+	{
+		if (errors.Contains(CertificateValidationError.Malformed) || errors.Contains(CertificateValidationError.WeakAlgorithm) || errors.Contains(CertificateValidationError.UnsupportedAlgorithm) || errors.Contains(CertificateValidationError.InvalidSignature))
+		{
+			return TlsAlertDescription.BadCertificate;
+		}
+
+		if (errors.Contains(CertificateValidationError.UntrustedRoot))
+		{
+			return TlsAlertDescription.UnknownCa;
+		}
+
+		if (errors.Contains(CertificateValidationError.Revoked))
+		{
+			return TlsAlertDescription.CertificateRevoked;
+		}
+
+		// certificate_expired: "A certificate has expired or is not currently valid" (RFC 9846, Section 6.2).
+		if (errors.Contains(CertificateValidationError.Expired))
+		{
+			return TlsAlertDescription.CertificateExpired;
+		}
+
+		if (errors.Contains(CertificateValidationError.NotValidForUsage))
+		{
+			return TlsAlertDescription.UnsupportedCertificate;
+		}
+
+		//= 6066-8-9
+		return stapled && errors.Contains(CertificateValidationError.InvalidOcspResponse) ? TlsAlertDescription.BadCertificateStatusResponse : TlsAlertDescription.CertificateUnknown;
+	}
+
+	/// <summary>
+	/// Checks path keys and signatures against <see cref="CertificateAlgorithmPolicy" />, independently of validator policy (RFC 9846, Section 4.5.1.3 and Appendix C.2).
+	/// </summary>
+	/// <remarks>
+	/// An accepted path's last signature is not relied on (trust anchor, root, or unknown issuer).
+	/// A refused path that misses an issuer still counts it, so a weak signature yields bad_certificate rather than unknown_ca.
+	/// </remarks>
+	/// <returns>Why the path is refused, or null.</returns>
+	//= 9325-4.5-5 9846-4.3.3-17 9846-4.3.3-21 9846-4.5.1.2-10 9846-4.5.1.2-14 9846-4.5.1.3-4 9846-4.5.1.3-5 9846-C.2-1 9846-E-5
+	private static string? CheckPath(IReadOnlyList<Certificate> path, CertificatePathEnd end, bool accepted)
+	{
+		bool forbidden = false;
+		bool weak = false;
+		for (int i = 0; i < path.Count; ++i)
+		{
+			Certificate certificate = path[i];
+			bool last = i == path.Count - 1;
+			// The validator evaluates signature algorithms classified as Unsupported.
+			CertificateSignatureStrength strength = last && (accepted || end is not CertificatePathEnd.MissingIssuer) ? CertificateSignatureStrength.Acceptable : CertificateAlgorithmPolicy.GetSignatureStrength(certificate.SignatureAlgorithm);
+			forbidden |= strength is CertificateSignatureStrength.Forbidden && !last;
+			weak |= strength >= CertificateSignatureStrength.Weak || !CertificateAlgorithmPolicy.IsAcceptableInPath(certificate.PublicKeyInfo);
+		}
+
+		return forbidden ? "The path relies on a signature with MD2, MD4, MD5 or SHA-0, or with RSASSA-PSS or ecdsa-with-Specified parameters that are absent or do not decode (RFC 9846, Section 4.5.1.3)."
+			: weak ? "The path relies on a signature with SHA-1, SHA-224 or DSA, or on an RSA key that is invalid, shorter than 2048 bits or not a whole number of bytes long, an EC key on another curve than P-256, P-384, P-521 and that of SM2, or a DSA key."
+			: null;
+	}
+
+	private static bool TrustsItself(CertificateValidationResult result, Certificate leaf)
+	{
+		return result is { IsValid: true, PathEnd: CertificatePathEnd.TrustAnchor, Path: [var only] } && only.Encoded.Span.SequenceEqual(leaf.Encoded.Span);
+	}
+
+	private static bool HasDecodableSubjectAlternativeName(Certificate leaf)
+	{
+		try
+		{
+			_ = leaf.GetSubjectAlternativeName();
+			return true;
+		}
+		catch (CryptographicException)
+		{
+			return false;
+		}
+	}
+
+	/// <summary>Validation prepared under the session's lock and run elsewhere, such as on the thread pool.</summary>
+	/// <remarks>Its inputs stay unchanged while the session waits for the result.</remarks>
+	//= 9325-7.5-1
+	internal sealed class Request
+	{
+		private readonly ICertificateValidator? _validator;
+		private readonly CertificateValidationContext? _context;
+		private readonly TlsRawPublicKeyValidationCallback? _callback;
+		private readonly object? _sender;
+		private readonly SubjectPublicKeyInfo? _rawPublicKey;
+
+		private Request(ICertificateValidator? validator, CertificateValidationContext? context, TlsRawPublicKeyValidationCallback? callback, object? sender, SubjectPublicKeyInfo? rawPublicKey)
+		{
+			_validator = validator;
+			_context = context;
+			_callback = callback;
+			_sender = sender;
+			_rawPublicKey = rawPublicKey;
+		}
+
+		public static Request ForCertificates(ICertificateValidator validator, CertificateValidationContext context)
+		{
+			return new Request(validator, context, null, null, null);
+		}
+
+		/// <summary>
+		/// Asks <paramref name="callback" /> to confirm a raw public key, since nothing else binds it to the peer (RFC 7250, Sections 4.3, 4.4 and 6).
+		/// Without a callback the key is refused.
+		/// </summary>
+		//= 7250-C7 7250-C8 7925-6-3
+		public static Request ForRawPublicKey(TlsRawPublicKeyValidationCallback? callback, object sender, SubjectPublicKeyInfo rawPublicKey)
+		{
+			return new Request(null, null, callback, sender, rawPublicKey);
+		}
+
+		/// <summary>For a client that answers a post-handshake request without a certificate.</summary>
+		public static Request ForNoCertificate()
+		{
+			return new Request(null, null, null, null, null);
+		}
+
+		/// <summary>Runs on the caller's thread until the validator awaits.</summary>
+		public ValueTask<CertificateValidationResult> RunAsync(CancellationToken cancellationToken)
+		{
+			if (_context is not null)
+			{
+				return (_validator ?? throw new InvalidOperationException()).ValidateAsync(_context, cancellationToken);
+			}
+
+			if (_rawPublicKey is not null)
+			{
+				return ValueTask.FromResult(_callback?.Invoke(_sender ?? throw new InvalidOperationException(), _rawPublicKey) is true
+					? CertificateValidationResult.Valid
+					: CertificateValidationResult.Invalid(CertificateValidationError.Unspecified, "RawPublicKeyValidationCallback did not confirm the raw public key."));
+			}
+
+			return ValueTask.FromResult(NoCertificate);
+		}
+
+		/// <summary>Validates and blocks until the result is in.</summary>
+		public CertificateValidationResult Run()
+		{
+			ValueTask<CertificateValidationResult> validation = RunAsync(CancellationToken.None);
+			return validation.IsCompleted ? validation.GetAwaiter().GetResult() : validation.AsTask().GetAwaiter().GetResult();
+		}
+	}
+}

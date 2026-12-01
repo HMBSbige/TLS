@@ -1,0 +1,191 @@
+using System.Net.Security;
+using System.Security.Cryptography;
+using Tls.Engine;
+using Tls.Protocol;
+using static Tls.Tests.Conformance.ConformanceHandshake;
+using static Tls.Tests.Conformance.HandshakeEdits;
+
+namespace Tls.Tests.Conformance;
+
+/// <summary>
+/// Both sides require the extended master secret in TLS 1.2 and DTLS 1.2, for full and abbreviated handshakes (RFC 7627, Sections 4 and 5; RFC 9325, Section 3.5).
+/// </summary>
+public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
+{
+	[Test]
+	[CoversIndirectly("5246-7.4.1.2-9")]
+	[Covers("7627-5.2-1")]
+	[Covers("7925-16-1")]
+	[Covers("9325-3.5-4")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task ClientHelloOf12_OffersAnEmptyExtendedMasterSecret(TestProtocol protocol)
+	{
+		ClientHello hello = FirstClientHello(protocol, ClientOptions(protocol));
+
+		// 9325-3.5-4, 7925-16-1: "TLS 1.2 implementations MUST support the extended_master_secret extension"; RFC 7627, Section 5.1: its extension_data is empty.
+		await Assert.That(hello.FindExtension(ExtensionType.ExtendedMasterSecret)).IsNotNull().And.IsEmpty();
+	}
+
+	[Test]
+	[Covers("7627-5.1-1")]
+	[MatrixDataSource]
+	public async Task EcdheCertificateSuite_DerivesTheExtendedMasterSecretOfSection4(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
+		[Matrix(TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384)] TlsCipherSuite suite)
+	{
+		byte[]? premaster = null;
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CipherSuites = [suite];
+		// The ECDHE shared secret, which is the premaster secret (RFC 8422, Section 5.10).
+		// The client holds it from the ServerKeyExchange until its ClientKeyExchange, which follows the validation of the server's certificate.
+		TlsEngineBase? validated = null;
+		clientOptions.CertificateValidator = new TestValidators.Wrapping(Trusting(Cert), (_, result) =>
+		{
+			HandshakeContext context = HandshakeContextOf(validated ?? throw new InvalidOperationException("No client."));
+			premaster = SharedSecret12Of(context)?.ToArray();
+			return result;
+		});
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.CipherSuites = [suite];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		validated = peers.Client;
+		peers.Handshake();
+		byte[] fromClient = new byte[64];
+		byte[] fromServer = new byte[64];
+		peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, fromClient);
+		peers.Server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, fromServer);
+
+		// The master secret computed here as RFC 7627, Section 4 has it, PRF(pre_master_secret, "extended master secret", session_hash) with the session hash of the messages on the wire up to the ClientKeyExchange, Certificate and ServerKeyExchange included, yields the keys that both sides export (RFC 5705, Section 4).
+		byte[] expected = Rfc5705ExporterTests.ExpectedExport(peers, suite is TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA256, premaster ?? throw new InvalidOperationException("No premaster secret."), "EXPORTER-Test-Label"u8.ToArray(), null, 64);
+
+		// 7627-5.1-1: "both client and server MUST use the extended master secret derivation algorithm, as defined in Section 4".
+		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
+		await Assert.That(Convert.ToHexString(fromClient)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(Convert.ToHexString(fromServer)).IsEqualTo(Convert.ToHexString(expected));
+	}
+
+	[Test]
+	[Covers("7627-5.2-2")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task FullHandshakeServerHello_AnswersWithAnEmptyExtendedMasterSecret(TestProtocol protocol)
+	{
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
+		List<Extension> answered = CaptureServerExtensions(peers.Server);
+
+		peers.Handshake();
+
+		// 7627-5.2-2: "If a server implementing this document receives the "extended_master_secret" extension, it MUST include the extension in its ServerHello message", with empty extension_data (Section 5.1).
+		await Assert.That(peers.Server.IsResumed).IsFalse();
+		await Assert.That(Extension.Find(answered, ExtensionType.ExtendedMasterSecret)).IsNotNull().And.IsEmpty();
+	}
+
+	[Test]
+	[Covers("7627-5.3-3")]
+	[Covers("7627-5.3-8")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task AbbreviatedHandshake_CarriesAnEmptyExtendedMasterSecretBothWays(TestProtocol protocol)
+	{
+		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
+		endpoints.Connect().Dispose();
+		using ProtocolPeers peers = endpoints.CreatePeers();
+		List<(HandshakeType Type, byte[] Body)> offered = RecordMessages(peers.Client);
+		List<Extension> answered = CaptureServerExtensions(peers.Server);
+
+		peers.Handshake();
+		List<ClientHello> hellos = ClientHellos(protocol, offered);
+
+		// 7627-5.3-3 and 7627-5.3-8 require extended_master_secret in each ClientHello offering resumption and in the ServerHello accepting it.
+		await Assert.That(peers.Server.IsResumed).IsTrue();
+		await Assert.That(hellos).IsNotEmpty();
+		foreach (ClientHello hello in hellos)
+		{
+			await Assert.That(hello.FindExtension(ExtensionType.SessionTicket)).IsNotNull().And.IsNotEmpty();
+			await Assert.That(hello.FindExtension(ExtensionType.ExtendedMasterSecret)).IsNotNull().And.IsEmpty();
+		}
+
+		await Assert.That(Extension.Find(answered, ExtensionType.ExtendedMasterSecret)).IsNotNull().And.IsEmpty();
+	}
+
+	[Test]
+	[Covers("7627-4-1")]
+	[Covers("7627-5.2-3")]
+	[Covers("7627-5.2-5")]
+	[Covers("7627-5.3-6")]
+	[Covers("7627-5.3-10")]
+	[Covers("7627-5.4-6")]
+	[Covers("7925-16-1")]
+	[Covers("9325-3.5-4")]
+	[MatrixDataSource]
+	public async Task HelloWithoutExtendedMasterSecret_IsRefusedWithHandshakeFailure(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
+		[Matrix(false, true)] bool fromServer,
+		[Matrix(false, true)] bool resuming)
+	{
+		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
+		if (resuming)
+		{
+			endpoints.Connect().Dispose();
+		}
+
+		using ProtocolPeers peers = endpoints.CreatePeers();
+		bool resumptionOffered = false;
+		if (fromServer)
+		{
+			peers.Server.Core.OutgoingMessageFilter = EditServerHello(hello =>
+			{
+				// The server echoes the client's session ID when it takes the ticket (RFC 5077, Section 3.4).
+				resumptionOffered |= hello.SessionId.Length is not 0;
+				return With(hello, extensions: Without(hello.Extensions, ExtensionType.ExtendedMasterSecret));
+			});
+		}
+		else
+		{
+			peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(extensions =>
+			{
+				resumptionOffered |= Extension.Find(extensions, ExtensionType.SessionTicket) is { Length: > 0 };
+				return Without(extensions, ExtensionType.ExtendedMasterSecret);
+			}, protocol.IsStream);
+		}
+
+		TlsAlertDescription? alert = Refusal(peers, fromServer ? peers.Client : peers.Server);
+
+		// 7627-4-1: "Clients and servers SHOULD NOT accept handshakes that do not use the extended master secret": the server "SHOULD abort the handshake if it does not wish to interoperate with legacy clients" (7627-5.2-3), and the client one whose ServerHello lacks the extension (7627-5.2-5), with handshake_failure (Section 5.2).
+		// An abbreviated handshake of a session that used it "MUST" abort either way (7627-5.3-6, 7627-5.3-10, 7627-5.4-6).
+		await Assert.That(resumptionOffered).IsEqualTo(resuming);
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.HandshakeFailure);
+		await Assert.That(peers.Client.IsResumed || peers.Server.IsResumed).IsFalse();
+	}
+
+	[Test]
+	[Covers("7627-6.4-1")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task Ssl30Version_IsNeverNegotiated(TestProtocol protocol)
+	{
+		// A ClientHello with {3, 0}, the SSL 3.0 version, in client_version and no supported_versions.
+		ClientHello hello = FirstClientHello(protocol, ClientOptions(protocol));
+		byte[] body = With(hello, extensions: Without(hello.Extensions, ExtensionType.SupportedVersions), version: 0x0300).Encode();
+		using ProtocolPeers server = new(protocol, ClientOptions(protocol), WithCookie(protocol, ServerOptions(), cookieRequired: false));
+		List<byte[]> answer = [];
+		TlsAlertDescription? serverAlert = Refusal(() => answer = server.DeliverTo(server.Server, [EncodePlaintextMessage(protocol, HandshakeType.ClientHello, body)]));
+		answer = [.. answer, .. server.Drain(server.Server)];
+		ushort? serverVersion = PlaintextMessages(protocol, answer).Find(static message => message.Type is HandshakeType.ServerHello) is { } serverHello ? ServerHello.Parse(serverHello.Body).LegacyVersion : null;
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
+		TlsAlertDescription? clientAlert = ClientRefusal(peers, static selected => selected.IsHelloRetryRequest ? null : new ServerHello
+		{
+			LegacyVersion = 0x0300,
+			Random = selected.Random,
+			SessionId = selected.SessionId,
+			CipherSuite = selected.CipherSuite,
+			CompressionMethod = selected.CompressionMethod,
+			Extensions = selected.Extensions
+		});
+
+		// The test accepts a 1.2 ServerHello or a protocol_version alert from the server and requires the client to reject SSL 3.0 (RFC 7627, Section 6.4).
+		await Assert.That(serverVersion == ProtocolVersion.Version12(protocol.IsStream) || (serverVersion is null && serverAlert is TlsAlertDescription.ProtocolVersion)).IsTrue();
+		await Assert.That(clientAlert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
+	}
+}

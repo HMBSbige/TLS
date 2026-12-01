@@ -1,0 +1,579 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9180,
+	"title": "Hybrid Public Key Encryption",
+	"scope": {
+		"include": [
+			"1-A"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: two concern the library: 7121 clamps the X25519 private keys of the test vectors (9180-7.1.2-2), and 7251 raises the recommended limit of Section 7.2.1 to 66 bytes (9180-7.2.1-2). The others correct or clarify the text and add no requirement.",
+				"- **How the RFC applies**: the library uses only the base mode of HPKE, and only for Encrypted Client Hello (RFC 9849, see [rfc9849.md](rfc9849.md)). It supports the five DHKEMs of Section 7.1, the three HKDFs, and AES-128-GCM, AES-256-GCM and ChaCha20Poly1305. The HPKE of CryptoBase does the work, driven by the internal `HpkeKem` and `Hpke`. Requirements that exist only for the PSK, Auth and AuthPSK modes, or that constrain future specifications, are not-applicable."
+			]
+		},
+		{
+			"body": "HpkeTests opens the test vectors A.1.1, A.2.1, A.3.1 and A.6.1 of Appendix A through `HpkeKem.SetupBaseRecipient`, as only the recipient's side is deterministic."
+		}
+	],
+	"requirements": [
+		{
+			"id": "9180-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "DeriveKeyPair(ikm): Deterministic algorithm to derive a key pair (skX, pkX) from the byte string ikm, where ikm SHOULD have at least Nsk bytes of entropy (see Section 7.1.3 for discussion).",
+			"level": "SHOULD",
+			"applies": "both",
+			"untestable": "The seed is drawn, used and erased inside CryptoBase's DHKEMs, so its length and entropy cannot be observed from outside the library.",
+			"note": "`HpkeKem.GenerateKeyPair` uses CryptoBase's DHKEM, which derives the key pair from Nsk random bytes."
+		},
+		{
+			"id": "9180-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "Beyond the above, a KEM MAY also expose the following functions, whose behavior is detailed in Section 7.1.2:",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": "Only the base mode is implemented, so there is no AuthEncap or AuthDecap."
+		},
+		{
+			"id": "9180-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "If used inside a KEM algorithm, suite_id MUST start with \"KEM\" and identify this KEM algorithm; if used in the remainder of HPKE, it MUST start with \"HPKE\" and identify the entire ciphersuite in use.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"CryptoBase builds both suite_id values, and `HpkeKem.SetupBaseSender` and `HpkeKem.SetupBaseRecipient` set up its contexts.",
+				"The test vectors of Appendix A check both values."
+			]
+		},
+		{
+			"id": "9180-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Implementations MUST make sure to use the constants (Nh) and function calls (LabeledExtract and LabeledExpand) of the appropriate KDF when implementing DHKEM.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each DHKEM of CryptoBase uses the KDF of its own name, and `HpkeTests.SenderAndRecipient_AgreeInEveryCipherSuite` pairs every KDF with every KEM."
+		},
+		{
+			"id": "9180-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Senders and recipients MUST validate KEM inputs and outputs as described in Section 7.1.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "See 9180-7.1.4-1."
+		},
+		{
+			"id": "9180-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "Future specifications which define new KEMs MUST indicate whether these modes are supported.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "It constrains future specifications that define new KEMs."
+		},
+		{
+			"id": "9180-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Senders and recipients MUST validate KEM inputs and outputs as described in Section 7.1.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "See 9180-7.1.4-1."
+		},
+		{
+			"id": "9180-5.1-2",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The psk and psk_id fields MUST appear together or not at all.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Only the base mode is implemented, so there is no psk or psk_id."
+		},
+		{
+			"id": "9180-5.1-3",
+			"sections": [
+				"5.1"
+			],
+			"quote": "That is, if a non-default value is provided for one of them, then the other MUST be set to a non-default value.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As 9180-5.1-2."
+		},
+		{
+			"id": "9180-5.1.2-1",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "The PSK MUST have at least 32 bytes of entropy",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no PSK mode."
+		},
+		{
+			"id": "9180-5.1.2-2",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "SHOULD be of length Nh bytes or longer.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As 9180-5.1.2-1."
+		},
+		{
+			"id": "9180-5.1.4-1",
+			"sections": [
+				"5.1.4"
+			],
+			"quote": "The PSK MUST have at least 32 bytes of entropy",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no AuthPSK mode."
+		},
+		{
+			"id": "9180-5.1.4-2",
+			"sections": [
+				"5.1.4"
+			],
+			"quote": "SHOULD be of length Nh bytes or longer.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As 9180-5.1.4-1."
+		},
+		{
+			"id": "9180-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Implementations MAY use a sequence number that is shorter than the nonce length (padding on the left with zero)",
+			"level": "MAY",
+			"applies": "both",
+			"note": "CryptoBase uses a 64-bit sequence number, and the test vectors check several sequence numbers."
+		},
+		{
+			"id": "9180-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "but MUST raise an error if the sequence number overflows.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "At the last sequence number, `Hpke.Seal` and `Hpke.TryOpen` fail with `CryptographicException`."
+		},
+		{
+			"id": "9180-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The sender's context MUST NOT be used for decryption.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "ECH sends HPKE ciphertexts in one direction only, so neither side has an operation that could use its context the other way.",
+			"note": "CryptoBase's sender context can only seal, and the client holds only a sender context."
+		},
+		{
+			"id": "9180-5.2-4",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Similarly, the recipient's context MUST NOT be used for encryption.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "ECH sends HPKE ciphertexts in one direction only, so neither side has an operation that could use its context the other way.",
+			"note": "CryptoBase's recipient context can only open, and the server holds only recipient contexts."
+		},
+		{
+			"id": "9180-5.2-5",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If ContextS.Seal() or ContextR.Open() would cause the seq field to overflow, then the implementation MUST fail with an error.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "See 9180-5.2-2."
+		},
+		{
+			"id": "9180-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Future specifications that define new KDFs MUST specify a bound for L.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "It constrains future specifications that define new KDFs."
+		},
+		{
+			"id": "9180-7.1.1-1",
+			"sections": [
+				"7.1.1"
+			],
+			"quote": "Some deserialized public keys MUST be validated before they can be used.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "See 9180-7.1.4-1."
+		},
+		{
+			"id": "9180-7.1.2-1",
+			"sections": [
+				"7.1.2"
+			],
+			"quote": "If the private key is an integer outside the range [0, order-1], where order is the order of the curve being used, the private key MUST be reduced to its representative in [0, order-1] before being serialized.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"CryptoBase exports NIST scalars already within [1, n - 1], so the library has none to reduce.",
+				"An application key outside that range is refused rather than reduced (`Rfc9849EchServerTests.UnusableKey_IsRefusedWhenTheRingTakesIt`)."
+			]
+		},
+		{
+			"id": "9180-7.1.2-2",
+			"sections": [
+				"7.1.2"
+			],
+			"quote": "The SerializePrivateKey() function MUST clamp its output and the DeserializePrivateKey() function MUST clamp its input, where _clamping_ refers to the bitwise operations performed on k in the decodeScalar25519() and decodeScalar448() functions defined in Section 5 of [RFC7748].",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`TlsEncryptedClientHelloKey.Generate` clamps the X25519 and X448 private keys it serializes.",
+				"CryptoBase clamps the scalar where it uses it, which gives the same key as clamping on import."
+			]
+		},
+		{
+			"id": "9180-7.1.2-3",
+			"sections": [
+				"7.1.2"
+			],
+			"quote": "To catch invalid keys early on, implementors of DHKEMs SHOULD check that deserialized private keys are not equivalent to 0 (mod order), where order is the order of the DH group.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"A clamped X25519 scalar is never 0 modulo the order.",
+				"CryptoBase refuses NIST scalars outside [1, n - 1] and the X448 keys that are 0 modulo the order (`HpkeTests.PrivateKeyZeroModuloTheOrder_IsRefused`)."
+			]
+		},
+		{
+			"id": "9180-7.1.3-1",
+			"sections": [
+				"7.1.3"
+			],
+			"quote": "For a given KEM, the ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk, and SHOULD have at least Nsk bytes of entropy.",
+			"level": "SHOULD",
+			"applies": "both",
+			"untestable": "The seed is drawn, used and erased inside CryptoBase's DHKEMs, so its length and entropy cannot be observed from outside the library.",
+			"note": "See 9180-4-1: the ikm is a seed of Nsk random bytes."
+		},
+		{
+			"id": "9180-7.1.4-1",
+			"sections": [
+				"7.1.4"
+			],
+			"quote": "The following public keys are subject to validation if the group requires public key validation: the sender MUST validate the recipient's public key pkR; the recipient MUST validate the ephemeral public key pkE; in authenticated modes, the recipient MUST validate the sender's static public key pkS.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The client skips an ECHConfig whose public key fails `HpkeKem.IsValidPublicKey`.",
+				"On the server, an invalid enc makes `HpkeKem.SetupBaseRecipient` return null, which counts as a failure to decrypt.",
+				"There is no authenticated mode, so there is no pkS."
+			]
+		},
+		{
+			"id": "9180-7.1.4-2",
+			"sections": [
+				"7.1.4"
+			],
+			"quote": "For P-256, P-384, and P-521, senders and recipients MUST perform partial public key validation on all public key inputs, as defined in Section 5.6.2.3.4 of [keyagreement].",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase accepts only uncompressed points on the curve with coordinates below the prime, which is partial public key validation (`HpkeTests.PointsThatFailPartialValidation_AreRefused`)."
+		},
+		{
+			"id": "9180-7.1.4-3",
+			"sections": [
+				"7.1.4"
+			],
+			"quote": "Additionally, senders and recipients MUST ensure the Diffie-Hellman shared secret is not the point at infinity.",
+			"level": "MUST",
+			"applies": "both",
+			"untestable": "These curves have prime order, so a validated point times a scalar in [1, n - 1] is never the point at infinity and no input can produce it.",
+			"note": "Decapsulation fails for a point that fails validation, and the recipient handles that as in 9180-7.1.4-1."
+		},
+		{
+			"id": "9180-7.1.4-4",
+			"sections": [
+				"7.1.4"
+			],
+			"quote": "For X25519 and X448, public keys and Diffie-Hellman outputs MUST be validated as described in [RFC7748].",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase's DhKemX25519 and DhKemX448 apply the checks of RFC 7748, and the sender refuses small-order public keys."
+		},
+		{
+			"id": "9180-7.1.4-5",
+			"sections": [
+				"7.1.4"
+			],
+			"quote": "In particular, recipients MUST check whether the Diffie-Hellman shared secret is the all-zero value and abort if so.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase checks each X25519 and X448 result for all zeros in constant time, and the recipient then fails as in 9180-7.1.4-1."
+		},
+		{
+			"id": "9180-7.1.5-1",
+			"sections": [
+				"7.1.5"
+			],
+			"quote": "The AuthEncap() and AuthDecap() functions are OPTIONAL.",
+			"level": "OPTIONAL",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": "As 9180-4-2."
+		},
+		{
+			"id": "9180-7.1.5-2",
+			"sections": [
+				"7.1.5"
+			],
+			"quote": "Future specifications that define new KEMs MUST indicate whether or not Auth and AuthPSK modes are supported.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "It constrains future specifications that define new KEMs."
+		},
+		{
+			"id": "9180-7.1.5-3",
+			"sections": [
+				"7.1.5"
+			],
+			"quote": "Such KEM algorithms MUST specify only one encoding algorithm whose output length is Npk.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "As 9180-7.1.5-2."
+		},
+		{
+			"id": "9180-7.2.1-1",
+			"sections": [
+				"7.2.1"
+			],
+			"quote": "Future specifications that define new KDFs MUST specify bounds for these variable-length parameters.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "It constrains future specifications that define new KDFs."
+		},
+		{
+			"id": "9180-7.2.1-2",
+			"sections": [
+				"7.2.1"
+			],
+			"quote": "The RECOMMENDED limit for these values is 64 bytes.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"RFC 9849 sets the HPKE inputs of ECH, and its info is usually longer than 64 bytes.",
+				"There is no psk, psk_id or exporter_context."
+			]
+		},
+		{
+			"id": "9180-9.1.1-1",
+			"sections": [
+				"9.1.1"
+			],
+			"quote": "Applications that require resistance against key-compromise impersonation SHOULD take extra steps to prevent this attack.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It concerns only the authenticated modes."
+		},
+		{
+			"id": "9180-9.2-1",
+			"sections": [
+				"9.2"
+			],
+			"quote": "A KEM used within HPKE MUST allow HPKE to satisfy its desired security properties described in Section 9.1.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "It constrains the definitions of KEMs, and the library uses only the DHKEMs of RFC 9180."
+		},
+		{
+			"id": "9180-9.2-2",
+			"sections": [
+				"9.2"
+			],
+			"quote": "In particular, the KEM shared secret MUST be a uniformly random byte string of length Nsecret.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "As 9180-9.2-1."
+		},
+		{
+			"id": "9180-9.2.3-1",
+			"sections": [
+				"9.2.3"
+			],
+			"quote": "An ikm input to DeriveKeyPair() (Section 7.1.3) MUST NOT be reused elsewhere, in particular not with DeriveKeyPair() of a different KEM.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"untestable": "The seed never leaves CryptoBase's DHKEMs, so nothing in the library could reuse it and no test could observe a reuse.",
+			"note": "The seed stays inside CryptoBase's DHKEM, and `HpkeKem.GenerateKeyPair` never exports it."
+		},
+		{
+			"id": "9180-9.2.3-2",
+			"sections": [
+				"9.2.3"
+			],
+			"quote": "The randomness used in Encap() and AuthEncap() to generate the KEM shared secret or its encapsulation MUST NOT be reused elsewhere.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "Each encapsulation draws a new ephemeral key, and GREASE ECH uses a separate new key (`HpkeKem.GeneratePublicKey`)."
+		},
+		{
+			"id": "9180-9.3-1",
+			"sections": [
+				"9.3"
+			],
+			"quote": "The choice of the KDF for HPKE SHOULD be made based on the security level provided by the KEM and, if applicable, by the PSK.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "`TlsEncryptedClientHelloKey.Generate` pairs each KEM with the KDF of its name, and the client prefers suites whose KDF `HpkeKem.Fits` holds strong enough."
+		},
+		{
+			"id": "9180-9.3-2",
+			"sections": [
+				"9.3"
+			],
+			"quote": "The KDF SHOULD at least have the security level of the KEM and SHOULD at least have the security level provided by the PSK.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`HpkeKem.Fits` holds a KDF strong enough when its hash is at least as long as that of the KEM's KDF, and generated configs list only such KDFs.",
+				"A client takes a weaker KDF only when the server's config lists nothing stronger.",
+				"There is no PSK."
+			]
+		},
+		{
+			"id": "9180-9.4-1",
+			"sections": [
+				"9.4"
+			],
+			"quote": "All AEADs MUST be IND-CCA2-secure, as is currently true for all AEADs listed in Section 7.3.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library supports only the IND-CCA2 AEADs of Section 7.3 and not the export-only one."
+		},
+		{
+			"id": "9180-9.5-1",
+			"sections": [
+				"9.5"
+			],
+			"quote": "In the PSK and AuthPSK modes, the PSK MUST have at least 32 bytes of entropy",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "There is no PSK mode."
+		},
+		{
+			"id": "9180-9.5-2",
+			"sections": [
+				"9.5"
+			],
+			"quote": "SHOULD be of length Nh bytes or longer.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As 9180-9.5-1."
+		},
+		{
+			"id": "9180-9.6-1",
+			"sections": [
+				"9.6"
+			],
+			"quote": "Future KEM instantiations MUST ensure, should Extract() and Expand() be used internally, that they can be modeled as functions independent from the invocations of Extract() and Expand() in the remainder of HPKE.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "It constrains future specifications that define new KEMs."
+		},
+		{
+			"id": "9180-9.6-2",
+			"sections": [
+				"9.6"
+			],
+			"quote": "It MUST be ensured that inputs to these invocations cannot collide with inputs to the internal invocations of these functions inside Extract() or Expand().",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "As 9180-9.6-1."
+		},
+		{
+			"id": "9180-9.7.1-1",
+			"sections": [
+				"9.7.1"
+			],
+			"quote": "The primary requirement that HPKE imposes on applications is the requirement that ciphertexts MUST be presented to ContextR.Open() in the same order in which they were generated by ContextS.Seal().",
+			"level": "MUST",
+			"applies": "both",
+			"note": "ECH seals two messages per context, with sequence numbers 0 and 1, and a stateless server restores sequence number 1 from the cookie."
+		},
+		{
+			"id": "9180-9.7.1-2",
+			"sections": [
+				"9.7.1"
+			],
+			"quote": "Applications that allow for multiple invocations of Open() / Seal() on the same context MUST enforce the ordering property described above.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The server sets up a new context for each ClientHello with the sequence number from the cookie, so a retransmission opens with the same number."
+		},
+		{
+			"id": "9180-9.7.1-3",
+			"sections": [
+				"9.7.1"
+			],
+			"quote": "Whatever information is used to determine the ordering of HPKE-encrypted messages SHOULD be included in the associated data passed to ContextS.Seal() and ContextR.Open().",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "RFC 9849 fixes the associated data of ECH as ClientHelloOuterAAD."
+		},
+		{
+			"id": "9180-9.7.1-4",
+			"sections": [
+				"9.7.1"
+			],
+			"quote": "Applications MUST be able to detect when a message has been lost.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "DTLS retransmits HPKE messages with the ClientHello, and the server knows from the cookie or its state which ClientHello it has.",
+			"tls": {
+				"untestable": "TLS runs over a reliable stream that loses no ClientHello, so no HPKE message of ECH can go missing.",
+				"note": "The stream delivers both ClientHellos in order (`Rfc9849EchClientHelloOuterTests.SecondClientHelloInner_IsTheSecondMessageOfTheHpkeContext`)."
+			}
+		},
+		{
+			"id": "9180-9.7.1-5",
+			"sections": [
+				"9.7.1"
+			],
+			"quote": "When an unrecoverable loss is detected, the application MUST discard any associated HPKE context.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`ClientHandshake.ReleaseHelloState` drops the client's HPKE context when the handshake completes, fails or is disposed (`Rfc9849EchClientHelloOuterTests.ClientHelloState_GoesOnceTheHandshakeCompletes`)."
+		}
+	]
+}

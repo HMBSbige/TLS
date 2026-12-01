@@ -1,0 +1,5 @@
+[
+{"errata_id": "100", "doc-id": "RFC9999", "errata_status_code": "Reported", "errata_type_code": "Technical", "section": "4", "orig_text": "a", "correct_text": "b", "notes": ""},
+{"errata_id": "101", "doc-id": "RFC9999", "errata_status_code": "Verified", "errata_type_code": "Editorial", "section": "GLOBAL", "orig_text": "", "correct_text": "", "notes": ""},
+{"errata_id": "102", "doc-id": "RFC9998", "errata_status_code": "Reported", "errata_type_code": "Technical", "section": "1", "orig_text": "", "correct_text": "", "notes": ""}
+]

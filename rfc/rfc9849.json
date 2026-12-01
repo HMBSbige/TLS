@@ -1,0 +1,1530 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9849,
+	"title": "TLS Encrypted Client Hello",
+	"scope": {
+		"include": [
+			"1-A"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Sections without keywords**: Section 11 (IANA) and Appendix A (for Appendix A, see 9849-5.1-8)",
+				"- **Split sentences**: a sentence with two keywords for different behaviors is split in two: 9849-4.2-1 and 9849-4.2-2, 9849-6.1.1-1 and 9849-6.1.1-2, 9849-6.2.1-2 and 9849-6.2.1-3.",
+				"- **How the RFC applies**: ECH extends TLS 1.3, which corresponds to DTLS 1.3 (RFC 9147); \"TLS 1.2 or below\" corresponds to DTLS 1.2. In DTLS the EncodedClientHelloInner uses the ClientHello of RFC 9147, Section 5.3, the confirmation value uses the \"dtls13\" label prefix, and handshake messages use the 4-byte TLS header. The client is configured by `TlsClientOptionsBase.EncryptedClientHelloConfigList` and related options, and reports the result in `TlsEngineBase.IsEncryptedClientHelloAccepted`, `EncryptedClientHelloPublicName` and `TlsException.EncryptedClientHelloRetryConfigList`. The server is configured by `TlsServerOptionsBase.EncryptedClientHelloKeys`: with keys it runs in shared mode (Section 7.1), and without keys it can act as a backend in split mode (Section 7.2), which `IsEncryptedClientHelloBackend` makes exclusive. The library has no client-facing server that forwards to a backend, so the requirements of Section 7.1 for that role are checked against shared mode. For HPKE, see [rfc9180.md](rfc9180.md). ECH also works over TLS 1.3, with the TLS ClientHello and the \"tls13 \" prefix."
+			]
+		},
+		{
+			"body": [
+				"Tests that rewrite the ClientHelloOuter decrypt it with the server key and encrypt it again, so the rules after decryption can be checked. BoGo has ECH cases of its own; `tests/Tls.BogoShim/bogo_config.json` explains those that fail.",
+				"",
+				"RFC 9849, Section 10.10.3 (SNI-based denial of service) has no keywords, but its premise does not hold in DTLS: the stateless cookie exchange comes after decryption. The server must decide on ECH before it sends a HelloRetryRequest, so `DtlsListener` decrypts any ClientHello whose config_id and cipher suite match a key, even from a forged address. `DtlsListenerOptions.EncryptedClientHelloDecryptionLimiter` (a `RateLimiter`, null by default) bounds this work: each decryption needs a permit, and a ClientHello without one is dropped, so the client retransmits later. A ClientHello with a valid cookie, or one that is not decrypted, needs no permit. The limiter is shared by all addresses, so its permits should exceed the normal rate of new ECH connections. See `Rfc9849EchServerTests.DecryptionLimiter_LeavesAClientHelloOuterUnansweredUntilItGrantsAPermit`.",
+				"",
+				"The end of RFC 9849, Section 6.1.3 asks for record-layer padding of other handshake messages with sensitive lengths; it has no keywords. After an ECH ClientHello, DTLS 1.3 pads the protected records of the affected flights to the room left in the datagram (`OutgoingFlight.Padded`, `FlightPacker.CloseRecord`), so padding usually adds no datagrams. The server pads EncryptedExtensions to Finished, NewSessionTicket and post-handshake CertificateRequest, and the client pads its flights with Certificate; `TlsServerOptionsBase.UseEncryptedClientHelloPadding` and `TlsClientOptionsBase.UseEncryptedClientHelloPadding` turn this on by default. `DtlsServerOptions.EncryptedClientHelloPaddedDatagramCount` spreads the certificate flight over a fixed number of datagrams (`OutgoingFlight.PaddedDatagrams`, `FlightPacker.BeginSpread`), so the datagram count does not tell certificate chains apart. Some lengths still leak: a client flight with only Finished shows that no client certificate was requested, and ticket length varies with the client certificate. The ticket stores the server name as a fixed-length hash (9849-6.1.2-1), and the ServerHello does not depend on the inner server (`Rfc9849EchServerTests.ServerHello_IsTheSameWhicheverContextTheInnerServerNameSelects`). TLS pads each record to a multiple of 1024 bytes (`StreamRecordWriter.WritePadded`), and `TlsServerOptions.EncryptedClientHelloPaddedFlightLength` sets a minimum length for the certificate flight; see `TlsFeatureTests.EncryptedClientHello_PadsTheRecordsWithSensitiveLengths_ToSteps` and `TlsFeatureTests.EncryptedClientHello_ServerPadsItsFlightToTheLengthItIsGiven`."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9849-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "Clients MUST ignore any ECHConfig structure with a version they do not support.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"`ParseList` skips any ECHConfig whose version is not 0xfe0d by its length.",
+				"`SelectEchConfig` takes the first usable config of the rest."
+			]
+		},
+		{
+			"id": "9849-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "Clients MUST ignore any ECHConfig structure with a key using a KEM they do not support.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client supports the five DHKEMs of RFC 9180 and skips configs with other KEMs.",
+				"It also skips a config whose public key fails the validation of its KEM."
+			]
+		},
+		{
+			"id": "9849-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "This set SHOULD contain the currently published values, as well as previous values that may still be in use, since clients may cache DNS records up to a TTL or longer.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The server knows the current set of `EncryptedClientHelloKeys`, a `TlsEncryptedClientHelloKeyRing` that the application updates at run time.",
+				"An old config stays in the ring with `isRetryConfig: false`, so it still decrypts for clients that cached it but is not sent in retry_configs.",
+				"A failed update leaves the ring unchanged (`Rfc9849EchKeyRingTests.UpdateThatTheClockFails_LeavesTheRingAsItWas_AndTakesEffectOnceTheClockWorks`)."
+			]
+		},
+		{
+			"id": "9849-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "To avoid this, the client-facing server SHOULD allocate distinct config_id values for each ECHConfig in its known set.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"The caller gives the config_id to `Generate`, and the documentation asks for distinct config_ids.",
+				"With duplicates, the server tries each candidate in turn."
+			]
+		},
+		{
+			"id": "9849-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "The RECOMMENDED strategy is via rejection sampling, i.e., to randomly select config_id repeatedly until it does not match any known ECHConfig.",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The caller chooses the config_id of `Generate`, and the library does not know the other config_ids of the deployment, so it cannot do rejection sampling."
+		},
+		{
+			"id": "9849-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "extensions MAY appear in any order",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Parsing does not look at the order of the extensions."
+		},
+		{
+			"id": "9849-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "there MUST NOT be more than one extension of the same type in the extensions block.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"`Generate` adds only one extension.",
+				"The client skips a config with a repeated extension type, and `TlsEncryptedClientHelloKeyRing` refuses one with `ArgumentException`."
+			]
+		},
+		{
+			"id": "9849-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Clients MUST parse the extension list and check for unsupported mandatory extensions.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A config whose extension list cannot be parsed is refused as a whole: `EncryptedClientHelloConfigList` throws `ArgumentException`, and bad retry_configs get decode_error.",
+				"The library supports no mandatory ECHConfig extension."
+			]
+		},
+		{
+			"id": "9849-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If an unsupported mandatory extension is present, clients MUST ignore the ECHConfig.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client skips a config with a mandatory extension and accepts unknown optional ones.",
+				"With `EncryptedClientHelloRequired`, creating the context fails when no other config is usable."
+			]
+		},
+		{
+			"id": "9849-4.2-5",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Any future information or hints that influence ClientHelloOuter SHOULD be specified as ECHConfig extensions.",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "Constrains future specifications of ECHConfig extensions."
+		},
+		{
+			"id": "9849-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "When it does, it MUST also send the extension in ClientHelloInner.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The ClientHelloInner carries the inner variant, whose extension body is only the type byte 0x01."
+		},
+		{
+			"id": "9849-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "This MUST match a value provided in the corresponding ECHConfigContents.key_config.cipher_suites list.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The client uses the first supported cipher suite of the selected config.",
+				"The server only tries configs that list that cipher suite, and rejects ECH when none does (9849-7.1-6)."
+			]
+		},
+		{
+			"id": "9849-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "When a client offers the outer version of an \"encrypted_client_hello\" extension, the server MAY include an \"encrypted_client_hello\" extension in its EncryptedExtensions message, as described in Section 7.1, with the following payload:",
+			"level": "MAY",
+			"applies": "server",
+			"note": "A server with ECH keys always sends retry_configs when it rejects ECH (9849-7.1-8)."
+		},
+		{
+			"id": "9849-5-4",
+			"sections": [
+				"5"
+			],
+			"quote": "If the server sent this extension in response to the inner variant, then the client MUST abort with an \"unsupported_extension\" alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"After the server accepts ECH, it uses the ClientHelloInner, which has only the inner variant.",
+				"The client answers an EncryptedExtensions that carries this extension with unsupported_extension."
+			]
+		},
+		{
+			"id": "9849-5-5",
+			"sections": [
+				"5"
+			],
+			"quote": "Finally, when the client offers the \"encrypted_client_hello\", if the payload is the inner variant and the server responds with HelloRetryRequest, it MUST include an \"encrypted_client_hello\" extension with the following payload:",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A server in shared mode, or a backend in split mode (9849-7.2-1), includes hrr_accept_confirmation after it accepts ECH.",
+				"A stateless HelloRetryRequest records the ECH result in its cookie, so the server can rebuild it for the transcript."
+			]
+		},
+		{
+			"id": "9849-5-6",
+			"sections": [
+				"5"
+			],
+			"quote": "This document also defines the \"ech_required\" alert, which the client MUST send when it offered an \"encrypted_client_hello\" extension that was not accepted by the server.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"After the server authenticates for the public name, the client sends ech_required and fails with `TlsError.EncryptedClientHelloRejected`, also when (D)TLS 1.2 is negotiated.",
+				"When authentication fails, the client sends a certificate alert (9849-6.1.7-2)."
+			]
+		},
+		{
+			"id": "9849-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The zeros field MUST be all zeros of length length_of_padding (see Section 6.1.3).",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The padding is all zeros; for its length, see 9849-6.1.3-2 and 9849-6.1.3-3."
+		},
+		{
+			"id": "9849-5.1-2",
+			"sections": [
+				"5.1"
+			],
+			"quote": "To reduce the size impact, the client MAY substitute extensions which it knows will be duplicated in ClientHelloOuter.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The client compresses every extension identical to one in the ClientHelloOuter, except server_name, encrypted_client_hello and pre_shared_key (9849-10.5-8)."
+		},
+		{
+			"id": "9849-5.1-3",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The values MUST be ordered contiguously in ClientHelloInner, and the \"ech_outer_extensions\" extension MUST be inserted in the corresponding position in EncodedClientHelloInner.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The ClientHelloInner puts the extensions to compress after its own ones and before pre_shared_key.",
+				"`CompressInner` replaces them with an ech_outer_extensions."
+			]
+		},
+		{
+			"id": "9849-5.1-4",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Additionally, the extensions MUST appear in ClientHelloOuter in the same relative order.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The same `BuildHelloContents` builds both ClientHellos, so the compressed extensions keep their order.",
+				"The server answers a wrong order with illegal_parameter (9849-5.1-7)."
+			]
+		},
+		{
+			"id": "9849-5.1-5",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The \"ech_outer_extensions\" extension can only be included in EncodedClientHelloInner and MUST NOT appear in either ClientHelloOuter or ClientHelloInner.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": [
+				"Only the EncodedClientHelloInner that `CompressInner` builds carries ech_outer_extensions.",
+				"The server reads it only there (`DecodeInner`), and the client refuses it in any server message (`ExtensionRules.CheckContext`)."
+			]
+		},
+		{
+			"id": "9849-5.1-6",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If any padding byte is non-zero, the server MUST abort the connection with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "`DTLS-ECH-Server-BadPadding` of BoGo covers it as well."
+		},
+		{
+			"id": "9849-5.1-7",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The server MUST abort the connection with an \"illegal_parameter\" alert if any of the following are true:",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server answers all four listed cases with illegal_parameter.",
+				"A single forward scan finds a wrong order or a duplicate as a missing reference."
+			]
+		},
+		{
+			"id": "9849-5.1-8",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Receiving implementations SHOULD construct the ClientHelloInner in linear time.",
+			"level": "SHOULD",
+			"applies": "server",
+			"untestable": "Linear time is a timing property that a functional test cannot falsify, because the rebuilt ClientHelloInner is the same however long it takes.",
+			"note": "The server walks the extensions of the ClientHelloOuter forward once, as Appendix A does, so the time is linear."
+		},
+		{
+			"id": "9849-6.1-1",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MUST NOT choose a cipher suite or version not advertised by the configuration.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The cipher suite comes from the selected config, and the version is 0xfe0d."
+		},
+		{
+			"id": "9849-6.1-2",
+			"sections": [
+				"6.1"
+			],
+			"quote": "If no compatible configuration is found, then the client SHOULD proceed as described in Section 6.2.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"When no config is usable, the client sends GREASE ECH by default.",
+				"With `EncryptedClientHelloRequired`, creating the context fails instead."
+			]
+		},
+		{
+			"id": "9849-6.1-3",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MUST NOT offer to negotiate TLS 1.2 or below.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": [
+				"The ClientHelloInner offers only (D)TLS 1.3 and its cipher suites, while the ClientHelloOuter can also offer (D)TLS 1.2.",
+				"Both share signature_algorithms, which negotiates no version (9846-4.3.3-6)."
+			]
+		},
+		{
+			"id": "9849-6.1-4",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MUST NOT offer to resume any session for TLS 1.2 and below.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": [
+				"The ClientHelloInner carries no (D)TLS 1.2 extension.",
+				"A client that offers ECH sends no (D)TLS 1.2 ticket in the ClientHelloOuter either (`TakeTicket`), because the ticket is tied to the real server name."
+			]
+		},
+		{
+			"id": "9849-6.1-5",
+			"sections": [
+				"6.1"
+			],
+			"quote": "If it intends to compress any extensions (see Section 5.1), it MUST order those extensions consecutively.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "See 9849-5.1-3."
+		},
+		{
+			"id": "9849-6.1-6",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MUST include the \"encrypted_client_hello\" extension of type inner as described in Section 5.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "See 9849-5-1."
+		},
+		{
+			"id": "9849-6.1-7",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MUST offer to negotiate TLS 1.3 or above.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "See 9849-6.1-3."
+		},
+		{
+			"id": "9849-6.1-8",
+			"sections": [
+				"6.1"
+			],
+			"quote": "If it compressed any extensions in EncodedClientHelloInner, it MUST copy the corresponding extensions from ClientHelloInner.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client compresses only extensions that the ClientHelloOuter carries with identical content."
+		},
+		{
+			"id": "9849-6.1-9",
+			"sections": [
+				"6.1"
+			],
+			"quote": "The copied extensions additionally MUST be in the same relative order as in ClientHelloInner.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "See 9849-5.1-4."
+		},
+		{
+			"id": "9849-6.1-10",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MUST copy the legacy_session_id field from ClientHelloInner.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "A DTLS 1.3 client sends an empty legacy_session_id (RFC 9147, Section 5.3), so it is the same in both ClientHellos.",
+			"tls": {
+				"note": [
+					"Both ClientHellos carry the same 32-byte legacy_session_id of middlebox compatibility mode (`EngineCore.ClientHandshake.Assemble`).",
+					"The EncodedClientHelloInner leaves it empty (`EncryptedClientHello.CompressInner`), and the server copies it from the ClientHelloOuter (`EncryptedClientHello.DecodeInner`)."
+				]
+			}
+		},
+		{
+			"id": "9849-6.1-11",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It MAY copy any other field from the ClientHelloInner except ClientHelloInner.random.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"legacy_version and compression_methods are the same, and the ClientHelloOuter adds DTLS 1.2 cipher suites.",
+				"Only after a DTLS 1.2 HelloVerifyRequest does legacy_cookie differ, and then ECH is already rejected."
+			],
+			"tls": {
+				"note": "legacy_version, legacy_session_id and compression_methods are the same, and the ClientHelloOuter adds TLS 1.2 cipher suites."
+			}
+		},
+		{
+			"id": "9849-6.1-12",
+			"sections": [
+				"6.1"
+			],
+			"quote": "Instead, it MUST generate a fresh ClientHelloOuter.random using a secure random number generator.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client generates the two randoms separately with `RandomNumberGenerator`."
+		},
+		{
+			"id": "9849-6.1-13",
+			"sections": [
+				"6.1"
+			],
+			"quote": "It SHOULD place the value of ECHConfig.contents.public_name in the \"server_name\" extension.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The ClientHelloOuter carries the public_name, and only the ClientHelloInner carries the real server name."
+		},
+		{
+			"id": "9849-6.1-14",
+			"sections": [
+				"6.1"
+			],
+			"quote": "When the client offers the \"pre_shared_key\" extension in ClientHelloInner, it SHOULD also include a GREASE \"pre_shared_key\" extension in ClientHelloOuter, generated in the manner described in Section 6.1.2.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"See 9849-6.1.2-1.",
+				"Ticket length does not depend on the server name, so GREASE identities do not reveal it."
+			]
+		},
+		{
+			"id": "9849-6.1-15",
+			"sections": [
+				"6.1"
+			],
+			"quote": "The client MUST NOT use this extension to advertise a PSK to the client-facing server.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The pre_shared_key of the ClientHelloOuter has only random identities and binders."
+		},
+		{
+			"id": "9849-6.1-16",
+			"sections": [
+				"6.1"
+			],
+			"quote": "When the client includes a GREASE \"pre_shared_key\" extension, it MUST also copy the \"psk_key_exchange_modes\" from the ClientHelloInner into the ClientHelloOuter.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Both ClientHellos carry the same psk_key_exchange_modes, which is compressed."
+		},
+		{
+			"id": "9849-6.1-17",
+			"sections": [
+				"6.1"
+			],
+			"quote": "When the client offers the \"early_data\" extension in ClientHelloInner, it MUST also include the \"early_data\" extension in ClientHelloOuter.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The library does not implement 0-RTT."
+		},
+		{
+			"id": "9849-6.1.1-1",
+			"sections": [
+				"6.1.1"
+			],
+			"quote": "If configuration identifiers (see Section 10.4) are to be ignored, config_id SHOULD be set to a randomly generated byte in the first ClientHelloOuter",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The premise does not hold, because the client always uses the config_id of the selected config (9849-10.4-1)."
+		},
+		{
+			"id": "9849-6.1.1-2",
+			"sections": [
+				"6.1.1"
+			],
+			"quote": "in the event of a HelloRetryRequest (HRR), MUST be left unchanged for the second ClientHelloOuter.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The second ClientHelloOuter keeps the config_id and cipher suite.",
+				"The server answers a change with illegal_parameter (9849-7.1.1-2)."
+			]
+		},
+		{
+			"id": "9849-6.1.2-1",
+			"sections": [
+				"6.1.2"
+			],
+			"quote": "When offering a PSK in ClientHelloInner, clients SHOULD send a GREASE \"pre_shared_key\" extension in the ClientHelloOuter to make it appear to the network as if the extension were negotiated properly.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"Each inner PSK gets a random identity and binder of the same length and a random ticket age.",
+				"After a HelloRetryRequest, the fake PSKs change the way real ones would, so the change does not reveal them.",
+				"Tickets store the server name as a fixed-length hash (`SessionTicketState.ServerNameHash`), so an identity does not reveal the length of the inner name."
+			]
+		},
+		{
+			"id": "9849-6.1.2-2",
+			"sections": [
+				"6.1.2"
+			],
+			"quote": "If ECH is rejected and the client-facing server replies with a \"pre_shared_key\" extension in its ServerHello, then the client MUST abort the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "After ECH is rejected, the client answers a ServerHello with pre_shared_key with illegal_parameter."
+		},
+		{
+			"id": "9849-6.1.3-1",
+			"sections": [
+				"6.1.3"
+			],
+			"quote": "Clients SHOULD pad this extension by rounding up to the total size of the longest ALPN extension across all application profiles.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"By default both ClientHellos carry the same ALPN list, which is compressed.",
+				"When `EncryptedClientHelloOuterApplicationProtocols` sets another outer list, the client pads the inner ALPN to `TlsClientOptionsBase.EncryptedClientHelloLongestApplicationProtocols` (`Rfc9849EchClientHelloOuterTests.InnerApplicationProtocols_PadToTheLongestListOfTheProfiles`)."
+			]
+		},
+		{
+			"id": "9849-6.1.3-2",
+			"sections": [
+				"6.1.3"
+			],
+			"quote": "Clients SHOULD use the ECHConfig's maximum_name_length field as follows, where M is the maximum_name_length value.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"With server_name, the client pads to maximum_name_length, and without it, it pads M + 9 bytes, as the RFC's algorithm does.",
+				"Later handshake messages are padded at the record layer (see the prose above)."
+			],
+			"tls": {
+				"note": [
+					"With server_name, the client pads to maximum_name_length, and without it, it pads M + 9 bytes, as the RFC's algorithm does.",
+					"TLS pads later handshake records to steps of 1024 bytes (`StreamRecordWriter.WritePadded`)."
+				]
+			}
+		},
+		{
+			"id": "9849-6.1.3-3",
+			"sections": [
+				"6.1.3"
+			],
+			"quote": "Finally, the client SHOULD pad the entire message as follows:",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"N = 31 - ((L - 1) % 32) makes the EncodedClientHelloInner a multiple of 32 bytes.",
+				"GREASE ECH computes its payload length with the same code (9849-6.2.1-1)."
+			],
+			"tls": {
+				"note": [
+					"N = 31 - ((L - 1) % 32) makes the EncodedClientHelloInner a multiple of 32 bytes.",
+					"GREASE ECH computes its payload length with the same code, and TLS pads later handshake records to steps of 1024 bytes (`StreamRecordWriter.WritePadded`)."
+				]
+			}
+		},
+		{
+			"id": "9849-6.1.4-1",
+			"sections": [
+				"6.1.4"
+			],
+			"quote": "Otherwise, if the extension has a length other than 8, the client MUST abort the handshake with a \"decode_error\" alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client treats an 8-byte value that does not match the confirmation as a rejection of ECH."
+		},
+		{
+			"id": "9849-6.1.5-1",
+			"sections": [
+				"6.1.5"
+			],
+			"quote": "This message MUST be syntactically valid.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The second ClientHelloOuter is a complete ClientHello, built the same way as the first."
+		},
+		{
+			"id": "9849-6.1.5-2",
+			"sections": [
+				"6.1.5"
+			],
+			"quote": "The extensions MAY be copied from the original ClientHelloOuter unmodified or omitted.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The second ClientHelloOuter keeps the extensions of the first, except cookie, key_share and the GREASE pre_shared_key, which change as RFC 9846, Section 4.2.2 says."
+		},
+		{
+			"id": "9849-6.1.5-3",
+			"sections": [
+				"6.1.5"
+			],
+			"quote": "If not sensitive, the client MAY copy updated extensions from the second ClientHelloInner for compression.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"The client also writes cookie and key_share into the ClientHelloOuter and compresses them.",
+				"So a stateless `DtlsListener` can read the cookie before it decrypts."
+			]
+		},
+		{
+			"id": "9849-6.1.5-4",
+			"sections": [
+				"6.1.5"
+			],
+			"quote": "If the ServerHello does not also indicate ECH acceptance, the client MUST terminate the connection with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "`DTLS-ECH-Client-HelloRetryRequest-MissingServerHelloConfirmation` of BoGo covers it as well."
+		},
+		{
+			"id": "9849-6.1.6-1",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "If authentication or the handshake fails, the client MUST return a failure to the calling application.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The application gets a certificate validation failure as `AuthenticationException`, as without ECH."
+		},
+		{
+			"id": "9849-6.1.6-2",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "It MUST NOT use the retry configurations.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "Only the `TlsError.EncryptedClientHelloRejected` failure after successful authentication carries retry_configs."
+		},
+		{
+			"id": "9849-6.1.6-3",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "It MUST NOT treat this as a secure signal to disable ECH.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"basis": "The library never turns ECH off on its own: the `EncryptedClientHelloConfigList` of the context is set only by the application, and an authentication failure only reports the failure."
+		},
+		{
+			"id": "9849-6.1.6-4",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "If the server supplied an \"encrypted_client_hello\" extension in its EncryptedExtensions message, the client MUST check that it is syntactically valid and the client MUST abort the connection with a \"decode_error\" alert otherwise.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client answers retry_configs that cannot be parsed with decode_error.",
+				"It treats a list without a supported version as no retry_configs (9849-6.1.6-8)."
+			]
+		},
+		{
+			"id": "9849-6.1.6-5",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "If an earlier TLS version was negotiated, the client MUST NOT enable the False Start optimization [RFC7918] for this handshake.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The library does not implement False Start (RFC 7918)."
+		},
+		{
+			"id": "9849-6.1.6-6",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "If both authentication and the handshake complete successfully, the client MUST perform the processing described below and then abort the connection with an \"ech_required\" alert before sending any application data to the server.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client aborts after it verifies the server Finished and before it sends application data.",
+				"So the server completes its handshake first and then receives ech_required, as `IsHandshakeComplete` of the server shows and the documentation of `TlsServerOptionsBase.EncryptedClientHelloKeys` states."
+			]
+		},
+		{
+			"id": "9849-6.1.6-7",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "It SHOULD retry the handshake with a new transport connection using the retry configurations supplied by the server.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The library does not reconnect, so it hands retry_configs to the application in `TlsException.EncryptedClientHelloRetryConfigList`.",
+				"The documentation asks the application to retry once with them as the `EncryptedClientHelloConfigList` of a new connection."
+			]
+		},
+		{
+			"id": "9849-6.1.6-8",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "If none of the values provided in \"retry_configs\" contains a supported version, the server did not supply an \"encrypted_client_hello\" extension in its EncryptedExtensions message, or an earlier TLS version was negotiated, the client can regard ECH as securely disabled by the server, and it SHOULD retry the handshake with a new transport connection and ECH disabled.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "In these cases `EncryptedClientHelloRetryConfigList` is empty, and the documentation says that ECH is securely disabled, so the application may reconnect without it."
+		},
+		{
+			"id": "9849-6.1.6-9",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "Clients SHOULD NOT accept \"retry_config\" in response to a connection initiated in response to a \"retry_config\".",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"untestable": "The library cannot tell a retry from any other connection, and only the application decides whether to use retry configs, so no library behavior can violate it.",
+			"note": "The library does not know whether a connection is a retry, so the application must comply, as the documentation of the property says."
+		},
+		{
+			"id": "9849-6.1.6-10",
+			"sections": [
+				"6.1.6"
+			],
+			"quote": "If a client does not retry, it MUST report an error to the calling application.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The library always reports failures to the application (9849-5-6)."
+		},
+		{
+			"id": "9849-6.1.7-1",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "The client MUST verify that the certificate is valid for ECHConfig.contents.public_name.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"After ECH is rejected, the validation context names the public_name, so name-checking validators such as `PlatformCertificateValidator` check the certificate against it.",
+				"A caller that validates at `NeedsCertificateValidation` gets the right context from `CreateCertificateValidationContext`.",
+				"A raw public key carries no name, so the client refuses it with certificate_unknown and reports `AuthenticationException` without retry_configs."
+			]
+		},
+		{
+			"id": "9849-6.1.7-2",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "If invalid, it MUST abort the connection with the appropriate alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client chooses the alert by the reason for the failure, as without ECH (RFC 9846, Section 6.2)."
+		},
+		{
+			"id": "9849-6.1.7-3",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "If the server requests a client certificate, the client MUST respond with an empty Certificate message, denoting no client certificate.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "(D)TLS 1.3 sends an empty Certificate and no CertificateVerify, and (D)TLS 1.2 sends an empty certificate."
+		},
+		{
+			"id": "9849-6.1.7-4",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "In verifying the client-facing server certificate, the client MUST interpret the public name as a DNS-based reference identity [RFC9525].",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client accepts only an LDH host name as the public_name and passes it to the validator as the DNS name.",
+				"The default validator matches it against subjectAltName as it matches TargetHost."
+			]
+		},
+		{
+			"id": "9849-6.1.7-5",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "Clients that incorporate DNS names and IP addresses into the same syntax (e.g. Section 7.4 of [RFC3986] and [WHATWG-IPV4]) MUST reject names that would be interpreted as IPv4 addresses.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client skips a config whose public_name ends in a numeric label (9849-6.1.7-10), so validation need not check it again."
+		},
+		{
+			"id": "9849-6.1.7-6",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "The TLS implementation MUST NOT report such connections as successful to the application.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "A connection that rejects ECH always fails with `TlsError.EncryptedClientHelloRejected`, and `IsHandshakeComplete` stays false."
+		},
+		{
+			"id": "9849-6.1.7-7",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "It additionally MUST ignore all session tickets and session IDs presented by the server.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The client aborts before it could save any ticket or session.",
+				"A context that offers ECH does not offer (D)TLS 1.2 tickets anyway (9849-6.1-4)."
+			]
+		},
+		{
+			"id": "9849-6.1.7-8",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "Prior to attempting a connection, a client SHOULD validate the ECHConfig.contents.public_name.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The client checks it when it selects the config (the next two requirements)."
+		},
+		{
+			"id": "9849-6.1.7-9",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "Clients SHOULD ignore any ECHConfig structure with a public_name that is not a valid host name in preferred name syntax (see Section 2 of [DNS-TERMS]).",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "The client accepts dot-separated LDH labels of 1 to 63 bytes, at most 255 bytes in all."
+		},
+		{
+			"id": "9849-6.1.7-10",
+			"sections": [
+				"6.1.7"
+			],
+			"quote": "Clients additionally SHOULD ignore the structure if the final LDH label either consists of all ASCII digits (i.e., '0' through '9') or is \"0x\" or \"0X\" followed by some, possibly empty, sequence of ASCII hexadecimal digits (i.e., '0' through '9', 'a' through 'f', and 'A' through 'F').",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "`Generate` makes the same check on the public_name of the server."
+		},
+		{
+			"id": "9849-6.1.8-1",
+			"sections": [
+				"6.1.8"
+			],
+			"quote": "Clients MAY use information learned from a rejected ECH for future connections to avoid repeatedly connecting to the same server and being forced to retry.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "optional-unimplemented",
+			"reason": "The library keeps no state about a rejected ECH; the application can keep retry_configs itself."
+		},
+		{
+			"id": "9849-6.1.8-2",
+			"sections": [
+				"6.1.8"
+			],
+			"quote": "However, they MUST handle ECH rejection for those connections as if it were a fresh connection, rather than enforcing the single retry limit from Section 6.1.6.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "It only constrains the keeping of 9849-6.1.8-1, which the library does not do."
+		},
+		{
+			"id": "9849-6.1.8-3",
+			"sections": [
+				"6.1.8"
+			],
+			"quote": "Any persisted information MUST be associated with the ECHConfig source used to bootstrap the connection, such as a DNS SVCB ServiceMode record [RFC9848].",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 9849-6.1.8-2."
+		},
+		{
+			"id": "9849-6.1.8-4",
+			"sections": [
+				"6.1.8"
+			],
+			"quote": "Clients MUST limit any sharing of persisted ECH-related state to connections that use the same ECHConfig source.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 9849-6.1.8-2."
+		},
+		{
+			"id": "9849-6.1.8-5",
+			"sections": [
+				"6.1.8"
+			],
+			"quote": "Clients SHOULD impose the same lifetime and scope restrictions that they apply to other server-based tracking vectors such as PSKs.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As 9849-6.1.8-2."
+		},
+		{
+			"id": "9849-6.2.1-1",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "If the client attempts to connect to a server and does not have an ECHConfig structure available for the server, it SHOULD send a GREASE [RFC8701] \"encrypted_client_hello\" extension in the first ClientHello as follows:",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The client sends GREASE ECH by default when it offers (D)TLS 1.3 and no config is usable.",
+				"The payload is as long as real ECH would be, because the same `BuildInnerHello` measures it (`Rfc9849EchClientHelloOuterTests.GreaseEch_IsAsLongAsRealEch_ForEveryNameLength`).",
+				"It does not depend on `UseGrease`."
+			]
+		},
+		{
+			"id": "9849-6.2.1-2",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "The selection SHOULD vary, so that all plausible configurations are exercised",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "Each connection picks a new config_id, AEAD and enc, and the payload length follows the ClientHelloInner."
+		},
+		{
+			"id": "9849-6.2.1-3",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "but MAY be held constant for successive connections to the same server in the same session.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "optional-unimplemented",
+			"reason": "Each connection picks the values again."
+		},
+		{
+			"id": "9849-6.2.1-4",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "If the server sends an \"encrypted_client_hello\" extension in either HelloRetryRequest or EncryptedExtensions, the client MUST check the extension syntactically and abort the connection with a \"decode_error\" alert if it is invalid.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client answers a HelloRetryRequest extension that is not 8 bytes, or retry_configs that cannot be parsed, with decode_error."
+		},
+		{
+			"id": "9849-6.2.1-5",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "It MUST NOT save the \"retry_configs\" value in EncryptedExtensions.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client discards them after the check, and `EncryptedClientHelloPublicName` stays null."
+		},
+		{
+			"id": "9849-6.2.1-6",
+			"sections": [
+				"6.2.1"
+			],
+			"quote": "In particular, the client MAY offer to resume sessions established without ECH.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"A client that sends GREASE ECH offers tickets as usual.",
+				"Only real ECH stops (D)TLS 1.2 tickets (9849-6.1-4)."
+			]
+		},
+		{
+			"id": "9849-6.2.2-1",
+			"sections": [
+				"6.2.2"
+			],
+			"quote": "When constructing ECH configurations, servers SHOULD randomly select from reserved values with the high-order bit clear.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"`Generate` adds an empty optional extension of a random reserved type (Section 11.3).",
+				"The caller is responsible for configs it builds itself."
+			]
+		},
+		{
+			"id": "9849-6.2.2-2",
+			"sections": [
+				"6.2.2"
+			],
+			"quote": "Servers SHOULD randomly select from these values and include them in extraneous ECH configurations.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The deployer publishes the configs, and `CreateConfigList` only encodes those it is given."
+		},
+		{
+			"id": "9849-6.2.2-3",
+			"sections": [
+				"6.2.2"
+			],
+			"quote": "Servers SHOULD ensure that any client using these configurations encounters a warning or error message.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "As 9849-6.2.2-2."
+		},
+		{
+			"id": "9849-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "If ECHClientHello.type is not a valid ECHClientHelloType, then the server MUST abort with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers an unknown type with illegal_parameter, with or without ECH keys."
+		},
+		{
+			"id": "9849-7-2",
+			"sections": [
+				"7"
+			],
+			"quote": "In split mode, a client-facing server which receives a ClientHello with ECHClientHello.type of inner MUST abort with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A server with ECH keys answers the inner variant with illegal_parameter.",
+				"The library has no client-facing server that forwards to a backend."
+			]
+		},
+		{
+			"id": "9849-7-3",
+			"sections": [
+				"7"
+			],
+			"quote": "Similarly, in split mode, a backend server which receives a ClientHello with ECHClientHello.type of outer MUST abort with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"With `IsEncryptedClientHelloBackend`, the server is a split-mode backend and answers the outer variant with illegal_parameter.",
+				"It is off by default, because a server without keys cannot tell whether it sits behind a client-facing server, and refusing the outer variant would break every client that sends GREASE ECH.",
+				"Setting it with `EncryptedClientHelloKeys`, or without (D)TLS 1.3, throws `ArgumentException`."
+			]
+		},
+		{
+			"id": "9849-7-4",
+			"sections": [
+				"7"
+			],
+			"quote": "A shared mode server which receives a ClientHello with ECHClientHello.type of inner MUST abort with an \"illegal_parameter\" alert, because such a ClientHello should never be received directly from the network.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "As 9849-7-2."
+		},
+		{
+			"id": "9849-7.1-1",
+			"sections": [
+				"7.1"
+			],
+			"quote": "In such cases, the second method SHOULD be used for matching the ECHClientHello to a known ECHConfig.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "The premise does not hold, because the library does not support random config_ids."
+		},
+		{
+			"id": "9849-7.1-2",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Unless specified by the application profile or otherwise externally configured, implementations MUST use the first method.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server tries, in the order of `EncryptedClientHelloKeys`, each config with the same config_id that lists the client's cipher suite."
+		},
+		{
+			"id": "9849-7.1-3",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Once the server has chosen the correct ECHConfig, it MAY verify that the value in the ClientHelloOuter \"server_name\" extension matches the value of ECHConfig.contents.public_name and abort with an \"illegal_parameter\" alert if these do not match.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": [
+				"The server does not compare server_name with the public_name, because that would wrongly reject a key used with several public_names (the next requirement).",
+				"Rejecting is no safer than continuing with the ClientHelloOuter."
+			]
+		},
+		{
+			"id": "9849-7.1-4",
+			"sections": [
+				"7.1"
+			],
+			"quote": "The server MUST be careful not to unnecessarily reject connections if the same ECHConfig id or keypair is used in multiple ECHConfigs with distinct public names.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server never rejects because of the public_name."
+		},
+		{
+			"id": "9849-7.1-5",
+			"sections": [
+				"7.1"
+			],
+			"quote": "If either of these checks fails, the client-facing server MUST abort with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers a ClientHelloInner without a valid inner variant, or one that offers (D)TLS 1.2 or below, with illegal_parameter."
+		},
+		{
+			"id": "9849-7.1-6",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Otherwise, if all candidate ECHConfig values fail to decrypt the extension, the client-facing server MUST ignore the extension and proceed with the connection using ClientHelloOuter with the following modifications:",
+			"level": "MUST",
+			"applies": "server",
+			"note": "When decryption fails, the server continues with the ClientHelloOuter, with the changes of the next two requirements."
+		},
+		{
+			"id": "9849-7.1-7",
+			"sections": [
+				"7.1"
+			],
+			"quote": "If sending a HelloRetryRequest, the server MAY include an \"encrypted_client_hello\" extension with a payload of 8 random bytes; see Section 10.10.4 for details.",
+			"level": "MAY",
+			"applies": "server",
+			"note": [
+				"On rejection, the HelloRetryRequest carries an HMAC of the ClientHello in place of the confirmation value (`CookieProtector.DeriveRejectedEchConfirmation`), which looks random and stays the same on retransmission.",
+				"The cookie is encrypted and has a fixed length, so the HelloRetryRequest looks the same on acceptance and rejection."
+			]
+		},
+		{
+			"id": "9849-7.1-8",
+			"sections": [
+				"7.1"
+			],
+			"quote": "If the server is configured with any ECHConfigs, it MUST include the \"encrypted_client_hello\" extension in its EncryptedExtensions with the \"retry_configs\" field set to one or more ECHConfig structures with up-to-date keys.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server sends the retry configs of the ring's current set, so an update during the handshake reaches the client (`Rfc9849EchKeyRingTests.RingUpdatedWhileTheSessionWaitsForTheConfigurationOfARejectedEch_SendsTheRetryConfigsOfTheCurrentSet`).",
+				"It sends as many as fit beside the other extensions, at least one (`Rfc9849EchServerTests.RetryConfigsThatDoNotAllFitBesideTheOtherExtensions_GoAsManyAsFit`).",
+				"A ring disposed during the handshake fails it with internal_error (`Rfc9849EchKeyRingTests.RingDisposedWhileTheSessionWaitsForTheConfigurationOfARejectedEch_FailsTheHandshake`)."
+			]
+		},
+		{
+			"id": "9849-7.1-9",
+			"sections": [
+				"7.1"
+			],
+			"quote": "Servers MAY supply multiple ECHConfig values of different versions.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": "Only one version, 0xfe0d, exists."
+		},
+		{
+			"id": "9849-7.1.1-1",
+			"sections": [
+				"7.1.1"
+			],
+			"quote": "If not, it MUST abort the handshake with a \"missing_extension\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A stateless server learns from the cookie that the first ClientHello accepted ECH.",
+				"A session also keeps the accepted ECH state (`EngineCore.ServerHandshake._helloRetryEch`), so it can take the cookie from the second ClientHelloInner.",
+				"A second ClientHello with no cookie and no kept state is not decrypted again (`Rfc9849EchServerTests.SecondClientHelloWithoutTheCookie_IsRefusedWithoutDecrypting`)."
+			]
+		},
+		{
+			"id": "9849-7.1.1-2",
+			"sections": [
+				"7.1.1"
+			],
+			"quote": "If not, it MUST abort the handshake with an \"illegal_parameter\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers a changed config_id or cipher suite, or a non-empty enc, with illegal_parameter."
+		},
+		{
+			"id": "9849-7.1.1-3",
+			"sections": [
+				"7.1.1"
+			],
+			"quote": "If decryption fails, the client-facing server MUST abort the handshake with a \"decrypt_error\" alert.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server rebuilds the HPKE context of the first ClientHello from the enc in the cookie and decrypts with sequence number 1.",
+				"This defeats the HelloRetryRequest hijacking of Section 10.12.2."
+			]
+		},
+		{
+			"id": "9849-7.1.1-4",
+			"sections": [
+				"7.1.1"
+			],
+			"quote": "Moreover, if the server is configured with any ECHConfigs, it MUST include the \"encrypted_client_hello\" extension in its EncryptedExtensions with the \"retry_configs\" field set to one or more ECHConfig structures with up-to-date keys, as described in Section 7.1.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"As 9849-7.1-8, since the cookie records that the first ClientHello rejected ECH.",
+				"A ring emptied since then rejects without retry configs (`Rfc9849EchKeyRingTests.RingEmptiedAfterAStatelessHelloRetryRequest_RejectsWithoutRetryConfigs`), and a disposed ring fails the handshake (`Rfc9849EchKeyRingTests.RingDisposedAfterAStatelessHelloRetryRequest_FailsTheSecondClientHelloOuter`)."
+			]
+		},
+		{
+			"id": "9849-7.2-1",
+			"sections": [
+				"7.2"
+			],
+			"quote": "Upon receipt of an \"encrypted_client_hello\" extension of type inner in a ClientHello, if the backend server negotiates TLS 1.3 or higher, then it MUST confirm ECH acceptance to the client by computing its ServerHello as described here.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A server without ECH keys that receives the inner variant writes the confirmation into the last 8 bytes of ServerHello.random.",
+				"`IsEncryptedClientHelloAccepted` stays false, because it decrypted nothing."
+			]
+		},
+		{
+			"id": "9849-7.2-2",
+			"sections": [
+				"7.2"
+			],
+			"quote": "The backend server MUST NOT perform this operation if it negotiated TLS 1.2 or below.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "When (D)TLS 1.2 is negotiated, the server writes no confirmation, so it keeps the downgrade sentinel (RFC 9846, Section 4.2.3)."
+		},
+		{
+			"id": "9849-8.1-1",
+			"sections": [
+				"8.1"
+			],
+			"quote": "Thus, server operators SHOULD ensure servers understand a given set of ECH keys before advertising them.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "It is an operational rule, but the documentation of `TlsEncryptedClientHelloKeyRing` gives the order: deploy the key to every server first, then publish it and make it a retry config."
+		},
+		{
+			"id": "9849-8.1-2",
+			"sections": [
+				"8.1"
+			],
+			"quote": "Additionally, servers SHOULD retain support for any previously advertised keys for the duration of their validity.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "See 9849-4.1-1."
+		},
+		{
+			"id": "9849-8.1.1-1",
+			"sections": [
+				"8.1.1"
+			],
+			"quote": "Unless ECH is disabled as a result of successfully establishing a connection to the public name, the client MUST NOT fall back to using unencrypted ClientHellos, as this allows a network attacker to disclose the contents of this ClientHello, including the SNI.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The library never falls back to an unencrypted ClientHello, because it reports rejections to the application (9849-6.1.6-3)."
+		},
+		{
+			"id": "9849-8.1.1-2",
+			"sections": [
+				"8.1.1"
+			],
+			"quote": "It MAY attempt to use another server from the DNS results, if one is provided.",
+			"level": "MAY",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The library makes no DNS queries, and the application chooses the server."
+		},
+		{
+			"id": "9849-8.1.1-3",
+			"sections": [
+				"8.1.1"
+			],
+			"quote": "In order to ensure that the retry mechanism works successfully, servers SHOULD ensure that every endpoint which might receive a TLS connection is provisioned with an appropriate certificate for the public name.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "It is an operational rule, but the documentation of `TlsEncryptedClientHelloKey` says that a certificate of the server must carry the public_name."
+		},
+		{
+			"id": "9849-8.1.2-1",
+			"sections": [
+				"8.1.2"
+			],
+			"quote": "Thus, when presenting a certificate to the client or sending a ClientHello to the server, the proxy will act as if connecting to the ClientHelloOuter server_name, which SHOULD match the public name (see Section 6.1) without echoing the \"encrypted_client_hello\" extension.",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "It constrains middlebox proxies."
+		},
+		{
+			"id": "9849-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "In the absence of an application profile standard specifying otherwise, a compliant ECH application MUST implement the following HPKE cipher suite:",
+			"level": "MUST",
+			"applies": "both",
+			"note": "DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM are implemented, with the other HPKE algorithms of rfc9180.md."
+		},
+		{
+			"id": "9849-10.1-1",
+			"sections": [
+				"10.1"
+			],
+			"quote": "Client-facing servers SHOULD deploy ECH in such a way so as to maximize the size of the anonymity set where possible.",
+			"level": "SHOULD",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "It is a deployment rule."
+		},
+		{
+			"id": "9849-10.4-1",
+			"sections": [
+				"10.4"
+			],
+			"quote": "Unless specified by the application using (D)TLS or externally configured, client implementations MUST NOT use this mode.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "The client always uses the config_id of the selected config."
+		},
+		{
+			"id": "9849-10.5-1",
+			"sections": [
+				"10.5"
+			],
+			"quote": "The client SHOULD NOT send values in the ClientHelloOuter which would reveal a sensitive ClientHelloInner property, such as the true server name.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": [
+				"Only the ClientHelloInner carries the real server name and the tickets tied to it.",
+				"With real ECH, the client neither uses nor updates `RememberKeyExchangeGroups`, because a remembered group in the visible key_share would reveal the real name."
+			]
+		},
+		{
+			"id": "9849-10.5-2",
+			"sections": [
+				"10.5"
+			],
+			"quote": "It MAY send values associated with the public name in the ClientHelloOuter.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The public_name itself."
+		},
+		{
+			"id": "9849-10.5-3",
+			"sections": [
+				"10.5"
+			],
+			"quote": "The client SHOULD NOT send values associated with the true server name in the ClientHelloOuter.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": "The ClientHelloOuter carries no tickets and no groups remembered for the real name, and its PSK identities are random."
+		},
+		{
+			"id": "9849-10.5-4",
+			"sections": [
+				"10.5"
+			],
+			"quote": "It MAY send such values in the ClientHelloInner.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The server name and the tickets are both in the ClientHelloInner."
+		},
+		{
+			"id": "9849-10.5-5",
+			"sections": [
+				"10.5"
+			],
+			"quote": "A client that treats this context as sensitive SHOULD NOT send context-specific values in ClientHelloOuter.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": [
+				"A client that treats ALPN as sensitive sets `EncryptedClientHelloOuterApplicationProtocols` to send another list, or none, in the ClientHelloOuter, while the ClientHelloInner offers `ApplicationProtocols`.",
+				"By default both carry the same list."
+			]
+		},
+		{
+			"id": "9849-10.5-6",
+			"sections": [
+				"10.5"
+			],
+			"quote": "Values which are independent of the true server name, or other information the client wishes to protect, MAY be included in ClientHelloOuter.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The ClientHelloOuter carries every value not tied to the server name, such as groups, signature algorithms, versions and ALPN."
+		},
+		{
+			"id": "9849-10.5-7",
+			"sections": [
+				"10.5"
+			],
+			"quote": "If they match the corresponding ClientHelloInner, they MAY be compressed as described in Section 5.1.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "See 9849-5.1-2."
+		},
+		{
+			"id": "9849-10.5-8",
+			"sections": [
+				"10.5"
+			],
+			"quote": "However, note that the payload length reveals information about which extensions are compressed, so inner extensions which only sometimes match the corresponding outer extension SHOULD NOT be compressed.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"note": "Compression depends only on the configuration: server_name and pre_shared_key are never compressed, and signature_algorithms always is."
+		},
+		{
+			"id": "9849-10.5-9",
+			"sections": [
+				"10.5"
+			],
+			"quote": "Clients MAY include additional extensions in ClientHelloOuter to avoid signaling unusual behavior to passive observers, provided the choice of value and value itself are not sensitive.",
+			"level": "MAY",
+			"applies": "client",
+			"note": "The ClientHelloOuter carries every extension of a ClientHello without ECH, plus encrypted_client_hello."
+		},
+		{
+			"id": "9849-10.7-1",
+			"sections": [
+				"10.7"
+			],
+			"quote": "Implementations SHOULD avoid leaking information that may identify the server.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "It constrains the deployment and the application layer, not the protocol."
+		},
+		{
+			"id": "9849-10.7-2",
+			"sections": [
+				"10.7"
+			],
+			"quote": "To mitigate this risk, servers SHOULD deliver such information in-band when possible, such as through the use of OCSP stapling, and clients SHOULD take steps to minimize or protect such requests during certificate validation.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The server staples the OCSP response that the application gives (`TlsCertificateContext.UpdateOcspResponse`).",
+				"The default `CertificateValidator` neither checks revocation nor fetches certificates, so the client sends no such request.",
+				"A validator that checks a stapled response makes the client ask the server for one (6066-8-1).",
+				"A `TrustAnchorCertificateValidator` asks no OCSP responder about a server certificate whose response is stapled.",
+				"With `RevocationMode` `Online`, it still asks OCSP responders about the intermediates, which its default `RevocationFlag`, `ExcludeRoot`, checks, and about a server certificate that comes without a stapled response."
+			]
+		},
+		{
+			"id": "9849-10.8-1",
+			"sections": [
+				"10.8"
+			],
+			"quote": "Backend servers in an anonymity set SHOULD NOT reveal information in the cookie which identifies the server.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": [
+				"The cookie is encrypted, and its plaintext parts, the scope byte, period number and nonce, do not identify the server.",
+				"The ECH state has a fixed length per period, so the cookie does not reveal whether or with which key the server decrypted."
+			]
+		},
+		{
+			"id": "9849-10.10.5-1",
+			"sections": [
+				"10.10.5"
+			],
+			"quote": "It is RECOMMENDED that servers rotate keys regularly.",
+			"level": "RECOMMENDED",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": [
+				"It is an operational rule.",
+				"`TlsEncryptedClientHelloKeyRing.Update` replaces the keys of running servers, and the deployer chooses how often."
+			]
+		},
+		{
+			"id": "9849-10.11-1",
+			"sections": [
+				"10.11"
+			],
+			"quote": "Section 6.1.3 describes a RECOMMENDED padding mechanism for clients aimed at reducing potential information leakage.",
+			"level": "RECOMMENDED",
+			"applies": "client",
+			"note": [
+				"See 9849-6.1.3-2 and 9849-6.1.3-3.",
+				"The client also pads its flights with Certificate at the record layer by default (`UseEncryptedClientHelloPadding`)."
+			],
+			"tls": {
+				"note": [
+					"See 9849-6.1.3-2 and 9849-6.1.3-3.",
+					"In TLS the client pads its flights with Certificate to steps of 1024 bytes by default (`TlsClientOptionsBase.UseEncryptedClientHelloPadding`)."
+				]
+			}
+		}
+	]
+}

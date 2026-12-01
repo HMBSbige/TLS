@@ -3,6 +3,12 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="TUnit" Version="1.83.0" />
+    <PackageVersion Include="CryptoBase" Version="10.0.0" />
+    <PackageVersion Include="CryptoBase.X509" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0" />
+    <PackageVersion Include="System.Threading.RateLimiting" Version="11.0.0" />
+    <PackageVersion Include="TUnit" Version="1.90.1" />
   </ItemGroup>
 </Project>

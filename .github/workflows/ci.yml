@@ -5,40 +5,60 @@ on:
       - main
       - renovate/**
   pull_request:
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: 1
-  DOTNET_NOLOGO: 1
-  DOTNET_GENERATE_ASPNET_CERTIFICATE: false
-  NET_VERSION: 10.0.x
+  workflow_call:
+    inputs:
+      version:
+        description: Version of the package, optionally prefixed with v
+        type: string
+        required: true
 
 jobs:
-  rust-lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        run: |
-          rustup set profile minimal
-          rustup toolchain install stable --component clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "native -> target"
-      - run: cargo fmt --check
-        working-directory: native
-      - run: cargo clippy --all-targets -- -D warnings
-        working-directory: native
-
   dotnet-format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: ${{ env.NET_VERSION }}
+      - uses: ./.github/actions/setup-dotnet
       - run: dotnet format -v diag --verify-no-changes
+
+  rfc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The RFC diff and impact reports read the pull request base commit.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - uses: ./.github/actions/setup-dotnet
+      - uses: actions/cache@v6
+        with:
+          path: artifacts/rfc
+          key: rfc-texts-${{ hashFiles('rfc/upstream.lock.json') }}
+      - run: dotnet run --project eng/RfcTrace -c Release -- check
+      - run: dotnet run --project eng/RfcTrace -c Release --no-build -- report
+        if: ${{ !cancelled() }}
+      # Both advisory reports write to the job summary.
+      - name: Compare the report with the base
+        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: dotnet run --project eng/RfcTrace -c Release --no-build -- diff --base "$BASE_SHA"
+      - name: List the requirements that the changes of code affect
+        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: dotnet run --project eng/RfcTrace -c Release --no-build -- impact --base "$BASE_SHA"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: rfc-report
+          path: artifacts/rfc-reports
 
   package:
     uses: ./.github/workflows/package.yml
+    with:
+      # Empty except in a release, which passes the tag.
+      version: ${{ inputs.version }}
 
   dotnet-test:
     strategy:
@@ -51,14 +71,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: ./.github/actions/setup-dotnet
         with:
-          dotnet-version: ${{ env.NET_VERSION }}
-      - name: Install Rust
-        run: |
-          rustup set profile minimal
-          rustup toolchain install stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "native -> target"
+          package-runtimes: true
       - run: dotnet test -c Release
+
+  # Tls.Tests with the ClientHello extensions permuted for each handshake of every client whose options set no layout, which shows that no part of a handshake depends on their order.
+  # Tests that pin the library's extension order skip this run.
+  dotnet-test-permuted:
+    runs-on: ubuntu-latest
+    env:
+      TLS_TESTS_PERMUTE_EXTENSIONS: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-dotnet
+        with:
+          package-runtimes: true
+      - run: dotnet test --project tests/Tls.Tests -c Release

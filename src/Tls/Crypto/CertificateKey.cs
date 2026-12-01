@@ -1,0 +1,395 @@
+using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Rsa;
+using CryptoBase.Signatures.Ecdsa;
+using CryptoBase.Signatures.EdDsa;
+using CryptoBase.SM2;
+using CryptoBase.X509;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Tls.Crypto.Primitives;
+using Tls.Engine;
+
+namespace Tls.Crypto;
+
+/// <summary>A certificate key for handshake signatures: a local signing key or a peer's verification key.</summary>
+/// <remarks>The caller owns local keys and this instance owns imported peer keys.</remarks>
+internal sealed class CertificateKey : IDisposable
+{
+	/// <summary>The library's minimum RSA modulus length for certificate authentication, in bits (RFC 9325, Section 4.5).</summary>
+	public const int MinRsaKeySize = 2048;
+
+	/// <summary>
+	/// The signer identifier of sm2sig_sm3 handshake signatures (RFC 8998, Section 3.2.1).
+	/// Certificate verification uses a separate signer identifier, normally 1234567812345678 (RFC 8998, Section 3.2.1).
+	/// </summary>
+	//= 8998-3.2.1-3
+	private static ReadOnlySpan<byte> Sm2HandshakeId => "TLSv1.3+GM+Cipher+Suite"u8;
+
+	private static readonly SignatureAlgorithm[] PssAlgorithms = [SignatureAlgorithm.RsaPssSha256, SignatureAlgorithm.RsaPssSha384, SignatureAlgorithm.RsaPssSha512];
+
+	private readonly bool _ownsKey;
+
+	/// <summary>The algorithms that a local id-RSASSA-PSS key's parameters allow; null for other keys.</summary>
+	private readonly SignatureAlgorithm[]? _pssAlgorithms;
+
+	private CertificateKey(ISignatureKey key, CertificateKeyType type, int? rsaKeySize, bool ownsKey, SignatureAlgorithm[]? pssAlgorithms = null)
+	{
+		Key = key;
+		Type = type;
+		RsaKeySize = rsaKeySize;
+		_ownsKey = ownsKey;
+		_pssAlgorithms = pssAlgorithms;
+	}
+
+	public ISignatureKey Key { get; }
+
+	public CertificateKeyType Type { get; }
+
+	public bool IsRsa => Type is CertificateKeyType.Rsa or CertificateKeyType.RsaPss;
+
+	/// <summary>The RSA modulus length in bits; null for other keys.</summary>
+	public int? RsaKeySize { get; }
+
+	/// <summary>The supported_groups value of an ECDSA key's curve, or null for other keys.</summary>
+	/// <remarks>A TLS 1.2 server's ECDSA certificate must use a listed curve when the client sends supported_groups (RFC 8422, Section 5.3).</remarks>
+	public TlsKeyExchangeGroup? Curve => Type switch
+	{
+		CertificateKeyType.EcdsaP256 => TlsKeyExchangeGroup.Secp256r1,
+		CertificateKeyType.EcdsaP384 => TlsKeyExchangeGroup.Secp384r1,
+		CertificateKeyType.EcdsaP521 => TlsKeyExchangeGroup.Secp521r1,
+		_ => null
+	};
+
+	/// <summary>Imports the public key of a peer's leaf certificate.</summary>
+	/// <returns>The key, or null if its algorithm or curve is unsupported or its key usage lacks digitalSignature.</returns>
+	/// <exception cref="CryptographicException">The key is invalid, or its id-RSASSA-PSS parameters are not those TLS allows.</exception>
+	//= 7925-4.4.4-1 8422-2.2-1 9846-4.5.1.2-3 9846-4.5.1.3-7 10015-2-6
+	public static CertificateKey? FromPeerCertificate(Certificate certificate)
+	{
+		return AllowsSigning(certificate.KeyUsage) ? FromSubjectPublicKeyInfo(certificate.PublicKeyInfo) : null;
+	}
+
+	/// <summary>Imports a peer's certificate key or raw public key (RFC 7250), without a key usage check.</summary>
+	/// <returns>The key, or null if its algorithm or curve is unsupported.</returns>
+	/// <exception cref="CryptographicException">The key is invalid, or its id-RSASSA-PSS parameters are not those TLS allows.</exception>
+	//= 7925-4.4.4-1 8422-5.3-1 9846-4.5.1.3-7
+	public static CertificateKey? FromSubjectPublicKeyInfo(SubjectPublicKeyInfo publicKey)
+	{
+		if (GetKeyType(publicKey) is not { } type)
+		{
+			return null;
+		}
+
+		ReadOnlySpan<byte> subjectPublicKeyInfo = publicKey.Encoded.Span;
+		try
+		{
+			ISignatureKey key = type switch
+			{
+				CertificateKeyType.EcdsaP256 => EcdsaP256.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
+				CertificateKeyType.EcdsaP384 => EcdsaP384.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
+				CertificateKeyType.EcdsaP521 => EcdsaP521.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
+				//= 8998-3.2.1-2 8998-3.3.3-1
+				CertificateKeyType.Sm2 => SM2Key.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
+				CertificateKeyType.Ed25519 => Ed25519.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
+				CertificateKeyType.Ed448 => Ed448.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
+				_ => RsaPeerKeys.ImportSubjectPublicKeyInfo(publicKey)
+			};
+			return new CertificateKey(key, type, (key as RsaKey)?.ModulusBits, ownsKey: true);
+		}
+		catch (ArgumentException exception)
+		{
+			// EC keys refuse points off the curve, EdDSA keys non-canonical points (RFC 8032, Sections 5.1.3 and 5.2.3), and RsaPeerKeys id-RSASSA-PSS parameters that TLS forbids (RFC 9846, Section 4.3.3).
+			throw new CryptographicException("The certificate key is invalid.", exception);
+		}
+		catch (NotSupportedException exception)
+		{
+			// RsaKey refuses moduli under 512 or over 16384 bits and public exponents over 33 bits.
+			throw new CryptographicException("The certificate key is outside the sizes that the library verifies with.", exception);
+		}
+	}
+
+	/// <summary>Wraps a caller-owned private key for certificate or raw public key authentication (RFC 7250).</summary>
+	/// <remarks>
+	/// <para>
+	/// The key signs once to prove it holds the private key, with the first algorithm it supports in <see cref="SignatureSchemes.AlgorithmsOf" />.
+	/// A key that supports only some of them, as in a KMS or an HSM, is accepted.
+	/// If an rsaEncryption key cannot sign with RSASSA-PSS, the probe retries with a supported RSASSA-PKCS1-v1_5 algorithm, for devices that lack RSASSA-PSS, such as some TPMs and smart cards.
+	/// Such a key signs 1.2 handshakes with rsa_pkcs1_* and 1.3 client CertificateVerify messages with the RFC 9963 code points.
+	/// A key that prompts the user may prompt twice.
+	/// </para>
+	/// <para>An id-RSASSA-PSS key signs only RSASSA-PSS, with the hashes its parameters allow.</para>
+	/// <para>
+	/// An SM2 key must be CryptoBase's <see cref="SM2Key" />: sm2sig_sm3 needs the signer identifier of RFC 8998, Section 3.2.1, which <see cref="ISignatureKey.Sign" /> cannot pass.
+	/// </para>
+	/// <para>
+	/// Error messages call the key by <paramref name="owner" />, such as "The certificate's", and an <see cref="ArgumentException" /> names <paramref name="paramName" />.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="ArgumentException"><paramref name="key" /> holds no private key, fails to sign, or exports a SubjectPublicKeyInfo that is not DER.</exception>
+	/// <exception cref="NotSupportedException">
+	/// The key type or its id-RSASSA-PSS parameters are unsupported, an rsaEncryption key lacks NULL parameters, an SM2 key is not an <see cref="SM2Key" />, an RSA modulus is shorter than <see cref="MinRsaKeySize" /> bits, or the key supports none of its type's algorithms.
+	/// </exception>
+	/// <exception cref="ObjectDisposedException"><paramref name="key" /> has been disposed.</exception>
+	//= 5246-7.4.2-15 5246-D.3-C1 8422-5.10-3 9325-4.2-4 9325-4.5-3 9846-4.5.1.2-4 9846-C.3-1
+	public static CertificateKey FromLocalKey(ISignatureKey key, string paramName, string owner)
+	{
+		if (!key.HasPrivateKey)
+		{
+			throw new ArgumentException($"{owner} key needs its private key.", paramName);
+		}
+
+		byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
+		int length = key.ExportSubjectPublicKeyInfo(encoded);
+		SubjectPublicKeyInfo subjectPublicKeyInfo;
+		try
+		{
+			subjectPublicKeyInfo = SubjectPublicKeyInfo.Decode(encoded.AsSpan(0, length));
+		}
+		catch (ArgumentException exception)
+		{
+			throw new ArgumentException($"{owner} key exports a SubjectPublicKeyInfo that is not DER.", paramName, exception);
+		}
+
+		CertificateKeyType type = GetKeyType(subjectPublicKeyInfo) ?? throw new NotSupportedException($"{owner} key must be ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, or RSA.");
+		//= 8998-3.2.1-3
+		if (type is CertificateKeyType.Sm2 && key is not SM2Key)
+		{
+			throw new NotSupportedException($"{owner} SM2 key must be CryptoBase's SM2Key: sm2sig_sm3 signs with the identifier of RFC 8998, Section 3.2.1, which ISignatureKey.Sign has no parameter for.");
+		}
+
+		SignatureAlgorithm[]? pssAlgorithms = type is CertificateKeyType.RsaPss ? GetPssAlgorithms(subjectPublicKeyInfo, owner) : null;
+		int? rsaKeySize = subjectPublicKeyInfo.GetRsaKeySize();
+		if (type is CertificateKeyType.Rsa && rsaKeySize is null)
+		{
+			throw new NotSupportedException($"{owner} key is rsaEncryption without the NULL parameters that RFC 3279, Section 2.3.1 requires.");
+		}
+
+		if (rsaKeySize is int bits and < MinRsaKeySize)
+		{
+			throw new NotSupportedException($"{owner} RSA key has {bits} bits; RFC 9325, Section 4.5 requires at least {MinRsaKeySize}.");
+		}
+
+		CertificateKey local = new(key, type, rsaKeySize, ownsKey: false, pssAlgorithms);
+		ProvePrivateKey(local, paramName, owner);
+		return local;
+	}
+
+	/// <summary>Whether <paramref name="key" /> exports <paramref name="subjectPublicKeyInfo" />, byte for byte.</summary>
+	/// <exception cref="ObjectDisposedException"><paramref name="key" /> has been disposed.</exception>
+	public static bool HasSubjectPublicKeyInfo(ISignatureKey key, ReadOnlySpan<byte> subjectPublicKeyInfo)
+	{
+		if (key.SubjectPublicKeyInfoLength != subjectPublicKeyInfo.Length)
+		{
+			return false;
+		}
+
+		byte[] encoded = new byte[subjectPublicKeyInfo.Length];
+		return key.ExportSubjectPublicKeyInfo(encoded) == encoded.Length && subjectPublicKeyInfo.SequenceEqual(encoded);
+	}
+
+	/// <summary>
+	/// Whether the key makes or verifies <paramref name="algorithm" />, within a local id-RSASSA-PSS key's parameters.
+	/// A peer's RsaKey enforces its parameters itself.
+	/// </summary>
+	/// <remarks>
+	/// A local key is application code.
+	/// It runs outside the engine call mark (<see cref="EngineCall.EnterApplicationCode" />), and anything but a CryptographicException that it throws within an engine call is wrapped as an <see cref="ApplicationFailure" />.
+	/// </remarks>
+	//= 9846-4.3.3-12
+	public bool Supports(SignatureAlgorithm algorithm)
+	{
+		return (_ownsKey ? Key.Supports(algorithm) : LocalKeySupports(algorithm)) && ParametersAllow(algorithm);
+	}
+
+	private bool LocalKeySupports(SignatureAlgorithm algorithm)
+	{
+		using EngineCall.Scope application = EngineCall.EnterApplicationCode(out bool withinCall);
+		try
+		{
+			return Key.Supports(algorithm);
+		}
+		catch (Exception exception) when (withinCall && exception is not CryptographicException)
+		{
+			throw new ApplicationFailure(exception);
+		}
+	}
+
+	private bool ParametersAllow(SignatureAlgorithm algorithm)
+	{
+		return _pssAlgorithms is null || Array.IndexOf(_pssAlgorithms, algorithm) >= 0;
+	}
+
+	/// <remarks>
+	/// <para>sm2sig_sm3 signs with the TLS 1.3 identifier (RFC 8998, Section 3.2.1), which needs an <see cref="SM2Key" />.</para>
+	/// <para>
+	/// The key runs as application code outside the engine call mark (<see cref="EngineCall.EnterApplicationCode" />), so library calls it makes behave as anywhere else.
+	/// The failures that <see cref="HandshakeContext.Sign" /> maps (CryptographicException, ArgumentException, InvalidOperationException, NotSupportedException) propagate unchanged; anything else thrown within an engine call is wrapped as an <see cref="ApplicationFailure" />.
+	/// </para>
+	/// </remarks>
+	//= 5246-4.7-1 5246-4.7-2 8422-5.10-3 9963-4-1 9963-4-2
+	public byte[] Sign(SignatureScheme scheme, ReadOnlySpan<byte> content)
+	{
+		SignatureAlgorithm algorithm = SignatureSchemes.GetAlgorithm(scheme);
+		byte[] signature;
+		int length;
+		using (EngineCall.Scope application = EngineCall.EnterApplicationCode(out bool withinCall))
+		{
+			try
+			{
+				signature = new byte[Key.GetMaxSignatureLength(algorithm)];
+				//= 8998-3.2.1-3
+				length = scheme is SignatureScheme.Sm2SigSm3
+					? (Key as SM2Key ?? throw new NotSupportedException("Only an SM2Key makes sm2sig_sm3 signatures.")).Sign(content, signature, Sm2HandshakeId)
+					: Key.Sign(algorithm, content, signature);
+			}
+			catch (Exception exception) when (withinCall && exception is not (CryptographicException or ArgumentException or InvalidOperationException or NotSupportedException))
+			{
+				throw new ApplicationFailure(exception);
+			}
+		}
+
+		return length == signature.Length ? signature : signature.AsSpan(0, length).ToArray();
+	}
+
+	/// <remarks>
+	/// The legacy RSASSA-PKCS1-v1_5 code points require a DigestInfo with NULL parameters (RFC 9963, Section 4); 1.2's rsa_pkcs1_* also accept it without them (RFC 5246, Section 4.7).
+	/// sm2sig_sm3 verifies with the TLS 1.3 identifier (RFC 8998, Section 3.2.1).
+	/// A peer's RSA and SM2 keys are always an <see cref="RsaKey" /> and an <see cref="SM2Key" />.
+	/// </remarks>
+	//= 5246-4.7-3 8422-5.10-3 9963-4-1 9963-4-3
+	public bool Verify(SignatureScheme scheme, ReadOnlySpan<byte> content, ReadOnlySpan<byte> signature)
+	{
+		SignatureAlgorithm algorithm = SignatureSchemes.GetAlgorithm(scheme);
+		if (SignatureSchemes.IsLegacy(scheme))
+		{
+			return Key is RsaKey rsa && RsaPeerKeys.VerifyPkcs1WithNullParameters(rsa, algorithm, content, signature);
+		}
+
+		//= 8998-3.2.1-3
+		if (scheme is SignatureScheme.Sm2SigSm3)
+		{
+			return Key is SM2Key sm2 && sm2.Verify(content, signature, Sm2HandshakeId);
+		}
+
+		return Key.Verify(algorithm, content, signature);
+	}
+
+	/// <summary>
+	/// Whether a 1.2 suite authenticates with the key: ECDHE_ECDSA needs ECDSA, Ed25519 or Ed448, and ECDHE_RSA needs RSA (RFC 8422, Sections 2.1 and 5.3).
+	/// SM2 signs only TLS 1.3 handshakes (RFC 8998, Section 3.2.1).
+	/// </summary>
+	//= 5246-7.4.2-2 5246-7.4.2-8 8422-2.1-1
+	public bool Authenticates(KeyExchangeKind keyExchange)
+	{
+		return keyExchange switch
+		{
+			//= 8998-3.2.1-C1
+			KeyExchangeKind.EcdheEcdsa => !IsRsa && Type is not CertificateKeyType.Sm2,
+			KeyExchangeKind.EcdheRsa => IsRsa,
+			_ => false
+		};
+	}
+
+	public void Dispose()
+	{
+		if (_ownsKey)
+		{
+			Key.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// Whether a key usage extension, null when absent, allows handshake signatures (RFC 9846, Section 4.5.1.2; RFC 5246, Sections 7.4.2 and 7.4.6; RFC 5280, Section 4.2.1.3).
+	/// </summary>
+	//= 7925-4.4.4-5 8422-2.2-1 9846-4.5.1.2-3 10015-2-6
+	public static bool AllowsSigning(X509KeyUsageFlags? keyUsage)
+	{
+		return keyUsage is not { } usages || usages.HasFlag(X509KeyUsageFlags.DigitalSignature);
+	}
+
+	/// <summary>Signs once to prove the private key, as <see cref="FromLocalKey" /> describes.</summary>
+	/// <remarks>
+	/// The candidates are those a handshake may sign with, so loading demands no more of a key than a handshake does.
+	/// An rsaEncryption key that fails RSASSA-PSS retries once with its first supported RSASSA-PKCS1-v1_5 algorithm, as its handshakes do.
+	/// Other hashes are not tried: the hash does not decide whether a device makes RSASSA-PSS.
+	/// </remarks>
+	//= 9963-3-5
+	private static void ProvePrivateKey(CertificateKey local, string paramName, string owner)
+	{
+		SignatureAlgorithm[] candidates = Array.FindAll(SignatureSchemes.AlgorithmsOf(local.Type), local.ParametersAllow);
+		SignatureAlgorithm[] supported = Array.FindAll(candidates, local.Supports);
+		if (supported.Length is 0)
+		{
+			throw new NotSupportedException($"{owner} key supports none of {string.Join(", ", candidates)}.");
+		}
+
+		int fallback = local.Type is CertificateKeyType.Rsa && IsPss(supported[0]) ? Array.FindIndex(supported, static algorithm => !IsPss(algorithm)) : -1;
+		SignatureAlgorithm[] attempts = fallback < 0 ? [supported[0]] : [supported[0], supported[fallback]];
+		for (int i = 0; ; ++i)
+		{
+			try
+			{
+				byte[] signature = new byte[local.Key.GetMaxSignatureLength(attempts[i])];
+				_ = local.Key.Sign(attempts[i], [], signature);
+				return;
+			}
+			catch (Exception exception) when (exception is CryptographicException or NotSupportedException or InvalidOperationException and not ObjectDisposedException)
+			{
+				if (i == attempts.Length - 1)
+				{
+					throw new ArgumentException($"{owner} key needs its private key, and failed to sign with it.", paramName, exception);
+				}
+			}
+		}
+	}
+
+	private static bool IsPss(SignatureAlgorithm algorithm)
+	{
+		return Array.IndexOf(PssAlgorithms, algorithm) >= 0;
+	}
+
+	/// <summary>
+	/// The RSASSA-PSS algorithms that a local id-RSASSA-PSS key's parameters allow, as a peer would verify them: every hash when the parameters are absent, otherwise the one they name, with MGF1 of that hash and a salt of its length (RFC 9846, Section 4.3.3).
+	/// </summary>
+	/// <exception cref="NotSupportedException">The parameters are not ones that TLS allows.</exception>
+	//= 9846-4.3.3-9 9846-4.3.3-12
+	private static SignatureAlgorithm[] GetPssAlgorithms(SubjectPublicKeyInfo subjectPublicKeyInfo, string owner)
+	{
+		try
+		{
+			using RsaKey publicKey = RsaPeerKeys.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo);
+			return Array.FindAll(PssAlgorithms, publicKey.Supports);
+		}
+		catch (ArgumentException exception)
+		{
+			throw new NotSupportedException($"{owner} key is id-RSASSA-PSS with parameters that TLS does not allow: present, they must name SHA-256, SHA-384 or SHA-512, MGF1 with the same hash and a salt as long as the hash (RFC 9846, Section 4.3.3).", exception);
+		}
+	}
+
+	/// <summary>
+	/// Recognizes rsaEncryption, id-RSASSA-PSS, id-ecPublicKey on supported named curves (RFC 5480, Section 2.1.1), including sm2p256v1 (RFC 8998, Section 3.2.1), and id-Ed25519 or id-Ed448 with absent parameters (RFC 8410, Section 3).
+	/// </summary>
+	/// <remarks>
+	/// An RSA key counts by its algorithm alone: <see cref="RsaPeerKeys" /> refuses the parameters that TLS does not allow as it imports the key, so such a key is bad_certificate rather than unsupported_certificate.
+	/// </remarks>
+	/// <returns>The type, or null for another algorithm or curve.</returns>
+	//= 8422-5.3-1 8422-5.9-1 8422-5.9-2 8422-5.9-6 8998-3.2.1-1 9846-4.3.3-1 9846-4.3.3-8 9846-4.3.3-10 10015-2-6
+	public static CertificateKeyType? GetKeyType(SubjectPublicKeyInfo key)
+	{
+		return key.Algorithm.Oid switch
+		{
+			RsaPeerKeys.RsaEncryptionOid => CertificateKeyType.Rsa,
+			RsaPeerKeys.RsassaPssOid => CertificateKeyType.RsaPss,
+			_ => key.KeyAlgorithm switch
+			{
+				PublicKeyAlgorithm.EcdsaP256 => CertificateKeyType.EcdsaP256,
+				PublicKeyAlgorithm.EcdsaP384 => CertificateKeyType.EcdsaP384,
+				PublicKeyAlgorithm.EcdsaP521 => CertificateKeyType.EcdsaP521,
+				PublicKeyAlgorithm.SM2 => CertificateKeyType.Sm2,
+				PublicKeyAlgorithm.Ed25519 => CertificateKeyType.Ed25519,
+				PublicKeyAlgorithm.Ed448 => CertificateKeyType.Ed448,
+				_ => null
+			}
+		};
+	}
+}

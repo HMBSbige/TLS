@@ -1,0 +1,174 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7301,
+	"title": "Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension",
+	"scope": {
+		"include": [
+			"1-8"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Implementers and document editors who intend to extend the protocol identifier registry by adding new protocol identifiers should consider that in TLS versions 1.2 and below the client sends these identifiers in the clear.",
+					"They should also consider that, for at least the next decade, it is expected that browsers would normally use these earlier versions of TLS in the initial ClientHello.",
+					"Care must be taken when such identifiers may leak personally identifiable information, or when such leakage may lead to profiling or to leaking of sensitive information."
+				],
+				"reason": "Advice to those who define protocol identifiers; the library sends only the identifiers that the application configures."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: RFC 8447 renames the registry and changes no requirement",
+				"- **Scope**: (D)TLS 1.2 and 1.3. In 1.3 the response goes in EncryptedExtensions, so this report reads \"ServerHello\" as EncryptedExtensions there"
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "7301-3.1-1",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A new extension type (\"application_layer_protocol_negotiation(16)\") is defined and MAY be included by the client in its \"ClientHello\" message.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"The client sends the extension when `ApplicationProtocols` is configured, in the configured order.",
+				"With ECH, the ClientHelloOuter sends `EncryptedClientHelloOuterApplicationProtocols` instead."
+			]
+		},
+		{
+			"id": "7301-3.1-2",
+			"sections": [
+				"3.1"
+			],
+			"quote": "The \"extension_data\" field of the (\"application_layer_protocol_negotiation(16)\") extension SHALL contain a \"ProtocolNameList\" value.",
+			"level": "SHALL",
+			"applies": "both",
+			"note": [
+				"Encoding and parsing follow ProtocolNameList, and an empty list gets decode_error.",
+				"A client list that cannot fit in a ClientHello makes creating the context throw ArgumentException, so no list is ever cut short."
+			]
+		},
+		{
+			"id": "7301-3.1-3",
+			"sections": [
+				"3.1"
+			],
+			"quote": "Empty strings MUST NOT be included",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "An empty name in the configuration makes creating the context throw ArgumentException, and an empty name received gets decode_error."
+		},
+		{
+			"id": "7301-3.1-4",
+			"sections": [
+				"3.1"
+			],
+			"quote": "and byte strings MUST NOT be truncated.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "A name longer than 255 bytes is refused when the context is created, and is never truncated."
+		},
+		{
+			"id": "7301-3.1-5",
+			"sections": [
+				"3.1"
+			],
+			"quote": "Servers that receive a ClientHello containing the \"application_layer_protocol_negotiation\" extension MAY return a suitable protocol selection response to the client.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "The server responds only when `ApplicationProtocols` is configured."
+		},
+		{
+			"id": "7301-3.1-6",
+			"sections": [
+				"3.1"
+			],
+			"quote": "A new ServerHello extension type (\"application_layer_protocol_negotiation(16)\") MAY be returned to the client within the extended ServerHello message.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "The response goes in ServerHello for (D)TLS 1.2 and in EncryptedExtensions for (D)TLS 1.3."
+		},
+		{
+			"id": "7301-3.1-7",
+			"sections": [
+				"3.1"
+			],
+			"quote": "except that the \"ProtocolNameList\" MUST contain exactly one \"ProtocolName\".",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The server writes only the protocol it selects.",
+				"The client answers illegal_parameter to more than one name or to a name it did not offer (`EngineCore.ClientHandshake.AcceptServerExtension`, `Rfc7301AlpnTests.ServerSelectingAProtocolOutsideTheOffer_IsRefused`)."
+			]
+		},
+		{
+			"id": "7301-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "In that case, the server SHOULD select the most highly preferred protocol that it supports and that is also advertised by the client.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": "The server takes the first protocol in its own list that the client also offers, and negotiates again on resumption."
+		},
+		{
+			"id": "7301-3.2-2",
+			"sections": [
+				"3.2"
+			],
+			"quote": "In the event that the server supports no protocols that the client advertises, then the server SHALL respond with a fatal \"no_application_protocol\" alert.",
+			"level": "SHALL",
+			"applies": "server",
+			"note": "In (D)TLS 1.3 the protocol is selected before the handshake keys exist, so the alert goes in plaintext and the client can read it."
+		},
+		{
+			"id": "7301-3.2-3",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The protocol identified in the \"application_layer_protocol_negotiation\" extension type in the ServerHello SHALL be definitive for the connection, until renegotiated.",
+			"level": "SHALL",
+			"applies": "both",
+			"note": "The protocol is decided once per handshake, and `NegotiatedApplicationProtocol` does not change, as the library does not support renegotiation."
+		},
+		{
+			"id": "7301-3.2-4",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The server SHALL NOT respond with a selected protocol and subsequently use a different protocol for application data exchange.",
+			"level": "SHALL NOT",
+			"applies": "server",
+			"note": "The library does not interpret application data, and the selected protocol does not change within a connection."
+		},
+		{
+			"id": "7301-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "If any of these apply to this new protocol identifier, the identifier SHOULD NOT be used in TLS configurations where it would be visible in the clear",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"This addresses those who define identifiers and configure deployments; the application chooses the identifiers.",
+				"With ECH, `EncryptedClientHelloOuterApplicationProtocols` can hide the real list."
+			]
+		},
+		{
+			"id": "7301-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "and documents specifying such protocol identifiers SHOULD recommend against such unsafe use.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains specifications, not implementations."
+		}
+	]
+}

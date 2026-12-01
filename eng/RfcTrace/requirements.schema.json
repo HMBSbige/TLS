@@ -1,0 +1,178 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "Requirement file",
+	"description": "rfc/rfcNNNN.json: the requirements of one RFC and how its report is laid out. Format with: dotnet run --project eng/RfcTrace -- format",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["rfc", "title"],
+	"properties": {
+		"$schema": { "type": "string" },
+		"rfc": { "type": "integer", "description": "The number of the RFC." },
+		"title": { "type": "string", "description": "The title of the RFC, as the RFC Editor gives it." },
+		"protocols": { "$ref": "#/$defs/protocols", "description": "The protocols that the requirements concern unless they say otherwise; none means both, so it is given only for an RFC of one protocol, such as [\"dtls\"]." },
+		"scope": { "$ref": "#/$defs/scope" },
+		"reports": {
+			"type": "array",
+			"description": "Report parts, defaulting to one report named rfcNNNN.",
+			"items": { "$ref": "#/$defs/reportPart" }
+		},
+		"prose": {
+			"type": "array",
+			"description": "File-level prose shared by report parts, with section-specific prose placed in the matching part.",
+			"items": { "$ref": "#/$defs/proseSection" }
+		},
+		"requirements": {
+			"type": "array",
+			"items": { "$ref": "#/$defs/requirement" }
+		}
+	},
+	"$defs": {
+		"text": {
+			"description": "Handwritten text as a string or an array with one sentence per element (one Markdown line for prose).",
+			"oneOf": [
+				{ "type": "string" },
+				{ "type": "array", "items": { "type": "string" } }
+			]
+		},
+		"protocols": {
+			"type": "array",
+			"description": "Applicable protocols, each listed once, using tls for streams and dtls for datagrams.",
+			"minItems": 1,
+			"uniqueItems": true,
+			"items": { "$ref": "#/$defs/protocol" }
+		},
+		"protocol": { "enum": ["tls", "dtls"] },
+		"status": {
+			"description": "None derives it: from the children that concern the protocol for a rollup, else conforming with an anchor or a basis.",
+			"enum": ["conforming", "not-applicable", "optional-unimplemented", "superseded", "partial", "deviation", "unimplemented"]
+		},
+		"severity": { "enum": ["high", "medium", "low"], "description": "Required for a written status of partial, deviation or unimplemented." },
+		"assessment": {
+			"type": "object",
+			"description": "The assessment of the requirement for one protocol, where it differs from the main fields, which then hold that of the other protocol. It replaces the main status, reason, basis, severity, fix, supersededBy and untestable as a whole, and is checked and derives its status as they do. Without a note, the protocol takes the main one.",
+			"additionalProperties": false,
+			"properties": {
+				"status": { "$ref": "#/$defs/status" },
+				"reason": { "$ref": "#/$defs/text", "description": "Why the status is what it is; required for a written status other than conforming." },
+				"basis": { "$ref": "#/$defs/text", "description": "Explains conformance without a source anchor." },
+				"severity": { "$ref": "#/$defs/severity" },
+				"fix": { "$ref": "#/$defs/text", "description": "Remediation required for a written status of partial, deviation or unimplemented." },
+				"supersededBy": { "$ref": "#/$defs/text", "description": "The erratum or RFC that superseded the sentence; required for superseded." },
+				"untestable": { "$ref": "#/$defs/text", "description": "Why no test can verify the requirement in this protocol; only for a conforming or partial requirement that is not a rollup and has no [Covers] test over this protocol." },
+				"note": { "$ref": "#/$defs/text", "description": "Replaces the main note for this protocol." }
+			}
+		},
+		"sectionRange": {
+			"type": "string",
+			"description": "A section or a range of sections: 4.2.1, 1-14, A-D.",
+			"pattern": "^(?:\\d{1,2}(?:\\.\\d+)*|[A-Z](?:\\.\\d+)*)(?:-(?:\\d{1,2}(?:\\.\\d+)*|[A-Z](?:\\.\\d+)*))?$"
+		},
+		"scope": {
+			"type": "object",
+			"description": "Sections checked for uncovered BCP 14 keywords, including lowercase must, should and shall in sentences without uppercase keywords when the boilerplate of the RFC cites RFC 2119 alone.",
+			"additionalProperties": false,
+			"properties": {
+				"include": { "type": "array", "items": { "$ref": "#/$defs/sectionRange" } },
+				"exclude": { "type": "array", "items": { "$ref": "#/$defs/scopeExclusion" } }
+			}
+		},
+		"scopeExclusion": {
+			"type": "object",
+			"description": "Sections or sentences of the scope that need no requirement, with the reason.",
+			"additionalProperties": false,
+			"required": ["reason"],
+			"properties": {
+				"sections": { "type": "array", "items": { "$ref": "#/$defs/sectionRange" } },
+				"quotes": { "type": "array", "items": { "type": "string" } },
+				"reason": { "$ref": "#/$defs/text" }
+			}
+		},
+		"reportPart": {
+			"type": "object",
+			"description": "A report of part of the file.",
+			"additionalProperties": false,
+			"required": ["name", "title"],
+			"properties": {
+				"name": { "type": "string", "description": "The file name of the report, without .md: rfc9147-part1." },
+				"title": { "type": "string" },
+				"sections": { "type": "array", "description": "Sections and ranges whose requirements the report lists; none means all.", "items": { "$ref": "#/$defs/sectionRange" } },
+				"prose": { "type": "array", "description": "Prose of this report only, after that of the file.", "items": { "$ref": "#/$defs/proseSection" } },
+				"related": { "type": "array", "description": "Requirements of other RFCs that the report lists as well.", "items": { "$ref": "#/$defs/relatedView" } }
+			}
+		},
+		"relatedView": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["heading"],
+			"properties": {
+				"heading": { "type": "string" },
+				"intro": { "$ref": "#/$defs/text", "description": "Markdown lines before the table." },
+				"ids": { "type": "array", "items": { "type": "string" } },
+				"notes": { "type": "array", "description": "Notes on some of the requirements, which the report adds to their notes in this view only.", "items": { "$ref": "#/$defs/relatedNote" } }
+			}
+		},
+		"relatedNote": {
+			"type": "object",
+			"description": "Explains how a listed requirement relates to this report.",
+			"additionalProperties": false,
+			"required": ["id", "note"],
+			"properties": {
+				"id": { "type": "string", "description": "One of the IDs of the view." },
+				"note": { "$ref": "#/$defs/text" }
+			}
+		},
+		"proseSection": {
+			"type": "object",
+			"description": "A section of hand-written Markdown in a report.",
+			"additionalProperties": false,
+			"properties": {
+				"heading": { "type": "string", "description": "Without one, the text continues under the title or the previous heading." },
+				"section": { "type": "string", "description": "Places the prose right before the first requirement or convention of this section or its subsections, which splits the table there. Without section, beforeConventions or atEnd, the prose goes before the summary." },
+				"beforeConventions": { "type": "boolean", "description": "Places the prose before the table of conventions, as its heading (which replaces Conventions) and introduction." },
+				"atEnd": { "type": "boolean", "description": "Places the prose after the tables." },
+				"body": { "$ref": "#/$defs/text" }
+			}
+		},
+		"requirement": {
+			"type": "object",
+			"description": "An RFC requirement and the library's assessment of it.",
+			"additionalProperties": false,
+			"required": ["id"],
+			"properties": {
+				"id": {
+					"type": "string",
+					"description": "RFC-section-number, RFC-section-Cnumber, RFC-Cnumber or RFC-Dnumber; never reused.",
+					"pattern": "^\\d{4,5}-(?:(?:\\d{1,2}(?:\\.\\d+)*|[A-Z](?:\\.\\d+)*)-C?\\d+|[CD]\\d+)$"
+				},
+				"kind": {
+					"description": "None for a sentence with a BCP 14 keyword; convention for one without that constrains all the same; rollup for a row that sums up others.",
+					"enum": ["convention", "rollup"]
+				},
+				"sections": {
+					"type": "array",
+					"description": "Source sections such as 4.2.1, A.1 or rfc9846#4.3 may include a table N suffix; a section-qualified ID must match the first section.",
+					"items": { "type": "string", "pattern": "^(?:rfc\\d{4,5}#)?(?:\\d{1,2}(?:\\.\\d+)*|[A-Z](?:\\.\\d+)*)(?: table \\d{1,3})?$" }
+				},
+				"quote": { "type": "string", "description": "Quoted RFC text with omissions marked by ..., …, [...] or […]." },
+				"summary": { "$ref": "#/$defs/text", "description": "Requirement summary, mandatory when the quote is absent." },
+				"level": {
+					"description": "The BCP 14 keyword; a convention may go without.",
+					"enum": ["MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", "OPTIONAL"]
+				},
+				"applies": { "enum": ["client", "server", "both"] },
+				"protocols": { "$ref": "#/$defs/protocols", "description": "The protocols the requirement concerns, some of those of its file; none means those of the file." },
+				"status": { "$ref": "#/$defs/status" },
+				"reason": { "$ref": "#/$defs/text", "description": "Why the status is what it is; required for a written status other than conforming." },
+				"basis": { "$ref": "#/$defs/text", "description": "Explains conformance without a source anchor." },
+				"severity": { "$ref": "#/$defs/severity" },
+				"fix": { "$ref": "#/$defs/text", "description": "Remediation required for a written status of partial, deviation or unimplemented." },
+				"supersededBy": { "$ref": "#/$defs/text", "description": "The erratum or RFC that superseded the sentence; required for superseded." },
+				"children": { "type": "array", "description": "Child requirement IDs whose statuses are aggregated for each protocol they concern.", "items": { "type": "string" } },
+				"untestable": { "$ref": "#/$defs/text", "description": "Explains why a conforming or partial non-rollup requirement cannot be directly tested for the protocols that take the main fields, as it cannot be triggered in practice, cannot be observed from outside or cannot be broken; only for one without a [Covers] test over them." },
+				"note": { "$ref": "#/$defs/text" },
+				"tls": { "$ref": "#/$defs/assessment", "description": "Overrides the main assessment for TLS on a dual-protocol requirement, leaving the main fields for DTLS." },
+				"dtls": { "$ref": "#/$defs/assessment", "description": "Overrides the main assessment for DTLS on a dual-protocol requirement, leaving the main fields for TLS; not with tls." }
+			}
+		}
+	}
+}

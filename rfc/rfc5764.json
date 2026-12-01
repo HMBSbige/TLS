@@ -1,0 +1,649 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 5764,
+	"title": "Datagram Transport Layer Security (DTLS) Extension to Establish Keys for the Secure Real-time Transport Protocol (SRTP)",
+	"protocols": [
+		"dtls"
+	],
+	"scope": {
+		"include": [
+			"1-B"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"Which side is the DTLS client and which side is the DTLS server must be established via some out-of-band mechanism such as SDP."
+				],
+				"reason": "The application decides, by SDP or otherwise, whether to create a client or a server."
+			},
+			{
+				"quotes": [
+					"Note that because the SRTP packets are cryptographically protected, such a translator must either share keying material with one endpoint or refrain from modifying the packets in a way which would cause the integrity check to fail.",
+					"There are two error cases that should be considered.",
+					"The keys should be maintained for the duration of the maximum segment lifetime (MSL).",
+					"If an MKI is used, then the receiver should use the corresponding set of keys to process an incoming packet."
+				],
+				"reason": "These concern RTP translators and the SRTP receiver, not the library."
+			},
+			{
+				"quotes": [
+					"New SRTPProtectionProfile values must be defined according to the \"Specification Required\" policy as defined by RFC 5226 [RFC5226]."
+				],
+				"reason": "This binds IANA and the authors of new profiles."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: RFC 7983 and RFC 9443 rewrite the demultiplexing rules of RFC 5764, Section 5.1.2, which affects only 5764-5.1.2-1 and 5764-5.1.2-2, both not-applicable.",
+				"- **Errata**: 3971 (Verified) corrects the alert name, so 5764-4.1.3-7 is superseded, and 4788 (Verified) says that the exporter uses no context, as the library does. The other errata concern only SRTP implementations or editorial text",
+				"- **Scope**: DTLS 1.2 and DTLS 1.3. The use_srtp answer goes in ServerHello in DTLS 1.2 and in EncryptedExtensions in DTLS 1.3, and the keys come from the exporter of each version",
+				"",
+				"**The scope of the library**: the library negotiates the profile of use_srtp (`DtlsSrtpProfile`: 0x0001, 0x0002, 0x0007, 0x0008) and exports the keys after the handshake with `ExportKeyingMaterial(\"EXTRACTOR-dtls_srtp\"u8, ...)` and no context. SRTP packet protection, demultiplexing, SSRCs and key lifetime belong to the application and its SRTP stack. Requirements on those are not-applicable."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "5764-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "It is RECOMMENDED that symmetric RTP be used with DTLS-SRTP.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the RTP deployment."
+		},
+		{
+			"id": "5764-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "RTP and RTCP traffic MAY be multiplexed on a single UDP port [RFC5761].",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains how the application arranges its ports."
+		},
+		{
+			"id": "5764-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "There MUST be a separate DTLS-SRTP session for each distinct pair of source and destination ports used by a media session",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application uses one `DtlsEngine` or `DtlsTransport` for each pair of ports."
+		},
+		{
+			"id": "5764-3-4",
+			"sections": [
+				"3"
+			],
+			"quote": "As an optimization, the DTLS-SRTP implementation SHOULD use the following strategy: a single DTLS association is established, and all other DTLS associations wait until that connection is established before proceeding with their handshakes.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application orders its associations, and later ones can resume with a ticket."
+		},
+		{
+			"id": "5764-3-5",
+			"sections": [
+				"3"
+			],
+			"quote": "The SRTP implementation MUST ensure that all of the synchronization source (SSRC) values for all of the RTP sources originating from the same device over the same channel are distinct",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "5764-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "This extension MUST only be used when the data being transported is RTP or RTCP [RFC3550].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application decides: use_srtp is offered or accepted only when `SrtpProfiles` is configured."
+		},
+		{
+			"id": "5764-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "Data other than RTP/RTCP (i.e., TLS control messages) MUST use ordinary DTLS framing",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Every handshake message, alert and ACK that the library sends is an ordinary DTLS record."
+		},
+		{
+			"id": "5764-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "and MUST be placed in separate datagrams from SRTP data.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The datagrams of `DrainPendingOutput` hold only DTLS records, and the application sends SRTP itself."
+		},
+		{
+			"id": "5764-4.1-4",
+			"sections": [
+				"4.1"
+			],
+			"quote": "When an MKI is established in a DTLS-SRTP session, it MUST apply for all of the SSRCs within that session",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library never negotiates an MKI, and the SRTP implementation manages SSRCs."
+		},
+		{
+			"id": "5764-4.1.1-1",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "The client MUST fill the extension_data field of the \"use_srtp\" extension with an UseSRTPData value",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client lists the profiles in the configured order with an empty srtp_mki."
+		},
+		{
+			"id": "5764-4.1.1-2",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "If the server is willing to accept the use_srtp extension, it MUST respond with its own \"use_srtp\" extension in the ExtendedServerHello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "In DTLS 1.3 the answer is in EncryptedExtensions."
+		},
+		{
+			"id": "5764-4.1.1-3",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "The extension_data field MUST contain a UseSRTPData value with a single SRTPProtectionProfile value that the server has chosen for use with this connection.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The server writes one profile, and the client answers illegal_parameter to any other number."
+		},
+		{
+			"id": "5764-4.1.1-4",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "The server MUST NOT select a value that the client has not offered.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The server takes the first of its own profiles that the client offers, and the client answers illegal_parameter to a profile it did not offer."
+		},
+		{
+			"id": "5764-4.1.1-5",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "If there is no shared profile, the server SHOULD NOT return the use_srtp extension at which point the connection falls back to the negotiated DTLS cipher suite.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": "The server sends no answer, the handshake completes, and `NegotiatedSrtpProfile` is null."
+		},
+		{
+			"id": "5764-4.1.1-6",
+			"sections": [
+				"4.1.1"
+			],
+			"quote": "If that is not acceptable, the server SHOULD return an appropriate DTLS alert.",
+			"level": "SHOULD",
+			"applies": "server",
+			"note": [
+				"With `SrtpRequired`, either endpoint aborts with handshake_failure when no profile is negotiated.",
+				"It is off by default, so the library falls back as in 5764-4.1.1-5."
+			]
+		},
+		{
+			"id": "5764-4.1.2-1",
+			"sections": [
+				"4.1.2"
+			],
+			"quote": "Applications using DTLS-SRTP SHOULD coordinate the SRTP Protection Profiles between the DTLS-SRTP session that protects an RTP flow and the DTLS-SRTP session that protects the associated RTCP flow",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application must configure the same `SrtpProfiles` for both sessions."
+		},
+		{
+			"id": "5764-4.1.2-2",
+			"sections": [
+				"4.1.2"
+			],
+			"quote": "In particular, identical ciphers SHOULD be used.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-4.1.3-1",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "The srtp_mki value MAY be used to indicate the capability and desire to use the SRTP Master Key Identifier (MKI) field in the SRTP and SRTCP packets.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": "Both endpoints always send an empty MKI."
+		},
+		{
+			"id": "5764-4.1.3-2",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "Each SRTP session MUST have exactly one master key that is used to protect packets at any given time.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation, and each handshake exports one set of keys."
+		},
+		{
+			"id": "5764-4.1.3-3",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "The client MUST choose the MKI value so that it is distinct from the last MKI value that was used",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "The library does not use an MKI (5764-4.1-4)."
+		},
+		{
+			"id": "5764-4.1.3-4",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "and it SHOULD make these values unique for the duration of the TLS session.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-4.1.3-5",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "Upon receipt of a \"use_srtp\" extension containing a \"srtp_mki\" field, the server MUST either (assuming it accepts the extension at all):",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server always answers with an empty MKI, the second option of the sentence."
+		},
+		{
+			"id": "5764-4.1.3-6",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "If the client detects a nonzero-length MKI in the server's response that is different than the one the client offered, then the client MUST abort the handshake",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client never offers an MKI, so any non-empty MKI differs from its offer."
+		},
+		{
+			"id": "5764-4.1.3-7",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "and SHOULD send an invalid_parameter alert.",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "superseded",
+			"reason": "Erratum 3971 (Verified) corrects invalid_parameter to illegal_parameter, which the library sends.",
+			"supersededBy": "Erratum 3971 (Verified) changes invalid_parameter to illegal_parameter."
+		},
+		{
+			"id": "5764-4.1.3-8",
+			"sections": [
+				"4.1.3"
+			],
+			"quote": "If the client and server agree on an MKI, all SRTP packets protected under the new security parameters MUST contain that MKI.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not negotiate an MKI or handle SRTP packets."
+		},
+		{
+			"id": "5764-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "The server MUST only use these keys to decrypt and to check the authenticity of inbound packets.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation; the library exports with \"EXTRACTOR-dtls_srtp\" and no context, and the application splits the output."
+		},
+		{
+			"id": "5764-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "The client MUST only use these keys to decrypt and to check the authenticity of inbound packets.",
+			"level": "MUST",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-4.3-1",
+			"sections": [
+				"4.3"
+			],
+			"quote": "Because of the possibility of packet reordering, DTLS-SRTP implementations SHOULD store multiple SRTP keys sets during a rekey in order to avoid the need for receivers to drop packets for which they lack a key.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not renegotiate, and a DTLS 1.3 KeyUpdate does not change the exporter secret, so a connection has one set of SRTP keys."
+		},
+		{
+			"id": "5764-4.4-1",
+			"sections": [
+				"4.4"
+			],
+			"quote": "When this limit is reached, a new DTLS session SHOULD be used to establish replacement keys",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The SRTP implementation counts packets, and the application decides when to start a new session."
+		},
+		{
+			"id": "5764-4.4-2",
+			"sections": [
+				"4.4"
+			],
+			"quote": "and SRTP implementations MUST NOT use the existing keys for the processing of either outbound or inbound traffic.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP implementation."
+		},
+		{
+			"id": "5764-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "Within each RTP session, SRTP processing MUST NOT take place before the DTLS handshake completes.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "`ExportKeyingMaterial` throws InvalidOperationException before the handshake completes, so the application cannot get SRTP keys early."
+		},
+		{
+			"id": "5764-5.1.2-1",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "If other packet types are to be multiplexed as well, implementors and/or designers SHOULD ensure that they can be demultiplexed from these three packet types.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"The application demultiplexes before it gives datagrams to the library.",
+				"Every record that the library sends has a first byte in the DTLS range (`Rfc5764SrtpConformanceTests.EveryDatagram_HoldsDtlsRecordsAlone`)."
+			]
+		},
+		{
+			"id": "5764-5.1.2-2",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "The following method SHOULD be used.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application demultiplexes, so the updated ranges of RFC 7983 and RFC 9443 do not concern the library."
+		},
+		{
+			"id": "5764-5.1.2-3",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "When a DTLS-SRTP association is closed (for instance, because the fork is abandoned), its entries MUST be removed from the mapping table.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The SSRC mapping table belongs to the application."
+		},
+		{
+			"id": "5764-5.1.2-4",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "Of course the RFC 3550 SSRC collision detection and handling procedures MUST also be followed.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the RTP implementation."
+		},
+		{
+			"id": "5764-5.1.2-5",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "Receivers MAY keep records of unmapped SSRCs that consistently fail decryption and verification and abandon attempts to process them once they reach some limit.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP receiver."
+		},
+		{
+			"id": "5764-5.1.2-6",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "That limit MUST be large enough to account for the effects of transmission errors.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-5.1.2-7",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "Entries MUST be pruned from this table when the relevant SRTP endpoint is deleted (e.g., the call ends)",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-5.1.2-8",
+			"sections": [
+				"5.1.2"
+			],
+			"quote": "and SHOULD time out faster than that",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "To compensate for this fact, receivers SHOULD maintain both sets of keys for some time in order to be able to decrypt and verify older packets.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP receiver; a connection has only one set of SRTP keys (5764-4.3-1)."
+		},
+		{
+			"id": "5764-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If no matching MKI is present, the packet MUST be rejected.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP receiver."
+		},
+		{
+			"id": "5764-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Otherwise, when a packet arrives after the handshake completed, a receiver SHOULD use the newly derived set of keys to process that packet unless there is an MKI.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-5.2-4",
+			"sections": [
+				"5.2"
+			],
+			"quote": "If the authentication check on the packet fails and no MKI is being used, then the receiver MAY process the packet with the older set of keys.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-5.2-5",
+			"sections": [
+				"5.2"
+			],
+			"quote": "otherwise, the packet MUST be discarded and rejected.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-5.2-6",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Receivers MAY use the SRTP packet sequence number to aid in the selection of keys.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above."
+		},
+		{
+			"id": "5764-7.3.1-1",
+			"sections": [
+				"7.3.1"
+			],
+			"quote": "Because DTLS alerts are inherently unreliable and SHOULD NOT be generated as a response to data packets",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "SRTP packets never reach the library, so it never sends alerts about them."
+		},
+		{
+			"id": "5764-7.3.1-2",
+			"sections": [
+				"7.3.1"
+			],
+			"quote": "However, implementations that wish to use DTLS alerts to signal problems with the SRTP encoding SHOULD simply act on alerts as soon as they are received and assume that they refer to the temporally contiguous stream.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not use DTLS alerts to report SRTP problems."
+		},
+		{
+			"id": "5764-7.3.1-3",
+			"sections": [
+				"7.3.1"
+			],
+			"quote": "Such implementations MUST check for alert retransmission and discard retransmitted alerts to avoid overreacting to replay attacks.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not use DTLS alerts to report SRTP problems, and replayed alert records are discarded anyway."
+		},
+		{
+			"id": "5764-7.4-1",
+			"sections": [
+				"7.4"
+			],
+			"quote": "If under such attack, implementations SHOULD prioritize decryption and verification of packets that either have known SSRCs or come from source addresses that match those of peers with which it has DTLS-SRTP associations.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains the SRTP receiver."
+		},
+		{
+			"id": "5764-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "When a RTP/SAVP or RTP/SAVPF [RFC5124] stream is transported over DTLS with the Datagram Congestion Control Protocol (DCCP), then the token SHALL be DCCP/TLS/RTP/SAVP or DCCP/TLS/RTP/SAVPF respectively.",
+			"level": "SHALL",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains SDP."
+		},
+		{
+			"id": "5764-8-2",
+			"sections": [
+				"8"
+			],
+			"quote": "When a RTP/SAVP or RTP/SAVPF stream is transported over DTLS with UDP, the token SHALL be UDP/TLS/RTP/SAVP or UDP/TLS/RTP/SAVPF respectively.",
+			"level": "SHALL",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains SDP."
+		},
+		{
+			"id": "5764-8-3",
+			"sections": [
+				"8"
+			],
+			"quote": "The \"fmt\" parameter SHALL be as defined for RTP/SAVP.",
+			"level": "SHALL",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains SDP."
+		},
+		{
+			"id": "5764-9-1",
+			"sections": [
+				"9"
+			],
+			"quote": "This extension MUST only be used with DTLS, and not with TLS",
+			"level": "MUST",
+			"applies": "both",
+			"basis": "Only the DTLS options offer use_srtp; the TLS options have no SRTP setting.",
+			"untestable": "Only the DTLS options have `SrtpProfiles`, so no TLS endpoint can offer or accept the extension."
+		},
+		{
+			"id": "5764-9-2",
+			"sections": [
+				"9"
+			],
+			"quote": "Future values MUST be allocated via the \"Specification Required\" profile of [RFC5226].",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This constrains IANA."
+		},
+		{
+			"id": "5764-4.1-C1",
+			"kind": "convention",
+			"sections": [
+				"4.1"
+			],
+			"quote": "When the \"use_srtp\" extension is in effect, implementations must not place more than one application data \"record\" per datagram.",
+			"applies": "both",
+			"note": "`DtlsTransport.SendAsync` sends each application data record in its own datagram, and `DtlsEngine.Write` writes one record."
+		}
+	]
+}

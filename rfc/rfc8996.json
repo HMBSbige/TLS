@@ -1,0 +1,251 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 8996,
+	"title": "Deprecating TLS 1.0 and TLS 1.1",
+	"scope": {
+		"include": [
+			"1-10"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"This document updates Section 3.1.1 of [RFC7525] by changing SHOULD NOT to MUST NOT as follows:",
+					"This document updates Section 3.1.2 of [RFC7525] by changing SHOULD NOT to MUST NOT and adding a reference to RFC 6347 as follows:"
+				],
+				"reason": "These introduce the replacement text for RFC 7525, which is covered itself."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Updates**: it is part of BCP 195 and updates RFC 6347, RFC 7525 and many other RFCs. Its three errata are editorial and change no requirement.",
+				"- **How the RFC applies**: it also forbids DTLS 1.0. DTLS 1.0 corresponds to TLS 1.1 (Section 6), so for DTLS the TLS 1.1 rules of Section 5 are judged by analogy, and the TLS 1.0 rules of Section 4 do not apply. For TLS, each requirement is judged as written in its TLS assessment."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "8996-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "TLS 1.0 MUST NOT be used.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "DTLS has no version that corresponds to TLS 1.0.",
+			"tls": {
+				"note": "`TlsProtocols` has only `Tls12` and `Tls13`, and the server selects only those (`ClientHelloVerifier.SelectProtocol`)."
+			}
+		},
+		{
+			"id": "8996-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "Negotiation of TLS 1.0 from any version of TLS MUST NOT be permitted.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As above.",
+			"tls": {
+				"note": "The server selects only TLS 1.2 or 1.3 (`ClientHelloVerifier.SelectProtocol`), and the client refuses any other ServerHello with protocol_version (`EngineCore.ClientHandshake.HandleServerHello`)."
+			}
+		},
+		{
+			"id": "8996-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "clients MUST NOT send a ClientHello with ClientHello.client_version set to {03,01}.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"status": "not-applicable",
+			"reason": "This is a TLS wire value, and the DTLS client sends only DTLS 1.2 (`ClientHello.LegacyVersion`).",
+			"tls": {
+				"note": [
+					"The client writes TLS 1.2 in legacy_version (`ProtocolVersion.Version12`).",
+					"Only the record header of its initial ClientHello says TLS 1.0, as RFC 9846, Section 5.1 allows (`EngineCore.SendStreamFlight`)."
+				]
+			}
+		},
+		{
+			"id": "8996-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "servers MUST NOT send a ServerHello with ServerHello.server_version set to {03,01}.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "This is a TLS wire value, and the DTLS ServerHello writes only DTLS 1.2 (`ServerHello.LegacyVersion`).",
+			"tls": {
+				"note": "ServerHello writes TLS 1.2 in legacy_version (`ProtocolVersion.Version12`)."
+			}
+		},
+		{
+			"id": "8996-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "Any party receiving a Hello message with the protocol version set to {03,01} MUST respond with a \"protocol_version\" alert message and close the connection.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This is a TLS wire value, and a DTLS ClientHello with any legacy_version other than DTLS 1.2 gets protocol_version (`ClientHelloVerifier.SelectProtocol`).",
+			"tls": {
+				"note": "A ClientHello or ServerHello whose legacy_version is not TLS 1.2 gets protocol_version (`ClientHelloVerifier.SelectProtocol`, `EngineCore.ClientHandshake.HandleServerHello`)."
+			}
+		},
+		{
+			"id": "8996-4-6",
+			"sections": [
+				"4"
+			],
+			"quote": "TLS servers MUST accept any value {03,XX} (including {03,00}) as the record layer version number for ClientHello, but they MUST NOT negotiate TLS 1.0.",
+			"level": "MUST",
+			"applies": "server",
+			"status": "not-applicable",
+			"reason": "This is a TLS wire value; see 8996-5-6 for DTLS.",
+			"tls": {
+				"note": "The record version of unprotected records is not checked (`StreamRecords.GetRecordLength`), and legacy_version and supported_versions alone decide the version (`ClientHelloVerifier.SelectProtocol`)."
+			}
+		},
+		{
+			"id": "8996-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "TLS 1.1 MUST NOT be used.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "`DtlsProtocols` has only `Dtls12` and `Dtls13`.",
+			"tls": {
+				"note": "`TlsProtocols` has only `Tls12` and `Tls13`."
+			}
+		},
+		{
+			"id": "8996-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "Negotiation of TLS 1.1 from any version of TLS MUST NOT be permitted.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The server selects only DTLS 1.2 or 1.3, and the client refuses a ServerHello whose legacy_version is not DTLS 1.2.",
+			"tls": {
+				"note": "The server selects only TLS 1.2 or 1.3, and the client refuses a ServerHello whose legacy_version is not TLS 1.2."
+			}
+		},
+		{
+			"id": "8996-5-3",
+			"sections": [
+				"5"
+			],
+			"quote": "clients MUST NOT send a ClientHello with ClientHello.client_version set to {03,02}.",
+			"level": "MUST NOT",
+			"applies": "client",
+			"note": "legacy_version is DTLS 1.2, and only the record header of the initial ClientHello says DTLS 1.0, as RFC 9147, Section 4 allows (`OutgoingFlight.InitialClientHello`, `WriteEpochs.Write`).",
+			"tls": {
+				"note": "legacy_version is TLS 1.2, and only the record header of the initial ClientHello says TLS 1.0, as RFC 9846, Section 5.1 allows (`EngineCore.SendStreamFlight`)."
+			}
+		},
+		{
+			"id": "8996-5-4",
+			"sections": [
+				"5"
+			],
+			"quote": "servers MUST NOT send a ServerHello with ServerHello.server_version set to {03,02}.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "ServerHello and HelloRetryRequest write DTLS 1.2. HelloVerifyRequest writes DTLS 1.0, as RFC 6347 recommends, but it does not select the version (`HelloVerifyRequest.Encode`).",
+			"tls": {
+				"note": "ServerHello and HelloRetryRequest write TLS 1.2."
+			}
+		},
+		{
+			"id": "8996-5-5",
+			"sections": [
+				"5"
+			],
+			"quote": "Any party receiving a Hello message with the protocol version set to {03,02} MUST respond with a \"protocol_version\" alert message and close the connection.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A ClientHello, ServerHello or HelloRetryRequest with DTLS 1.0 in legacy_version gets protocol_version (`ClientHelloVerifier.SelectProtocol`).",
+				"The client accepts a DTLS 1.0 HelloVerifyRequest, as RFC 6347 has servers write it (`HelloVerifyRequest.ParseCookie`)."
+			],
+			"tls": {
+				"note": "A ClientHello, ServerHello or HelloRetryRequest whose legacy_version is not TLS 1.2 gets protocol_version."
+			}
+		},
+		{
+			"id": "8996-5-6",
+			"sections": [
+				"5"
+			],
+			"quote": "TLS servers MUST accept any value {03,XX} (including {03,00}) as the record layer version number for ClientHello",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The record version of unprotected records is not checked.",
+			"tls": {
+				"note": "The record version of unprotected records is not checked (`StreamRecords.GetRecordLength`)."
+			}
+		},
+		{
+			"id": "8996-5-7",
+			"sections": [
+				"5"
+			],
+			"quote": "but they MUST NOT negotiate TLS 1.1.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "Only legacy_version and supported_versions decide the version.",
+			"tls": {
+				"note": "Only legacy_version and supported_versions decide the version."
+			}
+		},
+		{
+			"id": "8996-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "Implementations MUST NOT negotiate TLS version 1.0 [RFC2246].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This updates RFC 7525 for TLS only; see 9325-3.1.1-3 for the current text.",
+			"tls": {
+				"note": "`TlsProtocols` has no TLS 1.0, and RFC 9325 keeps the rule (9325-3.1.1-3)."
+			}
+		},
+		{
+			"id": "8996-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "Implementations MUST NOT negotiate TLS version 1.1 [RFC4346].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This updates RFC 7525 for TLS only; see 9325-3.1.1-4 for the current text.",
+			"tls": {
+				"note": "`TlsProtocols` has no TLS 1.1, and RFC 9325 keeps the rule (9325-3.1.1-4)."
+			}
+		},
+		{
+			"id": "8996-6-3",
+			"sections": [
+				"6"
+			],
+			"quote": "Implementations MUST NOT negotiate DTLS version 1.0 [RFC4347] [RFC6347].",
+			"level": "MUST NOT",
+			"applies": "both",
+			"protocols": [
+				"dtls"
+			],
+			"note": "The same as 9325-3.1.2-1 (`ProtocolVersionConformanceTests.PlainClientHelloOfTheVersionBefore12_IsRefusedWithProtocolVersion`)."
+		}
+	]
+}

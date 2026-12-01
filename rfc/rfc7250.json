@@ -1,0 +1,260 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 7250,
+	"title": "Using Raw Public Keys in Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS)",
+	"scope": {
+		"include": [
+			"1-A"
+		],
+		"exclude": [
+			{
+				"quotes": [
+					"For this attack, an attacker must actively change one or more handshake messages."
+				],
+				"reason": "This describes an attack, which the Finished messages detect."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **Errata**: 5013 only states the code points, which match `ExtensionType.ClientCertificateType` and `ExtensionType.ServerCertificateType`.",
+				"- **How the RFC applies**: to client and server in (D)TLS 1.2 and 1.3. In (D)TLS 1.3 the extensions and Certificate follow RFC 9846, Sections 4.2 and 4.5.1, and the server answers in EncryptedExtensions, so the rules on the \"server hello\" fall on it there. Only a context configured with raw public keys negotiates them (`TlsClientOptionsBase.ClientRawPublicKeys`, `TlsServerOptionsBase.ServerRawPublicKeys`).",
+				"",
+				"Each of the 10 keyword sentences of Sections 3 to 7 is one requirement. Rules without keywords are listed in \"Constraints without keywords\" and not counted."
+			]
+		},
+		{
+			"heading": "Constraints without keywords",
+			"beforeConventions": true,
+			"body": "These have no BCP 14 keywords and are not counted above, but they constrain the implementation."
+		}
+	],
+	"requirements": [
+		{
+			"id": "7250-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "The SubjectPublicKeyInfo value in the Certificate payload MUST contain the DER encoding [X.690] of the SubjectPublicKeyInfo.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The library sends the DER SPKI of the caller's `ISignatureKey` (`ExportSubjectPublicKeyInfo`).",
+				"A received SPKI that is not valid DER gets decode_error (`SubjectPublicKeyInfo.Decode`)."
+			]
+		},
+		{
+			"id": "7250-4.1-1",
+			"sections": [
+				"4.1"
+			],
+			"quote": "The TLS client MUST omit certificate types from the client_certificate_type extension in the client hello if it does not possess the corresponding raw public key or certificate that it can provide to the server when requested using a certificate_request message, or if it is not configured to use one with the given TLS server.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client lists RawPublicKey only when `ClientRawPublicKeys` has a key, and X.509 only when `ClientCertificateContexts` has a certificate too."
+		},
+		{
+			"id": "7250-4.1-2",
+			"sections": [
+				"4.1"
+			],
+			"quote": "If the client has no remaining certificate types to send in the client hello, other than the default X.509 type, it MUST omit the client_certificate_type extension in the client hello.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "Without a raw public key, the client does not send this extension."
+		},
+		{
+			"id": "7250-4.1-3",
+			"sections": [
+				"4.1"
+			],
+			"quote": "The TLS client MUST omit certificate types from the server_certificate_type extension in the client hello if it is unable to process the corresponding raw public key or other certificate type.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The list comes from `ServerCertificateTypes`.",
+				"Listing RawPublicKey without a callback that confirms the key throws `ArgumentException`."
+			]
+		},
+		{
+			"id": "7250-4.1-4",
+			"sections": [
+				"4.1"
+			],
+			"quote": "If the client has no remaining certificate types to send in the client hello, other than the default X.509 certificate type, it MUST omit the entire server_certificate_type extension from the client hello.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client does not send the extension when its list has no RawPublicKey."
+		},
+		{
+			"id": "7250-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If the TLS server wants to request a certificate from the client (via the certificate_request message), it MUST include the client_certificate_type extension in the server hello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"A server whose `ClientCertificateTypes` contains RawPublicKey answers the selected type whenever it sends CertificateRequest.",
+				"A server without raw public keys behaves as one without the extension."
+			]
+		},
+		{
+			"id": "7250-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "The value conveyed in the client_certificate_type extension MUST be selected from one of the values provided in the client_certificate_type extension sent in the client hello.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server takes the first type in the client's list that it accepts, and skips unknown values."
+		},
+		{
+			"id": "7250-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "The server MUST also include a certificate_request payload in the server hello message.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server answers client_certificate_type only in a handshake that sends CertificateRequest."
+		},
+		{
+			"id": "7250-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If the server does not send a certificate_request payload (for example, because client authentication happens at the application layer or no client authentication is required) or none of the certificates supported by the client (as indicated in the client_certificate_type extension in the client hello) match the server-supported certificate types, then the client_certificate_type payload in the server hello MUST be omitted.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"Without CertificateRequest or a shared type the server does not answer, which means X.509.",
+				"A server that accepts only raw public keys answers an X.509 certificate with unsupported_certificate."
+			]
+		},
+		{
+			"id": "7250-4.2-5",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If the client hello indicates support of raw public keys in the server_certificate_type extension and the server chooses to use raw public keys, then the TLS server MUST place the SubjectPublicKeyInfo structure into the Certificate payload.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "In (D)TLS 1.2 the Certificate body is the SPKI alone, and in (D)TLS 1.3 a single CertificateEntry."
+		},
+		{
+			"id": "7250-C1",
+			"kind": "convention",
+			"sections": [
+				"3"
+			],
+			"summary": "In ClientHello, the two extensions are `CertificateType ...<1..2^8-1>` lists, and the answer of the server is a single `CertificateType`; X509(0), RawPublicKey(2) (Section 7, RFC 9846, Section 4.5.1)",
+			"note": "An empty list, a wrong length or an answer that is not one byte gets decode_error."
+		},
+		{
+			"id": "7250-C2",
+			"kind": "convention",
+			"sections": [
+				"3",
+				"4",
+				"rfc9846#4.3 table 1"
+			],
+			"summary": "The two extensions appear in ClientHello and ServerHello (TLS 1.2); in TLS 1.3 the answer is in EncryptedExtensions",
+			"note": "An extension in a message that does not allow it gets illegal_parameter, and an answer that was not offered gets unsupported_extension."
+		},
+		{
+			"id": "7250-C3",
+			"kind": "convention",
+			"sections": [
+				"4.1"
+			],
+			"summary": "The two lists are \"sorted by client preference\"",
+			"note": [
+				"The client sends the types in the order of `ServerCertificateTypes`.",
+				"The server takes the first type for which it has a usable credential, and otherwise the next (`RawPublicKeyTests.ServerWithBoth_TakesTheNextTypeWhenTheClientCannotTakeItsRawPublicKey`)."
+			]
+		},
+		{
+			"id": "7250-C4",
+			"kind": "convention",
+			"sections": [
+				"4.2"
+			],
+			"summary": "The first outcome: a server that does not support the two extensions answers with ServerHello as usual, without them",
+			"note": "A server without raw public keys ignores both extensions, and behaves on the wire as one that does not implement them."
+		},
+		{
+			"id": "7250-C5",
+			"kind": "convention",
+			"sections": [
+				"4.2"
+			],
+			"summary": "The second outcome: a server that supports them but shares no type ends the handshake with unsupported_certificate",
+			"note": [
+				"A server with only a raw public key answers handshake_failure to a client that sends no server_certificate_type.",
+				"For client_certificate_type the server omits the answer instead (7250-4.2-4)."
+			]
+		},
+		{
+			"id": "7250-C6",
+			"kind": "convention",
+			"sections": [
+				"4.2"
+			],
+			"summary": "server_certificate_type in the ServerHello of the server has only one value, and states the type that Certificate carries",
+			"note": [
+				"The server answers the selected type in full handshakes and resumptions, but not with an external PSK.",
+				"The client refuses a type it did not offer with unsupported_certificate, and assumes X.509 when there is no answer.",
+				"On resumption the client keeps the type of the session's credential (`RawPublicKeyTests.ClientResuming_KeepsTheTypeOfTheSessionsServerCredential`)."
+			]
+		},
+		{
+			"id": "7250-C7",
+			"kind": "convention",
+			"sections": [
+				"4.3",
+				"4.4"
+			],
+			"summary": "Raw public keys can be authenticated only by out-of-band methods",
+			"note": [
+				"Accepting raw public keys requires `RawPublicKeyValidationCallback`, and an unconfirmed key gets certificate_unknown.",
+				"A low-level caller can confirm the key itself with `GetRemoteRawPublicKey` and `SetRemoteCertificateValidationResult`."
+			]
+		},
+		{
+			"id": "7250-C8",
+			"kind": "convention",
+			"sections": [
+				"6"
+			],
+			"summary": "The implementation checks the state of the binding between the public key and the identity",
+			"note": [
+				"The callback runs on every full handshake.",
+				"Resumption keeps the key that the original session confirmed (`RawPublicKeyTests.ResumptionOfAResumedSession_KeepsTheRawPublicKeys`), so `TicketLifetime` limits how long it stays trusted."
+			]
+		},
+		{
+			"id": "7250-C9",
+			"kind": "convention",
+			"sections": [
+				"6"
+			],
+			"summary": "Tampering with the negotiation of certificate types is detected by Finished",
+			"basis": "The handshake transcript covers the two extensions as usual.",
+			"note": "Signatures are always verified with the received key, so a substituted key fails CertificateVerify or ServerKeyExchange with decrypt_error."
+		},
+		{
+			"id": "7250-C10",
+			"kind": "convention",
+			"sections": [
+				"rfc9846#4.5.1"
+			],
+			"summary": "When RawPublicKey is negotiated, certificate_list has at most one entry; the type negotiated in the handshake also applies to a post-handshake CertificateRequest",
+			"note": [
+				"See 9846-4.5.1-14 in `rfc9846-part2.md`; more than one entry gets illegal_parameter.",
+				"A post-handshake request on a resumed connection takes X.509 (`RawPublicKeyTests.ResumedSessionOfARawPublicKey_TakesTheX509CertificateThatAnswersALaterRequest`)."
+			]
+		}
+	]
+}

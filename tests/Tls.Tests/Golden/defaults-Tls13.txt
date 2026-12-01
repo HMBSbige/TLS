@@ -1,0 +1,21 @@
+legacy_version 0303
+random 32 bytes
+legacy_session_id 32 bytes
+cipher_suites 1301 1302 1303 1304
+compression_methods 00
+extensions
+  SupportedVersions 0304
+  SupportedGroups 11ec 11eb 11ed 001d 0017 001e 0018 0019
+  KeyShare 11ec:1216 001d:32
+  SignatureAlgorithms 0403 0503 0603 0807 0808 0804 0805 0806 0809 080a 080b
+  SignatureAlgorithmsCert 0403 0503 0603 0807 0808 0804 0805 0806 0809 080a 080b 0401 0501 0601
+  ServerName localhost
+  RecordSizeLimit 16385
+  CompressCertificate 0002 0001
+  PskKeyExchangeModes 01
+  EncryptedClientHello outer, enc 32 bytes, payload 112 bytes
+length 1635
+ja3 771,4865-4866-4867-4868,43-10-51-13-50-0-28-27-45-65037,4588-4587-4589-29-23-30-24-25,
+ja3_hash ca153d6ae97a31f4a61511d69fb12873
+ja4 t13d041000_9caa18292e23_341ef001a474
+ja4_r t13d041000_1301,1302,1303,1304_000a,000d,001b,001c,002b,002d,0032,0033,fe0d_0403,0503,0603,0807,0808,0804,0805,0806,0809,080a,080b

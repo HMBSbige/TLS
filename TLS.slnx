@@ -1,0 +1,35 @@
+<Solution>
+  <Folder Name="/CI/">
+    <File Path=".github/actions/setup-dotnet/action.yml" />
+    <File Path=".github/workflows/ci.yml" />
+    <File Path=".github/workflows/package.yml" />
+    <File Path=".github/workflows/release.yml" />
+    <File Path=".github/workflows/upstream.yml" />
+    <File Path="scripts/test-native-aot.ps1" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path=".github/renovate.json" />
+    <File Path=".gitignore" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="LICENSE" />
+    <File Path="NuGet.Config" />
+    <File Path="README.md" />
+    <File Path="docs/design.md" />
+    <File Path="docs/rfc-tooling.md" />
+    <File Path="global.json" />
+  </Folder>
+  <Folder Name="/eng/">
+    <Project Path="eng/RfcTrace/RfcTrace.csproj" />
+    <Project Path="eng/RfcTrace.Analyzers/RfcTrace.Analyzers.csproj" />
+    <Project Path="eng/RfcTrace.Tests/RfcTrace.Tests.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Tls/Tls.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Tls.NativeAotSmoke/Tls.NativeAotSmoke.csproj" />
+    <Project Path="tests/Tls.Tests/Tls.Tests.csproj" />
+  </Folder>
+</Solution>

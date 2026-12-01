@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Every target framework of the library, whose builds differ under #if NET11_0_OR_GREATER, as in the zstd of certificate compression. -->
+  <PropertyGroup>
+    <TargetFramework />
+    <TargetFrameworks>$(PackageTargetFrameworks)</TargetFrameworks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Tls/Tls.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../eng/RfcTrace.Analyzers/RfcTrace.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <AdditionalFiles Include="../../rfc/rfc*.json" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Golden/*.txt" LogicalName="Golden/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
