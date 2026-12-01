@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Tls/Tls.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../RfcTrace/CommandLine.cs" Link="CommandLine.cs" />
+    <Compile Include="../Bogo/ProcessBoundary.cs" Link="ProcessBoundary.cs" />
+    <Compile Include="../Bogo/ProcessGroup.cs" Link="ProcessGroup.cs" />
+    <Compile Include="../Bogo/WindowsJob.cs" Link="WindowsJob.cs" />
+  </ItemGroup>
+
+</Project>

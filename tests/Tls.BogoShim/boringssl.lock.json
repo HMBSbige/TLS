@@ -1,0 +1,5 @@
+{
+  "repository": "https://boringssl.googlesource.com/boringssl",
+  "branch": "main",
+  "commit": "e9c7cc6aa4d3b755410958b2b9432b3e1e770956"
+}

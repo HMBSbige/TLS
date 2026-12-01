@@ -1,0 +1,185 @@
+using CryptoBase.X509;
+using Microsoft.Extensions.Logging;
+using System.Net.Security;
+using System.Text;
+using Tls;
+
+namespace Interop;
+
+internal static class LibraryOptions
+{
+	public static readonly SslApplicationProtocol Unknown = new("x-interop");
+
+	private static readonly byte[] PskIdentity = Encoding.ASCII.GetBytes(CaseContext.PskIdentity);
+
+	public static void ConfigureClient(TlsClientOptionsBase options, CaseContext context, byte[]? peerEchConfigList, ILoggerFactory loggerFactory)
+	{
+		InteropCase @case = context.Case;
+		options.TargetHost = @case.Feature is Feature.Sni or Feature.Ech ? Credentials.ServerName : "localhost";
+		options.CertificateValidator = context.Credentials.CreateValidator();
+		options.LoggerFactory = loggerFactory;
+		switch (@case)
+		{
+			case { Suite: { } suite }:
+				options.CipherSuites = [suite];
+				break;
+			case { Group: { } group }:
+				options.KeyExchangeGroups = [group];
+				break;
+			case { Scheme: { } scheme }:
+				// In TLS 1.2 the client must advertise SHA-256 (RFC 9325, Section 4.5).
+				// An RSA scheme satisfies this requirement without adding a second choice for an EC or EdDSA key.
+				options.SignatureAlgorithms = @case.Is13 || scheme is TlsSignatureScheme.RsaPssRsaeSha256 or TlsSignatureScheme.RsaPkcs1Sha256 ? [scheme] : [scheme, TlsSignatureScheme.RsaPssRsaeSha256];
+				break;
+			case { Feature: Feature.HelloRetryRequest }:
+				// Offering only an X25519 share makes the secp256r1-only server request a retry.
+				options.InitialKeyShareGroups = [TlsKeyExchangeGroup.X25519];
+				break;
+			case { Feature: Feature.Alpn }:
+				options.ApplicationProtocols = [Unknown, SslApplicationProtocol.Http11];
+				break;
+			case { Feature: Feature.MutualAuthentication }:
+				options.ClientCertificateContexts = [context.ClientCredential.Context()];
+				break;
+			case { Feature: Feature.RecordSizeLimit }:
+				options.RecordSizeLimit = 512;
+				break;
+			case { Feature: Feature.MaxFragmentLength }:
+				options.MaxFragmentLength = 1024;
+				break;
+			case { Compression: { } compression }:
+				options.CertificateDecompressionAlgorithms = [compression];
+				break;
+			case { Feature: Feature.Ech }:
+				options.EncryptedClientHelloConfigList = peerEchConfigList;
+				options.EncryptedClientHelloRequired = true;
+				break;
+			case { Feature: Feature.Psk }:
+				options.PskIdentity = PskIdentity;
+				options.PskKey = context.PskKey;
+				break;
+			case { Feature: Feature.OcspStapling }:
+				context.StapleRecorder = new StapleRecorder(context.Credentials.CreateValidator(checksRevocation: true));
+				options.CertificateValidator = context.StapleRecorder;
+				break;
+		}
+	}
+
+	public static void ConfigureServer(TlsServerOptionsBase options, CaseContext context, TlsEncryptedClientHelloKeyRing? echKeys, ILoggerFactory loggerFactory)
+	{
+		InteropCase @case = context.Case;
+		TlsCertificateContext certificate = context.ServerCredential.Context();
+		if (@case.Feature is Feature.OcspStapling)
+		{
+			certificate.UpdateOcspResponse(context.StapledResponse.Encoded, context.Credentials.Root);
+		}
+
+		options.ServerCertificateContexts = [certificate];
+		options.LoggerFactory = loggerFactory;
+		switch (@case)
+		{
+			case { Suite: { } suite }:
+				options.CipherSuites = [suite];
+				break;
+			case { Group: { } group }:
+				options.KeyExchangeGroups = [group];
+				break;
+			case { Feature: Feature.HelloRetryRequest }:
+				options.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
+				break;
+			case { Feature: Feature.Alpn }:
+				options.ApplicationProtocols = [SslApplicationProtocol.Http11];
+				break;
+			case { Feature: Feature.MutualAuthentication }:
+				options.ClientCertificateRequired = true;
+				options.CertificateValidator = context.Credentials.CreateValidator();
+				break;
+			case { Feature: Feature.RecordSizeLimit }:
+				options.RecordSizeLimit = 512;
+				break;
+			case { Compression: { } compression }:
+				options.CertificateCompressionAlgorithms = [compression];
+				break;
+			case { Feature: Feature.Ech }:
+				options.EncryptedClientHelloKeys = echKeys;
+				break;
+			case { Feature: Feature.Psk }:
+				byte[] key = context.PskKey;
+				options.PskKeyResolver = (identity, _) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(identity.Span.SequenceEqual(PskIdentity) ? key : null);
+				break;
+		}
+	}
+}
+
+/// <summary>Captures the peer's OCSP staple and delegates validation and stapling policy to <paramref name="inner" />.</summary>
+internal sealed class StapleRecorder(ICertificateValidator inner) : ICertificateValidator
+{
+	public bool UsesStapledOcspResponse => inner.UsesStapledOcspResponse;
+
+	/// <summary>Last stapled response, empty when the peer omits it and null before the first validation.</summary>
+	public byte[]? StapledOcspResponse { get; private set; }
+
+	public ValueTask<CertificateValidationResult> ValidateAsync(CertificateValidationContext context, CancellationToken cancellationToken = default)
+	{
+		StapledOcspResponse = context.StapledOcspResponse.ToArray();
+		return inner.ValidateAsync(context, cancellationToken);
+	}
+}
+
+/// <summary>Collects library events, peer commands and output, and case steps in one log.</summary>
+internal sealed class CaseLog : ILoggerFactory
+{
+	private readonly StringBuilder _text = new();
+
+	private readonly Lock _gate = new();
+
+	private readonly long _start = TimeProvider.System.GetTimestamp();
+
+	public void Write(string line)
+	{
+		lock (_gate)
+		{
+			_text.Append($"[{TimeProvider.System.GetElapsedTime(_start).TotalSeconds,7:0.000}] ").AppendLine(line);
+		}
+	}
+
+	public override string ToString()
+	{
+		lock (_gate)
+		{
+			return _text.ToString();
+		}
+	}
+
+	public ILogger CreateLogger(string categoryName)
+	{
+		return new Logger(this, categoryName);
+	}
+
+	public void AddProvider(ILoggerProvider provider)
+	{
+		throw new NotSupportedException();
+	}
+
+	public void Dispose()
+	{
+	}
+
+	private sealed class Logger(CaseLog log, string category) : ILogger
+	{
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+		{
+			return null;
+		}
+
+		public bool IsEnabled(LogLevel logLevel)
+		{
+			return logLevel >= LogLevel.Debug;
+		}
+
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+		{
+			log.Write($"{category} {logLevel} {eventId.Id}: {formatter(state, exception)}{(exception is null ? "" : " " + exception)}");
+		}
+	}
+}

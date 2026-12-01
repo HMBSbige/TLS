@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Tls/Tls.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Only the libfuzzer command uses it; its input loop runs in the SharpFuzz assembly, which is not instrumented. -->
+    <PackageReference Include="SharpFuzz" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../RfcTrace/CommandLine.cs" Link="CommandLine.cs" />
+    <Compile Include="../Interop/Glob.cs" Link="Glob.cs" />
+  </ItemGroup>
+
+</Project>

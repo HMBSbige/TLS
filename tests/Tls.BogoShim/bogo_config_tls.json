@@ -1,0 +1,986 @@
+{
+  "DisabledTests": {
+    "[^M]*-TLS1-*": "TLS 1.0 is not implemented on purpose: RFC 8996 deprecates it.",
+    "[^M]*-TLS1": "TLS 1.0 is not implemented on purpose: RFC 8996 deprecates it.",
+    "*_CBC_*": "CBC cipher suites are not implemented on purpose: RFC 9325, Section 4.2 recommends AEAD suites only.",
+    "[^M]*-TLS11-*": "TLS 1.1 is not implemented on purpose: RFC 8996 deprecates it.",
+    "[^M]*-TLS11": "TLS 1.1 is not implemented on purpose: RFC 8996 deprecates it.",
+    "Basic-Server-RSA-*": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy.",
+    "*-RSA_WITH_*": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy.",
+    "BadRSAClientKeyExchange-*": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy.",
+    "TLS1-*": "TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "TLS11-*": "TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "MinimumVersion-*-TLS1-TLS": "TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "MinimumVersion-*-TLS11-TLS": "TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "*EnciphermentTLS1": "TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "*EnciphermentTLS11": "TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "ConflictingVersionNegotiation": "The runner offers TLS 1.1 alone in supported_versions; TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "FallbackSCSV": "The runner's client offers TLS 1.1 at most, which the library refuses before TLS_FALLBACK_SCSV counts; TLS 1.0 and 1.1 are not implemented on purpose: RFC 8996 deprecates them.",
+    "NoSSL3-*": "SSL 3.0 is not implemented on purpose (RFC 7568), and the runner's server, which speaks nothing else, cannot even negotiate a suite.",
+    "CertificateSelection-Server-CipherSuite-ECDHE_*": "The runner offers only CBC cipher suites in TLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-CipherSuite-RSA-*": "The runner offers only TLS_RSA_WITH_AES_128_CBC_SHA; CBC suites and RSA key transport are not implemented on purpose (RFC 9325, Sections 4.1 and 4.2).",
+    "CertificateSelection-Server-CipherSuite-Prefs-*": "The runner offers only CBC cipher suites in TLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-SignatureAlgorithm-*-TLS-TLS12": "The runner offers only CBC cipher suites in TLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-RawPublicKey-SignatureAlgorithm-*-TLS-TLS12": "The runner offers only CBC cipher suites in TLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-SignatureAlgorithmImpactsECDHEOnly-*": "The runner offers only TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA and TLS_RSA_WITH_AES_128_CBC_SHA; CBC suites and RSA key transport are not implemented on purpose (RFC 9325, Sections 4.1 and 4.2).",
+    "CertificateSelection-Server-CipherSuite-NoECDHE-Match[^N]*": "The runner's client and the shim share no ECDHE group, which leaves the RSA certificate that the test expects only RSA key transport, which is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA. The MatchNone variant, which fails either way, still runs.",
+    "EmptyPSKHint-*": "The runner negotiates TLS_PSK_WITH_AES_128_CBC_SHA; CBC cipher suites are not implemented on purpose (RFC 9325, Section 4.2).",
+    "*CBCPadding*": "CBC cipher suites are not implemented on purpose: RFC 9325, Section 4.2 recommends AEAD suites only.",
+    "RSAEphemeralKey": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "SendClientVersion-RSA": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "CertificateCipherMismatch-PSS": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "Resume-Client-CipherMismatch": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "NoCommonCurves": "The runner shares no ECDHE group with the shim and expects it to fall back to RSA key transport; RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "NoCommonSignatureAlgorithms-TLS12-Fallback": "The runner lists no signature algorithm for the shim's RSA key and expects it to fall back from TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 to RSA key transport; RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "RSAKeyUsage-Client-WantEncipherment-*": "The tests want a certificate for RSA key transport; RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA.",
+    "Resume-Server-CipherNotPreferred": "The first connection negotiates TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA; CBC cipher suites are not implemented on purpose (RFC 9325, Section 4.2).",
+    "CheckECDSACurve-PSK-TLS12": "The runner offers only CBC cipher suites; CBC cipher suites are not implemented on purpose (RFC 9325, Section 4.2).",
+    "ServerCertificateType-Client-RequestsRPKOnly-ServerSentEmptyRPK-TLS13": "The outcome depends on timing: the runner's server has no private key for the empty raw public key, finds no signature algorithm for it (`selectSignatureAlgorithm` in sign.go) after it wrote its Certificate, and closes the connection, which may reset it before the shim reads the Certificate that the test is about; the shim then reports the closed connection rather than INVALID_RAW_PUBLIC_KEY. The TLS 1.2 test and ServerSentEmptyCertificateList cover the same refusal."
+  },
+  "ExpectedFailures": {
+    "unspecified-validation-failure-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.5.1.2-14"
+      ],
+      "Reason": "The shim reports a failed certificate validation without a reason (`CertificateValidationError.Unspecified`), for which the library sends certificate_unknown, as RFC 9846, Section 6.2 describes it (`CertificateValidation.Alert`): \"Some other (unspecified) issue arose in processing the certificate, rendering it unacceptable\"; RFC 5246, Section 7.2.2 defines it the same way. RFC 9846, Section 4.5.1.2 has a receiver that cannot construct an acceptable chain from the peer's certificates and aborts the handshake use \"an appropriate certificate-related alert\", which handshake_failure is not: Section 6.2 defines it for a sender that \"was unable to negotiate an acceptable set of security parameters given the options available\". Without -use-custom-verify-callback the tests expect BoringSSL's handshake_failure, to which its X.509 verification callback path maps an application's refusal (`X509_V_ERR_APPLICATION_VERIFICATION` in `SSL_alert_from_verify_result`); its custom verification callback defaults to certificate_unknown, so the variants with it expect certificate_unknown, and pass.",
+      "Tests": [
+        "CertificateVerificationFail-Client-TLS12-TLS-Sync",
+        "CertificateVerificationFail-Client-TLS12-TLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Client-TLS12-TLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Client-TLS12-TLS-Sync-SplitHandshakeRecords",
+        "CertificateVerificationFail-Client-TLS13-TLS-Sync",
+        "CertificateVerificationFail-Client-TLS13-TLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Client-TLS13-TLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Client-TLS13-TLS-Sync-SplitHandshakeRecords",
+        "CertificateVerificationFail-Server-TLS12-TLS-Sync",
+        "CertificateVerificationFail-Server-TLS12-TLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Server-TLS12-TLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Server-TLS12-TLS-Sync-SplitHandshakeRecords",
+        "CertificateVerificationFail-Server-TLS13-TLS-Sync",
+        "CertificateVerificationFail-Server-TLS13-TLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Server-TLS13-TLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Server-TLS13-TLS-Sync-SplitHandshakeRecords"
+      ]
+    },
+    "bad-certificate-status-response-without-staple": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "6066-8-9",
+        "6066-11.6-1"
+      ],
+      "Reason": "BoringSSL's client runs its OCSP callback (`SSL_CTX_set_tlsext_status_cb`) after it verifies the certificate, whether the server stapled a response or not, and refuses the handshake with bad_certificate_status_response when the callback fails, which these tests expect after a server that stapled nothing. RFC 6066, Section 8 has a client send bad_certificate_status_response for an OCSP response that it received in a CertificateStatus and finds not satisfactory, and RFC 9846, Section 6.2 defines it for clients \"when an invalid or unacceptable OCSP response is provided by the server\" in status_request: without a response, there is none to refuse. The shim's `-fail-ocsp-callback` then reports an unknown revocation status (`ShimCertificateValidator`), as CryptoBase.X509 has a validator report InvalidOcspResponse only for a response that it was given, and the library sends certificate_unknown (`CertificateValidation.Alert`), as for a client that requires OCSP validation and gets no response (RFC 6066, Section 11.6). The ErrorMap matches that refusal to :OCSP_CB_ERROR:, so the Async variants, which check no alert, pass; the Sync variants expect the runner to receive bad_certificate_status_response, and it receives certificate_unknown.",
+      "Tests": [
+        "ClientOCSPCallback-FailNoStaple-TLS12-TLS-Sync",
+        "ClientOCSPCallback-FailNoStaple-TLS12-TLS-Sync-ImplicitHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS12-TLS-Sync-PackHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS12-TLS-Sync-SplitHandshakeRecords",
+        "ClientOCSPCallback-FailNoStaple-TLS13-TLS-Sync",
+        "ClientOCSPCallback-FailNoStaple-TLS13-TLS-Sync-ImplicitHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS13-TLS-Sync-PackHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS13-TLS-Sync-SplitHandshakeRecords"
+      ]
+    },
+    "empty-certificate-without-matching-credential": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.5.1-3",
+        "5246-7.4.6-1",
+        "8422-3-1"
+      ],
+      "Reason": "None of the shim client's credentials suits the server's request: its certificate_types or certificate type (RFC 7250), its signature algorithms or the curve of an ECDSA key, or the CAs that it names, for a credential that requires an acceptable issuer (-must-match-issuer). BoringSSL then aborts with handshake_failure, as it does whenever the caller configured a certificate credential and none fits. The library sends an empty Certificate, or a raw public key of zero length in TLS 1.2, as RFC 9846, Section 4.5.1 and RFC 5246, Section 7.4.6 require and RFC 8422, Section 3 recommends, and leaves it to the server to go on without client authentication or abort (RFC 9846, Section 4.5.1.3). The runner completes the handshake where it requests a certificate without requiring one, and ends it where it requires one: with certificate_required in TLS 1.3, as in `Client-SignDefault-*-TLS13`, and with bad_certificate in TLS 1.2, as in `Client-SignDefault-RSA_PKCS1_SHA256_LEGACY-TLS12`. There the runner lists, besides unknown values, only rsa_pkcs1_sha256_legacy, which RFC 9963 defines for the CertificateVerify of a TLS 1.3 client alone, so the key has nothing to sign with in TLS 1.2, whatever signs its chain.",
+      "Tests": [
+        "CertificateSelection-Client-CheckIssuer-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-CheckIssuer-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-ClientCertificateTypes-ECDSA-Ed25519-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-ClientCertificateTypes-ECDSA-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-ClientCertificateTypes-RSA-Ed25519-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-ClientCertificateTypes-RSA-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-RawPublicKey-ClientCertificateType-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-RawPublicKey-SignatureAlgorithm-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-RawPublicKey-SignatureAlgorithm-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-RawPublicKey-SignatureAlgorithmECDSACurve-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-SignatureAlgorithm-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-SignatureAlgorithm-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-SignatureAlgorithmECDSACurve-MatchNone-TLS-TLS13",
+        "CheckClientCertificateTypes",
+        "Client-SignDefault-ECDSA_SHA1-TLS13",
+        "Client-SignDefault-RSA_PKCS1_SHA1-TLS13",
+        "Client-SignDefault-RSA_PKCS1_SHA256-TLS13",
+        "Client-SignDefault-RSA_PKCS1_SHA256_LEGACY-TLS12",
+        "Client-SignDefault-RSA_PKCS1_SHA256_LEGACY-TLS13",
+        "Client-SignDefault-RSA_PKCS1_SHA384-TLS13",
+        "Client-SignDefault-RSA_PKCS1_SHA512-TLS13",
+        "ClientCertificateType-Client-OffersRPKOnly-ServerOmitsExtension-TLS12",
+        "ClientCertificateType-Client-OffersRPKOnly-ServerOmitsExtension-TLS13"
+      ]
+    },
+    "client-certificate-issuer-not-listed": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.4.6-9",
+        "9846-4.3.4-1",
+        "9846-4.5.1.2-5"
+      ],
+      "Reason": "None of the CAs that the CertificateRequest lists issued the client's certificate, which does not require an acceptable issuer (-must-match-issuer). BoringSSL matches issuers only for a credential that asks for it and sends the certificate anyway; the library sends an empty Certificate. RFC 5246, Section 7.4.6 and RFC 9846, Section 4.5.1.2 say that a certificate of the chain SHOULD be issued by one of the listed CAs, and RFC 5246, Section 7.4.6 has a client without a suitable certificate send none. Unlike a server, which must send one, a client can go on without a certificate: a server that names its CAs would mostly not validate a chain from another, and RFC 9846, Section 4.5.1.3 lets it abort on such a chain, where a server that merely requests a certificate goes on without one; the certificate would also show who the client is, in TLS 1.2 in the clear, to a server that does not take its CA. An application that wants to send it anyway gives it with `TlsEngineBase.SetClientCertificateContext` at CertificateRequested, where `TlsEngineBase.GetAcceptableIssuers` shows the CAs. In `TLS12-Client-ClientAuth-ECDSA` and `TLS13-Client-ClientAuth-ECDSA` the runner, which requires a certificate, ends the handshake, with bad_certificate in TLS 1.2 and certificate_required in TLS 1.3; in TLS 1.2 its CertificateRequest lists the ecdsa_secp256r1_sha256 that signs the leaf, so that only the CAs stand in the way.",
+      "Tests": [
+        "CertificateSelection-Client-CheckIssuerFallback-MatchDefault-TLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchDefault-TLS-TLS13",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchFirst-TLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchFirst-TLS-TLS13",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchSecond-TLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchSecond-TLS-TLS13",
+        "CertificateSelection-Client-DontCheckIssuer-TLS-TLS12",
+        "CertificateSelection-Client-DontCheckIssuer-TLS-TLS13",
+        "TLS12-Client-ClientAuth-ECDSA",
+        "TLS13-Client-ClientAuth-ECDSA"
+      ]
+    },
+    "server-certificate-type-ignored-without-raw-public-key": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-C4"
+      ],
+      "Reason": "The shim server has X.509 credentials alone, and the runner's server_certificate_type lists only RawPublicKey or an unknown type. BoringSSL always processes the extension, and aborts without a credential to use; the library processes it only with a key in `TlsServerOptionsBase.ServerRawPublicKeys`, and otherwise sends its certificate as a server that does not support the extension does, the first outcome in RFC 7250, Section 4.2, so that its messages do not change unless raw public keys are configured. The runner takes the certificate, and the handshake completes.",
+      "Tests": [
+        "CertificateSelection-Server-CertificateType-MatchesRawPublicKeyOverX509-MatchNone-TLS-TLS12",
+        "CertificateSelection-Server-CertificateType-MatchesRawPublicKeyOverX509-MatchNone-TLS-TLS13",
+        "CertificateSelection-Server-CertificateType-Unknown-X509-MatchNone-TLS-TLS12",
+        "CertificateSelection-Server-CertificateType-Unknown-X509-MatchNone-TLS-TLS13"
+      ]
+    },
+    "duplicate-extension-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3-10",
+        "5246-7.4.1.4-4"
+      ],
+      "Reason": "An extension block repeats an extension, which RFC 9846, Section 4.3 and RFC 5246, Section 7.4.1.4 forbid without naming an alert. The library sends illegal_parameter (`Extension.ParseList`): RFC 9846, Section 6.2 gives it for errors that conform to the formal protocol syntax but are otherwise incorrect, and decode_error for messages that do not conform to it, and where the RFCs name an alert for a repeat, it is illegal_parameter (a repeated group in supported_groups or key_share, RFC 9846, Sections 4.3.7 and 4.3.8; a repeated reference in ech_outer_extensions, RFC 9849, Section 5.1). In TLS 1.2 and DTLS 1.2, RFC 5246, Section 7.2.2 gives decode_error for a field out of the specified range or a message of the wrong length, neither of which a repeat is, and illegal_parameter also for a field inconsistent with other fields. The runner expects decode_error, which BoringSSL sends when it finds a repeat while decoding a ClientHello, ServerHello or EncryptedExtensions; a repeat that it finds while looking up an extension, in those messages or elsewhere, gets illegal_parameter.",
+      "Tests": [
+        "DuplicateExtensionClient-TLS-TLS12",
+        "DuplicateExtensionClient-TLS-TLS13",
+        "DuplicateExtensionServer-TLS-TLS12",
+        "DuplicateExtensionServer-TLS-TLS13"
+      ]
+    },
+    "tls12-psk-client-offers-no-certificate-suites": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "4279-2-C1",
+        "9846-4.3.11-7"
+      ],
+      "Reason": "BoringSSL's PSK credentials serve TLS 1.3 alone: its client still offers the TLS 1.2 certificate suites, takes a TLS 1.2 certificate handshake with -verify-peer, and otherwise answers a TLS 1.2 ServerHello with protocol_version. The library's client with an external PSK offers only PSK suites in TLS 1.2 (`EngineCore.ClientHandshake.IsUsableClientSuite`): the server picks the suite before the client names its identity (RFC 4279, Section 2), so beside certificate suites a server that prefers them, as the library's does by default, would answer with its certificate even when it knows the PSK. In TLS 1.3 the identity comes in the ClientHello, and the client takes a certificate handshake when the server does not take its PSK and falls back to a non-PSK handshake (RFC 9846, Section 4.3.11). The shim takes out the TLS 1.2 PSK suites to match the credential, so the client offers TLS 1.3 alone, and the runner's TLS 1.2 server refuses it with protocol_version. No RFC requires a client with a PSK to offer certificate suites as well; in `PSK-Client-PSKRequired-TLS12-TLS` both abort, but the runner sends the alert instead of the shim.",
+      "Tests": [
+        "PSK-Client-PSKOrCert-Cert-TLS12-TLS",
+        "PSK-Client-PSKOrCert-CertRequest-NoClientCert-TLS12-TLS",
+        "PSK-Client-PSKOrCert-CertRequest-TLS12-TLS",
+        "PSK-Client-PSKRequired-TLS12-TLS"
+      ]
+    },
+    "no-tickets-after-external-psk": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.7.1-1",
+        "9846-4.7.1-2",
+        "9846-F.1-1"
+      ],
+      "Reason": "The runner expects a session of an external PSK to resume, which in TLS 1.3 needs a NewSessionTicket after the handshake. No session of the library descends from a TLS 1.3 handshake that took an external PSK: its server sends no ticket after one (`EngineCore.ServerHandshake.HandleClientFlight13`), and its client keeps none that a server sends after one, as it derives no resumption secret then (`EngineCore.ClientHandshake.SendClientFlight13`), so in the `PSK-Client-*` tests the shim finds after the first connection that the client cached no session, where bssl_shim expects one. A session resumed from such a ticket would be authenticated by the external PSK alone, yet take a CertificateRequest after its handshake, as resumptions do (RFC 9846, Section 4.4.2), and answer it with the client's certificate, which combines the PSK with certificate-based authentication, as RFC 9846, Appendix F.1 forbids. Nor would a resumption save anything: it costs as much as the external PSK handshake, one round trip with the same ECDHE, and more than one with psk_ke, as tickets resume with psk_dhe_ke alone. RFC 9846, Section 4.7.1 makes sending tickets a MAY for the server, and using them one for the client. In TLS 1.2, where a resumption saves a round trip and no session takes a certificate request after its handshake, the library resumes sessions of external PSKs.",
+      "Tests": [
+        "CredentialSessionIDContext-PSK-Match-TLS13",
+        "PSK-Client-DeclineSession-TLS",
+        "PSK-Client-HRR-SHA256-SHA256-TLS",
+        "PSK-Client-HRR-SHA256-SHA384-TLS",
+        "PSK-Client-SHA256-SHA256-TLS",
+        "PSK-Client-SHA256-SHA384-TLS",
+        "PSK-Server-SHA256-SHA256-TLS",
+        "PSK-Server-SHA256-SHA384-TLS"
+      ]
+    },
+    "short-psk-binder": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-6-9"
+      ],
+      "Reason": "A PSK binder is shorter than the 32 bytes of `PskBinderEntry<32..255>` (RFC 9846, Section 4.3.11): the runner cuts a SHA-256 binder to 31 bytes, or, in `Resume-Server-TLS12-TLS13-TLS`, offers its TLS 1.2 session in TLS 1.3 with a binder of 12 bytes and expects the server to ignore it. The library cannot parse the extension, and sends decode_error, as RFC 9846, Section 6 requires; BoringSSL takes a short binder for one that does not verify, and sends decrypt_error.",
+      "Tests": [
+        "PSK-Server-BinderWrongLength-FirstBinder-TLS",
+        "PSK-Server-BinderWrongLength-SecondBinder-TLS",
+        "Resume-Server-BinderWrongLength",
+        "Resume-Server-BinderWrongLength-SecondBinder",
+        "Resume-Server-TLS12-TLS13-TLS"
+      ]
+    },
+    "unknown-psk-identity-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-6.2-8",
+        "9846-4.2.1-4"
+      ],
+      "Reason": "No external PSK of the ClientHello is known, and the server cannot go on with a certificate handshake. The library sends decrypt_error, as for a wrong key, so that it does not show which identities exist (`EngineCore.ServerHandshake.UnknownPskIdentity`): RFC 9846, Section 6.2 lets a server send decrypt_error \"to merely indicate an invalid PSK identity\" instead of unknown_psk_identity. The runner expects handshake_failure, which BoringSSL sends when none of its credentials fits, as RFC 9846, Section 4.2.1 has for parameters that do not overlap (9846-4.2.1-4); BoringSSL still sends decrypt_error for a known identity whose binder does not verify, so its alerts tell the two apart. Of the identities of `PSK-Server-IdentityDoesNotMatch-TLS` (extra bytes, an unknown KDF, another target protocol, another context), RFC 9258, Section 5.1 lets the library accept none.",
+      "Tests": [
+        "PSK-Server-IdentityDoesNotMatch-TLS",
+        "PSK-Server-NoCommonPSKs-TLS",
+        "PSK-Server-PartialImport-NoMatch-TLS"
+      ]
+    },
+    "no-common-certificate-type-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-C5"
+      ],
+      "Reason": "The runner's server_certificate_type lists an unknown type alone, and the shim server has raw public keys alone, so they have no type in common. Both abort: the library with unsupported_certificate, the second outcome in RFC 7250, Section 4.2, which RFC 9846, Section 6.2 defines for a certificate of an unsupported type, in TLS 1.3 too; BoringSSL with handshake_failure.",
+      "Tests": [
+        "CertificateSelection-Server-CertificateType-Unknown-RawPublicKey-MatchNone-TLS-TLS12",
+        "CertificateSelection-Server-CertificateType-Unknown-RawPublicKey-MatchNone-TLS-TLS13"
+      ]
+    },
+    "empty-exporter-label": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-7.1-C1"
+      ],
+      "Reason": "The tests export keying material with an empty label, the runner's default. The HkdfLabel of RFC 9846, Section 7.1 has `label<7..255>`, and the six characters of its `tls13 ` prefix leave at least one for the label, so the library refuses the export; BoringSSL derives with a label of six bytes all the same. No exporter label is empty: RFC 5705, Section 4 has a label registered unless it begins with EXPERIMENTAL, and Section 6 lets no registered label be a prefix of another. The TLS 1.2 variants of the tests pass, as RFC 5705 sets no minimum length.",
+      "Tests": [
+        "ExportKeyingMaterial-EmptyContext-TLS-TLS13",
+        "ExportKeyingMaterial-NoContext-TLS-TLS13"
+      ]
+    },
+    "psk-dropped-after-hello-retry-request": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.2.2-2"
+      ],
+      "Reason": "The runner's second ClientHello drops the PSKs that the server can use: the shim's two imported identities, or the whole pre_shared_key, which carries the shim's PSK or, in `Resume-Server-OmitAllPSKsOnSecondClientHello`, its ticket. RFC 9846, Section 4.2.2 lets a client drop only the PSKs that do not suit the cipher suite of the HelloRetryRequest; it is a rule for the client, which the server need not check. BoringSSL decides on the PSK, an external one or a ticket, at the first ClientHello, and aborts when the second lacks it. The library's HelloRetryRequest is stateless, with a cookie (RFC 9846, Section 4.3.2): the cookie keeps the cipher suite, the group, the hash of the first ClientHello and the state of ECH, but nothing of the PSKs, which the library decides on only after the HelloRetryRequest, from the second ClientHello alone (`EngineCore.ServerHandshake.HandleClientHello13`). Nor does a missing pre_shared_key show a broken rule by itself: a client none of whose PSKs suits the cipher suite of the HelloRetryRequest drops the whole extension, as the library's own does (`ResumptionTests.SecondClientHello_KeepsPskKeyExchangeModesWhenNoPskFitsTheSuite`). The identities left are unknown, and the library sends decrypt_error (the runner expects illegal_parameter). Without pre_shared_key it is a certificate handshake, where the runner expects missing_extension: a context with PSKs alone stops at NeedsConfiguration, and the shim's refusal sends handshake_failure; in `Resume-Server-OmitAllPSKsOnSecondClientHello` the shim has a certificate, so the handshake completes without resumption.",
+      "Tests": [
+        "PSK-Server-HRR-PSKMissing-TLS",
+        "PSK-Server-OmitAllPSKsOnSecondClientHello-TLS",
+        "Resume-Server-OmitAllPSKsOnSecondClientHello"
+      ]
+    },
+    "ech-extension-in-tls12-server-hello": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3-7"
+      ],
+      "Reason": "A TLS 1.2 ServerHello carries encrypted_client_hello, which the library recognizes and which RFC 9849, Section 11.1 lists for the ClientHello, HelloRetryRequest and EncryptedExtensions only. So the library aborts with illegal_parameter, as RFC 9846, Section 4.3 requires for a recognized extension in a message that it is not specified for; it does so in both versions (`ExtensionRules.CheckContext`), and keeps unsupported_extension for an extension that the client did not offer. BoringSSL sends unsupported_extension.",
+      "Tests": [
+        "TLS-ECH-Client-TLS12-RejectRetryConfigs",
+        "TLS-ECH-GREASE-Client-TLS12-RejectRetryConfigs"
+      ]
+    },
+    "supported-groups-in-tls12-server-hello": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3-7",
+        "9846-4.3.7-C1"
+      ],
+      "Reason": "A TLS 1.2 ServerHello carries supported_groups, which RFC 9846, Section 4.3.7 lets only a TLS 1.3 server send, and for which RFC 8422, Section 5.2 defines no answer in the TLS 1.2 ServerHello. So the library aborts with illegal_parameter, as RFC 9846, Section 4.3 requires for a recognized extension in a message that it is not specified for (`ExtensionRules.CheckContext`). BoringSSL takes the extension and ignores it.",
+      "Tests": [
+        "SupportedCurves-ServerHello-TLS12"
+      ]
+    },
+    "rfc6066-extension-in-resuming-server-hello": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "6066-1.1-4",
+        "6066-3-15"
+      ],
+      "Reason": "The runner's server answers status_request or server_name in the ServerHello that resumes a TLS 1.2 session, where RFC 6066, Section 1.1 has a server that resumes send none of the extension types of RFC 6066, and Section 3 forbids server_name there in particular. So the library aborts with illegal_parameter (`EngineCore.ClientHandshake.HandleServerHello12`). BoringSSL takes the extensions and ignores them.",
+      "Tests": [
+        "SendOCSPResponseOnResume-TLS12",
+        "TolerateServerNameAck-TLS-TLS12"
+      ]
+    },
+    "trust-anchors-extension-not-parsed": {
+      "Kind": "unimplemented",
+      "Requirements": [
+        "9846-4.2.2-18"
+      ],
+      "Reason": "The tests expect the server to find an error in the trust_anchors extension of the ClientHello (draft-ietf-tls-trust-anchor-ids): trailing data after the list of identifiers, or a trust anchor identifier that is malformed, as it is empty, 33 bytes long, or has a component that is not minimally encoded or is truncated. The library does not implement trust anchor identifiers, so the extension is an unrecognized one to it, which RFC 9846, Section 4.2.2 has a server ignore: \"Servers MUST ignore unrecognized extensions.\" The library does not parse it, cannot find the error, and completes the handshake where the runner expects decode_error.",
+      "Tests": [
+        "ExtensionTrailingData-TrustAnchors-ClientHello-Server-TLS-TLS13",
+        "TrustAnchors-Empty-ClientHello",
+        "TrustAnchors-NonMinimalComponent-ClientHello",
+        "TrustAnchors-TooLong-ClientHello",
+        "TrustAnchors-TruncatedComponent-ClientHello"
+      ]
+    },
+    "pake-and-tls-flags-extensions-not-parsed": {
+      "Kind": "unimplemented",
+      "Requirements": [
+        "9846-4.2.2-18",
+        "9846-4.7.1-18"
+      ],
+      "Reason": "The tests expect an error in an extension that the library does not implement. In PAKE-Extension-Duplicate the runner's client offers the pake extension of draft-bmw-tls-pake13 (0x8a3b, which IANA has not assigned) with the same PAKE algorithm twice, and expects the server to refuse it with ERROR_PARSING_EXTENSION. In TLS13-Client-EmptyTicketFlags and TLS13-Client-NonminimalTicketFlags the runner's server sends a NewSessionTicket with the tls_flags extension of draft-ietf-tls-tlsflags (62), whose list of flags is empty or ends in a zero byte, and expects the client to refuse it with DECODE_ERROR. The library implements neither draft, so the two extensions are unrecognized ones to it, which RFC 9846 has it ignore: \"Servers MUST ignore unrecognized extensions.\" in a ClientHello (Section 4.2.2), and \"Clients MUST ignore unrecognized extensions.\" in a NewSessionTicket (Section 4.7.1). The library does not parse them, cannot find the errors, and completes the connection.",
+      "Tests": [
+        "PAKE-Extension-Duplicate",
+        "TLS13-Client-EmptyTicketFlags",
+        "TLS13-Client-NonminimalTicketFlags"
+      ]
+    },
+    "external-psk-preferred-over-certificate": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3.11-7"
+      ],
+      "Reason": "The shim lists its certificate before its PSK, and BoringSSL takes the first of its credentials that fits the ClientHello, so the runner expects the certificate. The library takes the client's external PSK whenever `PskKeyResolver` returns its key (`EngineCore.ServerHandshake.ContinueWithPsk13`): the PSK authenticates both sides and costs no signature, and RFC 9846, Section 4.3.11 has a server perform a non-PSK handshake when it finds no acceptable PSK, without saying how it chooses when both would do. An application that wants a client on the certificate returns no key for its identity, and the client, which sent a key share, gets the certificate. What the library does not offer is the certificate first with the PSK as the fallback for a certificate that the client cannot take; the shim leaves the choice to the library, so `PSK-Server-CertOrPSK-PSK-TLS`, where the certificate does not fit, passes, and this test, where both fit, does not.",
+      "Tests": [
+        "PSK-Server-CertOrPSK-Cert-TLS"
+      ]
+    },
+    "alert-level-ignored": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-6-7",
+        "9846-6-10"
+      ],
+      "Reason": "In TLS 1.3 the library ignores the level of an alert and takes the alert for a fatal one (`EngineCore.HandleAlert`): RFC 9846, Section 6 says that the level \"can safely be ignored\" and that the alerts of Section 6.2 \"MUST be treated as error alerts when received regardless of the AlertLevel in the message\". So at the first unexpected_message alert the runner sends, whatever its level, it ends the connection with the alert as received (`TlsError.AlertReceived`) and sends no alert of its own. In SendBogusAlertType the runner sends one of level 0x42, which is no AlertLevel value, and expects the level to be refused with illegal_parameter (`:UNKNOWN_ALERT_TYPE:`), as the same section has for a message that is syntactically correct but semantically invalid, such as one with an invalid enum (9846-6-10); the library takes the rule for alerts as the more specific one. In SendWarningAlerts-TLS13 the runner sends four of level warning and expects decode_error (`:BAD_ALERT:`), which BoringSSL answers to a TLS 1.3 warning alert other than close_notify and user_canceled, as warning alerts do not exist in TLS 1.3; but warning is a valid level, which the RFC says to disregard.",
+      "Tests": [
+        "SendBogusAlertType",
+        "SendWarningAlerts-TLS13"
+      ]
+    },
+    "extended-master-secret-required": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7627-5.2-3",
+        "7627-5.2-5",
+        "9325-3.5-4"
+      ],
+      "Reason": "The peer does without the extended master secret (RFC 7627) in TLS 1.2, or resumes a session that had none. The library refuses a TLS 1.2 handshake without it on either side, with handshake_failure (`EngineCore.ServerHandshake.HandleClientHello12`, `EngineCore.ClientHandshake.HandleServerHello12`), so it never has such a session to resume; RFC 7627, Section 5.2 recommends this to an endpoint that does not wish to interoperate with legacy peers, and RFC 9325, Section 3.5 requires TLS 1.2 implementations to support the extension, but does not say to refuse a peer without it. BoringSSL takes such handshakes, and resumes a session without the extension where neither side offers it; when the client offers it in resuming such a session, a BoringSSL server does a full handshake instead, and a BoringSSL client aborts if the server resumes all the same.",
+      "Tests": [
+        "EmptyExtensions-ClientHello-TLS12",
+        "EmptyExtensions-ServerHello-TLS12",
+        "ExtendedMasterSecret-NoToNo-Client",
+        "ExtendedMasterSecret-NoToNo-Server",
+        "ExtendedMasterSecret-NoToYes-Client",
+        "ExtendedMasterSecret-NoToYes-Server",
+        "NoExtendedMasterSecret-TLS12-Client",
+        "NoExtendedMasterSecret-TLS12-Server",
+        "OmitExtensions-ClientHello-TLS12",
+        "OmitExtensions-ServerHello-TLS12"
+      ]
+    },
+    "tls12-chain-signature-algorithms": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.4.2-13",
+        "5246-7.4.4-2",
+        "5246-7.4.6-10",
+        "9846-4.5.1.2-9",
+        "9846-4.5.1.2-11",
+        "9846-4.5.1.2-13"
+      ],
+      "Reason": "In TLS 1.2 each certificate of the chain that is not self-signed must be signed with an algorithm that the peer lists in signature_algorithms (RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6), which the library enforces (`LocalIdentity.IsChainSignedWith`): a server without such a chain refuses with handshake_failure, and a client sends an empty Certificate, which the runner, as it requires a certificate, answers with bad_certificate. The shim's chain is a leaf issued by a self-signed root of the same key, which it does not send, and the runner signs it with SHA-256 whatever the key, with rsa_pkcs1_sha256 or ecdsa_secp256r1_sha256. In these tests the runner lists an algorithm for the leaf's key, besides unknown values or algorithms for other keys, but not the one that signs the leaf: one with SHA-384 or SHA-512, or RSASSA-PSS for an RSA leaf signed with RSASSA-PKCS1-v1_5. BoringSSL matches the list against the leaf's key alone (`tls1_choose_signature_algorithm`) and does not look at how the chain is signed. In TLS 1.3 the library only prefers a chain signed with the listed algorithms, and sends another where it has none (RFC 9846, Section 4.5.1.2), so the TLS 1.3 variants do not fail on this.",
+      "Tests": [
+        "Client-SignDefault-ECDSA_P384_SHA384-TLS12",
+        "Client-SignDefault-ECDSA_P521_SHA512-TLS12",
+        "Client-SignDefault-RSA_PKCS1_SHA384-TLS12",
+        "Client-SignDefault-RSA_PKCS1_SHA512-TLS12",
+        "Client-SignDefault-RSA_PSS_SHA256-TLS12",
+        "Client-SignDefault-RSA_PSS_SHA384-TLS12",
+        "Client-SignDefault-RSA_PSS_SHA512-TLS12",
+        "ClientAuth-SignatureType",
+        "CredentialSessionIDContext-MultipleCredentials-ResumeDifferent-SamePartition-TLS12",
+        "RSA-PSS-Default-Sign",
+        "Server-SignDefault-ECDSA_P384_SHA384-TLS12",
+        "Server-SignDefault-ECDSA_P521_SHA512-TLS12",
+        "Server-SignDefault-RSA_PKCS1_SHA384-TLS12",
+        "Server-SignDefault-RSA_PKCS1_SHA512-TLS12",
+        "Server-SignDefault-RSA_PSS_SHA256-TLS12",
+        "Server-SignDefault-RSA_PSS_SHA384-TLS12",
+        "Server-SignDefault-RSA_PSS_SHA512-TLS12",
+        "ServerAuth-SignatureType"
+      ]
+    },
+    "tls12-sha1-signing-refused": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.4.1.4.1-4",
+        "9155-4-1",
+        "9155-5-1",
+        "9155-2-1"
+      ],
+      "Reason": "In TLS 1.2 the runner expects the shim to sign with SHA-1: in `*-SignDefault-*_SHA1-TLS12` it lists, besides unknown values, ecdsa_sha1 or rsa_pkcs1_sha1 alone, and in `ServerAuth-SHA1-Fallback-*` it sends no signature_algorithms, for which RFC 5246, Section 7.4.1.4.1 has the server assume SHA-1, and takes only the SHA-1 algorithm of the shim's key. BoringSSL signs with SHA-1 in TLS 1.2 where the peer lists nothing better, as its default list for signing ends with ecdsa_sha1 and rsa_pkcs1_sha1 (`kSignSignatureAlgorithms`), and its server takes a missing signature_algorithms for those two (`tls1_choose_signature_algorithm`). The library never signs with SHA-1, which RFC 9155, Sections 4 and 5 forbid in ServerKeyExchange and CertificateVerify, and takes a missing signature_algorithms as an empty list, as RFC 9155, Section 2 has every client send it: its server, which has nothing to sign the ServerKeyExchange with, refuses with handshake_failure, and its client sends an empty Certificate, which the runner, as it requires a certificate, answers with bad_certificate. The rule of `tls12-chain-signature-algorithms` refuses these handshakes too, as the runner does not list the SHA-256 algorithm that signs the shim's leaf, and where the library is the server, its handshake_failure names that rule, which it reports when no chain meets it.",
+      "Tests": [
+        "Client-SignDefault-ECDSA_SHA1-TLS12",
+        "Client-SignDefault-RSA_PKCS1_SHA1-TLS12",
+        "Server-SignDefault-ECDSA_SHA1-TLS12",
+        "Server-SignDefault-RSA_PKCS1_SHA1-TLS12",
+        "ServerAuth-SHA1-Fallback-ECDSA",
+        "ServerAuth-SHA1-Fallback-RSA"
+      ]
+    },
+    "certificate-type-preference": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-C3",
+        "7250-4.2-2"
+      ],
+      "Reason": "The library takes the first of the peer's certificate types that it can use, as the peer lists them in its order of preference (RFC 7250, Section 4.1), for the server's credential and for the type it asks the client for; RFC 7250, Section 4.2 has the server select from the client's list without saying whose preference decides. BoringSSL takes, for the server's credential, the first of its own credentials, in their configured order, that the client accepts, and asks the client for the first of the types that it accepts, in their configured order (-accepted-peer-cert-types), that the client lists. Likewise the library's client offers a raw public key ahead of a certificate, while BoringSSL offers the types that the application configured (-available-client-cert-types) in their order, and without them those of its credentials in theirs.",
+      "Tests": [
+        "ClientCertificateType-Client-Explicit-OffersX509RPK-*",
+        "ClientCertificateType-Client-OffersX509RPK-SendsDefaultX509-TLS12",
+        "ClientCertificateType-Client-OffersX509RPK-SendsDefaultX509-TLS13",
+        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedRPK-TLS12",
+        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedRPK-TLS13",
+        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedX509-TLS12",
+        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedX509-TLS13",
+        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-VerifyPeer-TLS13",
+        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-VerifyPeer-TLS13",
+        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS12",
+        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS12-CertCallback",
+        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS12-EarlyCallback",
+        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS13",
+        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS13-CertCallback",
+        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS13-EarlyCallback",
+        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS12",
+        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS12-CertCallback",
+        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS12-EarlyCallback",
+        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS13",
+        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS13-CertCallback",
+        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS13-EarlyCallback"
+      ]
+    },
+    "no-shared-client-certificate-type": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-4.2-4",
+        "7250-C5"
+      ],
+      "Reason": "The server takes none of the client's certificate types: the runner's client_certificate_type lists an unknown type alone, or X.509 and an unknown type to a server that takes raw public keys alone, or the runner sends no client_certificate_type, and so takes X.509 alone, to a server that takes raw public keys alone. The runner has no client credential. RFC 7250, Section 4.2 has a server that supports the extension but has no type in common with the client end the handshake with unsupported_certificate, its second outcome, and later has a server omit client_certificate_type when none of the types that the client lists match its own; the library takes the second outcome for server_certificate_type and the later sentence for client_certificate_type. Its server answers no client_certificate_type, which leaves the CertificateRequest asking for X.509, and the runner sends no certificate, which the server refuses with -require-any-client-certificate (handshake_failure in TLS 1.2, certificate_required in TLS 1.3) and takes with -verify-peer, where the handshake completes. BoringSSL takes the second outcome for client_certificate_type too, counting a missing extension as a list of X.509 alone, and refuses the ClientHello with unsupported_certificate.",
+      "Tests": [
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-VerifyPeer-TLS13",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-VerifyPeer-TLS13",
+        "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-VerifyPeer-TLS13"
+      ]
+    },
+    "certificate-type-list-of-x509-alone": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-4.1-2",
+        "7250-4.1-4",
+        "7250-4.2-1",
+        "7250-C4"
+      ],
+      "Reason": "The runner's client_certificate_type or server_certificate_type lists X.509 alone, which RFC 7250, Section 4.1 has a client not send: a client that has no type to list but X.509 MUST omit the extension. The section sets no rule for a server that receives such a list, and names no alert. BoringSSL refuses such a list with illegal_parameter, reporting its internal error DECODE_ERROR (`parse_clienthello_cert_types_list`); the runner expects DECODE_ERROR, and in `ClientCertificateType-Server-RejectsInvalidDefaultOnly-*` the illegal_parameter alert too. The library takes the list as any other: a server that takes raw public keys from clients, as the shim's does in `ClientCertificateType-Server-RejectsInvalidDefaultOnly-*`, selects X.509 from the client_certificate_type list and answers it, as Section 4.2 has a server that requests a certificate do, and the runner, which has no client credential, sends no certificate, which the server refuses with -require-any-client-certificate and takes with -verify-peer; a context without a raw public key, as the shim's is in `ServerCertificateType-Server-RejectsDefaultOnly-*`, does not read server_certificate_type, as Section 4.2 has a server that does not support the extension do, and sends its certificate, while one with a raw public key and a certificate takes X.509 from the list.",
+      "Tests": [
+        "ClientCertificateType-Server-RejectsInvalidDefaultOnly-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-RejectsInvalidDefaultOnly-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-RejectsInvalidDefaultOnly-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-RejectsInvalidDefaultOnly-VerifyPeer-TLS13",
+        "ServerCertificateType-Server-RejectsDefaultOnly-TLS12",
+        "ServerCertificateType-Server-RejectsDefaultOnly-TLS13"
+      ]
+    },
+    "alert-choice": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-C1",
+        "9846-6-9",
+        "9846-4.3-7",
+        "9846-4.2.3-9",
+        "9846-4.2.4-4",
+        "9846-4.5.1.2-14",
+        "9846-5-6",
+        "9846-5.4-4",
+        "9846-5.1-9",
+        "5246-6.2.1-3"
+      ],
+      "Reason": "Both sides refuse the message, but with other alerts. Three of the library's alerts are a MUST of RFC 9846: decode_error for an empty client_certificate_type list, whose syntax is `<1..2^8-1>` (RFC 7250, Section 3), as Section 6 requires for a message that cannot be parsed according to its syntax (in TLS 1.2, the alert as RFC 5246, Section 7.2.2 defines it), where BoringSSL sends illegal_parameter; illegal_parameter for key_share in EncryptedExtensions, a known extension in a message that cannot carry it (Section 4.3), where BoringSSL sends unsupported_extension; and illegal_parameter for a HelloRetryRequest whose legacy_compression_method is not 0, which Section 4.2.4 has the client check as Section 4.2.3 does that of a ServerHello, where BoringSSL sends decode_error. For a certificate that is not DER, the garbage of GarbageCertificate or the raw public key that a server sends after negotiating X.509, no particular alert is required: Section 4.5.1.2 asks a receiver that cannot construct a chain for \"an appropriate certificate-related alert\", and the library sends bad_certificate, which RFC 9846, Section 6.2 and RFC 5246, Section 7.2.2 define as \"A certificate was corrupt, contained signatures that did not verify correctly, etc.\"; BoringSSL sends decode_error. For the last two the RFCs name no alert. A handshake record in the clear under the handshake keys gets unexpected_message, as an unexpected record (RFC 9846, Section 5), since Section 5.2 has every protected record go as application_data; BoringSSL tries to decrypt it, and sends bad_record_mac. An empty handshake record before a V2ClientHello gets unexpected_message too, which RFC 9846, Section 5.4 requires for an empty handshake record under protection; for an unprotected one, RFC 9846, Section 5.1 and RFC 5246, Section 6.2.1 only forbid sending it. BoringSSL takes the empty record, then reads the V2ClientHello as a record header and refuses its version (`:WRONG_VERSION_NUMBER:`).",
+      "Tests": [
+        "ClientCertificateType-Server-RejectsInvalidEmptyExtension-FailIfNoClientCert-TLS12",
+        "ClientCertificateType-Server-RejectsInvalidEmptyExtension-FailIfNoClientCert-TLS13",
+        "ClientCertificateType-Server-RejectsInvalidEmptyExtension-VerifyPeer-TLS12",
+        "ClientCertificateType-Server-RejectsInvalidEmptyExtension-VerifyPeer-TLS13",
+        "EncryptedExtensionsWithKeyShare-TLS13",
+        "GarbageCertificate-Client-TLS12",
+        "GarbageCertificate-Client-TLS13",
+        "GarbageCertificate-Server-TLS12",
+        "GarbageCertificate-Server-TLS13",
+        "ServerCertificateType-Client-RequestsRPKX509-NegotiatedX509-ServerIncorrectlySentRPK-TLS13",
+        "ServerCertificateType-Client-RequestsRPKX509-NegotiatedX509ByDefault-ServerIncorrectlySentRPK-TLS13",
+        "TLS13-HRR-InvalidCompressionMethod",
+        "UnencryptedEncryptedExtensions",
+        "V2ClientHello-EmptyRecordPrefix"
+      ]
+    },
+    "renegotiation-refused-with-warning": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.2.2-C4",
+        "5246-7.2.2-C3",
+        "5746-4.2-2",
+        "5246-7.4.1.1-3"
+      ],
+      "Reason": "The peer starts a TLS 1.2 renegotiation, with a HelloRequest to a client or a ClientHello to a server, which the library refuses with a warning-level no_renegotiation, and the connection goes on, as in DTLS 1.2 (`EngineCore.ProcessStreamMessages`): RFC 5246, Section 7.2.2 has this alert always be a warning, as RFC 5746, Section 4.2 repeats. BoringSSL sends the alert at the fatal level and ends the connection with NO_RENEGOTIATION, so the runner waits for an error that does not come (Renegotiate-Client-Forbidden-1 and Renegotiate-Server-Forbidden time out waiting for a fatal no_renegotiation, and Renegotiate-Client-NoIgnore succeeds where it expects NO_RENEGOTIATION), or, in the Shutdown-Shim tests, the shim's shutdown sees the connection end without close_notify.",
+      "Tests": [
+        "Renegotiate-Client-Forbidden-1",
+        "Renegotiate-Client-NoIgnore",
+        "Renegotiate-Server-Forbidden",
+        "Shutdown-Shim-HelloRequest-Reject-TLS-Async",
+        "Shutdown-Shim-HelloRequest-Reject-TLS-Async-PackHandshake",
+        "Shutdown-Shim-HelloRequest-Reject-TLS-Async-SplitHandshakeRecords",
+        "Shutdown-Shim-HelloRequest-Reject-TLS-Sync",
+        "Shutdown-Shim-HelloRequest-Reject-TLS-Sync-PackHandshake",
+        "Shutdown-Shim-HelloRequest-Reject-TLS-Sync-SplitHandshakeRecords",
+        "Shutdown-Shim-Renegotiate-Server-Forbidden-TLS-Async",
+        "Shutdown-Shim-Renegotiate-Server-Forbidden-TLS-Async-PackHandshake",
+        "Shutdown-Shim-Renegotiate-Server-Forbidden-TLS-Async-SplitHandshakeRecords",
+        "Shutdown-Shim-Renegotiate-Server-Forbidden-TLS-Sync",
+        "Shutdown-Shim-Renegotiate-Server-Forbidden-TLS-Sync-PackHandshake",
+        "Shutdown-Shim-Renegotiate-Server-Forbidden-TLS-Sync-SplitHandshakeRecords"
+      ]
+    },
+    "stray-hello-request-ignored": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.4.1.1-C2",
+        "5246-7.4-2"
+      ],
+      "Reason": "The runner sends a HelloRequest before each handshake message of a TLS 1.2 handshake. RFC 5246, Section 7.4.1.1 has a client ignore a HelloRequest while it negotiates, which the library does for as long as the handshake may still select TLS 1.2 (`EngineCore.IgnoresHelloRequest`); BoringSSL refuses it with unexpected_message.",
+      "Tests": [
+        "StrayHelloRequest",
+        "StrayHelloRequest-Packed"
+      ]
+    },
+    "tls13-resumption-at-other-suite": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3.11-4",
+        "9846-4.7.1-6"
+      ],
+      "Reason": "The client offers a TLS 1.3 session of TLS_CHACHA20_POLY1305_SHA256 but not that suite, only TLS_AES_128_GCM_SHA256, of the same hash. The library resumes at the suite offered, as RFC 9846, Section 4.7.1 requires only that the hash be the same (`EngineCore.ServerHandshake.TryResume13`); BoringSSL resumes only at the session's own suite, and otherwise makes a full handshake.",
+      "Tests": [
+        "Resume-Server-UnofferedCipher-TLS13"
+      ]
+    },
+    "tls13-suite-in-server-order": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.2.3-C1"
+      ],
+      "Reason": "The client lists TLS_CHACHA20_POLY1305_SHA256 ahead of TLS_AES_256_GCM_SHA384 and offers a session of TLS_AES_256_GCM_SHA384. The server of the library takes the first suite of its own order that the client offers (`ClientHelloVerifier.SelectSuite13`), here TLS_AES_256_GCM_SHA384, the session's own, and so resumes at it. RFC 9846, Section 4.2.3 has the server select the suite from the client's list without saying whose order it goes by. BoringSSL's server by default follows the client's order among these suites, and without AES hardware puts TLS_CHACHA20_POLY1305_SHA256 first, so the runner expects TLS_CHACHA20_POLY1305_SHA256 and, as BoringSSL resumes only at the session's own suite, a full handshake.",
+      "Tests": [
+        "Resume-Server-CipherNotPreferred-TLS13"
+      ]
+    },
+    "tls12-resumption-group-not-reported": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.3-4"
+      ],
+      "Reason": "A TLS 1.2 resumption makes no key exchange, as client and server send ChangeCipherSpec and proceed directly to Finished (RFC 5246, Section 7.3), so `NegotiatedKeyExchangeGroup` is null; BoringSSL reports the group of the session it resumes.",
+      "Tests": [
+        "CurveID-Resume-Client",
+        "CurveID-Resume-Server"
+      ]
+    },
+    "record-version-ignored": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-5.1-17",
+        "9846-E-1",
+        "9846-E.5-11"
+      ],
+      "Reason": "In `CheckRecordVersion-*` the runner sends 0x03ff as the legacy_record_version of every record, and in `GarbageInitialRecordVersion-*` 0xffff as that of the record of the ClientHello. BoringSSL checks that the high byte of the version of an unprotected record is 0x03, and that a protected record has exactly the version that goes with the negotiated one, and refuses other records with protocol_version. The library does not look at the field. RFC 9846, Section 5.1 and Appendix E require the version of an unprotected record to be ignored, Appendix E lets that of a protected record be ignored or validated, and the SHOULD NOT of Appendix E.5 against versions below 0x0300 allows for an implementation that ignores the field completely. So the library completes the handshake in `CheckRecordVersion-TLS13`, where a protected record is authenticated with its header as it arrives, and in both `GarbageInitialRecordVersion-*` tests. In `CheckRecordVersion-TLS12` the library, as client, reads the unprotected records, but the first protected record fails to authenticate, as TLS 1.2 puts 0x0303 in its additional data (RFC 5246, Section 6.2.3.3), and the library ends with bad_record_mac.",
+      "Tests": [
+        "CheckRecordVersion-TLS12",
+        "CheckRecordVersion-TLS13",
+        "GarbageInitialRecordVersion-TLS12",
+        "GarbageInitialRecordVersion-TLS13"
+      ]
+    },
+    "lenient-where-rfcs-allow": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.2.3-16",
+        "8422-4-C1",
+        "8879-3-2",
+        "9846-5.1-2",
+        "5246-6.2.1-1",
+        "9846-5.1-6",
+        "9846-5.1-3"
+      ],
+      "Reason": "BoringSSL refuses what the RFCs allow, and the library takes it. A TLS 1.2 ServerHello whose random ends in JDK 11's nonstandard downgrade value: RFC 9846, Section 4.2.3 has a client that offers TLS 1.3 check that the last 8 bytes are not \"either of these values\", the two sentinels that it defines; the library checks those two and takes the JDK 11 value as any other random, while BoringSSL refuses it as a third sentinel. A TLS 1.2 ClientHello without supported_groups: RFC 8422, Section 4 says that \"the server is free to choose any one of the elliptic curves or point formats listed in Section 5\"; the library takes the client to support secp256r1 (`EngineCore.ServerHandshake.SelectGroup12`) and negotiates ECDHE with it, while BoringSSL skips ECDHE, as it cannot be sure of the client's groups, and finds no shared cipher. Duplicate values in compress_certificate: RFC 8879, Section 3 does not forbid them, and BoringSSL refuses the extension. A TLS 1.2 server of the library ignores the extension, which TLS 1.2 has no use for; in TLS 1.3 the duplicate values are [1, 1], zlib, which the library takes, and it compresses its Certificate with zlib when that makes it shorter (`CertificateCompression.Encode`), which depends on the bytes of the certificates that the runner makes for the run: then the runner, configured with no compression algorithm, refuses the CompressedCertificate with bad_certificate, and otherwise the Certificate goes as it is and the handshake completes where the runner expects an error, each in about half the runs. A handshake message that begins in the record of the message before it, at the end of a flight: RFC 9846, Section 5.1 lets handshake messages be \"coalesced into a single TLSPlaintext record or fragmented across several records\", as RFC 5246, Section 6.2.1 does in TLS 1.2, and has a receiver check only that the messages before a key change align with a record boundary; the library checks that (`StreamRecords.InstallRead`), no key change comes at the record boundary that these tests break, and the library keeps the start of the message until its turn, while BoringSSL refuses any handshake data left at the end of a flight. A ServerHello that begins in the record of the HelloRetryRequest is kept too, but the runner sends its dummy ChangeCipherSpec of middlebox compatibility mode right after that record, in the middle of the ServerHello, and the library, which has sent its second ClientHello by then, refuses it with unexpected_message, as handshake messages \"MUST NOT be interleaved with other record types\" (RFC 9846, Section 5.1); the runner reads the alert, which comes in the clear, after it has switched to the client's handshake keys, and reports bad record MAC.",
+      "Tests": [
+        "Client-RejectJDK11DowngradeRandom",
+        "DuplicateCertCompressionExt-TLS12",
+        "DuplicateCertCompressionExt-TLS13",
+        "NoSupportedCurves",
+        "PartialClientKeyExchangeWithClientHello",
+        "PartialNewSessionTicketWithServerHelloDone",
+        "PartialSecondClientHelloAfterFirst",
+        "PartialServerHelloWithHelloRetryRequest"
+      ]
+    },
+    "tls12-records-interleave": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-6.2.1-1",
+        "5246-6.2.1-5",
+        "5246-6.2.1-7"
+      ],
+      "Reason": "The runner puts a byte after its TLS 1.2 Finished in the same record, which begins another handshake message, and expects EXCESS_HANDSHAKE_DATA, as BoringSSL refuses any handshake data after the Finished. No key change follows the Finished in TLS 1.2, a message may span records, and \"data of different TLS record layer content types MAY be interleaved\" (RFC 5246, Section 6.2.1), so the library waits for the rest of the message and handles the application data and the close_notify that come meanwhile (`EngineCore.ProcessStreamRecord`), and the connection completes. In TLS 1.3 the Finished changes the keys, which a message may not span (RFC 9846, Section 5.1), and the library refuses the byte there, as the TLS 1.3 variants expect.",
+      "Tests": [
+        "TrailingDataWithFinished-Client-TLS12",
+        "TrailingDataWithFinished-Resume-Client-TLS12",
+        "TrailingDataWithFinished-Resume-Server-TLS12",
+        "TrailingDataWithFinished-Server-TLS12"
+      ]
+    },
+    "legacy-version-other-than-12": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.2.2-7",
+        "9846-E.5-9",
+        "9846-E.2-3"
+      ],
+      "Reason": "The runner's client sends a ClientHello whose legacy_version is not TLS 1.2 and expects the server to ignore it when supported_versions follows, or to negotiate TLS 1.2 from a later version when it does not. RFC 9846, Section 4.2.2 has a server that receives a legacy_version other than 0x0303 abort with protocol_version, and Appendix E.5 any Hello message with another version number, whether or not supported_versions follows; without supported_versions, erratum 9040 (Verified) to Appendix E.2 has the server go on with TLS 1.2 only when legacy_version is TLS 1.2 and otherwise abort with protocol_version. The library does so (`ClientHelloVerifier.SelectProtocol`); BoringSSL tolerates the other values.",
+      "Tests": [
+        "ClientHelloVersionTooHigh",
+        "ConflictingVersionNegotiation-2",
+        "IgnoreLegacyVersion-TLS13",
+        "MajorVersionTolerance",
+        "MinorVersionTolerance",
+        "VersionTolerance-TLS13"
+      ]
+    },
+    "ed25519-enabled-by-default": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-11-C1"
+      ],
+      "Reason": "The library offers and accepts ed25519 by default, in signature_algorithms and signature_algorithms_cert, in TLS 1.3, which the tests negotiate, as in TLS 1.2: RFC 9846, Section 4.3.3 defines it, and Section 11 marks it Recommended in the SignatureScheme registry. Section 9.1 makes rsa_pkcs1_sha256, rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 mandatory and no section has the other schemes off by default; an application leaves ed25519 out through `SignatureAlgorithms`. BoringSSL disables it unless asked, which the tests check: `Ed25519DefaultDisable-NoAdvertise` expects the client not to offer it, and `Ed25519DefaultDisable-NoAccept` to refuse a server that signs with it all the same.",
+      "Tests": [
+        "Ed25519DefaultDisable-NoAccept",
+        "Ed25519DefaultDisable-NoAdvertise"
+      ]
+    },
+    "key-update-per-request": {
+      "Kind": "bogo-specific",
+      "Intermittent": true,
+      "Requirements": [
+        "9846-4.7.3-5",
+        "9846-4.7.3-6"
+      ],
+      "Reason": "In each of five rounds the runner sends five KeyUpdates in a row that request an update, reads one KeyUpdate in answer before the echo of its message, and fails on a second with \"tls: unexpected KeyUpdate message\". RFC 9846, Section 4.7.3 forbids a sender to send update_requested again until it receives a KeyUpdate from the peer, so a request of a conforming peer that comes once the answer to the one before went out may follow that answer. The library answers the requests that come while its answer still waits to go out with that answer, and one that comes once it went out with a KeyUpdate of its own, before its next application data, as the same section requires (`EngineCore.KeyUpdates.Handle`); sharing an answer that went out would leave a conforming peer that asks again while this end writes nothing without the KeyUpdate that it waits for, and unable to ask again. The shim sends what the engine queued after each read, as `TlsStream` does, and reads the requests as they arrive, over more than one read, so the answer to the first goes out before the others come. BoringSSL keeps its answer until its next write and adds none for the requests that arrive meanwhile, so it answers the five with one. When the five requests of every round arrive in time for one read, the library answers each five with one KeyUpdate too, and the test passes.",
+      "Tests": [
+        "KeyUpdate-Requested"
+      ]
+    },
+    "unimplemented-tls-features": {
+      "Kind": "unimplemented",
+      "Requirements": [
+        "9846-4.3.10-6",
+        "9846-4.7.1-19"
+      ],
+      "Reason": "Features of BoringSSL that the library does not have: early data (RFC 9846, Section 4.3.10), which it never offers in its tickets. 0-RTT is optional: a server that receives early_data may ignore the extension and answer with an ordinary 1-RTT handshake, the first of the three ways of Section 4.3.10, which the library's server takes, and the early_data extension of a NewSessionTicket, with its max_early_data_size, only tells the client that it may send 0-RTT data with that ticket (Section 4.7.1).",
+      "Tests": [
+        "TLS13-ExpectTicketEarlyDataSupport"
+      ]
+    }
+  },
+  "ErrorMap": {
+    ":NO_SHARED_CIPHER:": [
+      "local alert handshake_failure"
+    ],
+    ":WRONG_CIPHER_RETURNED:": [
+      "local alert illegal_parameter"
+    ],
+    ":DECODE_ERROR:": [
+      "local alert bad_certificate: The server sent no certificate.",
+      "local alert decode_error",
+      "local alert illegal_parameter: DTLS 1.3 servers must not echo legacy_session_id.",
+      "local alert illegal_parameter: Invalid 1.3 ClientHello",
+      "local alert illegal_parameter: Invalid HelloRetryRequest.",
+      "local alert illegal_parameter: Invalid ServerHello parameters.",
+      "local alert illegal_parameter: The CertificateRequest of the handshake has a certificate_request_context.",
+      "local alert illegal_parameter: The second ClientHelloOuter changes the config_id or cipher suite of encrypted_client_hello",
+      "local alert illegal_parameter: Unknown KeyUpdate request_update.",
+      "local alert missing_extension: CertificateRequest lacks signature_algorithms.",
+      "local alert protocol_version: The server selected an unoffered version."
+    ],
+    ":BAD_ALERT:": [
+      "local alert decode_error: Malformed alert.",
+      "remote alert unexpected_message"
+    ],
+    ":UNEXPECTED_MESSAGE:": [
+      "local alert unexpected_message"
+    ],
+    ":UNEXPECTED_RECORD:": [
+      "local alert unexpected_message"
+    ],
+    ":EXCESS_HANDSHAKE_DATA:": [
+      "local alert unexpected_message",
+      "local alert unexpected_message: A ChangeCipherSpec record interrupts a handshake message.",
+      "local alert unexpected_message: A handshake message spans a change of keys."
+    ],
+    ":UNEXPECTED_EXTENSION:": [
+      "answers no request.",
+      "is not allowed in this message.",
+      "local alert illegal_parameter: The server rejected Encrypted Client Hello and selected a PSK of the ClientHelloOuter.",
+      "local alert illegal_parameter: supported_versions selected an unoffered version.",
+      "local alert unsupported_extension",
+      "local alert unsupported_extension: The server sent retry configs although it accepted Encrypted Client Hello."
+    ],
+    ":ERROR_PARSING_EXTENSION:": [
+      "is not allowed in this message.",
+      "local alert decode_error",
+      "local alert decode_error: Empty certificate_authorities list.",
+      "local alert decode_error: Malformed message.",
+      "local alert decode_error: Unexpected trailing data.",
+      "local alert illegal_parameter: ec_point_formats lacks the uncompressed format.",
+      "must be empty in an answer."
+    ],
+    ":PARSE_TLSEXT:": [
+      "local alert decode_error"
+    ],
+    ":CLIENTHELLO_PARSE_FAILED:": [
+      "local alert decode_error"
+    ],
+    ":CERTIFICATE_VERIFY_FAILED:": [
+      "local alert bad_certificate",
+      "local alert certificate_unknown"
+    ],
+    ":OCSP_CB_ERROR:": [
+      "local alert bad_certificate_status_response",
+      "local alert certificate_unknown: Remote certificate rejected: RevocationUnknown"
+    ],
+    ":UNSUPPORTED_PROTOCOL:": [
+      "local alert protocol_version"
+    ],
+    ":DIGEST_CHECK_FAILED:": [
+      "local alert decrypt_error",
+      "local alert decrypt_error: Server Finished verification failed."
+    ],
+    ":NO_APPLICATION_PROTOCOL:": [
+      "local alert no_application_protocol"
+    ],
+    ":INVALID_ALPN_PROTOCOL:": [
+      "local alert illegal_parameter"
+    ],
+    ":TLS13_DOWNGRADE:": [
+      "local alert illegal_parameter"
+    ],
+    ":TLSV1_ALERT_RECORD_OVERFLOW:": [
+      "remote alert record_overflow"
+    ],
+    ":DECRYPTION_FAILED_OR_BAD_RECORD_MAC:": [
+      "local alert bad_record_mac",
+      "local alert unexpected_message: Record has no content type"
+    ],
+    ":NO_SUPPORTED_VERSIONS_ENABLED:": [
+      "Enable TLS 1.2, TLS 1.3 or both"
+    ],
+    ":NO_COMMON_SIGNATURE_ALGORITHMS:": [
+      "local alert handshake_failure: The client does not accept the certificate's signature scheme",
+      "local alert missing_extension: The ClientHello lacks key_share, supported_groups or signature_algorithms."
+    ],
+    ":NO_MATCHING_ISSUER:": [
+      "local alert handshake_failure: The client names no CA that issued a certificate that requires an acceptable issuer."
+    ],
+    ":NO_SUPPORTED_PSK_MODE:": [
+      "local alert handshake_failure: The client needs certificate authentication, and the server has no certificate."
+    ],
+    ":UNKNOWN_CERTIFICATE_TYPE:": [
+      "local alert handshake_failure",
+      "local alert unsupported_certificate"
+    ],
+    ":MISSING_KEY_SHARE:": [
+      "local alert illegal_parameter: The server accepted the PSK without the key share psk_dhe_ke needs.",
+      "local alert missing_extension: The ClientHello lacks key_share, supported_groups or signature_algorithms.",
+      "local alert missing_extension: The ServerHello lacks key_share."
+    ],
+    ":PSK_IDENTITY_NOT_FOUND:": [
+      "local alert illegal_parameter: Invalid pre_shared_key selection."
+    ],
+    ":PSK_IDENTITY_BINDER_COUNT_MISMATCH:": [
+      "local alert illegal_parameter: PSK identities and binders do not match."
+    ],
+    ":PRE_SHARED_KEY_MUST_BE_LAST:": [
+      "local alert illegal_parameter: pre_shared_key must be the last extension."
+    ],
+    ":MISSING_EXTENSION:": [
+      "Shim check failed: The server authenticated with a certificate, which a client with a PSK credential takes only with -verify-peer.",
+      "local alert missing_extension",
+      "local alert missing_extension: The second ClientHelloOuter lacks encrypted_client_hello."
+    ],
+    ":DECODE_ERROR": [
+      "local alert illegal_parameter: The padding of the EncodedClientHelloInner is not zero."
+    ],
+    ":INVALID_OUTER_EXTENSION:": [
+      "local alert illegal_parameter: ech_outer_extensions references"
+    ],
+    ":INVALID_CLIENT_HELLO_INNER:": [
+      "local alert illegal_parameter: The ClientHelloInner lacks the inner encrypted_client_hello.",
+      "local alert illegal_parameter: The ClientHelloInner offers (D)TLS 1.2 or below."
+    ],
+    ":DECRYPTION_FAILED:": [
+      "local alert decrypt_error: The second ClientHelloInner does not decrypt."
+    ],
+    ":ECH_REJECTED:": [
+      "Error: EncryptedClientHelloRejected"
+    ],
+    ":INCONSISTENT_ECH_NEGOTIATION:": [
+      "local alert illegal_parameter: The ServerHello does not confirm the Encrypted Client Hello that the HelloRetryRequest accepted."
+    ],
+    ":INVALID_ECH_CONFIG_LIST:": [
+      "ArgumentException: The ECHConfigList does not decode"
+    ],
+    ":UNUSABLE_ECH_CONFIG_LIST:": [
+      "ArgumentException: EncryptedClientHelloRequired needs",
+      "ArgumentException: Encrypted Client Hello needs TLS 1.3"
+    ],
+    ":BAD_ECPOINT:": [
+      "local alert illegal_parameter"
+    ],
+    ":BAD_SIGNATURE:": [
+      "local alert decrypt_error"
+    ],
+    ":TOO_MANY_EMPTY_FRAGMENTS:": [
+      "local alert unexpected_message: Too many records in a row without content."
+    ],
+    ":TOO_MANY_WARNING_ALERTS:": [
+      "local alert unexpected_message: Too many warning alerts in a row."
+    ],
+    ":APPLICATION_DATA_ON_SHUTDOWN:": [
+      "Shim check failed: Application data on shutdown."
+    ],
+    ":KEY_USAGE_BIT_INCORRECT:": [
+      "local alert unsupported_certificate"
+    ],
+    ":WRONG_SIGNATURE_TYPE:": [
+      "local alert illegal_parameter"
+    ],
+    ":INVALID_COMPRESSION_LIST:": [
+      "local alert illegal_parameter"
+    ],
+    ":UNSUPPORTED_ALGORITHM:": [
+      "local alert illegal_parameter"
+    ],
+    ":WRONG_CERTIFICATE_TYPE:": [
+      "local alert unsupported_certificate"
+    ],
+    ":BAD_ECC_CERT:": [
+      "local alert illegal_parameter: The curve of the server's key is not in supported_groups."
+    ],
+    ":WRONG_CURVE:": [
+      "local alert illegal_parameter: HelloRetryRequest requested an unusable group.",
+      "local alert illegal_parameter: The ClientHello does not follow the HelloRetryRequest.",
+      "local alert illegal_parameter: The server chose an unoffered group.",
+      "local alert illegal_parameter: The server key share uses another group.",
+      "local alert handshake_failure: The client lists the curve of none of the certificates (RFC 8422, Section 5.3)."
+    ],
+    ":DUPLICATE_EXTENSION:": [
+      "local alert illegal_parameter: Duplicate extension"
+    ],
+    ":DUPLICATE_KEY_SHARE:": [
+      "local alert illegal_parameter: Duplicate key share group."
+    ],
+    ":EMPTY_HELLO_RETRY_REQUEST:": [
+      "local alert illegal_parameter: HelloRetryRequest would not change the ClientHello."
+    ],
+    ":UNSUPPORTED_COMPRESSION_ALGORITHM:": [
+      "local alert illegal_parameter: Invalid ServerHello parameters."
+    ],
+    ":NO_SHARED_GROUP:": [
+      "local alert missing_extension: The ClientHello lacks key_share, supported_groups or signature_algorithms."
+    ],
+    ":SECOND_SERVERHELLO_VERSION_MISMATCH:": [
+      "local alert illegal_parameter: The ServerHello does not keep the version of the HelloRetryRequest.",
+      "local alert illegal_parameter: supported_versions selected an unoffered version."
+    ],
+    ":INVALID_OUTER_RECORD_TYPE:": [
+      "local alert unexpected_message: Unexpected unprotected record of type Handshake under protection."
+    ],
+    ":BAD_CHANGE_CIPHER_SPEC:": [
+      "local alert unexpected_message: Unexpected ChangeCipherSpec record."
+    ],
+    ":BAD_DECRYPT:": [
+      "local alert bad_record_mac"
+    ],
+    ":PEER_DID_NOT_RETURN_A_CERTIFICATE:": [
+      "local alert certificate_required: The client sent no certificate.",
+      "local alert decode_error: The server sent an empty Certificate.",
+      "local alert handshake_failure: The client sent no certificate."
+    ],
+    ":CANNOT_PARSE_LEAF_CERT:": [
+      "local alert bad_certificate: The peer certificate is not DER"
+    ],
+    ":UNSUPPORTED_CERTIFICATE:": [
+      "local alert unsupported_certificate"
+    ],
+    ":INVALID_RAW_PUBLIC_KEY:": [
+      "local alert decode_error: Empty certificate."
+    ],
+    ":ENCRYPTED_LENGTH_TOO_LONG:": [
+      "local alert record_overflow: Record too long."
+    ],
+    ":DATA_LENGTH_TOO_LONG:": [
+      "local alert record_overflow: Record plaintext too long.",
+      "local alert record_overflow: Record too long."
+    ],
+    ":HTTP_REQUEST:": [
+      "local alert unexpected_message: Unexpected record type"
+    ],
+    ":HTTPS_PROXY_REQUEST:": [
+      "local alert unexpected_message: Unexpected record type"
+    ],
+    ":WRONG_VERSION_NUMBER:": [
+      "local alert unexpected_message: Unexpected record type"
+    ],
+    ":HANDSHAKE_FAILURE_ON_CLIENT_HELLO:": [
+      "remote alert handshake_failure"
+    ],
+    ":UNSAFE_LEGACY_RENEGOTIATION_DISABLED:": [
+      "local alert handshake_failure: The server does not support secure renegotiation."
+    ],
+    ":RESUMED_EMS_SESSION_WITHOUT_EMS_EXTENSION:": [
+      "local alert handshake_failure: The client does not support the extended master secret.",
+      "local alert handshake_failure: The server does not support the extended master secret."
+    ],
+    ":OLD_SESSION_VERSION_NOT_RETURNED:": [
+      "local alert illegal_parameter: The server selected an unoffered suite."
+    ],
+    ":OLD_SESSION_PRF_HASH_MISMATCH:": [
+      "local alert illegal_parameter: Invalid pre_shared_key selection."
+    ],
+    ":SERVER_ECHOED_INVALID_SESSION_ID:": [
+      "local alert illegal_parameter: The server echoed a session ID that offered no session.",
+      "local alert illegal_parameter: The server selected an unoffered suite."
+    ],
+    ":SSLV3_ALERT_DECOMPRESSION_FAILURE:": [
+      "remote alert 30"
+    ],
+    ":SSLV3_ALERT_HANDSHAKE_FAILURE:": [
+      "remote alert handshake_failure"
+    ],
+    ":TOO_MUCH_SKIPPED_EARLY_DATA:": [
+      "local alert unexpected_message: Too much early data skipped."
+    ],
+    ":TOO_MANY_KEY_UPDATES:": [
+      "local alert unexpected_message: Too many KeyUpdates in a row."
+    ]
+  },
+  "Notes": {
+    "ErrorMap": "Translates the BoringSSL error codes that the tests expect into what ShimErrors writes for the library's alerts and errors. Where the library sends a more general alert than BoringSSL's code says, an entry matches the one message of the library for that case: :MISSING_KEY_SHARE: and :PSK_IDENTITY_NOT_FOUND: match illegal_parameter, which RFC 9846, Section 4.3.11 requires; :OCSP_CB_ERROR: also matches certificate_unknown, for a client OCSP callback that fails after a server that stapled no response, as bad_certificate_status_response refuses a response that the server provided (RFC 9846, Section 6.2); :MISSING_EXTENSION: also matches the shim's refusal of a certificate that a client with a PSK credential takes only with -verify-peer; :DECODE_ERROR, without the closing colon, is what ECH-Server-BadPadding expects."
+  }
+}

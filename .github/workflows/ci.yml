@@ -54,6 +54,77 @@ jobs:
           name: rfc-report
           path: artifacts/rfc-reports
 
+  # BoringSSL's BoGo runner against the library, its DTLS tests and its TLS tests.
+  # It fails on a failure that ExpectedFailures does not list, or on a listed failure that passes unless marked intermittent, so the reasons in tests/Tls.BogoShim/bogo_config.json and bogo_config_tls.json keep up with the code.
+  bogo:
+    strategy:
+      fail-fast: false
+      matrix:
+        protocol:
+          - dtls
+          - tls
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-dotnet
+      - uses: actions/cache@v6
+        with:
+          path: artifacts/boringssl
+          key: boringssl-${{ hashFiles('tests/Tls.BogoShim/boringssl.lock.json') }}
+      # BoringSSL's go.mod names the Go that the runner needs, so the commit is fetched first.
+      - run: dotnet run --project eng/Bogo -c Release -- fetch
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: artifacts/boringssl/go.mod
+          cache-dependency-path: artifacts/boringssl/go.sum
+      - run: dotnet run --project eng/Bogo -c Release --no-build -- run --protocol ${{ matrix.protocol }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: bogo-report-${{ matrix.protocol }}
+          path: |
+            artifacts/bogo
+            artifacts/bogo-tls
+            !artifacts/bogo/bin
+
+  # The library against OpenSSL and GnuTLS through their command-line tools (eng/Interop), with the runner's OpenSSL.
+  # It fails on a failure that eng/Interop/interop_config.json does not expect, or on an expected failure that passes unless marked intermittent.
+  # Cases needing what the tools lack are skipped.
+  interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-dotnet
+      - run: sudo apt-get update && sudo apt-get install -y gnutls-bin
+      - run: dotnet run --project eng/Interop -c Release -- run
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: interop-report
+          path: |
+            artifacts/interop
+            !artifacts/interop/credentials
+
+  # The fuzz targets of eng/Fuzz in their built-in mode, a minute each, from seeds of recorded handshakes: fails on a broken invariant, an undocumented exception, a hang or excess allocation.
+  # The artifact holds one failing input per failure signature, which the repro command runs.
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-dotnet
+      - run: dotnet run --project eng/Fuzz -c Release -- run --time 60
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: fuzz-report
+          path: |
+            artifacts/fuzz/report.md
+            artifacts/fuzz/results.json
+            artifacts/fuzz/failures
+
   package:
     uses: ./.github/workflows/package.yml
     with:

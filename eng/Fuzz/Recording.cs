@@ -1,0 +1,164 @@
+using Tls.Protocol;
+
+namespace Fuzz;
+
+internal sealed record Scenario(string Name, Protocol Protocol, ClientKind Client, ServerKind Server, bool Resumes = false)
+{
+	/// <summary>Maps the name prefixes of the golden files in tests/Tls.Tests/Golden to the scenarios whose handshakes ClientHelloGoldenTests pins, so that the seeds start from the same handshakes.</summary>
+	public static readonly Dictionary<string, (ClientKind Client, ServerKind Server, bool Resumes)> Golden = new()
+	{
+		["defaults"] = (ClientKind.Default, ServerKind.Default, false),
+		["grease-alpn"] = (ClientKind.Grease, ServerKind.Default, false),
+		["hrr"] = (ClientKind.Default, ServerKind.Retry, false),
+		["hvr"] = (ClientKind.Default, ServerKind.Cookie, false),
+		["resumption"] = (ClientKind.Resuming, ServerKind.Default, true),
+		["ech-outer"] = (ClientKind.Ech, ServerKind.Rich, false)
+	};
+
+	/// <summary>Scenarios that the golden files leave out: the rich configurations, PSKs, client certificates, selection by name and rich resumption.</summary>
+	public static readonly (string Name, ClientKind Client, ServerKind Server, bool Resumes)[] Extra =
+	[
+		("rich", ClientKind.Rich, ServerKind.Rich, false),
+		("psk", ClientKind.Psk, ServerKind.Rich, false),
+		("client-auth", ClientKind.Rich, ServerKind.ClientAuth, false),
+		("selector", ClientKind.Rich, ServerKind.Selector, false),
+		("cookie", ClientKind.Rich, ServerKind.Cookie, false),
+		("resumption-rich", ClientKind.RichResuming, ServerKind.Rich, true)
+	];
+
+	/// <summary>
+	/// Lists golden scenarios from tests/Tls.Tests/Golden under <paramref name="root" />, followed by extra scenarios for each protocol.
+	/// Adds unrecognized golden filenames to <paramref name="warnings" />.
+	/// </summary>
+	public static List<Scenario> All(string root, List<string> warnings)
+	{
+		List<Scenario> scenarios = [];
+		string golden = Path.Combine(root, "tests", "Tls.Tests", "Golden");
+		IEnumerable<string> names = Directory.Exists(golden) ? Directory.EnumerateFiles(golden, "*.txt").Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal) : [];
+		foreach (string name in names)
+		{
+			int dash = name.LastIndexOf('-');
+			if (dash < 0 || !Enum.TryParse(name.AsSpan(dash + 1), out Protocol protocol) || !Golden.TryGetValue(name[..dash], out (ClientKind Client, ServerKind Server, bool Resumes) kind))
+			{
+				warnings.Add($"The golden file {name}.txt names no scenario the recorder knows; its handshake is not among the seeds.");
+				continue;
+			}
+
+			scenarios.Add(new Scenario(name, protocol, kind.Client, kind.Server, kind.Resumes));
+		}
+
+		foreach (Protocol protocol in Protocols.All)
+		{
+			foreach ((string name, ClientKind client, ServerKind server, bool resumes) in Extra)
+			{
+				scenarios.Add(new Scenario($"{name}-{protocol}", protocol, client, server, resumes));
+			}
+		}
+
+		return scenarios;
+	}
+}
+
+internal sealed record RecordedMessage(bool FromClient, byte Type, byte[] Body);
+
+internal sealed record RecordedHandshake(Scenario Scenario, List<(bool FromClient, byte[] Chunk)> Wire, List<RecordedMessage> Messages, bool Completed);
+
+/// <summary>Records handshake traffic and messages for use as corpus seeds.</summary>
+internal sealed class Recording(List<RecordedHandshake> handshakes, List<string> warnings)
+{
+	public List<RecordedHandshake> Handshakes { get; } = handshakes;
+
+	public List<string> Warnings { get; } = warnings;
+
+	public static Recording Record(string root)
+	{
+		List<string> warnings = [];
+		List<RecordedHandshake> handshakes = [];
+		foreach (Scenario scenario in Scenario.All(root, warnings))
+		{
+			try
+			{
+				RecordedHandshake handshake = Run(scenario);
+				handshakes.Add(handshake);
+				if (!handshake.Completed)
+				{
+					warnings.Add($"The honest handshake {scenario.Name} did not complete.");
+				}
+			}
+			catch (Exception exception) when (exception is not InvariantException)
+			{
+				warnings.Add($"The honest handshake {scenario.Name} failed: {exception.GetType().Name}: {exception.Message}");
+			}
+		}
+
+		return new Recording(handshakes, warnings);
+	}
+
+	/// <summary>Runs the scenario's handshake, after a first one whose session it resumes when the scenario resumes.</summary>
+	private static RecordedHandshake Run(Scenario scenario)
+	{
+		Tls.TlsConfigurationBase client = Configurations.Client(scenario.Protocol, scenario.Client);
+		try
+		{
+			if (scenario.Resumes)
+			{
+				using Pair first = new(scenario, client);
+				first.Client.Start();
+				Exchange.Run(first.Client, first.Server);
+			}
+
+			List<(bool, byte[])> wire = [];
+			List<RecordedMessage> messages = [];
+			using Pair pair = new(scenario, client);
+			pair.Client.Engine.Core.OutgoingMessageFilter = (type, body) => Observe(true, type, body);
+			pair.Server.Engine.Core.OutgoingMessageFilter = (type, body) => Observe(false, type, body);
+			pair.Client.Start();
+			bool completed = Exchange.Run(pair.Client, pair.Server, (fromClient, chunk) => wire.Add((fromClient, chunk)));
+			return new RecordedHandshake(scenario, wire, messages, completed);
+
+			byte[] Observe(bool fromClient, HandshakeType type, byte[] body)
+			{
+				messages.Add(new RecordedMessage(fromClient, (byte)type, body));
+				return body;
+			}
+		}
+		finally
+		{
+			if (scenario.Client is ClientKind.Resuming or ClientKind.RichResuming)
+			{
+				client.Dispose();
+			}
+		}
+	}
+
+	/// <summary>Filters recorded message bodies by handshake type and sender, with null selecting either sender.</summary>
+	public IEnumerable<(Protocol Protocol, byte[] Body)> Messages(HandshakeType type, bool? fromClient)
+	{
+		return Handshakes.SelectMany(handshake => handshake.Messages.Where(message => message.Type == (byte)type && (fromClient is not { } client || message.FromClient == client)).Select(message => (handshake.Scenario.Protocol, message.Body)));
+	}
+
+	public IEnumerable<(byte[] Body, bool Stream, byte Type)> AllMessages()
+	{
+		return Handshakes.SelectMany(static handshake => handshake.Messages.Select(message => (message.Body, handshake.Scenario.Protocol.IsStream, message.Type)));
+	}
+}
+
+internal sealed class Pair : IDisposable
+{
+	public Pair(Scenario scenario, Tls.TlsConfigurationBase clientConfiguration)
+	{
+		Client = new Endpoint(clientConfiguration, isClient: true, Configurations.ClientCertificate(scenario.Client));
+		Tls.TlsConfigurationBase? selected = scenario.Server is ServerKind.Selector ? Configurations.Server(scenario.Protocol, ServerKind.Rich) : null;
+		Server = new Endpoint(Configurations.Server(scenario.Protocol, scenario.Server), isClient: false, selectedConfiguration: selected);
+	}
+
+	public Endpoint Client { get; }
+
+	public Endpoint Server { get; }
+
+	public void Dispose()
+	{
+		Client.Dispose();
+		Server.Dispose();
+	}
+}

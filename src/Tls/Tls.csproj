@@ -27,6 +27,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Tls.Tests" />
+    <!-- The BoGo shim uses the public API but for EngineCore.NewSessionNotifications, which counts the sessions a connection learned of. -->
+    <InternalsVisibleTo Include="Tls.BogoShim" />
+    <!-- Fuzz targets exercise the internal codecs, record layer and reassembler and simulate faulty peers through EngineCore. -->
+    <InternalsVisibleTo Include="Fuzz" />
   </ItemGroup>
 
   <ItemGroup>

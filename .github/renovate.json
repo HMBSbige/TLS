@@ -16,6 +16,20 @@
   "labels": [
     "Automatic"
   ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The BoringSSL commit whose BoGo runner tests the library, moved along its branch; the bogo job of CI checks each move.",
+      "managerFilePatterns": [
+        "/^tests/Tls\\.BogoShim/boringssl\\.lock\\.json$/"
+      ],
+      "matchStrings": [
+        "\"repository\":\\s*\"(?<packageName>[^\"]+)\",\\s*\"branch\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"commit\":\\s*\"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "depNameTemplate": "boringssl",
+      "datasourceTemplate": "git-refs"
+    }
+  ],
   "packageRules": [
     {
       "description": "The CryptoBase packages are released together, at one version.",

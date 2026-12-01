@@ -1,0 +1,622 @@
+{
+  "DisabledTests": {
+    "[^M]*-TLS1-*": "DTLS 1.0 is not implemented on purpose: RFC 8996 deprecates it.",
+    "[^M]*-TLS1": "DTLS 1.0 is not implemented on purpose: RFC 8996 deprecates it.",
+    "MinimumVersion-*-TLS1-TLS1-DTLS": "DTLS 1.0 is not implemented on purpose: RFC 8996 deprecates it.",
+    "MixCompleteMessageWithFragments-DTLS-TLS1": "DTLS 1.0 is not implemented on purpose: RFC 8996 deprecates it.",
+    "*_CBC_*": "CBC cipher suites are not implemented on purpose: RFC 9325, Section 4.2 recommends AEAD suites only.",
+    "MTU-DTLS12-*-CBC": "CBC cipher suites are not implemented on purpose: RFC 9325, Section 4.2 recommends AEAD suites only.",
+    "EmptyPSKHint-*": "The runner negotiates TLS_PSK_WITH_AES_128_CBC_SHA; CBC cipher suites are not implemented on purpose (RFC 9325, Section 4.2).",
+    "DTLS-TLS12-RSA_WITH_*": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy.",
+    "Basic-Server-RSA-*": "RSA key transport is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy.",
+    "CertificateSelection-Server-CipherSuite-ECDHE_*": "The runner offers only CBC cipher suites in DTLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-CipherSuite-RSA-*": "The runner offers only TLS_RSA_WITH_AES_128_CBC_SHA; CBC suites and RSA key transport are not implemented on purpose (RFC 9325, Sections 4.1 and 4.2).",
+    "CertificateSelection-Server-CipherSuite-Prefs-*": "The runner offers only CBC cipher suites in DTLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-SignatureAlgorithm-*-DTLS-TLS12": "The runner offers only CBC cipher suites in DTLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-RawPublicKey-SignatureAlgorithm-*-DTLS-TLS12": "The runner offers only CBC cipher suites in DTLS 1.2; CBC suites are not implemented on purpose (RFC 9325, Section 4.2), so the handshake fails whatever certificate or raw public key is selected.",
+    "CertificateSelection-Server-SignatureAlgorithmImpactsECDHEOnly-*": "The runner offers only TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA and TLS_RSA_WITH_AES_128_CBC_SHA; CBC suites and RSA key transport are not implemented on purpose (RFC 9325, Sections 4.1 and 4.2).",
+    "CertificateSelection-Server-CipherSuite-NoECDHE-Match[^N]*": "The runner's client and the shim share no ECDHE group, which leaves the RSA certificate that the test expects only RSA key transport, which is not implemented on purpose: RFC 9325, Section 4.1 asks for forward secrecy, and RFC 10015, Section 4 forbids static RSA. The MatchNone variant, which fails either way, still runs.",
+    "DTLS-Retransmit-PartialProgress-Client-*": "The runner panics (index out of range in dtls_tests.go) when the first server flight is a HelloRetryRequest, and the panic aborts the whole run. The library's client draws one by design: it lists X25519MLKEM768 first in supported_groups but sends an x25519 key share alone, to fit the first ClientHello in one datagram, and the runner takes the first group of supported_groups that it supports. bssl_shim makes the runner panic too with -key-shares 29. Upstream will not change the tests: the suite assumes that the default configuration draws no HelloRetryRequest (https://issues.chromium.org/issues/581313314)."
+  },
+  "ExpectedFailures": {
+    "trust-anchors-extension-not-parsed": {
+      "Kind": "unimplemented",
+      "Requirements": [
+        "9846-4.2.2-18"
+      ],
+      "Reason": "The test expects the server to find trailing data in the trust_anchors extension of the ClientHello (draft-ietf-tls-trust-anchor-ids). The library does not implement trust anchor identifiers, so the extension is an unrecognized one to it, which RFC 9846, Section 4.2.2 has a server ignore: \"Servers MUST ignore unrecognized extensions.\" The library does not parse it, cannot find the error, and completes the handshake where the runner expects decode_error.",
+      "Tests": [
+        "ExtensionTrailingData-TrustAnchors-ClientHello-Server-DTLS-TLS13"
+      ]
+    },
+    "retransmission-timing": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-3.1-C1",
+        "9147-5.8.2-7",
+        "9147-5.8.2-8",
+        "9147-7-3",
+        "9147-7.1-3",
+        "9147-7.2-2"
+      ],
+      "Reason": "BoringSSL starts the timer of each flight at 400 ms, gives up at the thirteenth timeout of one flight, takes a timer with less than 15 ms left for expired, and delays its ACKs by a quarter of the timeout. The library keeps the backed-off timer value until a flight is acknowledged without a retransmission, as RFC 9147, Section 5.8.2 says, and then takes 1.5 times the measured RTT, at least 100 ms, which the shim's still clock always gives, so its ACK timer is 25 ms. It bounds the whole handshake instead of each flight (the shim sets an hour); its stateless HelloRetryRequest has no timer, as RFC 9147, Section 3.1 has the server keep one for the messages it sends \"other than HelloRetryRequest\", and goes again only when the ClientHello does (`EngineCore.ServerHandshake.SendStatelessRetry`); `DtlsEngine.GetNextTimeout` includes the handshake deadline and the expiry of the old read keys, which stay for an MSL after the first record of the next epoch; and it answers a retransmitted flight at most once per half timeout (`EngineCore.MayAnswerPeerRetransmission`). The tests see timeouts other than they expect, retransmissions that do not come or that come while the runner simulates a timeout, and no failure at the thirteenth timeout. With the two tickets per handshake that BoringSSL also sends, `DTLS-Retransmit-Server-Basic-TLS13` checks the timer of the NewSessionTicket flight too. In `KeyUpdate-ReadMessageOverflow-DTLS` the library discards and acknowledges the KeyUpdate whose message_seq wrapped, as the test wants, but with its 25 ms ACK timer where the test expects 100 ms. RFC 9147, Section 7.1 calls a quarter of the timeout only one approach. The library also sends and handles ACKs otherwise than the runner expects. A protected ACK that leaves part of a flight unacknowledged has the library resend the rest at once (`EngineCore.AcknowledgeRecords`), as RFC 9147, Section 7.2 says it SHOULD; in `DTLS-Retransmit-Server-ACKDuplicate-*`, `DTLS-Retransmit-Server-ACKForwards-*`, `DTLS-Retransmit-Server-ACKReverse-*`, `DTLS-Retransmit-Server-ACKIterate-*` and `DTLS-Retransmit-Server-ACKOldRecords-*` the runner acknowledges some of the records, advances the clock and expects nothing before the timer expires, so it takes the resent records for unexpected packets while simulating a timeout. An unprotected ACK, which anyone can forge, acknowledges no record: the server takes it only for a sign of loss and resends its whole flight at once, paced as when it answers a retransmitted flight (`EngineCore.Dispatch`, `EngineCore.MayAnswerPeerRetransmission`), and the client discards it (`EngineCore.GetPlaintextDiscardReason`); in `DTLS-Retransmit-Server-ACKMatchingEpoch-*` the runner acknowledges the record of the ServerHello with an ACK in epoch 0, and the whole flight comes again. After the handshake the library acknowledges half a NewSessionTicket on its ACK timer, as RFC 9147, Section 7.1 recommends for part of a flight whose rest does not follow at once, and as the test wants, but that timer is 25 ms, so in `DTLS-Retransmit-Client-ACKPostHandshake-*` the shim reports \"Expected timeout of 100000 us, but got 25000 us\", 62500 us in the `-Short` variant; a record of a KeyUpdate it acknowledges only once processed (see post-handshake-acknowledgment-after-processing). The server never acknowledges a plaintext record (`listed` in `EngineCore.HandleHandshakeRecord`), as RFC 9147, Section 7.3 makes an ACK that only shows a disruption optional, \"because the peer will retransmit in any case\", so half a second ClientHello starts no ACK timer either; with no timer for the stateless HelloRetryRequest, the next timeout that the shim reports in `DTLS-Retransmit-PartialProgress-Server-*` is the handshake deadline an hour away.",
+      "Tests": [
+        "DTLS-Retransmit-BothTimers-TLS13",
+        "DTLS-Retransmit-BothTimers-TLS13-Short",
+        "DTLS-Retransmit-ChangeMTU-TLS12",
+        "DTLS-Retransmit-ChangeMTU-TLS12-Short",
+        "DTLS-Retransmit-ChangeMTU-TLS13",
+        "DTLS-Retransmit-ChangeMTU-TLS13-Short",
+        "DTLS-Retransmit-Client-ACKPostHandshake-TLS13",
+        "DTLS-Retransmit-Client-ACKPostHandshake-TLS13-Short",
+        "DTLS-Retransmit-Client-Basic-TLS12",
+        "DTLS-Retransmit-Client-Basic-TLS12-Short",
+        "DTLS-Retransmit-Client-Basic-TLS13",
+        "DTLS-Retransmit-Client-Basic-TLS13-Short",
+        "DTLS-Retransmit-Client-FinishedTimeout-TLS13",
+        "DTLS-Retransmit-Client-FinishedTimeout-TLS13-Short",
+        "DTLS-Retransmit-Client-NoImplictACKFinished-TLS13",
+        "DTLS-Retransmit-Client-NoImplictACKFinished-TLS13-Short",
+        "DTLS-Retransmit-Client-TLS13",
+        "DTLS-Retransmit-Client-TLS13-Short",
+        "DTLS-Retransmit-Fudge-TLS12",
+        "DTLS-Retransmit-Fudge-TLS12-Short",
+        "DTLS-Retransmit-Fudge-TLS13",
+        "DTLS-Retransmit-Fudge-TLS13-Short",
+        "DTLS-Retransmit-HandleTimeoutInSteps-TLS12",
+        "DTLS-Retransmit-HandleTimeoutInSteps-TLS12-Short",
+        "DTLS-Retransmit-HandleTimeoutInSteps-TLS13",
+        "DTLS-Retransmit-HandleTimeoutInSteps-TLS13-Short",
+        "DTLS-Retransmit-PartialProgress-Server-TLS13",
+        "DTLS-Retransmit-PartialProgress-Server-TLS13-Short",
+        "DTLS-Retransmit-PartialProgress-TLS12",
+        "DTLS-Retransmit-PartialProgress-TLS12-Short",
+        "DTLS-Retransmit-Server-ACKDuplicate-TLS13",
+        "DTLS-Retransmit-Server-ACKDuplicate-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKEverything-TLS13",
+        "DTLS-Retransmit-Server-ACKEverything-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKForwards-TLS13",
+        "DTLS-Retransmit-Server-ACKForwards-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKIterate-TLS13",
+        "DTLS-Retransmit-Server-ACKIterate-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKMatchingEpoch-TLS13",
+        "DTLS-Retransmit-Server-ACKMatchingEpoch-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKOldRecords-TLS13",
+        "DTLS-Retransmit-Server-ACKOldRecords-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKReverse-TLS13",
+        "DTLS-Retransmit-Server-ACKReverse-TLS13-Short",
+        "DTLS-Retransmit-Server-Basic-TLS12",
+        "DTLS-Retransmit-Server-Basic-TLS12-Short",
+        "DTLS-Retransmit-Server-Basic-TLS13",
+        "DTLS-Retransmit-Server-Basic-TLS13-Short",
+        "DTLS-Retransmit-Server-DoNotACKDiscardedFragments-TLS13",
+        "DTLS-Retransmit-Server-DoNotACKDiscardedFragments-TLS13-Short",
+        "DTLS-Retransmit-Server-NewSessionTicketTimeout-TLS13",
+        "DTLS-Retransmit-Server-NewSessionTicketTimeout-TLS13-Short",
+        "DTLS-Retransmit-Timeout-TLS12",
+        "DTLS-Retransmit-Timeout-TLS12-Short",
+        "DTLS-Retransmit-Timeout-TLS13",
+        "DTLS-Retransmit-Timeout-TLS13-Short",
+        "KeyUpdate-ReadMessageOverflow-DTLS"
+      ]
+    },
+    "ten-records-per-transmission": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-5.8.3-1"
+      ],
+      "Reason": "The library sends at most 10 records of a DTLS 1.3 flight at a time (`EngineCore.MaxRecordsPerTransmission`), as RFC 9147, Section 5.8.3 recommends, and the rest after the peer's ACK or the next timeout. These tests split the server's handshake records very small, or set a small MTU, so that its flight takes more than 10 records; the runner ACKs only a whole flight and does not advance the clock, so both sides wait until the timeout. BoringSSL sends the whole flight at once. Without the limit the tests pass, but for `CertificateVerificationFail-Server-TLS13-DTLS-Sync-SplitHandshakeRecords`, which then meets the alert of unspecified-validation-failure-alert.",
+      "Tests": [
+        "*-Server-TLS13-*-SplitHandshakeRecords",
+        "TLS13-*-Server-DTLS-*-SplitHandshakeRecords",
+        "ServerOCSPCallback-*-TLS13-DTLS-*-SplitHandshakeRecords",
+        "MTU-DTLS13",
+        "DTLS-Retransmit-Server-ACKForgottenRecords-TLS13",
+        "DTLS-Retransmit-Server-ACKForgottenRecords-TLS13-Short"
+      ]
+    },
+    "retransmit-on-old-fragments-and-plaintext-acks": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "6347-4.2.4-1"
+      ],
+      "Reason": "The library takes any fragment of an old message for a retransmission by the peer and sends its own flight again (`Reassembler.AddRecord`, `EngineCore.HandleHandshakeRecord`, at most once per half timeout), as the \"Read retransmit\" of the state machine in RFC 6347, Section 4.2.4 and the third way out of the WAITING state in RFC 9147, Section 5.8.1 have it; it takes an unprotected ACK, which anyone can forge, only for a request to retransmit, without reading its record numbers (`EngineCore.Dispatch`). BoringSSL retransmits only on a duplicate Finished after a DTLS 1.2 handshake, ignores other old fragments, and ends the handshake on an unprotected ACK that lists records of a later epoch, with illegal_parameter and its error code DECODE_ERROR, which the ACKBadEpoch and ACKEpochOverflow tests expect; tlswg/dtls13-spec issue 331 points out that one forged datagram then ends the handshake, and its editor proposes to discard such an ACK silently. In `ReorderHandshakeFragments-*` and `MixCompleteMessageWithFragments-*` the runner sends every fragment but those of Finished twice, overlapping and shuffled, and in the latter each message whole besides, so a copy of a message that the library has processed already reads as the peer's retransmission: the second copy of the HelloRetryRequest, or in DTLS 1.2 of the HelloVerifyRequest, has the client send its second ClientHello again. The runner meets that ClientHello where it expects the client's next flight: in DTLS 1.2 as a handshake message out of sequence, and in DTLS 1.3 as a plaintext record in an encrypted epoch, which it cannot parse.",
+      "Tests": [
+        "DTLS-Retransmit-Server-ACKBadEpoch-TLS13",
+        "DTLS-Retransmit-Server-ACKBadEpoch-TLS13-Short",
+        "DTLS-Retransmit-Server-ACKEpochOverflow-TLS13",
+        "DTLS-Retransmit-Server-ACKEpochOverflow-TLS13-Short",
+        "MixCompleteMessageWithFragments-DTLS-TLS12",
+        "MixCompleteMessageWithFragments-DTLS-TLS13",
+        "ReorderHandshakeFragments-Large-DTLS-TLS12",
+        "ReorderHandshakeFragments-Large-DTLS-TLS13",
+        "ReorderHandshakeFragments-Small-DTLS-TLS12",
+        "ReorderHandshakeFragments-Small-DTLS-TLS13"
+      ]
+    },
+    "invalid-records-silently-discarded": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-4.5.2-1"
+      ],
+      "Reason": "These are all records that the record layer cannot process, which the library discards silently, as RFC 9147, Section 4.5.2 has invalid records discarded (SHOULD silently); the editor's copy of draft-ietf-tls-rfc9147bis (tlswg/dtls13-spec pull request 330) has such records discarded (MUST), silently (SHOULD), and allows the fatal alert that the runner expects only as a MAY. The library ends the handshake only on errors in the content of records, unprotected ones included until the peer protects its records (`EngineCore.CountsUnprotectedContent`). `LargePlaintext-DTLS` sends a protected record whose plaintext exceeds 2^14 bytes, which the library discards by its length without decrypting it, as no record_overflow goes to a record that has not passed authentication. `TLS13-EmptyRecords-DTLS` sends protected records without content, too short to hold their content type (`RecordProtection.MinCiphertextLength13`). `AppDataBeforeHandshake-DTLS` and `AppDataBeforeHandshake-DTLS-Empty` send application data in the clear before the handshake, a type that comes only protected (`EngineCore.GetPlaintextDiscardReason`). `UnencryptedEncryptedExtensions-DTLS` sends the EncryptedExtensions in the clear, in a record of its own after that of the ServerHello, in the same datagram: the ServerHello ends at a record boundary, as RFC 9846, Section 5.1 asks, and once the client has processed it epoch 0 starts no more messages (`Reassembler.RaiseMinimumEpoch`) and the server's unprotected records no longer count as its own, so the library drops the record as one of an epoch outside the receive range. Only fragments of later messages buffered before the ServerHello is processed, from its record or from an earlier one that also carried a fragment of it, end the handshake (`Reassembler.RaiseMinimumEpoch`); those of earlier records of later messages alone may be anyone's, and go at the key change (`Reassembler.IsDetached`). In the AppDataBeforeHandshake tests the handshake then completes where the test expects it to fail, and the runner reports an unexpected success; LargePlaintext-DTLS and TLS13-EmptyRecords-DTLS time out reading; and in UnencryptedEncryptedExtensions-DTLS the runner meets the shim's ACK of the ServerHello's record first, where it expects an alert.",
+      "Tests": [
+        "AppDataBeforeHandshake-DTLS",
+        "AppDataBeforeHandshake-DTLS-Empty",
+        "LargePlaintext-DTLS",
+        "TLS13-EmptyRecords-DTLS",
+        "UnencryptedEncryptedExtensions-DTLS"
+      ]
+    },
+    "record-of-later-messages-may-be-anyones": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "6347-4.2.2-3"
+      ],
+      "Reason": "The runner, as a DTLS 1.2 client, sends its second flight in reverse, every message in epoch 0 and in a record of its own, so that its Finished, unprotected, comes ahead of its ChangeCipherSpec and ClientKeyExchange, and expects the server to refuse that Finished at the key change with unexpected_message, as BoringSSL refuses handshake data buffered at a key change (EXCESS_HANDSHAKE_DATA). To the library an unprotected record that carries later messages alone, none of the next expected message or of one before it, may be anyone's, as the copies of another handshake's flight that come ahead of the answer are (`Reassembler.IsDetached`): it keeps the Finished as provisional, and when the Finished comes next, once the ClientKeyExchange is processed, unprotected where the server takes a Finished only in epoch 1 (`EngineCore.ServerHandshake.Takes`), drops it with its message_seq still expected (`EngineCore.TryDequeueMessage`), as RFC 6347, Section 4.2.2 lets a message ahead of the next one be discarded, and waits for the client's own Finished. The runner sends none, and its read times out. The same Finished sent again once it is the next expected message counts as the client's, and gets unexpected_message (`UnprotectedContentTests.UnprotectedFinishedAheadOfItsTurnInARecordOfItsOwn_IsDroppedByTheDtls12Server`).",
+      "Tests": [
+        "KeyChangeWithBufferedMessages-DTLS"
+      ]
+    },
+    "acknowledgment-of-out-of-order-messages": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-7.1-2"
+      ],
+      "Reason": "The runner sends a message out of order, in a datagram of its own: an extra Finished before the real one, or the NewSessionTicket that follows a KeyUpdate before the KeyUpdate. A message out of order has the library send an ACK at once, as RFC 9147, Section 7.1 recommends for a disruption (`EngineCore.AcknowledgeDisruption`); after the handshake the ACK lists the buffered records too, but for those of a KeyUpdate or a Finished, so in `KeyUpdate-ExtraMessageBuffered-DTLS` it goes out as soon as the extra message arrives, and lists its record. When the message that reveals the error arrives, the library aborts with unexpected_message as the test wants, but the runner, which takes an ACK only when it waits for one, has already failed on the ACK. BoringSSL does not acknowledge a message out of order at once: it waits for its ACK timer, which the runner does not advance in these tests, so it sends the alert alone.",
+      "Tests": [
+        "DTLS13-SendExtraFinished-Reordered",
+        "KeyUpdate-ExtraMessageBuffered-DTLS"
+      ]
+    },
+    "post-handshake-acknowledgment-after-processing": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-7-3"
+      ],
+      "Reason": "The runner sends a KeyUpdate, holds back the NewSessionTicket before it, and expects the shim to buffer and acknowledge the KeyUpdate. RFC 9147, Section 7 allows acknowledging buffered records, which the library does on its ACK timer for the other post-handshake messages, but it acknowledges a record with a fragment of a KeyUpdate only once it has processed the KeyUpdate (`AcknowledgementTests.KeyUpdateAfterAGap_IsAcknowledgedOnceTheMessageBeforeItIsProcessed`), as Section 7 says that ACKs of post-handshake messages SHOULD be sent once for each received and processed handshake record, so the runner waits in vain. The ACK of a KeyUpdate tells the peer to switch keys (Section 8); an early one would have the library drop what the peer then sends in the new epoch, before it has the keys to read it (`EngineCore.ProcessUnifiedRecord`), and application data is not retransmitted. The successor draft-ietf-tls-rfc9147bis-02, Section 8 (erratum 8047) also has new keys wait until the KeyUpdate and every message before it are acknowledged, which the runner does not do.",
+      "Tests": [
+        "KeyUpdate-ProcessInOrder-DTLS"
+      ]
+    },
+    "legacy-version-other-than-12": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.2.2-7",
+        "9846-E.5-9",
+        "9846-E.2-3"
+      ],
+      "Reason": "The runner's client sends a ClientHello without supported_versions whose legacy_version is a DTLS version later than DTLS 1.2 (numerically lower than {254, 253}) and expects the server to negotiate DTLS 1.2 from it. RFC 9846, Section 4.2.2 and Appendix E.5 have a server abort with protocol_version on a ClientHello.legacy_version other than 1.2, {254, 253} in DTLS (RFC 9147, Section 5.3), and erratum 9040 (Verified) to Appendix E.2 has a server without supported_versions go on with 1.2 only when legacy_version is 1.2 and otherwise abort with protocol_version. The library does so (`ClientHelloVerifier.SelectProtocol`); BoringSSL tolerates later versions.",
+      "Tests": [
+        "MajorVersionTolerance-DTLS",
+        "MinorVersionTolerance-DTLS"
+      ]
+    },
+    "hello-verify-request-to-dtls13-client": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4-2",
+        "9147-5.3-4"
+      ],
+      "Reason": "A client that offers DTLS 1.3 alone receives a HelloVerifyRequest, whose type RFC 9147, Appendix A.2 reserves in DTLS 1.3. The library aborts with unexpected_message, as RFC 9846, Section 4 requires for a handshake message in an unexpected order (`EngineCore.ClientHandshake.HandleMessage`), and sends no second ClientHello: RFC 9147, Section 5.3 has a DTLS 1.3-only client leave legacy_cookie empty, so it cannot return the cookie. The runner expects protocol_version: BoringSSL answers the HelloVerifyRequest with a ClientHello whose legacy_cookie carries the cookie, which RFC 9147, Section 5.3 does not allow a DTLS 1.3-only client, and sends protocol_version on the DTLS 1.2 ServerHello that follows.",
+      "Tests": [
+        "MinimumVersion-Client-TLS13-TLS1-DTLS",
+        "MinimumVersion-Client-TLS13-TLS12-DTLS",
+        "MinimumVersion-Client2-TLS13-TLS1-DTLS",
+        "MinimumVersion-Client2-TLS13-TLS12-DTLS"
+      ]
+    },
+    "ech-extension-in-dtls12-server-hello": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3-7"
+      ],
+      "Reason": "A DTLS 1.2 ServerHello carries encrypted_client_hello, which the library recognizes and which RFC 9849, Section 11.1 lists for the ClientHello, HelloRetryRequest and EncryptedExtensions only. So the library aborts with illegal_parameter, as RFC 9846, Section 4.3 requires for a recognized extension in a message that it is not specified for; it does so in both versions (`ExtensionRules.CheckContext`), and keeps unsupported_extension for an extension that the client did not offer. BoringSSL sends unsupported_extension.",
+      "Tests": [
+        "DTLS-ECH-Client-TLS12-RejectRetryConfigs",
+        "DTLS-ECH-GREASE-Client-TLS12-RejectRetryConfigs"
+      ]
+    },
+    "rfc6066-extension-in-resuming-server-hello": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "6066-1.1-4",
+        "6066-3-15"
+      ],
+      "Reason": "The runner's server answers server_name in the ServerHello that resumes a DTLS 1.2 session, where RFC 6066, Section 1.1 has a server that resumes send none of the extension types of RFC 6066, and Section 3 forbids server_name there in particular. So the library aborts with illegal_parameter (`EngineCore.ClientHandshake.HandleServerHello12`). BoringSSL takes the extension and ignores it.",
+      "Tests": [
+        "TolerateServerNameAck-DTLS-TLS12"
+      ]
+    },
+    "duplicate-extension-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3-10",
+        "5246-7.4.1.4-4"
+      ],
+      "Reason": "An extension block repeats an extension, which RFC 9846, Section 4.3 and RFC 5246, Section 7.4.1.4 forbid without naming an alert. The library sends illegal_parameter (`Extension.ParseList`): RFC 9846, Section 6.2 gives it for errors that conform to the formal protocol syntax but are otherwise incorrect, and decode_error for messages that do not conform to it, and where the RFCs name an alert for a repeat, it is illegal_parameter (a repeated group in supported_groups or key_share, RFC 9846, Sections 4.3.7 and 4.3.8; a repeated reference in ech_outer_extensions, RFC 9849, Section 5.1). In TLS 1.2 and DTLS 1.2, RFC 5246, Section 7.2.2 gives decode_error for a field out of the specified range or a message of the wrong length, neither of which a repeat is, and illegal_parameter also for a field inconsistent with other fields. The runner expects decode_error, which BoringSSL sends when it finds a repeat while decoding a ClientHello, ServerHello or EncryptedExtensions; a repeat that it finds while looking up an extension, in those messages or elsewhere, gets illegal_parameter.",
+      "Tests": [
+        "DuplicateExtensionClient-DTLS-TLS12",
+        "DuplicateExtensionClient-DTLS-TLS13",
+        "DuplicateExtensionServer-DTLS-TLS12",
+        "DuplicateExtensionServer-DTLS-TLS13"
+      ]
+    },
+    "unspecified-validation-failure-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.5.1.2-14"
+      ],
+      "Reason": "The shim reports a failed certificate validation without a reason (`CertificateValidationError.Unspecified`), for which the library sends certificate_unknown, as RFC 9846, Section 6.2 describes it (`CertificateValidation.Alert`): \"Some other (unspecified) issue arose in processing the certificate, rendering it unacceptable\"; RFC 5246, Section 7.2.2 defines it the same way. RFC 9846, Section 4.5.1.2 has a receiver that cannot construct an acceptable chain from the peer's certificates and aborts the handshake use \"an appropriate certificate-related alert\", which handshake_failure is not: Section 6.2 defines it for a sender that \"was unable to negotiate an acceptable set of security parameters given the options available\". Without -use-custom-verify-callback the tests expect BoringSSL's handshake_failure, to which its X.509 verification callback path maps an application's refusal (`X509_V_ERR_APPLICATION_VERIFICATION` in `SSL_alert_from_verify_result`); its custom verification callback defaults to certificate_unknown, so the variants with it expect certificate_unknown, and pass.",
+      "Tests": [
+        "CertificateVerificationFail-Client-TLS12-DTLS-Sync",
+        "CertificateVerificationFail-Client-TLS12-DTLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Client-TLS12-DTLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Client-TLS12-DTLS-Sync-SplitHandshakeRecords",
+        "CertificateVerificationFail-Client-TLS13-DTLS-Sync",
+        "CertificateVerificationFail-Client-TLS13-DTLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Client-TLS13-DTLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Client-TLS13-DTLS-Sync-SplitHandshakeRecords",
+        "CertificateVerificationFail-Server-TLS12-DTLS-Sync",
+        "CertificateVerificationFail-Server-TLS12-DTLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Server-TLS12-DTLS-Sync-PackHandshake",
+        "CertificateVerificationFail-Server-TLS12-DTLS-Sync-SplitHandshakeRecords",
+        "CertificateVerificationFail-Server-TLS13-DTLS-Sync",
+        "CertificateVerificationFail-Server-TLS13-DTLS-Sync-ImplicitHandshake",
+        "CertificateVerificationFail-Server-TLS13-DTLS-Sync-PackHandshake"
+      ]
+    },
+    "bad-certificate-status-response-without-staple": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "6066-8-9",
+        "6066-11.6-1"
+      ],
+      "Reason": "BoringSSL's client runs its OCSP callback (`SSL_CTX_set_tlsext_status_cb`) after it verifies the certificate, whether the server stapled a response or not, and refuses the handshake with bad_certificate_status_response when the callback fails, which these tests expect after a server that stapled nothing. RFC 6066, Section 8 has a client send bad_certificate_status_response for an OCSP response that it received in a CertificateStatus and finds not satisfactory, and RFC 9846, Section 6.2 defines it for clients \"when an invalid or unacceptable OCSP response is provided by the server\" in status_request: without a response, there is none to refuse. The shim's `-fail-ocsp-callback` then reports an unknown revocation status (`ShimCertificateValidator`), as CryptoBase.X509 has a validator report InvalidOcspResponse only for a response that it was given, and the library sends certificate_unknown (`CertificateValidation.Alert`), as for a client that requires OCSP validation and gets no response (RFC 6066, Section 11.6). The ErrorMap matches that refusal to :OCSP_CB_ERROR:, so the Async variants, which check no alert, pass; the Sync variants expect the runner to receive bad_certificate_status_response, and it receives certificate_unknown.",
+      "Tests": [
+        "ClientOCSPCallback-FailNoStaple-TLS12-DTLS-Sync",
+        "ClientOCSPCallback-FailNoStaple-TLS12-DTLS-Sync-ImplicitHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS12-DTLS-Sync-PackHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS12-DTLS-Sync-SplitHandshakeRecords",
+        "ClientOCSPCallback-FailNoStaple-TLS13-DTLS-Sync",
+        "ClientOCSPCallback-FailNoStaple-TLS13-DTLS-Sync-ImplicitHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS13-DTLS-Sync-PackHandshake",
+        "ClientOCSPCallback-FailNoStaple-TLS13-DTLS-Sync-SplitHandshakeRecords"
+      ]
+    },
+    "alert-level-ignored": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-6-7",
+        "9846-6-10"
+      ],
+      "Reason": "The runner sends an alert of an invalid level. In DTLS 1.3 the library ignores the level and takes the alert for a fatal one (`EngineCore.HandleAlert`): RFC 9846, Section 6 says that the level \"can safely be ignored\" and that the alerts of Section 6.2 \"MUST be treated as error alerts when received regardless of the AlertLevel in the message\". The runner expects the level to be refused with illegal_parameter, as the same section has for a message that is syntactically correct but semantically invalid, such as one with an invalid enum (9846-6-10); the library takes the rule for alerts as the more specific one.",
+      "Tests": [
+        "SendBogusAlertType-DTLS"
+      ]
+    },
+    "short-psk-binder": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-6-9"
+      ],
+      "Reason": "A PSK binder is shorter than the 32 bytes of `PskBinderEntry<32..255>` (RFC 9846, Section 4.3.11): the runner cuts a SHA-256 binder to 31 bytes, or, in `Resume-Server-TLS12-TLS13-DTLS`, offers its DTLS 1.2 session in DTLS 1.3 with a binder of 12 bytes and expects the server to ignore it. The library cannot parse the extension, and sends decode_error, as RFC 9846, Section 6 requires; BoringSSL takes a short binder for one that does not verify, and sends decrypt_error.",
+      "Tests": [
+        "PSK-Server-BinderWrongLength-FirstBinder-DTLS",
+        "PSK-Server-BinderWrongLength-SecondBinder-DTLS",
+        "Resume-Server-TLS12-TLS13-DTLS"
+      ]
+    },
+    "unknown-psk-identity-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-6.2-8",
+        "9846-4.2.1-4"
+      ],
+      "Reason": "No external PSK of the ClientHello is known, and the server cannot go on with a certificate handshake. The library sends decrypt_error, as for a wrong key, so that it does not show which identities exist (`EngineCore.ServerHandshake.UnknownPskIdentity`): RFC 9846, Section 6.2 lets a server send decrypt_error \"to merely indicate an invalid PSK identity\" instead of unknown_psk_identity. The runner expects handshake_failure, which BoringSSL sends when none of its credentials fits, as RFC 9846, Section 4.2.1 has for parameters that do not overlap (9846-4.2.1-4); BoringSSL still sends decrypt_error for a known identity whose binder does not verify, so its alerts tell the two apart. Of the identities of `PSK-Server-IdentityDoesNotMatch-DTLS` (extra bytes, an unknown KDF, the target protocols 0x1234 and TLS 1.3, another context), RFC 9258, Section 5.1 lets the library accept none.",
+      "Tests": [
+        "PSK-Server-IdentityDoesNotMatch-DTLS",
+        "PSK-Server-NoCommonPSKs-DTLS",
+        "PSK-Server-PartialImport-NoMatch-DTLS"
+      ]
+    },
+    "psk-dropped-after-hello-retry-request": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.2.2-2"
+      ],
+      "Reason": "The runner's second ClientHello drops the PSKs that the server can use: the shim's two imported identities, or the whole pre_shared_key. RFC 9846, Section 4.2.2 lets a client drop only the PSKs that do not suit the cipher suite of the HelloRetryRequest; it is a rule for the client, which the server need not check. BoringSSL decides on the PSK at the first ClientHello, and aborts when the second lacks it. The library's HelloRetryRequest is stateless, with a cookie (RFC 9147, Section 5.1): the cookie keeps the cipher suite, the group, the hash of the first ClientHello and the state of ECH, but nothing of the PSKs, which the library decides on only after the HelloRetryRequest, from the second ClientHello alone (`EngineCore.ServerHandshake.HandleClientHello13`). Nor does a missing pre_shared_key show a broken rule by itself: a client none of whose PSKs suits the cipher suite of the HelloRetryRequest drops the whole extension, as the library's own does (`ResumptionTests.SecondClientHello_KeepsPskKeyExchangeModesWhenNoPskFitsTheSuite`). The identities left are unknown, and the library sends decrypt_error (the runner expects illegal_parameter); without pre_shared_key it is a certificate handshake, a context with PSKs alone stops at NeedsConfiguration, and the shim's refusal sends handshake_failure (the runner expects missing_extension).",
+      "Tests": [
+        "PSK-Server-HRR-PSKMissing-DTLS",
+        "PSK-Server-OmitAllPSKsOnSecondClientHello-DTLS"
+      ]
+    },
+    "no-tickets-after-external-psk": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.7.1-1",
+        "9846-4.7.1-2",
+        "9846-F.1-1"
+      ],
+      "Reason": "The runner expects a session of an external PSK to resume, which in DTLS 1.3 needs a NewSessionTicket after the handshake. No session of the library descends from a DTLS 1.3 handshake that took an external PSK: its server sends no ticket after one (`EngineCore.ServerHandshake.HandleClientFlight13`), and its client keeps none that a server sends after one, as it derives no resumption secret then (`EngineCore.ClientHandshake.SendClientFlight13`), so in the `PSK-Client-*` tests the shim finds after the first connection that the client cached no session, where bssl_shim expects one. A session resumed from such a ticket would be authenticated by the external PSK alone, yet take a CertificateRequest after its handshake, as resumptions do (RFC 9846, Section 4.4.2), and answer it with the client's certificate, which combines the PSK with certificate-based authentication, as RFC 9846, Appendix F.1 forbids. Nor would a resumption save anything: it costs as much as the external PSK handshake, one round trip with the same ECDHE, and more than one with psk_ke, as tickets resume with psk_dhe_ke alone. RFC 9846, Section 4.7.1 makes sending tickets a MAY for the server, and using them one for the client. In DTLS 1.2, where a resumption saves a round trip and no session takes a certificate request after its handshake, the library resumes sessions of external PSKs.",
+      "Tests": [
+        "PSK-Client-DeclineSession-DTLS",
+        "PSK-Client-HRR-SHA256-SHA256-DTLS",
+        "PSK-Client-HRR-SHA256-SHA384-DTLS",
+        "PSK-Client-SHA256-SHA256-DTLS",
+        "PSK-Client-SHA256-SHA384-DTLS",
+        "PSK-Server-SHA256-SHA256-DTLS",
+        "PSK-Server-SHA256-SHA384-DTLS"
+      ]
+    },
+    "external-psk-preferred-over-certificate": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3.11-7"
+      ],
+      "Reason": "The shim lists its certificate before its PSK, and BoringSSL takes the first of its credentials that fits the ClientHello, so the runner expects the certificate. The library takes the client's external PSK whenever `PskKeyResolver` returns its key (`EngineCore.ServerHandshake.ContinueWithPsk13`): the PSK authenticates both sides and costs no signature, and RFC 9846, Section 4.3.11 has a server perform a non-PSK handshake when it finds no acceptable PSK, without saying how it chooses when both would do. An application that wants a client on the certificate returns no key for its identity, and the client, which sent a key share, gets the certificate. What the library does not offer is the certificate first with the PSK as the fallback for a certificate that the client cannot take; the shim leaves the choice to the library, so `PSK-Server-CertOrPSK-PSK-DTLS`, where the certificate does not fit, passes, and this test, where both fit, does not.",
+      "Tests": [
+        "PSK-Server-CertOrPSK-Cert-DTLS"
+      ]
+    },
+    "dtls12-psk-client-offers-no-certificate-suites": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "4279-2-C1",
+        "9846-4.3.11-7"
+      ],
+      "Reason": "BoringSSL's PSK credentials serve TLS 1.3 alone: its client still offers the TLS 1.2 certificate suites, takes a TLS 1.2 certificate handshake with -verify-peer, and otherwise answers a TLS 1.2 ServerHello with protocol_version. The library's client with an external PSK offers only PSK suites in DTLS 1.2 (`EngineCore.ClientHandshake.IsUsableClientSuite`): the server picks the suite before the client names its identity (RFC 4279, Section 2), so beside certificate suites a server that prefers them, as the library's does by default, would answer with its certificate even when it knows the PSK. In DTLS 1.3 the identity comes in the ClientHello, and the client takes a certificate handshake when the server does not take its PSK and falls back to a non-PSK handshake (RFC 9846, Section 4.3.11). The shim takes out the DTLS 1.2 PSK suites to match the credential, so the client offers DTLS 1.3 alone, and the runner's DTLS 1.2 server refuses it with protocol_version. No RFC requires a client with a PSK to offer certificate suites as well; in `PSK-Client-PSKRequired-TLS12-DTLS` both abort, but the runner sends the alert instead of the shim.",
+      "Tests": [
+        "PSK-Client-PSKOrCert-Cert-TLS12-DTLS",
+        "PSK-Client-PSKOrCert-CertRequest-NoClientCert-TLS12-DTLS",
+        "PSK-Client-PSKOrCert-CertRequest-TLS12-DTLS",
+        "PSK-Client-PSKRequired-TLS12-DTLS"
+      ]
+    },
+    "client-certificate-issuer-not-listed": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "5246-7.4.6-9",
+        "9846-4.3.4-1",
+        "9846-4.5.1.2-5"
+      ],
+      "Reason": "None of the CAs that the CertificateRequest lists issued the client's certificate, which does not require an acceptable issuer (-must-match-issuer). BoringSSL matches issuers only for a credential that asks for it and sends the certificate anyway; the library sends an empty Certificate. RFC 5246, Section 7.4.6 and RFC 9846, Section 4.5.1.2 say that a certificate of the chain SHOULD be issued by one of the listed CAs, and RFC 5246, Section 7.4.6 has a client without a suitable certificate send none. Unlike a server, which must send one, a client can go on without a certificate: a server that names its CAs would mostly not validate a chain from another, and RFC 9846, Section 4.5.1.3 lets it abort on such a chain, where a server that merely requests a certificate goes on without one; the certificate would also show who the client is, in DTLS 1.2 in the clear, to a server that does not take its CA. An application that wants to send it anyway gives it with `TlsEngineBase.SetClientCertificateContext` at CertificateRequested, where `TlsEngineBase.GetAcceptableIssuers` shows the CAs.",
+      "Tests": [
+        "CertificateSelection-Client-CheckIssuerFallback-MatchDefault-DTLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchDefault-DTLS-TLS13",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchFirst-DTLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchFirst-DTLS-TLS13",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchSecond-DTLS-TLS12",
+        "CertificateSelection-Client-CheckIssuerFallback-MatchSecond-DTLS-TLS13",
+        "CertificateSelection-Client-DontCheckIssuer-DTLS-TLS12",
+        "CertificateSelection-Client-DontCheckIssuer-DTLS-TLS13"
+      ]
+    },
+    "empty-certificate-without-matching-credential": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.5.1-3",
+        "5246-7.4.6-1",
+        "8422-3-1"
+      ],
+      "Reason": "None of the shim client's credentials suits the server's request: its certificate_types or certificate type (RFC 7250), its signature algorithms or the curve of an ECDSA key, or the CAs that it names, for a credential that requires an acceptable issuer (-must-match-issuer). BoringSSL then aborts with handshake_failure, as it does whenever the caller configured a certificate credential and none fits. The library sends an empty Certificate, or a raw public key of zero length in DTLS 1.2, as RFC 9846, Section 4.5.1 and RFC 5246, Section 7.4.6 require and RFC 8422, Section 3 recommends, and leaves it to the server to go on without client authentication or abort (RFC 9846, Section 4.5.1.3). The runner, which requests a certificate without requiring one, completes the handshake.",
+      "Tests": [
+        "CertificateSelection-Client-*-MatchNone-*"
+      ]
+    },
+    "server-certificate-type-ignored-without-raw-public-key": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-C4"
+      ],
+      "Reason": "The shim server has X.509 credentials alone, and the runner's server_certificate_type lists only RawPublicKey or an unknown type. BoringSSL always processes the extension, and aborts without a credential to use; the library processes it only with a key in `TlsServerOptionsBase.ServerRawPublicKeys`, and otherwise sends its certificate as a server that does not support the extension does, the first outcome in RFC 7250, Section 4.2, so that its messages do not change unless raw public keys are configured. The runner takes the certificate, and the handshake completes.",
+      "Tests": [
+        "CertificateSelection-Server-CertificateType-MatchesRawPublicKeyOverX509-MatchNone-DTLS-TLS12",
+        "CertificateSelection-Server-CertificateType-MatchesRawPublicKeyOverX509-MatchNone-DTLS-TLS13",
+        "CertificateSelection-Server-CertificateType-Unknown-X509-MatchNone-DTLS-TLS12",
+        "CertificateSelection-Server-CertificateType-Unknown-X509-MatchNone-DTLS-TLS13"
+      ]
+    },
+    "no-common-certificate-type-alert": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "7250-C5"
+      ],
+      "Reason": "The runner's server_certificate_type lists an unknown type alone, and the shim server has raw public keys alone, so they have no type in common. Both abort: the library with unsupported_certificate, the second outcome in RFC 7250, Section 4.2, which RFC 9846, Section 6.2 defines for a certificate of an unsupported type, in DTLS 1.3 too; BoringSSL with handshake_failure.",
+      "Tests": [
+        "CertificateSelection-Server-CertificateType-Unknown-RawPublicKey-MatchNone-DTLS-TLS12",
+        "CertificateSelection-Server-CertificateType-Unknown-RawPublicKey-MatchNone-DTLS-TLS13"
+      ]
+    },
+    "no-hello-retry-request-assumed": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9846-4.3.8-6",
+        "9846-4.3.8-7",
+        "9849-6.1.2-1",
+        "9849-6.1.2-2"
+      ],
+      "Reason": "The runner takes a handshake without a HelloRetryRequest, and the library's client always goes through one in BoGo: it lists X25519MLKEM768 first in supported_groups but sends an x25519 key share alone, leaving out its most preferred group as RFC 9846, Section 4.3.8 allows, and the runner selects the group by supported_groups, as that section has a server do, and asks for X25519MLKEM768 (see `DTLS-Retransmit-PartialProgress-Client-*` in DisabledTests). In `DTLS-ECH-Client-Reject-ResumeInnerSession-TLS13` the runner plays a server that rejects ECH and resumes the session of the ClientHelloInner: it puts the PSK identities of the ClientHelloInner in place of those of the first ClientHelloOuter, and after a HelloRetryRequest requires the second ClientHello to offer the session that it selected among them and no other identity. No ClientHelloOuter does: the library's carries a GREASE pre_shared_key (RFC 9849, Section 6.1.2), which the runner reports as an unexpected PSK identity, and one without a pre_shared_key, as BoringSSL's is, would lack the selected session. Without a HelloRetryRequest the runner goes on to resume, and the library aborts with illegal_parameter, as Section 6.1.2 requires: `TLS-ECH-Client-Reject-ResumeInnerSession-TLS13` passes, and `Rfc9849EchClientTests.RejectingServerThatResumes_IsRefusedWithIllegalParameter` covers DTLS. In `KeyUpdate-Requested-DTLS` the runner works out the message that the shim should echo from the message_seq of its KeyUpdate, which is one higher after a second ClientHello.",
+      "Tests": [
+        "DTLS-ECH-Client-Reject-ResumeInnerSession-TLS13",
+        "KeyUpdate-Requested-DTLS"
+      ]
+    },
+    "empty-exporter-label": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-5.9-1"
+      ],
+      "Reason": "The tests export keying material with an empty label, the runner's default. The HkdfLabel of RFC 9846, Section 7.1 has `label<7..255>`, and the six characters of the `dtls13` prefix of RFC 9147, Section 5.9 leave at least one for the label, so the library refuses the export; BoringSSL derives with a label of six bytes all the same. No exporter label is empty: RFC 5705, Section 4 has a label registered unless it begins with EXPERIMENTAL, and Section 6 lets no registered label be a prefix of another. The DTLS 1.2 variants of the tests pass, as RFC 5705 sets no minimum length.",
+      "Tests": [
+        "ExportKeyingMaterial-EmptyContext-DTLS-TLS13",
+        "ExportKeyingMaterial-NoContext-DTLS-TLS13"
+      ]
+    },
+    "key-update-epoch-limit": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-8-8"
+      ],
+      "Reason": "The runner expects the shim to refuse the 65533rd KeyUpdate, which takes the read epoch to 2^16: BoringSSL's epochs have 16 bits. RFC 9147, Section 8 limits the sender alone, to 2^48-1, and says that receiving implementations MUST NOT enforce the limit, so the library, whose epochs have 64 bits (RFC 9147, Section 4), takes the KeyUpdate. Erratum 8050 (Reported) deletes that sentence, and draft-ietf-tls-rfc9147bis-02, Section 8 lets an implementation enforce a limit of 2^16-1, which allows BoringSSL's check and does not require it.",
+      "Tests": [
+        "KeyUpdate-ReadEpochOverflow-DTLS"
+      ]
+    }
+  },
+  "ErrorMap": {
+    ":NO_SHARED_CIPHER:": [
+      "local alert handshake_failure"
+    ],
+    ":WRONG_CIPHER_RETURNED:": [
+      "local alert illegal_parameter"
+    ],
+    ":DECODE_ERROR:": [
+      "local alert decode_error",
+      "local alert illegal_parameter: Invalid 1.3 ClientHello",
+      "local alert illegal_parameter: DTLS 1.3 servers must not echo legacy_session_id.",
+      "local alert illegal_parameter: The second ClientHelloOuter changes the config_id or cipher suite of encrypted_client_hello"
+    ],
+    ":BAD_ALERT:": [
+      "local alert decode_error: Malformed alert."
+    ],
+    ":INVALID_MESSAGE:": [
+      "local alert protocol_version: The server chose DTLS 1.3 after a HelloVerifyRequest."
+    ],
+    ":BAD_HANDSHAKE_RECORD:": [
+      "local alert decode_error"
+    ],
+    ":FRAGMENT_MISMATCH:": [
+      "local alert illegal_parameter: Handshake fragments disagree on the message header.",
+      "local alert illegal_parameter: A handshake fragment changes bytes of its message that arrived before."
+    ],
+    ":BAD_CHANGE_CIPHER_SPEC:": [
+      "local alert unexpected_message: Unexpected ChangeCipherSpec record."
+    ],
+    ":UNEXPECTED_MESSAGE:": [
+      "local alert unexpected_message"
+    ],
+    ":UNEXPECTED_RECORD:": [
+      "local alert unexpected_message"
+    ],
+    ":EXCESS_HANDSHAKE_DATA:": [
+      "local alert unexpected_message"
+    ],
+    ":UNEXPECTED_EXTENSION:": [
+      "local alert unsupported_extension",
+      "local alert illegal_parameter: The server rejected Encrypted Client Hello and selected a PSK of the ClientHelloOuter."
+    ],
+    ":ERROR_PARSING_EXTENSION:": [
+      "local alert decode_error"
+    ],
+    ":PARSE_TLSEXT:": [
+      "local alert decode_error"
+    ],
+    ":CLIENTHELLO_PARSE_FAILED:": [
+      "local alert decode_error"
+    ],
+    ":CERTIFICATE_VERIFY_FAILED:": [
+      "local alert bad_certificate",
+      "local alert certificate_unknown"
+    ],
+    ":OCSP_CB_ERROR:": [
+      "local alert bad_certificate_status_response",
+      "local alert certificate_unknown: Remote certificate rejected: RevocationUnknown"
+    ],
+    ":UNSUPPORTED_PROTOCOL:": [
+      "local alert protocol_version"
+    ],
+    ":DIGEST_CHECK_FAILED:": [
+      "local alert decrypt_error"
+    ],
+    ":NO_APPLICATION_PROTOCOL:": [
+      "local alert no_application_protocol"
+    ],
+    ":INVALID_ALPN_PROTOCOL:": [
+      "local alert illegal_parameter"
+    ],
+    ":BAD_SRTP_PROTECTION_PROFILE_LIST:": [
+      "local alert illegal_parameter"
+    ],
+    ":TLS13_DOWNGRADE:": [
+      "local alert illegal_parameter"
+    ],
+    ":TLSV1_ALERT_RECORD_OVERFLOW:": [
+      "remote alert record_overflow"
+    ],
+    ":READ_TIMEOUT_EXPIRED:": [
+      "Error: handshake timeout",
+      "Error: acknowledgement timeout"
+    ],
+    ":DECRYPTION_FAILED_OR_BAD_RECORD_MAC:": [
+      "local alert bad_record_mac",
+      "local alert unexpected_message: Record has no content type"
+    ],
+    ":NO_SUPPORTED_VERSIONS_ENABLED:": [
+      "Enable DTLS 1.2, DTLS 1.3 or both"
+    ],
+    ":NO_COMMON_SIGNATURE_ALGORITHMS:": [
+      "local alert handshake_failure: The client does not accept the certificate's signature scheme"
+    ],
+    ":NO_MATCHING_ISSUER:": [
+      "local alert handshake_failure: The client names no CA that issued a certificate that requires an acceptable issuer."
+    ],
+    ":WRONG_CURVE:": [
+      "local alert handshake_failure: The client lists the curve of none of the certificates (RFC 8422, Section 5.3)."
+    ],
+    ":NO_SUPPORTED_PSK_MODE:": [
+      "local alert handshake_failure: The client needs certificate authentication, and the server has no certificate."
+    ],
+    ":UNKNOWN_CERTIFICATE_TYPE:": [
+      "local alert handshake_failure",
+      "local alert unsupported_certificate"
+    ],
+    ":MISSING_KEY_SHARE:": [
+      "local alert illegal_parameter: The server accepted the PSK without the key share psk_dhe_ke needs."
+    ],
+    ":PSK_IDENTITY_NOT_FOUND:": [
+      "local alert illegal_parameter: Invalid pre_shared_key selection."
+    ],
+    ":PSK_IDENTITY_BINDER_COUNT_MISMATCH:": [
+      "local alert illegal_parameter: PSK identities and binders do not match."
+    ],
+    ":PRE_SHARED_KEY_MUST_BE_LAST:": [
+      "local alert illegal_parameter: pre_shared_key must be the last extension."
+    ],
+    ":MISSING_EXTENSION:": [
+      "Shim check failed: The server authenticated with a certificate, which a client with a PSK credential takes only with -verify-peer.",
+      "local alert missing_extension: The second ClientHelloOuter lacks encrypted_client_hello."
+    ],
+    ":DECODE_ERROR": [
+      "local alert illegal_parameter: The padding of the EncodedClientHelloInner is not zero."
+    ],
+    ":INVALID_OUTER_EXTENSION:": [
+      "local alert illegal_parameter: ech_outer_extensions references"
+    ],
+    ":INVALID_CLIENT_HELLO_INNER:": [
+      "local alert illegal_parameter: The ClientHelloInner lacks the inner encrypted_client_hello.",
+      "local alert illegal_parameter: The ClientHelloInner offers (D)TLS 1.2 or below."
+    ],
+    ":DECRYPTION_FAILED:": [
+      "local alert decrypt_error: The second ClientHelloInner does not decrypt."
+    ],
+    ":ECH_REJECTED:": [
+      "Error: EncryptedClientHelloRejected"
+    ],
+    ":INCONSISTENT_ECH_NEGOTIATION:": [
+      "local alert illegal_parameter: The ServerHello does not confirm the Encrypted Client Hello that the HelloRetryRequest accepted."
+    ],
+    ":INVALID_ECH_CONFIG_LIST:": [
+      "ArgumentException: The ECHConfigList does not decode"
+    ],
+    ":UNUSABLE_ECH_CONFIG_LIST:": [
+      "ArgumentException: EncryptedClientHelloRequired needs",
+      "ArgumentException: Encrypted Client Hello needs DTLS 1.3"
+    ]
+  },
+  "MaxACKBuffer": 4092,
+  "Notes": {
+    "MaxACKBuffer": "How many received records the runner takes the shim to keep for its ACKs; the default of 32 is BoringSSL's. The library lists every record number that fits in an ACK of one datagram (RFC 9147, Section 7.1), and the shim's datagrams of up to 65507 bytes hold 4092.",
+    "ErrorMap": "Translates the BoringSSL error codes that the tests expect into what ShimErrors writes for the library's alerts and errors. Where the library sends a more general alert than BoringSSL's code says, an entry matches the one message of the library for that case: :MISSING_KEY_SHARE: and :PSK_IDENTITY_NOT_FOUND: match illegal_parameter, which RFC 9846, Section 4.3.11 requires; :OCSP_CB_ERROR: also matches certificate_unknown, for a client OCSP callback that fails after a server that stapled no response, as bad_certificate_status_response refuses a response that the server provided (RFC 9846, Section 6.2); :MISSING_EXTENSION: also matches the shim's refusal of a certificate that a client with a PSK credential takes only with -verify-peer; :DECODE_ERROR, without the closing colon, is what ECH-Server-BadPadding expects."
+  }
+}

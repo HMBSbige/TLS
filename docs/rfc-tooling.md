@@ -29,6 +29,7 @@ The rest has an authoritative source of its own, which this page does not repeat
 - `extract` drafts the ID, sections, quote and level of each requirement; edit them by hand only to split a sentence. Applicability, status, reason, severity, fix, untestable, protocols and notes are judged by hand.
 - Anchors move with the code, and tags with the tests.
 - `upstream --update` maintains `rfc/upstream.lock.json`: RFC hashes, Updates, Updated by, Obsoleted by, errata and IANA registries.
+- Expected BoGo failures are in `tests/Tls.BogoShim/bogo_config.json` (DTLS) and `bogo_config_tls.json` (TLS), and those against OpenSSL and GnuTLS in `eng/Interop/interop_config.json`; the `--help` of `eng/Bogo` and `eng/Interop` describes them.
 
 RFC texts are cached in `artifacts/rfc/`. `check` downloads what the cache lacks; without the network or a cache it cannot check quotes, and says so.
 

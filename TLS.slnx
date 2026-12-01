@@ -21,6 +21,10 @@
     <File Path="global.json" />
   </Folder>
   <Folder Name="/eng/">
+    <Project Path="eng/Bogo/Bogo.csproj" />
+    <Project Path="eng/Bogo.Tests/Bogo.Tests.csproj" />
+    <Project Path="eng/Fuzz/Fuzz.csproj" />
+    <Project Path="eng/Interop/Interop.csproj" />
     <Project Path="eng/RfcTrace/RfcTrace.csproj" />
     <Project Path="eng/RfcTrace.Analyzers/RfcTrace.Analyzers.csproj" />
     <Project Path="eng/RfcTrace.Tests/RfcTrace.Tests.csproj" />
@@ -29,6 +33,7 @@
     <Project Path="src/Tls/Tls.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Tls.BogoShim/Tls.BogoShim.csproj" />
     <Project Path="tests/Tls.NativeAotSmoke/Tls.NativeAotSmoke.csproj" />
     <Project Path="tests/Tls.Tests/Tls.Tests.csproj" />
   </Folder>
