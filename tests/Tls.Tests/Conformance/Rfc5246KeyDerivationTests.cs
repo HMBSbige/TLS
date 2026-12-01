@@ -26,6 +26,7 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		[Matrix(TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_PSK_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_PSK_WITH_AES_128_CCM,
 			TlsCipherSuite.TLS_PSK_WITH_AES_256_CCM_8, TlsCipherSuite.TLS_PSK_WITH_CHACHA20_POLY1305_SHA256)] TlsCipherSuite suite)
 	{
+		SkipWithoutPlatformCcm(suite);
 		using ProtocolPeers peers = Connect(protocol, suite);
 		Oracle12 oracle = new(protocol, suite, PskKey, peers.ClientSent, peers.ServerSent);
 		Message clientFinished = oracle.OpenFinished(fromClient: true);
@@ -53,6 +54,7 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		[Matrix(TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_PSK_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_PSK_WITH_AES_128_CCM,
 			TlsCipherSuite.TLS_PSK_WITH_AES_256_CCM_8, TlsCipherSuite.TLS_PSK_WITH_CHACHA20_POLY1305_SHA256)] TlsCipherSuite suite)
 	{
+		SkipWithoutPlatformCcm(suite);
 		using ProtocolPeers peers = Connect(protocol, suite);
 		Oracle12 oracle = new(protocol, suite, PskKey, peers.ClientSent, peers.ServerSent);
 		Record fromClient = oracle.ReadRecords(fromClient: true, [peers.Write(peers.Client, "from the client"u8)]).Single();
@@ -62,6 +64,15 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		await Assert.That(oracle.FixedIvLength).IsEqualTo(suite is TlsCipherSuite.TLS_PSK_WITH_CHACHA20_POLY1305_SHA256 ? 12 : 4);
 		await Assert.That(Encoding.ASCII.GetString(oracle.Open(fromClient: true, fromClient))).IsEqualTo("from the client");
 		await Assert.That(Encoding.ASCII.GetString(oracle.Open(fromClient: false, fromServer))).IsEqualTo("from the server");
+	}
+
+	/// <summary>The oracle opens records with the platform's AES-CCM, which macOS lacks.</summary>
+	private static void SkipWithoutPlatformCcm(TlsCipherSuite suite)
+	{
+		if (suite is TlsCipherSuite.TLS_PSK_WITH_AES_128_CCM or TlsCipherSuite.TLS_PSK_WITH_AES_256_CCM_8 && !AesCcm.IsSupported)
+		{
+			Skip.Test("AES-CCM is not supported by the platform, which the test needs as a reference.");
+		}
 	}
 
 	/// <summary>Completes a full handshake with a plain PSK suite and <see cref="LongIdentity" />.</summary>

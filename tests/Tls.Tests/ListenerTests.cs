@@ -1031,6 +1031,8 @@ public class ListenerTests : DtlsTestBase
 
 			await selecting.Task.WaitAsync(cancellationToken);
 			long heldBefore = pool.HeldBytes;
+			// macOS refuses a datagram larger than the socket's send buffer, 9216 bytes by default.
+			udp.Client.SendBufferSize = 64 * 1024;
 
 			// Datagrams of 60,000 bytes from the client's address, as anyone may send from there, reach the byte limit far below the 256-datagram limit.
 			// A bounded wait after each send allows for UDP loss.

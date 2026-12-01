@@ -203,6 +203,11 @@ public sealed class OcspResponseCheckTests : IDisposable
 	[Arguments("responder with a critical extension that the library does not know and that the issuer did not sign", "not signed by an authorized responder")]
 	public async Task UnsatisfactoryResponse_IsRefused_AndLeavesTheOneBeforeIt(string kind, string message)
 	{
+		if (kind is "responder with a critical extension that does not decode" && OperatingSystem.IsMacOS())
+		{
+			Skip.Test("macOS loads no certificate whose basicConstraints does not decode, so the test cannot make the responder.");
+		}
+
 		TlsCertificateContext context = TestCredentials.Context(_leaf, [_root]);
 		byte[] before = new TestOcspResponse().Encode(_leaf, _root, _root, _rootKey);
 		context.UpdateOcspResponse(before);
