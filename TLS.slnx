@@ -20,6 +20,9 @@
     <File Path="docs/rfc-tooling.md" />
     <File Path="global.json" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Tls.Benchmarks/Tls.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/eng/">
     <Project Path="eng/Bogo/Bogo.csproj" />
     <Project Path="eng/Bogo.Tests/Bogo.Tests.csproj" />
