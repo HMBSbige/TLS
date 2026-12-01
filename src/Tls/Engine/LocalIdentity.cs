@@ -182,7 +182,9 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	/// <summary>The signature code points of each chain certificate except a self-signed last one, as TLS 1.2 pairs and TLS 1.3 schemes.</summary>
 	/// <remarks>
 	/// <para>
-	/// A self-signed certificate begins the path, so peers do not validate its signature and it may use any algorithm (RFC 9846, Sections 4.3.3 and 4.5.1.2).
+	/// Path validation does not check the signature of the certificate that a path begins with (RFC 5280, Section 6.1; RFC 9846, Section 4.5.1.2), so a last certificate the library takes as self-signed may use any algorithm (RFC 9846, Section 4.3.3).
+	/// (D)TLS 1.2 takes the same exemption, which RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6 do not have: a client's signature_algorithms_cert can bring it only to the chain a server sends (RFC 9846, Section 4.3.3), and a (D)TLS 1.2 CertificateRequest has no such extension, so a client's chain has none.
+	/// It is kept so that a chain that works over (D)TLS 1.3 also works over 1.2 and goes as given.
 	/// Every other signature must avoid MD5, SHA-224 and DSA (RFC 9846, Section 4.3.3) and SHA-1 (RFC 9325, Section 4.5).
 	/// </para>
 	/// <para>
@@ -190,7 +192,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	/// Where the library can verify the signature, matching names alone are not enough: a CA can issue a certificate under its own name with another key, and peers validate that signature with the CA's key.
 	/// </para>
 	/// </remarks>
-	//= 5246-7.4.2-13 9325-4.5-5 9846-4.3.3-16 9846-4.5.1.2-10 9846-4.5.1.2-12
+	//= 5246-7.4.2-13 5246-7.4.4-2 5246-7.4.6-10 9325-4.5-5 9846-4.3.3-16 9846-4.5.1.2-10 9846-4.5.1.2-12
 	private static (ushort[][] Tls12, ushort[][] Tls13) GetChainSignatures(Certificate[] certificates, bool endsSelfSigned)
 	{
 		int validated = endsSelfSigned ? certificates.Length - 1 : certificates.Length;

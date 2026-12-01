@@ -1184,9 +1184,19 @@
 			"quote": "If the client provided a \"signature_algorithms\" extension, then all certificates provided by the server MUST be signed by a hash/signature algorithm pair that appears in that extension.",
 			"level": "MUST",
 			"applies": "server",
+			"status": "partial",
+			"reason": [
+				"A last certificate of the server's chain that the library takes as self-signed is exempt, so its signature may use a pair that the client does not list (`LocalIdentity.GetChainSignatures`); RFC 5246 has no such exception, and no erratum, RFC 8446, Section 1.3 or RFC 9846, Section 1.4 adds one.",
+				"This departs from the letter only when the client sends signature_algorithms alone: the exemption is part of signature_algorithms_cert (RFC 9846, Section 4.3.3), which TLS 1.2 also processes.",
+				"Path validation does not check the signature of the certificate that a path starts from (RFC 5280, Section 6.1; RFC 9846, Section 4.5.1.2), but a validator may be set to check it, as OpenSSL is with X509_V_FLAG_CHECK_SS_SIGNATURE (-check_ss_sig), and then rejects the chain if it cannot verify that signature.",
+				"Refusing would make a chain with, for example, a SHA-1 self-signed root unusable over (D)TLS 1.2 while it works over (D)TLS 1.3.",
+				"The library sends the chain as given (5246-7.4.2-5); leaving the trust anchor out would not help a lone self-signed leaf, and would conflict with RFC 7671, Section 5.2.2 for DANE-TA(2) records with the SPKI(1) selector or a digest matching type, whose server must include the trust anchor certificate even if it is a self-signed root CA."
+			],
+			"severity": "low",
+			"fix": "Keep it, since path validation does not check the signature that the exemption lets through.",
 			"note": [
-				"The library enforces this as a MUST: each certificate of the chain that is not self-signed must use a signature algorithm in the client's signature_algorithms_cert, or else signature_algorithms (`CanNegotiate12`).",
-				"A certificate whose chain fails this is skipped, and when none passes, the server answers handshake_failure.",
+				"Each certificate of the chain except a last one that the library takes as self-signed must use a signature algorithm in the client's signature_algorithms_cert, or else signature_algorithms (`EngineCore.ServerHandshake.CanNegotiate12`).",
+				"A certificate whose chain fails this is skipped, and when none passes and no other authentication, such as a PSK suite, can be negotiated, the server answers handshake_failure.",
 				"(D)TLS 1.3 is not bound by this, see 9846-4.5.1.2-11."
 			]
 		},
@@ -1284,8 +1294,16 @@
 			"quote": "Any certificates provided by the client MUST be signed using a hash/signature algorithm pair found in supported_signature_algorithms.",
 			"level": "MUST",
 			"applies": "client",
+			"status": "partial",
+			"reason": [
+				"A last certificate of the client's chain that the library takes as self-signed is exempt, so its signature may use a pair that supported_signature_algorithms does not list (`LocalIdentity.GetChainSignatures`).",
+				"RFC 5246 has no such exception, and a (D)TLS 1.2 CertificateRequest has no signature_algorithms_cert to bring the one of RFC 9846, Section 4.3.3, so a client's chain has no conforming exemption.",
+				"The exemption is kept for the reasons of 5246-7.4.2-13: path validation does not check that signature, refusing would make such chains unusable over (D)TLS 1.2 alone, and leaving the trust anchor out would depart from sending the chain as given."
+			],
+			"severity": "low",
+			"fix": "Keep it, as for 5246-7.4.2-13.",
 			"note": [
-				"A (D)TLS 1.2 client certificate whose chain uses a signature pair that CertificateRequest does not list is not suitable, so the client sends an empty Certificate as Section 7.4.6 says.",
+				"A (D)TLS 1.2 client certificate whose chain uses a signature pair that CertificateRequest does not list, apart from that of a last certificate that the library takes as self-signed, is not suitable; when no credential suits, the client sends an empty Certificate as Section 7.4.6 says (`EngineCore.ClientHandshake.SelectClientCredential`).",
 				"The server lists all the schemes it supports.",
 				"Erratum 2865 (Verified) makes the list `<2..2^16-2>`, and the client answers an empty or odd-length list with decode_error (`CertificateRequestMessage.Parse12`)."
 			]
@@ -1427,6 +1445,10 @@
 			"quote": "The certificates MUST be signed using an acceptable hash/signature algorithm pair, as described in Section 7.4.4.",
 			"level": "MUST",
 			"applies": "client",
+			"status": "partial",
+			"reason": "As 5246-7.4.4-2, the signature of a last certificate that the library takes as self-signed may use a pair that the CertificateRequest does not list.",
+			"severity": "low",
+			"fix": "Keep it, as for 5246-7.4.2-13.",
 			"note": "As 5246-7.4.4-2: when this cannot be met, the client sends an empty certificate, as this section allows."
 		},
 		{

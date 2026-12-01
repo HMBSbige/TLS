@@ -72,6 +72,37 @@ public class LocalChainSignatureTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("5246-7.4.2-13")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task ServerOf12_SendsAChainWhoseSelfSignedRootIsSignedAsSignatureAlgorithmsDoesNotList(TestProtocol protocol)
+	{
+		using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		using X509Certificate2 root = CreateSha1Root(rootKey);
+		using X509Certificate2 leaf = IssueWithPrivateKey(X509SignatureGenerator.CreateForECDsa(rootKey), root.SubjectName);
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CertificateValidator = Trusting(root);
+		DtlsServerOptions serverOptions = new() { ServerCertificateContexts = [TestCredentials.Context(leaf, [root])], EnabledProtocols = protocol.Versions };
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		// signature_algorithms lists the leaf's ecdsa_secp256r1_sha256 but not the root's ecdsa_sha1, and no signature_algorithms_cert applies instead.
+		ListSchemes(peers.Client, [EcdsaSecp256r1Sha256], []);
+		List<byte[]> sentChain = [];
+		peers.Server.Core.OutgoingMessageFilter = (type, body) =>
+		{
+			if (type is HandshakeType.Certificate)
+			{
+				sentChain = CertificateMessage.Parse12(body);
+			}
+
+			return body;
+		};
+		peers.Handshake();
+
+		// RFC 5246, Section 7.4.2 has no exception for the root, but the library applies that of RFC 9846, Section 4.3.3.
+		await Assert.That(Hex(sentChain)).IsEqualTo(Hex([leaf.RawData, root.RawData]));
+	}
+
+	[Test]
 	[Covers("5246-7.4.4-2")]
 	[Covers("5246-7.4.6-10")]
 	[Arguments(TestProtocol.Tls12)]
@@ -97,6 +128,45 @@ public class LocalChainSignatureTests : DtlsTestBase
 		// This server requires client authentication, so it refuses the empty Certificate.
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
 		await Assert.That(string.Join(",", sentChains)).IsEqualTo("0");
+	}
+
+	[Test]
+	[Covers("5246-7.4.4-2")]
+	[Covers("5246-7.4.6-10")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task ClientOf12_SendsAChainWhoseSelfSignedRootIsSignedAsTheCertificateRequestDoesNotList(TestProtocol protocol)
+	{
+		using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		using X509Certificate2 root = CreateSha1Root(rootKey);
+		using X509Certificate2 clientCertificate = IssueWithPrivateKey(X509SignatureGenerator.CreateForECDsa(rootKey), root.SubjectName);
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.ClientCertificateContexts = [TestCredentials.Context(clientCertificate, [root])];
+		DtlsServerOptions serverOptions = new()
+		{
+			ServerCertificateContexts = [TestCredentials.Context(Cert)],
+			EnabledProtocols = protocol.Versions,
+			ClientCertificateRequired = true,
+			CertificateValidator = Trusting(root)
+		};
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		// The server lists the client certificate's ecdsa_secp256r1_sha256 but not the root's ecdsa_sha1.
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [EcdsaSecp256r1Sha256, RsaPssRsaeSha256] }.Encode12() : body;
+		List<byte[]> sentChain = [];
+		peers.Client.Core.OutgoingMessageFilter = (type, body) =>
+		{
+			if (type is HandshakeType.Certificate)
+			{
+				sentChain = CertificateMessage.Parse12(body);
+			}
+
+			return body;
+		};
+		peers.Handshake();
+
+		// RFC 5246, Sections 7.4.4 and 7.4.6 have no exception for the root, but the library applies that of RFC 9846, Section 4.3.3.
+		await Assert.That(Hex(sentChain)).IsEqualTo(Hex([clientCertificate.RawData, root.RawData]));
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 	}
 
 	[Test]
@@ -255,7 +325,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		using X509Certificate2 signed = request.Create(request.SubjectName, sha1, now.AddMinutes(-1), now.AddDays(1), [1, 2, 3, 4]);
 		using X509Certificate2 certificate = TestCertificateFactory.WithPrivateKey(signed, key);
 
-		// No peer validates the signature of a self-signed certificate (RFC 9846, Section 4.3.3).
+		// Path validation does not check the signature of a self-signed certificate, which begins the path (RFC 9846, Section 4.3.3).
 		ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(certificate)] }).Dispose();
 		await Assert.That(certificate.SignatureAlgorithm.Value).IsEqualTo("1.2.840.113549.1.1.5");
 	}
@@ -282,6 +352,19 @@ public class LocalChainSignatureTests : DtlsTestBase
 		using RSA rootKey = TestCertificateFactory.PrivateRsaKey(_root) ?? throw new InvalidOperationException("No RSA key.");
 		using X509Certificate2 issued = TestCertificateFactory.Create("CN=localhost", new PublicKey(key), issuer ?? _root.SubjectName, generator ?? X509SignatureGenerator.CreateForRSA(rootKey, RSASignaturePadding.Pkcs1));
 		return TestCertificateFactory.WithPrivateKey(issued, key);
+	}
+
+	/// <summary>A CA certificate that signs itself with ecdsa_sha1, which the peers of these tests do not list.</summary>
+	private static X509Certificate2 CreateSha1Root(ECDsa key)
+	{
+		TestCertificateFactory.SignatureGenerator sha1 = new(key, TestCertificateFactory.AlgorithmIdentifier("1.2.840.10045.4.1", nullParameters: false), data => key.SignData(data, HashAlgorithmName.SHA1, DSASignatureFormat.Rfc3279DerSequence));
+		X500DistinguishedName name = new(TestCertificateFactory.UniqueCaName("CN=Test SHA-1 Root"));
+		return TestCertificateFactory.Create(name.Name, new PublicKey(key), name, sha1);
+	}
+
+	private static string Hex(List<byte[]> chain)
+	{
+		return string.Join(",", chain.ConvertAll(Convert.ToHexString));
 	}
 
 	/// <summary>

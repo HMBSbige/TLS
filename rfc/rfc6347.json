@@ -969,9 +969,14 @@
 			"quote": "a DTLS implementation which would ordinarily issue an alert SHOULD generate a new alert message if the offending record is received again",
 			"level": "SHOULD",
 			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"The repeat is the datagram first sent, not a new alert message: the session keeps only that datagram after its keys are forgotten at the failure (9846-6-4, 5246-7.2.2-1; `EngineCore.FailWith`), and a plaintext alert early in the handshake is resent the same way, so one path serves both.",
+				"The cost is that the repeat carries the old record number; a peer that took the first copy of a fatal alert has already ended the connection, so the repeat tells it nothing."
+			],
 			"note": [
 				"A failed `DtlsEngine` resends its alert on each input, at most once per 100 ms.",
-				"`DtlsTransport` and `DtlsListener` keep reading for 3 × the retransmission timeout after a failure (9147-5.10-1)."
+				"`DtlsTransport` and `DtlsListener` keep reading for 3 retransmission timeouts, at most 60 seconds, after a failure (9147-5.10-1)."
 			]
 		},
 		{

@@ -1411,7 +1411,7 @@ internal sealed partial class EngineCore
 		/// <para>
 		/// The first identity in the context's order that suits the request wins, subject to the 1.3 chain preference below.
 		/// Its key must make a scheme the server lists, and in 1.2 also fit the requested certificate_types (RFC 5246, Section 7.4.4; RFC 8422, Section 3).
-		/// In 1.2 every certificate of the chain but a self-signed last one must be signed with a pair the server lists (RFC 5246, Section 7.4.6).
+		/// In 1.2 every certificate of the chain must be signed with a pair the server lists (RFC 5246, Section 7.4.6); the library exempts a last one it takes as self-signed, as RFC 9846, Section 4.3.3 does in 1.3, though RFC 5246 has no such exception.
 		/// In 1.3 a chain signed with listed algorithms is preferred; another one goes only as the fallback that RFC 9846, Section 4.5.1.2 allows.
 		/// </para>
 		/// <para>
