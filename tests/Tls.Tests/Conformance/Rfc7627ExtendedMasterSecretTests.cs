@@ -183,9 +183,23 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 			CompressionMethod = selected.CompressionMethod,
 			Extensions = selected.Extensions
 		});
+		List<byte[]> clientAnswer = peers.Drain(peers.Client);
 
-		// The test accepts a 1.2 ServerHello or a protocol_version alert from the server and requires the client to reject SSL 3.0 (RFC 7627, Section 6.4).
-		await Assert.That(serverVersion == ProtocolVersion.Version12(protocol.IsStream) || (serverVersion is null && serverAlert is TlsAlertDescription.ProtocolVersion)).IsTrue();
+		// RFC 7627, Section 6.4: both endpoints refuse SSL 3.0.
+		// A Hello with {3, 0} gets a fatal protocol_version alert (RFC 7568, Section 3), so the server sends no ServerHello, and the client refuses a ServerHello that selects it.
+		// Each sends that alert alone, and its handshake ends there.
+		await Assert.That(serverVersion).IsNull();
+		await Assert.That(serverAlert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
+		await Assert.That(SentAlerts(answer)).IsEqualTo($"02{(byte)TlsAlertDescription.ProtocolVersion:X2}");
+		await Assert.That(server.Server.Core.IsFaulted).IsTrue();
 		await Assert.That(clientAlert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
+		await Assert.That(SentAlerts(clientAnswer)).IsEqualTo($"02{(byte)TlsAlertDescription.ProtocolVersion:X2}");
+		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
+
+		// The level and description of each unprotected alert in what a peer sent, as "0246".
+		string SentAlerts(List<byte[]> sent)
+		{
+			return string.Join(",", UnprotectedAlerts(protocol, sent).Select(static alert => Convert.ToHexString(alert.Payload)));
+		}
 	}
 }

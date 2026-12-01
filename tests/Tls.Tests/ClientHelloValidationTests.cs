@@ -87,8 +87,6 @@ public class ClientHelloValidationTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("5246-7.4.1.2-12")]
-	[Covers("5246-7.4.1.2-13")]
 	[Covers("6066-3-2")]
 	[Covers("6066-11.1-2")]
 	[Covers("9846-4.3-2")]

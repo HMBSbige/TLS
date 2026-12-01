@@ -69,6 +69,8 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("5246-7.4.1.2-12")]
+	[Covers("5246-7.4.1.2-13")]
 	[Covers("9846-4.2.2-19")]
 	[Covers("9846-4.2.2-20")]
 	[Arguments(TestProtocol.Tls12)]
@@ -77,8 +79,12 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	{
 		byte[] sent = ConformanceHandshake.EditClientHelloBody(protocol, FirstClientHello(protocol), static body => [.. body, 0]);
 
+		(TlsAlertDescription? alert, List<byte[]> answer) = ServerAnswer(protocol, sent);
+
 		// 9846-4.2.2-19 and -20: a server negotiating a version before TLS 1.3 checks that a valid extensions block has no data following, and otherwise aborts with "decode_error".
-		await Assert.That(ServerAnswer(protocol, sent).Alert).IsEqualTo(TlsAlertDescription.DecodeError);
+		// 5246-7.4.1.2-12 and -13: the amount of data matches no ClientHello format, so the server sends a "decode_error" alert whose level is fatal (2).
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecodeError);
+		await Assert.That(string.Join(",", UnprotectedAlerts(protocol, answer).Select(static sentAlert => Convert.ToHexString(sentAlert.Payload)))).IsEqualTo($"02{(byte)TlsAlertDescription.DecodeError:X2}");
 	}
 
 	[Test]

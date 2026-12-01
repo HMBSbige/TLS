@@ -738,7 +738,6 @@ public class AlgorithmTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-5.1-C1")]
 	[Arguments(DtlsProtocols.Dtls12, (ushort)TlsKeyExchangeGroup.X25519)]
 	[Arguments(DtlsProtocols.Dtls13, (ushort)TlsKeyExchangeGroup.X25519MLKEM768)]
 	public async Task DefaultHandshake_PrefersTheHybridGroupInDtls13(DtlsProtocols protocol, ushort expected)

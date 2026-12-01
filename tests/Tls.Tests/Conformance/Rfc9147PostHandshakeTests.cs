@@ -69,7 +69,9 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-4.2.1-6")]
 	[Covers("9147-4.5.3-2")]
+	[Covers("9846-5.3-2")]
 	public async Task Write_StartsAKeyUpdateOnceTheKeyHasProtectedHalfItsRecords()
 	{
 		using PskOnlyConnection connection = new();
@@ -90,6 +92,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		byte[] after = SessionPump.Write(client, "new keys"u8);
 
 		// 9147-4.5.3-2: "Implementations SHOULD initiate a key update before reaching this limit": the Write that brings the key to half its limit sends a KeyUpdate in the record after its own, and once that is acknowledged the next record goes out under the keys of epoch 4.
+		// 9147-4.2.1-6 and 9846-5.3-2: rather than let the sequence number wrap, the association rekeys, at half a limit that is itself far below 2^64.
 		await Assert.That(updatedBelowHalf).IsFalse();
 		await Assert.That(update.Sequence).IsEqualTo(half);
 		await Assert.That(update.Type).IsEqualTo(ContentType.Handshake);
@@ -99,7 +102,9 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-4.2.1-6")]
 	[Covers("9147-4.5.3-1")]
+	[Covers("9846-5.3-2")]
 	[Covers("9846-5.5-1")]
 	public async Task KeysThatAKeyUpdateDidNotReplaceInTime_CloseTheConnectionInTheirLastRecord()
 	{

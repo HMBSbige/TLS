@@ -385,21 +385,42 @@ public class KeyUpdateTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(serverOptions, new DtlsEngineOptions { TimeProvider = time });
 		SessionPump pump = new(client, server) { Time = time };
 		pump.Handshake();
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(server);
 		List<byte[]> forged = [.. Enumerable.Range(0, 128).Select(_ => Forge(client))];
+		// Genuine records under the client's first application keys, for the server to read before and after those keys go.
+		byte[] beforeLimit = SessionPump.Write(client, "before"u8);
+		byte[] afterLimit = SessionPump.Write(client, "after"u8);
 		byte[] message = new byte[64];
 
-		foreach (byte[] record in forged.Take(64))
+		foreach (byte[] record in forged.Take(63))
 		{
 			server.Read(record, message, out _, out _);
 		}
 
-		// The server requests new keys halfway to its limit and drops the old keys when their failure count reaches the limit (RFC 9147, Section 4.5.3).
+		string beforeHalf = KeyUpdates(sent);
+		server.Read(forged[63], message, out _, out _);
+		string atHalf = KeyUpdates(sent);
 		pump.Exchange();
+		int clientEpoch = WriteEpoch(SessionPump.Write(client, "new keys"u8));
+		byte[] readBeforeLimit = SessionPump.Read(server, beforeLimit);
 		foreach (byte[] record in forged.Skip(64))
 		{
 			server.Read(record, message, out _, out _);
 		}
 
+		TlsEngineStatus afterLimitStatus = server.Read(afterLimit, message, out _, out int afterLimitWritten);
+
+		// 9147-4.5.3-5: the server sends one KeyUpdate with update_requested (1) at the 64th failure, half the limit, and the client moves to new keys.
+		// 9325-4.4-2: at the limit, the server drops the old keys rather than closing the connection, as the client has moved on.
+		// A record under those keys reads before the limit, another does not after it, and the session goes on.
+		await Assert.That(beforeHalf).IsEmpty();
+		await Assert.That(atHalf).IsEqualTo("01");
+		await Assert.That(clientEpoch).IsEqualTo(0);
+		await Assert.That(readBeforeLimit).IsEquivalentTo("before"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(afterLimitStatus).IsEqualTo(TlsEngineStatus.NeedMoreData);
+		await Assert.That(afterLimitWritten).IsEqualTo(0);
+		await Assert.That(server.Core.IsFaulted).IsFalse();
+		await Assert.That(KeyUpdates(sent)).IsEqualTo("01");
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -840,6 +861,7 @@ public class KeyUpdateTests : DtlsTestBase
 	[Test]
 	[RunsTls]
 	[Covers("9325-4.4-1")]
+	[Covers("9846-5.3-2")]
 	[Covers("9846-5.5-1")]
 	public async Task FlightThatTakesTheKeysToHalfTheirRecords_IsFollowedByAKeyUpdateOverTls()
 	{
@@ -860,6 +882,7 @@ public class KeyUpdateTests : DtlsTestBase
 		byte[] read = peers.Read(peers.Client, [.. flight.SelectMany(static bytes => bytes), .. afterUpdate]);
 
 		// The KeyUpdate goes after the last record of the ticket, rather than between its records, and the keys change with it, so the client reads the ticket whole, then the KeyUpdate, and opens what follows under the new keys.
+		// RFC 9846, Section 5.3: the sender rekeys rather than let its sequence number wrap, at half a record limit far below 2^64.
 		await Assert.That(string.Join(",", sent.Select(static message => message.Type))).IsEqualTo($"{HandshakeType.NewSessionTicket},{HandshakeType.KeyUpdate}");
 		await Assert.That(ConformanceHandshake.TlsRecords(flight)).Count().IsEqualTo(4);
 		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("4,4");

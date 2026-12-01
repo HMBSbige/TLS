@@ -1,5 +1,8 @@
 using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
 using TUnit.Assertions.Enums;
@@ -299,6 +302,62 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 
 		// 9147-5.3-5: "If a DTLS 1.3 ClientHello is received with any other value in this field, the server MUST abort the handshake with an "illegal_parameter" alert"; 9147-5.1-C3 calls the field ignored, and the stricter Section 5.3 wins.
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
+	}
+
+	[Test]
+	[Covers("9147-5.1-C1")]
+	public async Task HelloRetryRequest_AndAMessageHashOfTheFirstClientHello_StartTheTranscript()
+	{
+		// One suite, for a known hash, and one group, for messages that each fit a datagram; the HelloRetryRequest comes for the cookie.
+		DtlsClientOptions clientOptions = ClientOptions(DtlsProtocols.Dtls13);
+		clientOptions.CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256];
+		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519];
+		using DtlsEngine client = ClientEngine(clientOptions);
+		using DtlsEngine server = ServerEngine();
+		int clientHellos = 0;
+		byte[]? beforeSecondClientHello = null;
+		byte[]? beforeServerHello = null;
+		client.Core.OutgoingMessageFilter = (type, body) =>
+		{
+			if (type is HandshakeType.ClientHello && ++clientHellos is 2)
+			{
+				beforeSecondClientHello = HandshakeContextOf(client).Transcript.Hash(HashKind.Sha256, Versions.V13);
+			}
+
+			return body;
+		};
+		// The stateless HelloRetryRequest bypasses the filter, which sees the ServerHello alone.
+		server.Core.OutgoingMessageFilter = (type, body) =>
+		{
+			if (type is HandshakeType.ServerHello)
+			{
+				beforeServerHello = HandshakeContextOf(server).Transcript.Hash(HashKind.Sha256, Versions.V13);
+			}
+
+			return body;
+		};
+
+		SessionPump pump = new(client, server);
+		pump.Handshake();
+		List<WireMessage> clientHelloMessages = [.. PlaintextMessages(pump.ClientDatagrams).Where(static message => message.Type is HandshakeType.ClientHello)];
+		List<WireMessage> serverHelloMessages = [.. PlaintextMessages(pump.ServerDatagrams).Where(static message => message.Type is HandshakeType.ServerHello)];
+		// message_hash(254) carries the hash of the first ClientHello (RFC 9846, Section 4.1), with each message hashed under the TLS header of type and length alone (RFC 9147, Section 5.2).
+		byte[] messageHash = [254, 0, 0, 32, .. SHA256.HashData(Message(clientHelloMessages[0]))];
+		byte[] expectedBeforeSecondClientHello = SHA256.HashData([.. messageHash, .. Message(serverHelloMessages[0])]);
+		byte[] expectedBeforeServerHello = SHA256.HashData([.. messageHash, .. Message(serverHelloMessages[0]), .. Message(clientHelloMessages[1])]);
+
+		// 9147-5.1-C1: "If the HelloRetryRequest message is used, the initial ClientHello and the HelloRetryRequest are included in the calculation of the transcript hash".
+		// The client hashes them before its second ClientHello, and the server, which kept no state, restores the same from its cookie before its ServerHello.
+		await Assert.That(clientHelloMessages).Count().IsEqualTo(2);
+		await Assert.That(ServerHello.Parse(serverHelloMessages[0].Body).IsHelloRetryRequest).IsTrue();
+		await Assert.That(Hex(beforeSecondClientHello)).IsEqualTo(Convert.ToHexString(expectedBeforeSecondClientHello));
+		await Assert.That(Hex(beforeServerHello)).IsEqualTo(Convert.ToHexString(expectedBeforeServerHello));
+
+		static byte[] Message(WireMessage message)
+		{
+			int length = message.Body.Length;
+			return [(byte)message.Type, (byte)(length >> 16), (byte)(length >> 8), (byte)length, .. message.Body];
+		}
 	}
 
 	[Test]

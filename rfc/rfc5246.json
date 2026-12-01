@@ -895,7 +895,7 @@
 			"quote": "it MUST check that the amount of data in the message precisely matches one of these formats",
 			"level": "MUST",
 			"applies": "server",
-			"note": "The test is about the extension length, with the same parser."
+			"note": "The test appends a byte after a valid extensions block."
 		},
 		{
 			"id": "5246-7.4.1.2-13",

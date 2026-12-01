@@ -227,22 +227,68 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 	public async Task Handshake13_SendsNoReservedCodePoint(TestProtocol protocol)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
-		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: true));
+		// Each side also takes the other's raw public key (RFC 7250) and has its certificate's key as one, so that the client lists certificate types for both sides and the server selects one for each.
+		byte[] clientPublicKey = clientCertificate.PublicKey.ExportSubjectPublicKeyInfo();
+		byte[] serverPublicKey = Cert.PublicKey.ExportSubjectPublicKeyInfo();
+		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
+		clientOptions.ClientRawPublicKeys = [TestCredentials.PrivateKey(clientCertificate)];
+		clientOptions.ServerCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		clientOptions.RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(serverPublicKey);
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
+		serverOptions.ServerRawPublicKeys = [TestCredentials.PrivateKey(Cert)];
+		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		serverOptions.RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(clientPublicKey);
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<(HandshakeType Type, byte[] Body)> clientMessages = RecordMessages(peers.Client);
 		List<(HandshakeType Type, byte[] Body)> serverMessages = RecordMessages(peers.Server);
 		peers.Handshake();
 		List<(HandshakeType Type, byte[] Body)> messages = [.. clientMessages, .. serverMessages];
 		List<Extension> extensions = [.. messages.SelectMany(message => ExtensionsOf(message.Type, message.Body, protocol.IsStream))];
 		List<ushort> schemes = [.. extensions.Where(static extension => extension.Type is (ushort)ExtensionType.SignatureAlgorithms or (ushort)ExtensionType.SignatureAlgorithmsCert).SelectMany(static extension => ExtensionCodec.ParseUInt16List(extension.Data))];
+		List<ushort> signedWith = [.. messages.Where(static message => message.Type is HandshakeType.CertificateVerify).Select(static message => SignedData.Parse(message.Body).Scheme)];
 		List<ushort> groups = [.. extensions.Where(static extension => extension.Type is (ushort)ExtensionType.SupportedGroups).SelectMany(static extension => ExtensionCodec.ParseUInt16List(extension.Data))];
+		List<ushort> sharedGroups = [.. messages.SelectMany(message => KeyShareGroups(message.Type, message.Body, protocol.IsStream))];
+		List<byte> listedTypes = [.. CertificateTypes(clientMessages, HandshakeType.ClientHello, protocol.IsStream).SelectMany(static data => ExtensionCodec.ParseByteList(data))];
+		List<byte> selectedTypes = [.. CertificateTypes(serverMessages, HandshakeType.EncryptedExtensions, protocol.IsStream).Select(static data => CertificateTypeExtension.Parse(data))];
 
-		// 9846-B-1: values listed as "_RESERVED" were used in previous versions of TLS, and "TLS 1.3 implementations MUST NOT send them": the handshake types hello_request, hello_verify_request, hello_retry_request, server_key_exchange, server_hello_done, client_key_exchange, certificate_url, certificate_status and supplemental_data, the signature schemes obsolete_RESERVED and dsa_*_RESERVED (0x0000..0x06FF but for the RSASSA-PKCS1-v1_5 and ECDSA ones at xx01 and xx03), and the groups 0x0000..0x0016, 0x001A..0x001C and 0xFF01..0xFF02.
+		// 9846-B-1: values listed as "_RESERVED" were used in previous versions of TLS, and "TLS 1.3 implementations MUST NOT send them": the handshake types hello_request, hello_verify_request, hello_retry_request, server_key_exchange, server_hello_done, client_key_exchange, certificate_url, certificate_status and supplemental_data, the signature schemes obsolete_RESERVED and dsa_*_RESERVED, the groups 0x0000..0x0016, 0x001A..0x001C and 0xFF01..0xFF02, and the certificate type OpenPGP_RESERVED (1).
+		// The reserved signature schemes (RFC 9846, Appendix B.3.1.3) are every value up to 0x06FF but rsa_pkcs1_* and ecdsa_* at 0x0201, 0x0203, 0x0401, 0x0403, 0x0501, 0x0503, 0x0601 and 0x0603.
+		// RFC 9963 assigns 0x0420, 0x0520 and 0x0620, which fall in a reserved range, to legacy RSASSA-PKCS1-v1_5 client signatures, which a server lists in its CertificateRequest when it allows them; this test runs the default configuration, which does not.
+		// Of the reserved alerts of Appendix B.2 (21, 30, 41, 60, 100, 111 and 114), the library defines only no_renegotiation (100), and sends it only in (D)TLS 1.2.
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol);
 		await Assert.That(messages.Select(static message => (byte)message.Type).Intersect([(byte)0, (byte)3, (byte)6, (byte)12, (byte)14, (byte)16, (byte)21, (byte)22, (byte)23])).IsEmpty();
 		await Assert.That(schemes).IsNotEmpty();
-		await Assert.That(schemes.Where(static scheme => scheme <= 0x06ff && (scheme & 0xff) is not (1 or 3))).IsEmpty();
+		await Assert.That(schemes.Where(IsReservedScheme)).IsEmpty();
+		await Assert.That(signedWith).Count().IsEqualTo(2);
+		await Assert.That(signedWith.Where(IsReservedScheme)).IsEmpty();
 		await Assert.That(groups).IsNotEmpty();
-		await Assert.That(groups.Where(static group => group is <= 0x0016 or (>= 0x001a and <= 0x001c) or 0xff01 or 0xff02)).IsEmpty();
+		await Assert.That(sharedGroups).IsNotEmpty();
+		await Assert.That(groups.Concat(sharedGroups).Where(static group => group is <= 0x0016 or (>= 0x001a and <= 0x001c) or 0xff01 or 0xff02)).IsEmpty();
+		await Assert.That(listedTypes).IsNotEmpty();
+		await Assert.That(selectedTypes).Count().IsEqualTo(2);
+		await Assert.That(listedTypes.Concat(selectedTypes)).DoesNotContain(1);
+
+		static bool IsReservedScheme(ushort scheme)
+		{
+			return scheme is <= 0x0200 or 0x0202 or (>= 0x0204 and <= 0x0400) or 0x0402 or (>= 0x0404 and <= 0x0500) or 0x0502 or (>= 0x0504 and <= 0x0600) or 0x0602 or (>= 0x0604 and <= 0x06ff);
+		}
+
+		// The groups of the key_share of a ClientHello, ServerHello or HelloRetryRequest (RFC 9846, Section 4.3.8).
+		static List<ushort> KeyShareGroups(HandshakeType type, byte[] body, bool stream)
+		{
+			return type switch
+			{
+				HandshakeType.ClientHello when ClientHello.Parse(body, stream).FindExtension(ExtensionType.KeyShare) is { } shares => [.. ExtensionCodec.ParseClientKeyShares(shares).Select(static share => share.Group)],
+				HandshakeType.ServerHello when ServerHello.Parse(body) is { } hello && hello.FindExtension(ExtensionType.KeyShare) is { } share => [hello.IsHelloRetryRequest ? ExtensionCodec.ParseUInt16(share) : ExtensionCodec.ParseServerKeyShare(share).Group],
+				_ => []
+			};
+		}
+
+		// The data of client_certificate_type and server_certificate_type in the messages of a type: a list in a ClientHello, a selected value in EncryptedExtensions (RFC 7250, Section 4).
+		static IEnumerable<byte[]> CertificateTypes(List<(HandshakeType Type, byte[] Body)> messages, HandshakeType type, bool stream)
+		{
+			return messages.Where(message => message.Type == type).SelectMany(message => ExtensionsOf(type, message.Body, stream)).Where(static extension => extension.Type is (ushort)ExtensionType.ClientCertificateType or (ushort)ExtensionType.ServerCertificateType).Select(static extension => extension.Data);
+		}
 	}
 
 	[Test]

@@ -266,10 +266,8 @@ public class RecordProtectionTests
 	}
 
 	[Test]
-	[Covers("9147-4.2.1-6")]
 	[Covers("9147-4.5.3-2")]
 	[Covers("9325-4.4-1")]
-	[Covers("9846-5.3-2")]
 	[Covers("9846-5.5-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
@@ -287,9 +285,7 @@ public class RecordProtectionTests
 
 	[Test]
 	[Covers("8442-5-2")]
-	[Covers("9147-4.2.1-6")]
 	[Covers("9147-4.5.3-1")]
-	[Covers("9846-5.3-2")]
 	[Covers("9846-5.5-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
@@ -304,7 +300,6 @@ public class RecordProtectionTests
 	}
 
 	[Test]
-	[Covers("6347-4.1-8")]
 	[Covers("9147-4.5.3-1")]
 	[Covers("9147-4.5.3-C2")]
 	[Covers("9325-4.4-1")]

@@ -303,6 +303,31 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 	}
 
 	[Test]
+	[RunsTls]
+	[Covers("9846-5.3-2")]
+	public async Task RecordOfTlsUnderTheLastSequenceNumber_EndsTheConnectionRatherThanWrap()
+	{
+		using TlsPskOnlyConnection connection = new();
+		ProtocolPeers peers = connection.Peers;
+		peers.Handshake();
+		RecordProtection readKeys = StreamReadKeys(peers.Server);
+		ulong closeNotifySequence = ApplicationWriteKeys(peers.Server).NextSequence;
+		// The server reads on from the last implicit sequence number, after which the count would wrap to 0.
+		// The record is sealed apart from the library, under that number, so that it would open there.
+		readKeys.NextSequence = ulong.MaxValue;
+		byte[] record = connection.ClientApplicationKeys.Seal(ContentType.ApplicationData, "last"u8, ulong.MaxValue);
+
+		TlsException? failure = await Assert.That(() => peers.Receive(peers.Server, record)).Throws<TlsException>();
+		(ContentType Type, byte[] Content)? closing = connection.ServerApplicationKeys.TryOpen(TlsRecords(peers.Drain(peers.Server)).Single(), closeNotifySequence);
+
+		// 9846-5.3-2: "If a TLS implementation would need to wrap a sequence number, it MUST either rekey (Section 4.7.3) or terminate the connection": the server ends the connection with close_notify rather than open the record and count on from 0.
+		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
+		await Assert.That(readKeys.NextSequence).IsEqualTo(ulong.MaxValue);
+		await Assert.That(closing?.Type).IsEqualTo(ContentType.Alert);
+		await Assert.That(closing?.Content).IsEquivalentTo(new byte[] { 1, (byte)TlsAlertDescription.CloseNotify }, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+	}
+
+	[Test]
 	[Covers("9846-6.1-2")]
 	public async Task CloseNotify_IsSentAsAWarning()
 	{

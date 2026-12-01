@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Tls.Engine;
 using Tls.Protocol;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
@@ -45,18 +46,37 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 			firstTicket = Ticket(LastMessage(protocol, first.ServerSent, HandshakeType.NewSessionTicket));
 		}
 
-		using (ProtocolPeers second = endpoints.Connect())
+		// A handshake takes the session it offers from the client's cache, so the second and third connections each need one.
+		DuplicateSession(endpoints.ClientConfiguration);
+		using (ProtocolPeers second = endpoints.CreatePeers())
 		{
+			// The resuming server sends its new ticket and waits for the client's Finished, after a cookie exchange in DTLS (RFC 6347, Section 4.2.1).
+			List<byte[]> flight = second.DeliverTo(second.Server, second.Start());
+			if (PlaintextMessages(protocol, flight) is [{ Type: HandshakeType.HelloVerifyRequest }])
+			{
+				flight = second.DeliverTo(second.Server, second.DeliverTo(second.Client, flight));
+			}
+
+			await Assert.That(PlaintextMessages(protocol, flight).Select(static message => message.Type)).Contains(HandshakeType.NewSessionTicket);
+			await Assert.That(second.Server.IsHandshakeComplete).IsFalse();
+			await Assert.That(Convert.ToHexString(Ticket(LastMessage(protocol, flight, HandshakeType.NewSessionTicket)))).IsNotEqualTo(Convert.ToHexString(firstTicket));
+
+			// 5077-3.3-6: "The server MUST NOT assume that the client actually received the updated ticket until it successfully verifies the client's Finished message", so the ticket it replaces still resumes, as a client that lost the new one offers it.
+			using (ProtocolPeers third = OfferingTicket(endpoints, firstTicket))
+			{
+				third.Handshake();
+				await Assert.That(third.Server.IsResumed).IsTrue();
+				await Assert.That(third.Client.IsResumed).IsTrue();
+			}
+
+			second.DeliverTo(second.Server, second.DeliverTo(second.Client, flight));
 			await Assert.That(second.Server.IsResumed).IsTrue();
-			await Assert.That(Convert.ToHexString(Ticket(LastMessage(protocol, second.ServerSent, HandshakeType.NewSessionTicket)))).IsNotEqualTo(Convert.ToHexString(firstTicket));
 		}
 
-		// Reoffering the first ticket simulates loss of its replacement.
-		using ProtocolPeers peers = endpoints.CreatePeers();
-		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(extensions => Replace(extensions, new Extension(ExtensionType.SessionTicket, firstTicket)), protocol.IsStream);
+		using ProtocolPeers peers = OfferingTicket(endpoints, firstTicket);
 		peers.Handshake();
 
-		// 5077-3.3-6: "The server MUST NOT assume that the client actually received the updated ticket until it successfully verifies the client's Finished message"; this server keeps no record of issued tickets, so the ticket it replaced still resumes even after it verified the client's Finished.
+		// This server keeps no record of issued tickets, so the ticket it replaced still resumes even after it verified the client's Finished.
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await AssertRoundTripAsync(peers);
@@ -152,5 +172,43 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 	private static byte[] Ticket(byte[] body)
 	{
 		return body.AsSpan(6, BinaryPrimitives.ReadUInt16BigEndian(body.AsSpan(4))).ToArray();
+	}
+
+	/// <summary>Adds beside the session that the client keeps a copy with a secret of its own, which the next handshake takes first.</summary>
+	private static void DuplicateSession(TlsConfigurationBase clientConfiguration)
+	{
+		ContextSettings settings = clientConfiguration.AcquireSettings();
+		try
+		{
+			ResumptionCache cache = settings.ClientTickets ?? throw new InvalidOperationException("No ticket cache.");
+			ClientTicket session = cache.Take("localhost", DateTimeOffset.UtcNow) ?? throw new InvalidOperationException("No session.");
+			cache.Add("localhost", session, TimeProvider.System);
+			cache.Add("localhost", new ClientTicket
+			{
+				Protocol = session.Protocol,
+				Suite = session.Suite,
+				Ticket = session.Ticket,
+				SessionId = session.SessionId,
+				Secret = [.. session.Secret],
+				MaxFragmentLength = session.MaxFragmentLength,
+				ReceivedAt = session.ReceivedAt,
+				AuthenticatedAt = session.AuthenticatedAt,
+				ExpiresAt = session.ExpiresAt,
+				PeerChain = session.PeerChain,
+				PeerCertificateType = session.PeerCertificateType
+			}, TimeProvider.System);
+		}
+		finally
+		{
+			settings.Release();
+		}
+	}
+
+	/// <summary>New peers of <paramref name="endpoints" /> whose client offers <paramref name="ticket" /> in place of the ticket of the session it resumes.</summary>
+	private static ProtocolPeers OfferingTicket(ProtocolEndpoints endpoints, byte[] ticket)
+	{
+		ProtocolPeers peers = endpoints.CreatePeers();
+		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(extensions => Replace(extensions, new Extension(ExtensionType.SessionTicket, ticket)), endpoints.Protocol.IsStream);
+		return peers;
 	}
 }

@@ -5999,8 +5999,9 @@
 			"level": "MUST NOT",
 			"applies": "both",
 			"note": [
-				"The (D)TLS 1.3 path sends no `_RESERVED` signature schemes, certificate types, groups or handshake types.",
-				"HelloVerifyRequest and ServerKeyExchange appear only in the (D)TLS 1.2 path."
+				"The (D)TLS 1.3 path sends no `_RESERVED` signature schemes, certificate types, groups or handshake types, except 0x0420, 0x0520 and 0x0620, which lie in obsolete_RESERVED ranges and which RFC 9963 assigns to RSASSA-PKCS1-v1_5 client signatures: with `AllowLegacyRsaPkcs1ClientSignatures`, a server lists them in its CertificateRequest, and a client whose RSA key cannot sign with RSASSA-PSS signs its CertificateVerify with one.",
+				"HelloVerifyRequest and ServerKeyExchange appear only in the (D)TLS 1.2 path.",
+				"Of the reserved alerts of Appendix B.2, the library defines only no_renegotiation (100), and sends it only in (D)TLS 1.2 (`EngineCore.HandleHandshakeRecord`, `EngineCore.ProcessStreamMessages`)."
 			]
 		},
 		{

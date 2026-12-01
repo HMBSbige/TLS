@@ -1,14 +1,16 @@
 using System.Net.Security;
 using System.Security.Cryptography;
+using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
+using Tls.Records;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 
 namespace Tls.Tests.Conformance;
 
 /// <summary>
 /// The premaster secret of a 1.2 handshake goes once the master secret derives from it (RFC 5246, Section 8.1).
-/// The tests retain the ECDH shared-secret buffer to check its erasure after master secret derivation.
+/// The tests retain the buffer that holds the premaster secret, or the ECDH shared secret it is made of, to check its erasure after master secret derivation.
 /// </summary>
 public class Rfc5246PremasterSecretTests : DtlsTestBase
 {
@@ -55,7 +57,6 @@ public class Rfc5246PremasterSecretTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("5246-8.1-C1")]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Dtls12)]
 	public async Task EcdhePskSharedSecretOfTheServer_IsZeroedOnceTheMasterSecretIsComputed(TestProtocol protocol)
@@ -87,9 +88,42 @@ public class Rfc5246PremasterSecretTests : DtlsTestBase
 
 		peers.Handshake();
 
-		// 5246-8.1-C1: the premaster secret of ECDHE_PSK is made of the shared secret and the PSK, and the shared secret is all zeros once the master secret is computed, when the server writes its Finished.
+		// The premaster secret of ECDHE_PSK is made of the shared secret and the PSK, and the shared secret is all zeros once the master secret is computed, when the server writes its Finished.
+		// EcdhePskPremasterSecret_IsZeroedOnceTheMasterSecretIsComputed checks the premaster secret itself, a separate array.
 		await Assert.That(peers.Server.NegotiatedCipherSuite).IsEqualTo(suite);
 		await Assert.That(whileHeld).IsNotNull().And.Any(static value => value is not 0);
 		await Assert.That(zeroedAtFinished).IsTrue();
+	}
+
+	[Test]
+	[Covers("5246-8.1-C1")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task EcdhePskPremasterSecret_IsZeroedOnceTheMasterSecretIsComputed(TestProtocol protocol)
+	{
+		using HandshakeContext context = new(isServer: true)
+		{
+			IsStream = protocol.IsStream,
+			NegotiatedSuite = CipherSuiteInfo.Find((ushort)TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256),
+			ClientRandom = RandomNumberGenerator.GetBytes(32),
+			ServerRandom = RandomNumberGenerator.GetBytes(32)
+		};
+		// The premaster secret of ECDHE_PSK (RFC 5489, Section 2) from a nonzero ECDH shared secret and the PSK, in a buffer of its own, as the handshake passes it to the derivation.
+		byte[] sharedSecret = [.. Enumerable.Range(1, 32).Select(static value => (byte)value)];
+		byte[] premaster = HandshakeContext.PskPreMasterSecret(sharedSecret, PskKey);
+		byte[] whileHeld = premaster.ToArray();
+
+		(RecordProtection write, RecordProtection read) = context.DeriveKeys12(premaster);
+		// Read before the keys are disposed of, as erasure left to their disposal would come after the derivation returns.
+		bool zeroedOnReturn = premaster.All(static value => value is 0);
+		write.Dispose();
+		read.Dispose();
+		// The session hash of an empty transcript (RFC 7627, Section 3).
+		byte[] expectedMaster = Tls12KeyDerivation.Prf(HashAlgorithmName.SHA256, whileHeld, "extended master secret"u8, SHA256.HashData([]), 48);
+
+		// 5246-8.1-C1: the master secret derives from the premaster secret, and the array that held the premaster secret is all zeros once the derivation returns.
+		await Assert.That(whileHeld).Any(static value => value is not 0);
+		await Assert.That(Convert.ToHexString(context.MasterSecret12 ?? [])).IsEqualTo(Convert.ToHexString(expectedMaster));
+		await Assert.That(zeroedOnReturn).IsTrue();
 	}
 }

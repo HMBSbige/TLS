@@ -988,6 +988,7 @@ public class ResumptionTests : DtlsTestBase
 
 	[Test]
 	[Covers("5246-6.1-C1")]
+	[Covers("6347-4.1-8")]
 	[Covers("9147-4.5.3-1")]
 	[Covers("9325-4.4-1")]
 	[Covers("9846-5.5-1")]
