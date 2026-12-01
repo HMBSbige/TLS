@@ -9,8 +9,8 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>tls;dtls</PackageTags>
     <Copyright>Copyright @ HMBSbige</Copyright>
-    <PackageProjectUrl>https://github.com/HMBSbige/DTLS</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/HMBSbige/DTLS</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/HMBSbige/TLS</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/HMBSbige/TLS</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
