@@ -321,7 +321,6 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Covers("9849-6.1.3-1")]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
 	public async Task PaddedInnerApplicationProtocols_AreNegotiatedAsOthersAre(TestProtocol protocol)

@@ -1140,7 +1140,6 @@ public class ClientAuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9846-6.2-2")]
 	public async Task Transport_ValidatorThatThrowsATlsExceptionNamingAnAlertOnceTheServerClosed_FailsTheNegotiationWithThatExceptionAsItIs(CancellationToken cancellationToken)
 	{
 		TlsException failure = new(TlsError.InternalError, TlsAlertDescription.InternalError, "The validator failed.");

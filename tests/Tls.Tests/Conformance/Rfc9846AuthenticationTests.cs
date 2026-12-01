@@ -304,6 +304,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-4.5.3-1")]
 	[Covers("9846-4.5.3-2")]
 	[Arguments(TestProtocol.Tls13, true)]
 	[Arguments(TestProtocol.Tls13, false)]
@@ -316,7 +317,8 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 
 		TlsAlertDescription? alert = Refusal(() => peers.Handshake());
 
-		// 9846-4.5.3-2: recipients of Finished messages verify the contents, and "if incorrect MUST terminate the connection with a "decrypt_error" alert."
+		// 9846-4.5.3-1: "Recipients of Finished messages MUST verify that the contents are correct", so a Finished with one bit flipped does not pass.
+		// 9846-4.5.3-2: "if incorrect MUST terminate the connection with a "decrypt_error" alert."
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecryptError);
 	}
 

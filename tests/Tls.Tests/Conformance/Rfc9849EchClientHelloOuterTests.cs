@@ -27,7 +27,6 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Covers("9849-6.1.3-1")]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
 	public async Task ApplicationProtocols_GoInTheClientHelloOuterForTheClientHelloInnerToReference(TestProtocol protocol)
@@ -392,7 +391,6 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Covers("9180-9.7.1-5")]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
 	public async Task FailedHandshake_DiscardsTheHpkeContext(TestProtocol protocol)
@@ -413,10 +411,46 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 			alert[^1] = (byte)TlsAlertDescription.HandshakeFailure;
 		}
 
-		// RFC 9180, Section 9.7.1: once the handshake cannot go on, the context goes with it.
+		// RFC 9846, Section 6: a connection that fails forgets its secrets, the context among them.
 		// Until then the client keeps it, to seal a second ClientHelloInner after a HelloRetryRequest; a fatal alert before the ServerHello ends the handshake.
 		await Assert.That(() => peers.DeliverTo(peers.Client, [alert])).Throws<TlsException>();
 		await Assert.That(heldForASecondClientHello).IsTrue();
+		await Assert.That(peers.Client.Core.HoldsEncryptedClientHelloContext).IsFalse();
+	}
+
+	[Test]
+	[Covers("9180-9.7.1-5")]
+	[Arguments(TestProtocol.Tls)]
+	[Arguments(TestProtocol.Dtls)]
+	public async Task HandshakeThatLosesItsPeer_DiscardsTheHpkeContext(TestProtocol protocol)
+	{
+		ManualTimeProvider time = new();
+		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), ServerOptions(protocol), protocol.IsStream ? null : new DtlsEngineOptions { TimeProvider = time });
+		peers.Start();
+		bool heldForASecondClientHello = peers.Client.Core.HoldsEncryptedClientHelloContext;
+		int resent = 0;
+		Exception? loss = null;
+		if (peers.Client is DtlsEngine client)
+		{
+			// Nothing reaches the server, so the client resends its ClientHello on its timer until the handshake times out.
+			while (loss is null && client.GetNextTimeout() is { } next)
+			{
+				time.Advance(next);
+				loss = ProtocolTransports.Capture(client.HandleTimeout);
+				resent += SessionPump.Drain(client).Count;
+			}
+		}
+		else
+		{
+			// The engine does no I/O, so TlsStream and TlsPipe, whose transport ended before the server answered, give the handshake up as they are disposed, before the engine goes.
+			peers.Client.Core.AbandonHandshake();
+		}
+
+		// RFC 9180, Section 9.7.1: once the peer is lost, so is the context that would have sealed a second ClientHelloInner.
+		await Assert.That(heldForASecondClientHello).IsTrue();
+		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
+		await Assert.That((loss as TlsException)?.Error).IsEqualTo(protocol.IsStream ? null : TlsError.HandshakeTimeout);
+		await Assert.That(resent > 0).IsEqualTo(!protocol.IsStream);
 		await Assert.That(peers.Client.Core.HoldsEncryptedClientHelloContext).IsFalse();
 	}
 

@@ -1883,7 +1883,6 @@ public class TransportHandshakeTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9846-6.2-2")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.TlsPipe13)]
 	[Arguments(TestProtocol.Dtls13)]
@@ -1914,7 +1913,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		bool alertWentOut = transports.Server.Sent.Length > sentBefore;
 		int end = protocol.IsStream ? await transports.Client.ReceiveAsync(new byte[16], timeout.Token) : -1;
 
-		// RFC 9846, Section 6.2: the failure of the session sends its alert before it reaches the caller, as every other does, here the close_notify that the last record takes, which a TLS client reads as the end of the data, as DtlsTransport sends it under its gate.
+		// The failure of the session sends its alert before it reaches the caller, as every other does, here the close_notify that the last record takes, which a TLS client reads as the end of the data, as DtlsTransport sends it under its gate.
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(alertWentOut).IsTrue();
 		await Assert.That(string.Join(", ", sent)).IsEqualTo(CloseNotifySent.ToString());

@@ -106,7 +106,6 @@ public class HpkeTests
 	[Covers("9180-4-3")]
 	[Covers("9180-4.1-1")]
 	[Covers("9180-5.2-1")]
-	[Covers("9180-7.1.2-1")]
 	[Covers("9849-9-1")]
 	[Arguments("A.1.1")]
 	[Arguments("A.2.1")]

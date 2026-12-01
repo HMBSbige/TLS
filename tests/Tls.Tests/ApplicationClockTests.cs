@@ -166,7 +166,6 @@ public class ApplicationClockTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-4.2.2-1")]
-	[Covers("9846-6.2-2")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task ClientWhoseClockThrowsAsItsHandshakeStarts_FailsWithThatExceptionAsItIs_AndSendsNoAlertAheadOfItsClientHello(TestProtocol protocol)
@@ -271,7 +270,6 @@ public class ApplicationClockTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-6.1-6")]
-	[Covers("9846-6.2-2")]
 	public async Task TimersHandledAfterTheCloseNotifyWhileTheClockThrowsATlsExceptionThatNamesAnAlert_FailTheSessionWithThatExceptionAsItIs()
 	{
 		FailingClock time = new();

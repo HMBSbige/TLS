@@ -1549,7 +1549,6 @@ public class ListenerTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-5.10-1")]
 	public async Task FailedConnectionWhoseClockThrowsAsItAnswersDatagramsWithItsAlert_LogsWhatTheClockThrew_TheFirstAtWarning_AndTheRestAtDebug(CancellationToken cancellationToken)
 	{
 		CapturingLoggerProvider log = new();
@@ -1736,7 +1735,6 @@ public class ListenerTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-5.10-1")]
 	public async Task FailedConnectionWhoseClockThrowsAsItsAlertIsHandedOver_IsReleasedWithoutAnsweringAgain_AndDisposingThrowsNothing(CancellationToken cancellationToken)
 	{
 		using DtlsConfiguration serverContext = ServerContext();

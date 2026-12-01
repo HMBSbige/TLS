@@ -636,7 +636,8 @@
 			"status": "not-applicable",
 			"reason": "As above, RFC 9147, Section 5.",
 			"tls": {
-				"note": "The 32 bytes are random (`RandomNumberGenerator`), so they are unpredictable."
+				"untestable": "A finite sample of values cannot show that they are unpredictable.",
+				"note": "The 32 bytes come from `RandomNumberGenerator` (`EngineCore.ClientHandshake.UseCompatibilityMode`), so they are unpredictable."
 			}
 		},
 		{
@@ -3783,6 +3784,7 @@
 			"quote": "On resumption, if reporting an SNI value to the calling application, implementations MUST use the value sent in the resumption ClientHello rather than the value sent in the previous session.",
 			"level": "MUST",
 			"applies": "server",
+			"untestable": "A ticket resumes only for the server name it was issued for, so both ClientHellos carry the same name and no test can tell which one is reported.",
 			"note": [
 				"`TargetHostName` comes from the current ClientHello, in lowercase.",
 				"A ticket keeps only a hash of the server name, so the server has no other value to report."

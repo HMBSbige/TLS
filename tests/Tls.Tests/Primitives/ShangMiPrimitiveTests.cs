@@ -95,7 +95,7 @@ public class ShangMiPrimitiveTests
 
 	[Test]
 	[Covers("8998-3.2.1-2")]
-	[Covers("8998-3.2.1-4")]
+	[CoversIndirectly("8998-3.2.1-4")]
 	public async Task Sm2Signature_MatchesTheExampleOfItsStandardWithTheDefaultIdentifier()
 	{
 		// The SM2 example on the recommended curve supplies the private key, public key and signature over "message digest" with identifier 1234567812345678 (GB/T 32918.5-2017, Annex A).

@@ -338,7 +338,6 @@ public class FlightTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-5.8.3-1")]
 	public async Task Dtls12Flight_GoesOutWhole()
 	{
 		using X509Certificate2 certificate = CreateLargeCertificate();

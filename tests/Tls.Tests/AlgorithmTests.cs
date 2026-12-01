@@ -726,7 +726,6 @@ public class AlgorithmTests : DtlsTestBase
 
 	[Test]
 	[Covers("8422-4-4")]
-	[Covers("9846-9.2-11")]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Dtls12)]
 	public async Task PskOnlyOffer_LeavesOutTheGroupAndPointFormatExtensions(TestProtocol protocol)
@@ -759,6 +758,7 @@ public class AlgorithmTests : DtlsTestBase
 	[Covers("9846-4.3.8-4")]
 	[Covers("9846-4.3.8-5")]
 	[Covers("9846-4.3.8-9")]
+	[Covers("9846-9.2-11")]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
 	public async Task DefaultClientHello_SharesTheFirstGroups_AndInDtlsFitsOneDatagram(TestProtocol protocol)

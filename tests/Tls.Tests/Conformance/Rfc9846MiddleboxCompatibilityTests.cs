@@ -1,4 +1,3 @@
-using System.Numerics;
 using Tls.Protocol;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.StreamFlights;
@@ -13,10 +12,9 @@ public class Rfc9846MiddleboxCompatibilityTests : DtlsTestBase
 {
 	[Test]
 	[Covers("9846-4.2.2-10")]
-	[Covers("9846-4.2.2-11")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Tls)]
-	public async Task LegacySessionId_IsANewUnpredictableValueOf32BytesInEachClientHello(TestProtocol protocol)
+	public async Task LegacySessionId_IsANewValueOf32BytesInEachClientHello(TestProtocol protocol)
 	{
 		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
 		List<ClientHello> hellos = [.. Enumerable.Range(0, 16).Select(_ => ClientHelloIn(protocol, ProtocolPeers.FirstFlight(endpoints.ClientConfiguration)))];
@@ -31,20 +29,11 @@ public class Rfc9846MiddleboxCompatibilityTests : DtlsTestBase
 		hellos.Add(resuming);
 
 		// 9846-4.2.2-10: in middlebox compatibility mode "a client not offering a pre-TLS 1.3 session MUST generate a new 32-byte value", for each ClientHello of the same configuration, the one that resumes a ticket of 1.3 included.
-		// 9846-4.2.2-11: "This value need not be random but SHOULD be unpredictable": no two values share more bits than independent random ones would, which a counter, a clock or a value made from the ClientHello's own random would, nor is any value the random it goes with.
+		// A finite sample cannot show that the values are unpredictable (9846-4.2.2-11).
 		await Assert.That(resumed.Client.IsResumed).IsTrue();
 		await Assert.That(resuming.FindExtension(ExtensionType.PreSharedKey)).IsNotNull();
 		await Assert.That(hellos).All(static hello => hello.SessionId.Length is 32);
 		await Assert.That(hellos.Select(static hello => Convert.ToHexString(hello.SessionId)).Distinct()).Count().IsEqualTo(hellos.Count);
-		for (int i = 0; i < hellos.Count; ++i)
-		{
-			await Assert.That(DifferingBits(hellos[i].SessionId, hellos[i].Random)).IsGreaterThanOrEqualTo(64).And.IsLessThanOrEqualTo(192);
-			for (int j = i + 1; j < hellos.Count; ++j)
-			{
-				// Two independent values of 256 bits differ in 128 of them, give or take 8; 64 either way is 8 standard deviations.
-				await Assert.That(DifferingBits(hellos[i].SessionId, hellos[j].SessionId)).IsGreaterThanOrEqualTo(64).And.IsLessThanOrEqualTo(192);
-			}
-		}
 	}
 
 	[Test]
@@ -127,16 +116,5 @@ public class Rfc9846MiddleboxCompatibilityTests : DtlsTestBase
 		await Assert.That(secondFlight[0].Type).IsEqualTo(ContentType.ChangeCipherSpec);
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(TestProtocol.Tls13);
 		await AssertRoundTripAsync(peers);
-	}
-
-	private static int DifferingBits(byte[] first, byte[] second)
-	{
-		int bits = 0;
-		for (int i = 0; i < first.Length; ++i)
-		{
-			bits += BitOperations.PopCount((uint)(first[i] ^ second[i]));
-		}
-
-		return bits;
 	}
 }

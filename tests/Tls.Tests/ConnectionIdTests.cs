@@ -86,7 +86,6 @@ public class ConnectionIdTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-7.1-4")]
-	[Covers("9147-9-2")]
 	[Covers("9147-9-13")]
 	public async Task RequestConnectionId_IsAnsweredWithNewConnectionId()
 	{

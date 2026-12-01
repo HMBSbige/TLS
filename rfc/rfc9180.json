@@ -240,10 +240,8 @@
 			"quote": "If the private key is an integer outside the range [0, order-1], where order is the order of the curve being used, the private key MUST be reduced to its representative in [0, order-1] before being serialized.",
 			"level": "MUST",
 			"applies": "both",
-			"note": [
-				"CryptoBase exports NIST scalars already within [1, n - 1], so the library has none to reduce.",
-				"An application key outside that range is refused rather than reduced (`Rfc9849EchServerTests.UnusableKey_IsRefusedWhenTheRingTakesIt`)."
-			]
+			"untestable": "The library serializes only the private keys that CryptoBase generates, whose NIST scalars lie within [1, n - 1], so no scalar outside [0, n - 1] can reach serialization.",
+			"note": "An application key outside that range is refused rather than reduced (`Rfc9849EchServerTests.UnusableKey_IsRefusedWhenTheRingTakesIt`)."
 		},
 		{
 			"id": "9180-7.1.2-2",

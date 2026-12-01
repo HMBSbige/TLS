@@ -713,7 +713,6 @@ public class SessionTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-6.1-6")]
-	[Covers("9846-6.2-2")]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls12)]

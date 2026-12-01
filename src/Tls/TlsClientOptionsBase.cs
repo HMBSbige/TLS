@@ -223,7 +223,7 @@ public abstract class TlsClientOptionsBase
 	/// Rules for names as for ApplicationProtocols.
 	/// </summary>
 	/// <remarks>Observers see the outer list (RFC 9849, Section 10.5); a server that rejects ECH selects from it.</remarks>
-	//= 9849-6.1.3-1 9849-10.5-5
+	//= 9849-10.5-5
 	public List<SslApplicationProtocol>? EncryptedClientHelloOuterApplicationProtocols { get; set; }
 
 	/// <summary>

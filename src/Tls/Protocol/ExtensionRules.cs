@@ -33,7 +33,7 @@ internal static class ExtensionRules
 	/// An unknown type counts as unrequested even if it echoes a GREASE extension (RFC 8701, Section 3.1).
 	/// A non-empty answer where an empty one is required is a decode_error.
 	/// </remarks>
-	//= 5246-7.4.1.4-2 6066-3-11 6066-4-6 8701-3.1-11 8701-3.1-14 8701-3.1-15 9846-4.3-6 9846-4.4.1-2 9847-D2 9847-D3
+	//= 5246-7.4.1.4-2 6066-3-11 8701-3.1-11 8701-3.1-14 8701-3.1-15 9846-4.3-6 9846-4.4.1-2 9847-D2 9847-D3
 	public static void CheckAnswer(Extension extension, ExtensionContext context, IReadOnlyList<Extension> requested)
 	{
 		CheckContext(extension, context);

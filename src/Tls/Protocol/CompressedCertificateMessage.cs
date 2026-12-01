@@ -12,7 +12,6 @@ internal readonly record struct CompressedCertificateMessage(ushort Algorithm, i
 		return writer.ToArray();
 	}
 
-	//= 8879-4-7
 	public static CompressedCertificateMessage Parse(byte[] body)
 	{
 		BufferReader reader = new(body);

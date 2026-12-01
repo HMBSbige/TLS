@@ -203,7 +203,6 @@ public class TransportLifecycleTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9846-6.2-2")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.TlsPipe13)]
 	public async Task WriteWhoseClockCancelsTheCallerAndThenThrowsACancellationOfItsOwnAsItSizesARecord_ThrowsThatCancellationAsItIs(TestProtocol protocol, CancellationToken cancellationToken)

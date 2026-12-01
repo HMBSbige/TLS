@@ -125,7 +125,7 @@ public sealed class DtlsEngineOptions
 	/// <remarks>
 	/// Incomplete messages together hold at most about 2.4 times this in reassembly memory: 155,744 bytes at the default of 65,536.
 	/// </remarks>
-	//= 7925-4.4.4-2 8879-5-6
+	//= 8879-5-6
 	public int MaxHandshakeMessageSize { get; set; } = 64 * 1024;
 
 	/// <summary>Server: the client's address, as passed to <see cref="DtlsConfiguration.VerifyClientHello(ReadOnlySpan{byte}, System.Net.SocketAddress, Span{byte}, out int)" />, which cookies are bound to (RFC 9147, Section 11).</summary>

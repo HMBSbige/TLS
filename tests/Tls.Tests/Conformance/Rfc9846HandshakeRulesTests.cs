@@ -53,7 +53,7 @@ public class Rfc9846HandshakeRulesTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9846-4.7.1-10")]
+	[CoversIndirectly("9846-4.7.1-10")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task Resumption_ReportsTheServerNameOfItsOwnClientHello(TestProtocol protocol)

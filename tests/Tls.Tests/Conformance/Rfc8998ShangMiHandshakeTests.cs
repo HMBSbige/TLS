@@ -1,4 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Signatures;
 using CryptoBase.Signatures.Ecdsa;
 using CryptoBase.SM2;
 using CryptoBase.X509;
@@ -23,6 +24,9 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	private const ushort CurveSM2 = (ushort)TlsKeyExchangeGroup.CurveSM2;
 
 	private const ushort Sm2SigSm3 = (ushort)SignatureScheme.Sm2SigSm3;
+
+	/// <summary>The identifier of a CA that signs with another than the default 1234567812345678: the one of the examples of GB/T 32918.2-2016.</summary>
+	private static readonly byte[] CaIdentifier = "ALICE123@YAHOO.COM"u8.ToArray();
 
 	private readonly SM2Key _serverKey = SM2Key.GenerateKey();
 	private readonly SM2Key _clientKey = SM2Key.GenerateKey();
@@ -667,27 +671,41 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
-	[Covers("8998-3.2.1-5")]
-	public async Task SM2CertificateOfACaThatTheLibraryDoesNotKnow_IsLeftToTheValidator()
+	[CoversIndirectly("8998-3.2.1-5")]
+	public async Task SM2CertificateOfACaWithAnotherIdentifier_AuthenticatesTheServer_ToAValidatorThatVerifiesWithThatIdentifier()
 	{
-		// RFC 8998, Section 3.2.1: the identifier in the signature of a certificate depends on its CA, and implementations SHOULD confirm it by themselves.
-		// The library verifies no certificate signature and fixes no identifier for one, so the application's validator decides on the chain, here one that takes the leaf of a root it never saw.
-		using SM2Key rootKey = SM2Key.GenerateKey();
-		Certificate root = TestCertificateFactory.CreateRoot(rootKey, SignatureAlgorithm.SM2SM3);
-		Certificate leaf = TestCertificateFactory.CreateLeaf(root, rootKey, SignatureAlgorithm.SM2SM3, _serverKey);
-		List<string> validated = [];
+		// RFC 8998, Section 3.2.1: the identifier in the signature of a certificate is the one that its CA used, which implementations SHOULD confirm by themselves.
+		// The library verifies no signature of the peer's chain, so the application's validator, which knows the CA's identifier, verifies the leaf with the CA's key and that identifier.
+		using IdentifiedSm2Key caKey = new(SM2Key.GenerateKey(), CaIdentifier);
+		Certificate root = TestCertificateFactory.CreateRoot(caKey, SignatureAlgorithm.SM2SM3);
+		Certificate leaf = TestCertificateFactory.CreateLeaf(root, caKey, SignatureAlgorithm.SM2SM3, _serverKey);
 		DtlsClientOptions clientOptions = ShangMiClient(TlsCipherSuites.TLS_SM4_GCM_SM3);
-		clientOptions.CertificateValidator = new TestValidators.Delegating(context =>
-		{
-			validated.Add(context.PresentedCertificates[0].Thumbprint);
-			return TestValidators.TrustItself(context.PresentedCertificates[0]);
-		});
+		clientOptions.CertificateValidator = new TrustAnchorCertificateValidator([root], static subjectPublicKeyInfo => IdentifiedSm2Key.Import(subjectPublicKeyInfo, CaIdentifier));
 		DtlsServerOptions serverOptions = new() { ServerCertificateContexts = [TlsCertificateContext.Create([leaf], _serverKey)], CipherSuites = [TlsCipherSuites.TLS_SM4_GCM_SM3], EnabledProtocols = DtlsProtocols.Dtls13 };
 		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, serverOptions);
 		peers.Handshake();
 
-		await Assert.That(string.Join(",", validated)).IsEqualTo(leaf.Thumbprint);
-		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
+		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuites.TLS_SM4_GCM_SM3);
+		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(leaf.Thumbprint);
+	}
+
+	[Test]
+	[CoversIndirectly("8998-3.2.1-5")]
+	public async Task SM2CertificateOfACaWithAnotherIdentifier_IsRefusedByAValidatorThatVerifiesWithTheDefaultIdentifier()
+	{
+		// The identifier goes into what an SM2 signature signs, so a validator that takes 1234567812345678 for every CA, as those of CryptoBase.X509 do, cannot verify the leaf of a CA that used another.
+		using IdentifiedSm2Key caKey = new(SM2Key.GenerateKey(), CaIdentifier);
+		Certificate root = TestCertificateFactory.CreateRoot(caKey, SignatureAlgorithm.SM2SM3);
+		Certificate leaf = TestCertificateFactory.CreateLeaf(root, caKey, SignatureAlgorithm.SM2SM3, _serverKey);
+		DtlsClientOptions clientOptions = ShangMiClient(TlsCipherSuites.TLS_SM4_GCM_SM3);
+		clientOptions.CertificateValidator = TestValidators.TrustAnchor(root);
+		DtlsServerOptions serverOptions = new() { ServerCertificateContexts = [TlsCertificateContext.Create([leaf], _serverKey)], CipherSuites = [TlsCipherSuites.TLS_SM4_GCM_SM3], EnabledProtocols = DtlsProtocols.Dtls13 };
+		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, serverOptions);
+
+		TlsAlertDescription? alert = Refusal(peers, peers.Client);
+
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.BadCertificate);
+		await Assert.That(peers.Client.IsHandshakeComplete).IsFalse();
 	}
 
 	[Test]
@@ -793,5 +811,57 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	private static ServerHello ReadTlsServerHello(List<byte[]> sent)
 	{
 		return ServerHello.Parse(TlsRecords(sent)[0].Payload.AsSpan(4));
+	}
+
+	/// <summary>An SM2 key that signs and verifies with <paramref name="identifier" /> in place of the default 1234567812345678, as a CA whose identifier is another.</summary>
+	private sealed class IdentifiedSm2Key(SM2Key key, byte[] identifier) : ISignatureKey
+	{
+		public bool HasPrivateKey => key.HasPrivateKey;
+
+		public int SubjectPublicKeyInfoLength => key.SubjectPublicKeyInfoLength;
+
+		public int Pkcs8PrivateKeyLength => key.Pkcs8PrivateKeyLength;
+
+		/// <summary>The key of <paramref name="subjectPublicKeyInfo" />, which verifies with <paramref name="identifier" /> when it is an SM2 key.</summary>
+		public static ISignatureKey Import(ReadOnlySpan<byte> subjectPublicKeyInfo, byte[] identifier)
+		{
+			ISignatureKey imported = SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo);
+			return imported is SM2Key sm2 ? new IdentifiedSm2Key(sm2, identifier) : imported;
+		}
+
+		public bool Supports(SignatureAlgorithm algorithm)
+		{
+			return key.Supports(algorithm);
+		}
+
+		public int GetMaxSignatureLength(SignatureAlgorithm algorithm)
+		{
+			return key.GetMaxSignatureLength(algorithm);
+		}
+
+		public int Sign(SignatureAlgorithm algorithm, ReadOnlySpan<byte> data, Span<byte> destination)
+		{
+			return algorithm is SignatureAlgorithm.SM2SM3 ? key.Sign(data, destination, identifier) : key.Sign(algorithm, data, destination);
+		}
+
+		public bool Verify(SignatureAlgorithm algorithm, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
+		{
+			return algorithm is SignatureAlgorithm.SM2SM3 ? key.Verify(data, signature, identifier) : key.Verify(algorithm, data, signature);
+		}
+
+		public int ExportSubjectPublicKeyInfo(Span<byte> destination)
+		{
+			return key.ExportSubjectPublicKeyInfo(destination);
+		}
+
+		public int ExportPkcs8PrivateKey(Span<byte> destination)
+		{
+			return key.ExportPkcs8PrivateKey(destination);
+		}
+
+		public void Dispose()
+		{
+			key.Dispose();
+		}
 	}
 }

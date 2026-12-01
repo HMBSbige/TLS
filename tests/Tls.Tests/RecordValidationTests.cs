@@ -553,7 +553,6 @@ public class RecordValidationTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-5.10-1")]
 	[Covers("9846-6.2-3")]
 	public async Task FailedSessionWhoseClockThrowsAsTheRepeatedRecordArrives_ThrowsItsFailureAsItIs_AndSendsNoAlert()
 	{

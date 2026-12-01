@@ -372,9 +372,7 @@ public class KeyUpdateTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-4.5.3-5")]
-	[Covers("9147-5.10-2")]
 	[Covers("9325-4.4-2")]
-	[Covers("9846-5.2-3")]
 	public async Task ForgedRecords_AskThePeerForNewKeysAndRetireTheOldOnes()
 	{
 		// CCM_8 tolerates 2^7 records that fail authentication under one key.

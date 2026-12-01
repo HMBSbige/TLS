@@ -33,7 +33,7 @@ internal static class EncryptedClientHello
 	/// The padding of RFC 9849, Section 6.1.3: up to <paramref name="maximumNameLength" /> for the server name, then up to a multiple of 32 bytes.
 	/// <paramref name="serverNameLength" /> is the server_name length in the ClientHelloInner, or null without one.
 	/// </summary>
-	//= 9849-5.1-1 9849-6.1.3-1 9849-6.1.3-2 9849-6.1.3-3 9849-10.11-1
+	//= 9849-5.1-1 9849-6.1.3-2 9849-6.1.3-3 9849-10.11-1
 	public static int GetPaddingLength(int encodedLength, int? serverNameLength, int maximumNameLength)
 	{
 		// Without server_name, M + 9 bytes is the size of the extension with an M-byte name.

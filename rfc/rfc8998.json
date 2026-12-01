@@ -105,10 +105,13 @@
 			"level": "MUST",
 			"applies": "both",
 			"basis": [
-				"The library verifies no certificate signature: the `ICertificateValidator` of the configuration verifies the chain.",
-				"CryptoBase.X509's `TrustAnchorCertificateValidator` verifies an SM2 signature through `ISignatureKey.Verify` with `SignatureAlgorithm.SM2SM3`, which takes 1234567812345678, `SM2Key.DefaultId`; so does the check of a stapled OCSP response (`OcspStaple`)."
+				"The library verifies no signature of the peer's chain: the `ICertificateValidator` of the configuration verifies it.",
+				"CryptoBase.X509's `TrustAnchorCertificateValidator` verifies an SM2 signature through `ISignatureKey.Verify` with `SignatureAlgorithm.SM2SM3`, which takes 1234567812345678, `SM2Key.DefaultId`."
 			],
-			"note": "The platform's `X509Chain` on Windows cannot build an SM2 chain, so such a configuration sets `CertificateValidator`."
+			"note": [
+				"The platform's `X509Chain` on Windows cannot build an SM2 chain, so such a configuration sets `CertificateValidator`.",
+				"The checks that the library makes of local chains take the same identifier (8998-3.2.1-5)."
+			]
 		},
 		{
 			"id": "8998-3.2.1-5",
@@ -118,8 +121,13 @@
 			"quote": "Implementations of this document SHOULD confirm this information by themselves.",
 			"level": "SHOULD",
 			"applies": "both",
-			"basis": "The identifier in the signature of a certificate is that of its CA, which the validator of the application knows: the library fixes none, as it verifies no certificate signature, so an application whose CA signs with another identifier gives a validator of its own in `CertificateValidator`.",
-			"note": "The validators of CryptoBase.X509 support only the default identifier."
+			"basis": "The identifier in the signature of a certificate is that of its CA, which the application knows: the library verifies no signature of the peer's chain and fixes no identifier for one, so an application whose CA signs with another identifier gives a validator of its own in `CertificateValidator`.",
+			"untestable": "Which identifier a CA used is known only out of band, to the application, so no behavior of the library can confirm or miss it.",
+			"note": [
+				"The validators of CryptoBase.X509 support only the default identifier.",
+				"The library verifies SM2 signatures only of local chains, with the default identifier: whether the last certificate of a configured chain is self-signed (`CertificateSignatures.IsSelfSigned`, through `LocalIdentity`), and whether the issuer given with a stapled OCSP response signed the certificate (`OcspStaple`).",
+				"So a root whose CA used another identifier does not count as self-signed, and a staple for a certificate that such a CA issued is refused."
+			]
 		},
 		{
 			"id": "8998-3.3.1.1-1",

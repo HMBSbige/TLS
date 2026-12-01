@@ -37,7 +37,6 @@ public class KeyScheduleTests
 	}
 
 	[Test]
-	[Covers("9846-4.5.3-1")]
 	[Arguments(TestProtocol.Tls13, "b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38", "3fce516009c21727d0f2e4e86ee403bc", "5d313eb2671276ee13000b30", "008d3b66f816ea559f96b537e885c31fc068bf492c652f01f288a1d8cdc19fc8")]
 	[Arguments(TestProtocol.Dtls13, "6d05b4d8ef3771d0b4dfa393174f6ab2a6be24b1e04616f335a49a8960c2865b", "12f611f4342abaef95b288b8c8d3214f", "b591a94e51d6613c57230bf2", "dbc4ccb9fa28a8a8a39fdba69e6d999536e7818f257344bba51d3802589cfd0c")]
 	public async Task HandshakeTrafficKeysAndFinished_MatchRfc8448(TestProtocol protocol, string trafficSecret, string expectedKey, string expectedIv, string finishedKey)

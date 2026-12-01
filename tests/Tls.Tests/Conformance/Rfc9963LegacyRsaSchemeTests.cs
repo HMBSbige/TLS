@@ -47,7 +47,6 @@ public class Rfc9963LegacyRsaSchemeTests : DtlsTestBase
 
 	[Test]
 	[Covers("9963-3-4")]
-	[Covers("9963-4-3")]
 	[Arguments(TestProtocol.Tls13, (ushort)0x0420, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)0x0520, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)0x0620, true)]
@@ -70,7 +69,6 @@ public class Rfc9963LegacyRsaSchemeTests : DtlsTestBase
 		TlsAlertDescription? alert = Refusal(peers, peers.Server);
 
 		// 9963-3-4: "Servers MUST NOT accept these code points if not offered in the CertificateRequest message", and this one offers none.
-		// 9963-4-3: "Servers MUST reject signatures which do not meet these requirements", such as one whose DigestInfo lacks the NULL parameters.
 		await Assert.That(requested).IsNotEmpty().And.DoesNotContain(scheme);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
