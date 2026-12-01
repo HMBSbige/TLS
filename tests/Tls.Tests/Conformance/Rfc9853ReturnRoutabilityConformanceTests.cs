@@ -501,6 +501,159 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-6.1-6")]
+	[Arguments(DtlsPeerAddressValidation.ReturnRoutabilityCheck)]
+	[Arguments(DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck)]
+	public async Task ChallengeThatComesDueAfterTheCloseNotify_IsNotSent_AndTimerTEndsTheCheck(DtlsPeerAddressValidation validation, CancellationToken cancellationToken)
+	{
+		ManualTimeProvider time = new();
+		using DtlsConfiguration serverContext = ServerContext();
+		await using DtlsListener listener = Listen(serverContext, time, validation);
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using UdpClient oldPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		using UdpClient newPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
+		TimeSpan timer = TimerT(server);
+		TimeSpan pace = timer / 3;
+
+		// The client's next record comes from a new address, whose check sends its first challenge at once, to the old path for the enhanced check (RFC 9853, Section 5.2); the answer is lost.
+		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await server.ReceiveAsync(new byte[64], cancellationToken);
+		UdpClient probed = validation is DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck ? oldPath : newPath;
+		bool first = await TryReceiveChallengeAsync(client, probed, listener.LocalEndPoint, cancellationToken);
+		// The server closes its write side while the check runs, and goes on receiving; then the second challenge comes due.
+		await server.ShutdownAsync(cancellationToken);
+		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
+		time.Advance(pace);
+		bool awaitsTimerT = await WaitForAsync(() => time.IsArmedFor(timer - pace), cancellationToken);
+		bool paced = time.IsArmedFor(pace);
+		bool checking = server.IsCheckingPeerAddress;
+		time.Advance(timer - pace);
+		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
+		// The client ignores what comes after the close_notify, so the sockets show what the server sent.
+		byte[]? later = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300))
+			?? await ReceiveAsync(oldPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(100));
+
+		// RFC 9846, Section 6.1: nothing follows the close_notify, so the challenge that comes due after it does not go out, and the timer paces no other.
+		// The challenge sent before may still be answered until timer T runs out, which ends the check: the enhanced check sends nothing to the new address either (RFC 9853, Section 5.2).
+		await Assert.That(first).IsTrue();
+		await Assert.That(closeNotify).IsTrue();
+		await Assert.That(later).IsNull();
+		await Assert.That(awaitsTimerT).IsTrue();
+		await Assert.That(paced).IsFalse();
+		await Assert.That(checking).IsTrue();
+		await Assert.That(ended).IsTrue();
+		await Assert.That(server.RemoteEndPoint?.ToString()).IsEqualTo(oldPath.Client.LocalEndPoint?.ToString());
+	}
+
+	[Test]
+	[Covers("9846-6.1-6")]
+	[Arguments(DtlsPeerAddressValidation.ReturnRoutabilityCheck)]
+	[Arguments(DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck)]
+	public async Task RecordFromANewAddressAfterTheCloseNotify_StartsNoCheck(DtlsPeerAddressValidation validation, CancellationToken cancellationToken)
+	{
+		ManualTimeProvider time = new();
+		using DtlsConfiguration serverContext = ServerContext();
+		await using DtlsListener listener = Listen(serverContext, time, validation);
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using UdpClient oldPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		using UdpClient newPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
+
+		// The server closes its write side and goes on receiving; then the client's next record comes from a new address.
+		await server.ShutdownAsync(cancellationToken);
+		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		int received = await server.ReceiveAsync(new byte[64], cancellationToken);
+		bool checking = server.IsCheckingPeerAddress;
+		byte[]? later = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300))
+			?? await ReceiveAsync(oldPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(100));
+
+		// RFC 9846, Section 6.1: no challenge can follow the close_notify, so the record from the new address starts no check, whose timer T would run with nothing sent.
+		await Assert.That(closeNotify).IsTrue();
+		await Assert.That(received).IsEqualTo(5);
+		await Assert.That(later).IsNull();
+		await Assert.That(checking).IsFalse();
+		await Assert.That(server.RemoteEndPoint?.ToString()).IsEqualTo(oldPath.Client.LocalEndPoint?.ToString());
+	}
+
+	[Test]
+	[Covers("9846-6.1-6")]
+	public async Task EnhancedCheckClosedAfterItsLastChallengeToTheOldPath_EndsWhenTimerTRunsOut(CancellationToken cancellationToken)
+	{
+		ManualTimeProvider time = new();
+		using DtlsConfiguration serverContext = ServerContext();
+		await using DtlsListener listener = Listen(serverContext, time, DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck);
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using UdpClient oldPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		using UdpClient newPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
+		TimeSpan timer = TimerT(server);
+		TimeSpan pace = timer / 3;
+
+		// The client's next record comes from a new address; the server sends its three challenges to the old path, and every answer is lost.
+		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await server.ReceiveAsync(new byte[64], cancellationToken);
+		int challenges = await TryReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken) ? 1 : 0;
+		for (int repeat = 0; repeat < 2; ++repeat)
+		{
+			time.Advance(pace);
+			challenges += await TryReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken) ? 1 : 0;
+		}
+
+		// The server closes its write side before timer T runs out on the old path.
+		await server.ShutdownAsync(cancellationToken);
+		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
+		bool checking = server.IsCheckingPeerAddress;
+		time.Advance(timer - pace - pace);
+		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
+		byte[]? basicCheck = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300));
+
+		// RFC 9853, Section 5.2 has timer T on the old path lead to a basic check of the new address, but no challenge can follow the close_notify (RFC 9846, Section 6.1), so the check ends rather than run another timer T with nothing sent.
+		await Assert.That(challenges).IsEqualTo(3);
+		await Assert.That(closeNotify).IsTrue();
+		await Assert.That(checking).IsTrue();
+		await Assert.That(basicCheck).IsNull();
+		await Assert.That(ended).IsTrue();
+		await Assert.That(server.RemoteEndPoint?.ToString()).IsEqualTo(oldPath.Client.LocalEndPoint?.ToString());
+	}
+
+	[Test]
+	[Covers("9846-6.1-6")]
+	public async Task PathDropAfterTheCloseNotify_EndsTheCheck(CancellationToken cancellationToken)
+	{
+		// A clock that does not move, so that timer T never runs out and only the path_drop can end the check.
+		ManualTimeProvider time = new();
+		using DtlsConfiguration serverContext = ServerContext();
+		await using DtlsListener listener = Listen(serverContext, time, DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck);
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using UdpClient oldPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		using UdpClient newPath = new(new IPEndPoint(IPAddress.Loopback, 0));
+		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
+
+		// The client's next record comes from a new address; the server asks on the old path first, and the client answers there that it now prefers another path.
+		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await server.ReceiveAsync(new byte[64], cancellationToken);
+		client.IsPreferredPath = false;
+		(_, List<byte[]> drop) = await ReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
+		// The server closes its write side before the path_drop arrives.
+		await server.ShutdownAsync(cancellationToken);
+		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
+		bool checking = server.IsCheckingPeerAddress;
+		await SendAsync(oldPath, drop, listener.LocalEndPoint, cancellationToken);
+		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
+		byte[]? basicCheck = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300));
+
+		// RFC 9853, Section 5.2 has a path_drop lead to a basic check of the new address, but no challenge can follow the close_notify (RFC 9846, Section 6.1), so the check ends rather than run timer T with nothing sent.
+		await Assert.That(drop).IsNotEmpty();
+		await Assert.That(closeNotify).IsTrue();
+		await Assert.That(checking).IsTrue();
+		await Assert.That(basicCheck).IsNull();
+		await Assert.That(ended).IsTrue();
+		await Assert.That(server.RemoteEndPoint?.ToString()).IsEqualTo(oldPath.Client.LocalEndPoint?.ToString());
+	}
+
+	[Test]
 	[Covers("9853-5-1")]
 	public async Task ChallengesToAnUnvalidatedAddress_StayWithinTheAntiAmplificationLimit(CancellationToken cancellationToken)
 	{
@@ -545,6 +698,25 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		TimeSpan timer = TimeSpan.Zero;
 		connection.WithSession(session => timer = session.Core.PathValidationTimeout);
 		return timer;
+	}
+
+	/// <summary>Hands the client what the server sends to a socket until the server's close_notify; false when none comes within three seconds.</summary>
+	private static async Task<bool> ReceiveCloseNotifyAsync(DtlsEngine client, UdpClient socket, IPEndPoint server, CancellationToken cancellationToken)
+	{
+		while (await ReceiveAsync(socket, server, cancellationToken) is { } datagram)
+		{
+			SessionPump.Receive(client, [datagram]);
+			SessionPump.Drain(client);
+			while (client.TryDequeueAlert(out TlsAlert alert))
+			{
+				if (alert is { IsReceived: true, Description: TlsAlertDescription.CloseNotify })
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/// <summary>

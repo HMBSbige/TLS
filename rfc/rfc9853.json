@@ -70,6 +70,7 @@
 			"note": [
 				"A connection of `DtlsListener` starts a check when a newer authenticated record arrives from a new address.",
 				"A record from an address that no peer can have, port 0 or an unspecified, multicast or broadcast address, which only an injected datagram names, starts none (`SocketAddresses.CanBePeer`).",
+				"Once this side has sent close_notify, a record from a new address starts no check, as no challenge can follow (RFC 9846, Section 6.1).",
 				"A challenge that the system refuses to send to the new address ends the check, and is lost alone rather than fail the connection (`DatagramConnection.SendEnded`).",
 				"`DtlsEngine` leaves this to the caller (`CanUpdatePeerAddress`, `WritePathChallenge`)."
 			]
@@ -158,7 +159,10 @@
 			"quote": "When a return_routability_check message of type path_drop is received, the initiator MUST perform a basic return routability check on the observed new address",
 			"level": "MUST",
 			"applies": "both",
-			"note": "A path_drop makes the initiator run a basic check of the new address."
+			"note": [
+				"A path_drop makes the initiator run a basic check of the new address.",
+				"Once this side has sent close_notify, no challenge can follow it (RFC 9846, Section 6.1), so a path_drop ends the check instead."
+			]
 		},
 		{
 			"id": "9853-5.2-5",
@@ -170,7 +174,9 @@
 			"applies": "both",
 			"note": [
 				"When T expires on the old path, the check becomes a basic check of the new address.",
-				"When T expires on the new address, the check ends without migrating, and `CancelPathChallenges` voids its cookies."
+				"When T expires on the new address, the check ends without migrating, and `CancelPathChallenges` voids its cookies.",
+				"Once this side has sent close_notify, no challenge can follow it (RFC 9846, Section 6.1), so T expiring on the old path ends the check too.",
+				"The challenges sent before the close_notify can still be answered until T expires."
 			]
 		},
 		{

@@ -10,6 +10,11 @@ internal sealed partial class EngineCore
 	//= 5246-6-1 9846-5-5 9853-3-4
 	public bool CanCheckReturnRoutability => IsHandshakeComplete && _returnRoutability.IsNegotiated && _connectionIds.IsNegotiated;
 
+	/// <summary>Whether a path_challenge would meet Closed: after our close_notify (RFC 9846, Section 6.1), or once the session released its keys.</summary>
+	/// <remarks>Unlike <see cref="IsClosedForWriting" />, it does not throw for a disposed or failed session, so a check may ask at any step.</remarks>
+	//= 9846-6.1-6
+	internal bool IsClosedForPathChallenges => _localClosed || _writeEpochs.Application is null;
+
 	public bool PathResponded { get; private set; }
 
 	public bool PathDropped { get; private set; }

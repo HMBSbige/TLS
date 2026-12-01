@@ -60,7 +60,7 @@ internal sealed partial class DatagramConnection
 		/// <summary>
 		/// Follows the peer to a new address once an authenticated, newer record came from there and the address passed its check (RFC 9146, Section 6; RFC 9853, Section 5).
 		/// </summary>
-		//= 9146-6-1 9147-11-6 9853-3.1-1 9853-5-1 9853-5.2-3 9853-5.4-1 9853-5.4-3
+		//= 9146-6-1 9147-11-6 9846-6.1-6 9853-3.1-1 9853-5-1 9853-5.2-3 9853-5.4-1 9853-5.4-3
 		public PathStep Track(SocketAddress sender)
 		{
 			if (_path.Peer is not { } peer)
@@ -117,24 +117,21 @@ internal sealed partial class DatagramConnection
 			// RFC 9146, Section 6 and RFC 9147, Section 11: without a way to check the new address, the peer stays at the old one.
 			if (!_engine.CanCheckReturnRoutability)
 			{
-				if (!sender.Equals(_unfollowedAddress) && _logger.IsEnabled(LogLevel.Debug))
-				{
-					_unfollowedAddress = SocketAddresses.Clone(sender);
-					_logger.PeerAddressKept(_engine.Core.PeerEndPoint, SocketAddresses.ToEndPoint(sender), "the return routability check was not negotiated");
-				}
-
+				LogAddressNotFollowed(sender, "the return routability check was not negotiated");
 				return PathStep.None;
 			}
 
 			// Only an injected datagram comes from an address that no peer can have, and no challenge goes there.
 			if (!SocketAddresses.CanBePeer(sender))
 			{
-				if (!sender.Equals(_unfollowedAddress) && _logger.IsEnabled(LogLevel.Debug))
-				{
-					_unfollowedAddress = SocketAddresses.Clone(sender);
-					_logger.PeerAddressKept(_engine.Core.PeerEndPoint, SocketAddresses.ToEndPoint(sender), "no peer can be at the new address");
-				}
+				LogAddressNotFollowed(sender, "no peer can be at the new address");
+				return PathStep.None;
+			}
 
+			// Nothing follows the session's close_notify (RFC 9846, Section 6.1), so no challenge could check the new address.
+			if (_engine.Core.IsClosedForPathChallenges)
+			{
+				LogAddressNotFollowed(sender, "no challenge can follow the close_notify");
 				return PathStep.None;
 			}
 
@@ -169,7 +166,12 @@ internal sealed partial class DatagramConnection
 					return StartChallenges(check, oldPath: false);
 				}
 
-				LogPeerAddressKept(check, "the new address did not answer in time");
+				LogPeerAddressKept(check, check switch
+				{
+					{ Challenges: not 0 } => "the new address did not answer in time",
+					{ WriteSideClosed: true } => "no challenge can follow the close_notify",
+					_ => "no challenge went to the new address"
+				});
 				End();
 				return PathStep.None;
 			}
@@ -179,9 +181,9 @@ internal sealed partial class DatagramConnection
 
 		/// <summary>
 		/// Writes the next challenge, alone in a datagram (RFC 9853, Section 5.3), into <paramref name="buffer" />, and selects its destination.
-		/// Returns zero if no check or peer is available or the candidate's amplification budget is insufficient.
+		/// Returns zero if no check or peer is available, the candidate's amplification budget is insufficient, or the session closed its write side.
 		/// </summary>
-		//= 5246-6.2.1-6 9853-5-1 9853-5.3-1 9853-5.3-2 9853-5.3-3 9853-9-1
+		//= 5246-6.2.1-6 9846-6.1-6 9853-5-1 9853-5.3-1 9853-5.3-2 9853-5.3-3 9853-9-1
 		public int WriteChallenge(Span<byte> buffer, out SocketAddress? destination)
 		{
 			destination = null;
@@ -190,24 +192,43 @@ internal sealed partial class DatagramConnection
 				return 0;
 			}
 
-			int written;
+			int written = 0;
+			TlsEngineStatus status;
 			if (check.OnOldPath)
 			{
-				_engine.WritePathChallenge(buffer, out written);
-				destination = peer;
+				status = _engine.WritePathChallenge(buffer, out written);
 			}
 			else
 			{
 				// RFC 9853, Section 5: what goes to the unvalidated address stays within three times the authenticated bytes from there.
 				// The engine reuses the candidate's ID when possible, otherwise choosing a spare or the current ID (RFC 9853, Section 9).
 				long room = Math.Min(buffer.Length, (3 * check.Received) - check.Sent);
-				if (room <= 0 || _engine.WriteNewPathChallenge(buffer.Slice(0, (int)room), samePath: check.Challenges is not 0 || check.Revisits, out written) is TlsEngineStatus.DestinationTooSmall)
-				{
+				status = room > 0 ? _engine.WriteNewPathChallenge(buffer.Slice(0, (int)room), samePath: check.Challenges is not 0 || check.Revisits, out written) : TlsEngineStatus.DestinationTooSmall;
+			}
+
+			switch (status)
+			{
+				case TlsEngineStatus.Complete:
+					break;
+				case TlsEngineStatus.Closed:
+					// Nothing follows the session's close_notify (RFC 9846, Section 6.1), and the challenges sent await their answers until T runs out.
+					check.WriteSideClosed = true;
+					return 0;
+				case TlsEngineStatus.DestinationTooSmall when !check.OnOldPath:
 					// Another record from the new address raises the limit, and the challenge goes then, unless T runs out first.
 					check.AwaitsBudget = true;
 					return 0;
-				}
+				default:
+					// A datagram has room for a record with the current connection ID (EngineCore.ConnectionIds.Fits), so the challenge to the old path fits.
+					throw new InvalidOperationException($"Cannot write a path_challenge: {status}.");
+			}
 
+			if (check.OnOldPath)
+			{
+				destination = peer;
+			}
+			else
+			{
 				check.Sent += written;
 				check.ProbedCandidate = true;
 				destination = check.Candidate;
@@ -294,10 +315,30 @@ internal sealed partial class DatagramConnection
 			}
 		}
 
-		/// <summary>Arms timer T for the challenges to the old path or to the candidate, the first of which goes at once (RFC 9853, Section 5.5).</summary>
-		//= 9853-5.3-1 9853-5.3-3
+		/// <summary>Logs why no check starts for <paramref name="sender" />, once for consecutive records from there.</summary>
+		private void LogAddressNotFollowed(SocketAddress sender, string reason)
+		{
+			if (!sender.Equals(_unfollowedAddress) && _logger.IsEnabled(LogLevel.Debug))
+			{
+				_unfollowedAddress = SocketAddresses.Clone(sender);
+				_logger.PeerAddressKept(_engine.Core.PeerEndPoint, SocketAddresses.ToEndPoint(sender), reason);
+			}
+		}
+
+		/// <summary>
+		/// Arms timer T for the challenges to the old path or to the candidate, the first of which goes at once (RFC 9853, Section 5.5).
+		/// Once the session has closed its write side, no challenge can go, so the check ends instead, whether timer T ran out on the old path or a path_drop came.
+		/// </summary>
+		//= 9846-6.1-6 9853-5.3-1 9853-5.3-3
 		private PathStep StartChallenges(PathCheck check, bool oldPath)
 		{
+			if (_engine.Core.IsClosedForPathChallenges)
+			{
+				LogPeerAddressKept(check, "no challenge can follow the close_notify");
+				End();
+				return PathStep.None;
+			}
+
 			TimeSpan timer = _engine.Core.PathValidationTimeout;
 			long now = ReadClock();
 			check.OnOldPath = oldPath;
@@ -400,8 +441,11 @@ internal sealed partial class DatagramConnection
 		/// <summary>Whether an earlier check sent challenges to the candidate, whose connection ID the challenges of this one carry again.</summary>
 		public bool Revisits { get; init; }
 
+		/// <summary>Whether a challenge found the session's write side closed: no other goes, and those sent await their answers until timer T runs out, which ends the check.</summary>
+		public bool WriteSideClosed { get; set; }
+
 		/// <summary>When the timer has the next challenge go, or null when none is to go on its own.</summary>
-		public long? NextChallengeDue => Challenges < ChallengesPerPath && !AwaitsBudget ? NextChallenge : null;
+		public long? NextChallengeDue => Challenges < ChallengesPerPath && !AwaitsBudget && !WriteSideClosed ? NextChallenge : null;
 	}
 
 	/// <summary>What the return routability check sends next.</summary>
