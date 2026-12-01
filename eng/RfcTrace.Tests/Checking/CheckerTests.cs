@@ -1085,15 +1085,19 @@ public class CheckerTests
 	}
 
 	[Test]
-	public async Task WithoutRequirementFiles_IdsOfTagsAndAnchorsAreNotChecked()
+	public async Task WithoutRequirementFiles_IdsOfAnchorsTagsBogoConfigsAndDocumentsAreNotChecked()
 	{
 		using TestRepository repository = new();
 		repository.Write("src/Tls/Session.cs", Source).Write("tests/Tls.Tests/SessionTests.cs", Tests);
+		repository.Write(Checker.BogoConfigPath, """
+			{ "ExpectedFailures": { "timing": { "Requirements": ["9999-9-9"], "Reason": "Waits, as 9999-9-8 allows.", "Tests": ["Retransmit-*"] } } }
+			""");
+		repository.Write("docs/design.md", "See 9999-9-7.\n");
 		StringWriter output = new();
 
 		int exit = await CheckCommand.RunAsync(repository.Root, TestRepository.Offline, output);
 
 		await Assert.That(exit).IsEqualTo(0);
-		await Assert.That(output.ToString()).Contains("No requirement files in rfc/, so the IDs of anchors and test tags were not checked.");
+		await Assert.That(output.ToString()).Contains("No requirement files in rfc/, so the IDs in anchors, test tags, BoGo configurations, README.md and docs/*.md were not checked against them.");
 	}
 }

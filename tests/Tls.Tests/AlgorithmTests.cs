@@ -684,7 +684,7 @@ public class AlgorithmTests : DtlsTestBase
 		ClientHello hello = FirstClientHello(protocol, options);
 		List<ushort> schemes = ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? throw new InvalidOperationException("No signature_algorithms_cert."));
 
-		// RFC 9846, Section 4.3.3: X509Chain also takes certificates signed with RSASSA-PKCS1-v1_5, which no 1.3 handshake signature uses, so they are named apart.
+		// RFC 9846, Section 4.3.3: X509Chain also takes certificates signed with RSASSA-PKCS1-v1_5, whose rsa_pkcs1_* code points sign no 1.3 handshake message, so they are named apart.
 		await Assert.That(schemes).Contains(0x0401);
 		await Assert.That(schemes).Contains(0x0804);
 		await Assert.That(schemes).DoesNotContain(0x0201);

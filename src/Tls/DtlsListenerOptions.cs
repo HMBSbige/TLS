@@ -20,7 +20,7 @@ public sealed class DtlsListenerOptions
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// The listener keeps its connection IDs apart: it asks again for one that another of its connections holds, 16 times at most.
+	/// The listener keeps its connection IDs apart: it asks again for one that is already in use, 16 times at most.
 	/// When the generator returns false, the connection goes without a connection ID, served by address, or its engine hands out fewer spares (Section 9).
 	/// When it throws, or gives 16 taken ones in a row, the listener logs an error and drops the handshake, or hands out fewer spares, rather than fill in a connection ID that the router would not take.
 	/// </para>

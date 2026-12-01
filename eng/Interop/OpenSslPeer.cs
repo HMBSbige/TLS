@@ -71,9 +71,9 @@ internal sealed partial class OpenSslPeer : Peer
 	public override int MaxStdinBulk => OperatingSystem.IsWindows() ? 32 * 1024 : int.MaxValue;
 
 	/// <summary>
-	/// s_server and s_client of OpenSSL 4.1 read the datagrams of a burst off their socket, which then holds none, but print the last few only when the next datagram wakes them.
+	/// While s_server or s_client has yet to print a DTLS burst from the library, the runner sends it an extra datagram, an empty line, every second.
 	/// </summary>
-	public override bool HoldsLastDatagrams => true;
+	public override bool GetsExtraDatagrams => true;
 
 	/// <summary>On Windows, the tools take a piped stdin as always ready once select on their socket times out after a second, and block reading it.</summary>
 	public override bool WaitsOnStdin => OperatingSystem.IsWindows();

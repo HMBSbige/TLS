@@ -355,7 +355,7 @@ public class RsaCertificateTests : DtlsTestBase
 		// This library refuses to sign with such a key, so the server sends the small certificate in place of its own.
 		SendInPlaceOfItsCertificate(peers, small);
 
-		// RFC 9325, Section 4.5: RSA certificates have a modulus of at least 2048 bits.
+		// RFC 9325, Section 4.5: servers authenticate with RSA certificates of at least a 2048-bit modulus.
 		// The client refuses the certificate before any signature.
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.BadCertificate);
 	}
@@ -372,7 +372,7 @@ public class RsaCertificateTests : DtlsTestBase
 	{
 		using X509Certificate2 small = TestCertificateFactory.CreateRsaSelfSigned(1024);
 
-		// RFC 9325, Section 4.5, for the server's certificate and the client's alike, which take the same context.
+		// RFC 9325, Section 4.5 sets the minimum for the server's certificate; the library applies it to the client's as well, which takes the same context.
 		await Assert.That(() => TestCredentials.Context(small)).Throws<NotSupportedException>().WithMessageContaining("1024 bits");
 	}
 

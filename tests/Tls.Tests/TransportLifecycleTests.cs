@@ -2555,7 +2555,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		server.WithSession(session => before = session.PeerConnectionId.ToArray());
 		int sentBefore = connection.Inner.Sent;
 
-		// The local path changed: the server takes a spare before it sends on the new path.
+		// The application reports that the local path changed, though no address here does: the server takes a spare before it sends on the new path.
 		// Its clock stands still, so it sends nothing on its own meanwhile, and what the client answers it acknowledges only on that clock.
 		bool switched = server.UseNewPeerConnectionId();
 		await connection.WaitUntilAsync(() => connection.Inner.Sent > sentBefore, "The server sent no request for another spare.", timeout.Token);

@@ -60,7 +60,9 @@ internal sealed class BogoRun(BogoPaths paths, RunOptions options)
 			if (changes.Count > 0)
 			{
 				string relative = paths.Relative(checkout);
-				throw new InvalidOperationException($"{relative} has local changes, which checking out BoringSSL {pin.Commit} would discard:\n{string.Join('\n', changes.Select(static change => "  " + change))}\ngit -C {relative} stash --include-untracked sets them aside; then fetch again.");
+				// git stash needs a commit, which a checkout lacks when git init created it and no fetch has filled it.
+				string aside = head.Length > 0 ? $"From the repository root, git -C {relative} stash --include-untracked sets them aside" : $"{relative} has no commit, which git stash needs, so move the listed files out of it and unstage any staged ones";
+				throw new InvalidOperationException($"{relative} has local changes, which checking out BoringSSL {pin.Commit} would discard or mix with it:\n{string.Join('\n', changes.Select(static change => "  " + change))}\n{aside}; then fetch again with dotnet run --project eng/Bogo -- fetch.");
 			}
 
 			Console.WriteLine($"Fetching BoringSSL {pin.Commit}");
@@ -94,7 +96,7 @@ internal sealed class BogoRun(BogoPaths paths, RunOptions options)
 			string checkout = paths.Relative(paths.Checkout);
 			Console.WriteLine($"{checkout} has local changes, which the runner is built with, so the run is diagnostic, and check --fix refuses its results:");
 			Console.WriteLine(string.Join('\n', changes.Select(static change => "  " + change)));
-			Console.WriteLine($"git -C {checkout} stash --include-untracked sets them aside, for a run of the pinned commit as it is.");
+			Console.WriteLine($"From the repository root, git -C {checkout} stash --include-untracked sets them aside, for a run of the pinned commit as it is.");
 		}
 
 		Console.WriteLine("Building the runner");

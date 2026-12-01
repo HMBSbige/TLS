@@ -41,7 +41,9 @@ public abstract class EncryptedClientHelloTestBase : IDisposable
 
 	/// <summary>
 	/// A certificate for both names, for a server that needs no context selected.
-	/// Its subject differs from the public certificate's, as X509Chain on Linux finds the issuer of a self-signed certificate by subject and may take the wrong one of two.
+	/// Its subject differs from the public certificate's, as both are trusted.
+	/// On Linux, X509Chain uses OpenSSL, which looks up issuer candidates by name and key identifiers, and these certificates have no key identifiers.
+	/// With one subject for both, OpenSSL may select the other certificate first and then reject this one.
 	/// </summary>
 	protected X509Certificate2 SharedCertificate { get; } = TestCertificateFactory.CreateEcdsaSelfSigned("CN=ECH Shared", static names =>
 	{

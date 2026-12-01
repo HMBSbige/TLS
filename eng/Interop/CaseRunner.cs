@@ -281,7 +281,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 					? ReceiveUntilAsync(library, received, echo(outgoing), datagram, wait, cancellationToken)
 					: process.WaitForAsync((output, _) => Holds(output, outgoing, datagram), $"the peer to print the library's {toPeer} bytes", wait, cancellationToken);
 				Task sent = library.SendAsync(outgoing, echo is null ? int.MaxValue : peer.EchoPiece, cancellationToken).AsTask();
-				bool nudgeLibrary = echo is null && datagram && peer.HoldsLastDatagrams;
+				bool nudgeLibrary = echo is null && datagram && peer.GetsExtraDatagrams;
 				bool nudgeInput = echo is null && peer.WaitsOnStdin;
 				await Task.WhenAll(sent, nudgeLibrary || nudgeInput ? RepeatUntilAsync(sent, arrived, NudgeAsync, cancellationToken) : arrived);
 
@@ -335,7 +335,8 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	}
 
 	/// <summary>
-	/// Once <paramref name="sent" /> completes, calls <paramref name="nudge" /> every second until <paramref name="arrived" /> completes, for a peer that prints what it received only once more input comes.
+	/// Once <paramref name="sent" /> completes, calls <paramref name="nudge" /> every second until <paramref name="arrived" /> completes.
+	/// A conversation nudges with an extra datagram, a line, while a peer whose <see cref="Peer.GetsExtraDatagrams" /> is set has yet to print a DTLS burst, and with a line on the stdin of a peer that <see cref="Peer.WaitsOnStdin" />.
 	/// The nudges send empty lines, which the checks of the data ignore.
 	/// </summary>
 	private static async Task RepeatUntilAsync(Task sent, Task arrived, Func<Task> nudge, CancellationToken cancellationToken)

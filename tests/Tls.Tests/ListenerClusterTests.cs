@@ -139,7 +139,7 @@ public class ListenerClusterTests : DtlsTestBase
 		bool answered = await WaitForAsync(() => logs.WithId(212).Count > 0, cancellationToken, attempts: 200);
 
 		await Assert.That(answered).IsTrue();
-		await Assert.That(logs.WithId(212)[0]["Consequence"]).IsEqualTo("no spare connection ID was handed out");
+		await Assert.That(logs.WithId(212)[0]["Consequence"]).IsEqualTo("the next spare connection ID was not issued");
 		await Assert.That(listener.ConnectionIdCount).IsEqualTo(1);
 		await AssertRoundTripAsync(client, server, cancellationToken);
 		await Assert.That(SpareCount(client)).IsEqualTo(0);

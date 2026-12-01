@@ -130,7 +130,7 @@ public sealed class TlsCertificateContext
 	/// The context checks the order by issuer and subject names, and neither builds nor reorders the chain.
 	/// </para>
 	/// <para>
-	/// The leaf must be X.509 version 3, have digitalSignature in any key usage extension, and hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519 or Ed448 key, or an RSA key of at least 2048 bits (RFC 9325, Section 4.5).
+	/// The leaf must be X.509 version 3, have digitalSignature in any key usage extension, and hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519 or Ed448 key, or an RSA key of at least 2048 bits, the minimum that RFC 9325, Section 4.5 sets for servers' certificates and that the library applies to clients' certificates as well.
 	/// The parameters of an id-RSASSA-PSS key, if present, must name SHA-256, SHA-384 or SHA-512 with matching MGF1 and salt length (RFC 9846, Section 4.3.3).
 	/// No certificate may be signed with MD5, SHA-1, SHA-224 or DSA (RFC 9846, Sections 4.3.3 and 4.5.1.2; RFC 9325, Section 4.5), except a self-signed one at the end of the chain.
 	/// </para>

@@ -12,7 +12,7 @@ namespace Tls.Tests;
 
 /// <remarks>
 /// Certificates hold only their public key; the factory keeps each private key beside its certificate as PKCS #8, for <see cref="PrivateEcdsaKey" />, <see cref="PrivateRsaKey" /> and TestCredentials.PrivateKey.
-/// On macOS a certificate that holds its private key gets a keychain from securityd, and the thousands of certificates of a test run would keep securityd busy throughout.
+/// On macOS, CopyWithPrivateKey creates a temporary keychain, through securityd, for a private key that no keychain holds, and a test run creates thousands of certificates.
 /// The library signs with any ISignatureKey, so handshakes sign with CryptoBase keys, and only the tests of platform keys pair a certificate with its key.
 /// </remarks>
 internal static class TestCertificateFactory
@@ -91,7 +91,9 @@ internal static class TestCertificateFactory
 	}
 
 	/// <remarks>
-	/// <paramref name="subject" /> must differ from that of any other self-signed certificate the same validator trusts, as X509Chain on Linux finds the issuer of a self-signed certificate by subject and may take one whose signature does not match.
+	/// <paramref name="subject" /> should differ from that of any other self-signed certificate the same validator trusts.
+	/// On Linux, X509Chain uses OpenSSL, which looks up issuer candidates by name and key identifiers, and these certificates have no key identifiers.
+	/// OpenSSL may select another trusted certificate with the same subject first and then reject this one.
 	/// </remarks>
 	public static X509Certificate2 CreateEcdsaSelfSigned(ECDsa key, string subject = "CN=localhost")
 	{

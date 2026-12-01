@@ -5,7 +5,7 @@ namespace RfcTrace.Commands;
 
 /// <summary>The check command: prints the problems by category and returns 1 when there are any.</summary>
 /// <remarks>
-/// Checking requirement references in anchors, test tags and BoGo configuration requires readable requirement files.
+/// Checking requirement references in anchors, test tags, BoGo configurations, README.md and docs/*.md requires readable requirement files.
 /// </remarks>
 internal static class CheckCommand
 {
@@ -23,7 +23,7 @@ internal static class CheckCommand
 		problems.Print(output);
 		if (workspace.Files.Count is 0 && !workspace.HasUnreadableFiles)
 		{
-			await output.WriteLineAsync($"No requirement files in {Workspace.DataDirectory}/, so the IDs of anchors and test tags were not checked.");
+			await output.WriteLineAsync($"No requirement files in {Workspace.DataDirectory}/, so the IDs in anchors, test tags, BoGo configurations, README.md and docs/*.md were not checked against them.");
 		}
 
 		int anchors = workspace.Code.Anchors.Count;

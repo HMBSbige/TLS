@@ -19,7 +19,7 @@ internal static class Program
 		  run       Fetches the BoringSSL commit of tests/Tls.BogoShim/boringssl.lock.json into artifacts/boringssl, builds its runner
 		            (Go, as its go.mod requires) and the shim, runs the tests, then checks the results and writes the report (the default).
 		            Local changes of the checkout, which git status lists, are built as they are, and make the run diagnostic; when the
-		            checkout is of another commit, run and fetch refuse to discard them.
+		            checkout is of another commit, run and fetch refuse to check out over them.
 		  fetch     Only fetches the pinned commit, as the CI job does before it sets up Go from its go.mod.
 		  check     Checks the results of the last run; with --fix, which needs a run of every test of the pinned commit, with the shim
 		            and BoringSSL as they are, removes the expected failures that no longer fail, and keeps those of intermittent

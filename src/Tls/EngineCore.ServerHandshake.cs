@@ -802,7 +802,7 @@ internal sealed partial class EngineCore
 
 			List<ushort> schemes = OfferedCertificateSignatureSchemes(hello);
 			return Array.TrueForAll(allowed, identity => !identity.IsChainSignedWith(schemes, Versions.V12))
-				? "The client lists none of the algorithms that sign a certificate of the chain (RFC 5246, Section 7.4.2)."
+				? "Every certificate chain has a certificate signed with an algorithm that the client does not list (RFC 5246, Section 7.4.2)."
 				: "No common cipher suite.";
 		}
 

@@ -1015,10 +1015,7 @@ internal sealed class ContextSettings
 		return [.. suites.Where(static suite => suite.KeyExchange is not KeyExchangeKind.Psk), .. suites.Where(static suite => suite.KeyExchange is KeyExchangeKind.Psk)];
 	}
 
-	/// <summary>
-	/// Post-quantum hybrids, then ECDHE alone, each led by X25519 (X25519MLKEM768 is marked Recommended, RFC 10024, Section 7.1).
-	/// X448 precedes secp384r1, which it beats in strength and speed.
-	/// </summary>
+	/// <summary>Post-quantum hybrids, then ECDHE alone, each led by X25519 (X25519MLKEM768 is marked Recommended, RFC 10024, Section 7.1).</summary>
 	//= 8422-5.9-3 9325-4.2.1-7 9846-4.3.7-1 9846-9.1-7
 	private static readonly TlsKeyExchangeGroup[] DefaultGroups =
 	[
@@ -1186,7 +1183,7 @@ internal sealed class ContextSettings
 
 		if (protocols.HasFlag(Versions.V13) && Array.TrueForAll(codes, static code => SignatureSchemes.IsRsaPkcs1((SignatureScheme)code)))
 		{
-			throw new ArgumentException("(D)TLS 1.3 signs handshakes with no RSASSA-PKCS1-v1_5 scheme (RFC 9846, Section 4.3.3), so list another one, or disable (D)TLS 1.3.", name);
+			throw new ArgumentException("A (D)TLS 1.3 server signs CertificateVerify with no RSASSA-PKCS1-v1_5 scheme (RFC 9846, Section 4.3.3), so list another one, or disable (D)TLS 1.3.", name);
 		}
 
 		if (protocols.HasFlag(Versions.V12) && !Array.Exists(codes, static code => code is (ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256 or (ushort)TlsSignatureScheme.RsaPssRsaeSha256 or (ushort)TlsSignatureScheme.RsaPssPssSha256 or (ushort)TlsSignatureScheme.RsaPkcs1Sha256))

@@ -137,7 +137,7 @@ internal sealed partial class EngineCore
 		/// Every ClientHello carries the same list, so a 1.3-only ClientHelloInner lists the schemes of the ClientHelloOuter too.
 		/// </summary>
 		/// <remarks>
-		/// TLS 1.3 excludes RSASSA-PKCS1-v1_5 from handshake signatures (RFC 9846, Section 4.3.3), so a 1.3-only list leaves it out, and the RFC 9963 legacy code points never go in a ClientHello (RFC 9963, Section 3).
+		/// The rsa_pkcs1_* code points sign no TLS 1.3 handshake message (RFC 9846, Section 4.3.3), so a 1.3-only list leaves them out, and the RFC 9963 legacy code points never go in a ClientHello (RFC 9963, Section 3).
 		/// With RFC 8998 suites, the default list includes sm2sig_sm3 (RFC 8998, Section 3.3.1.1).
 		/// </remarks>
 		//= 9963-3-1 9963-3-2

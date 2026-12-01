@@ -88,8 +88,8 @@ internal abstract class Peer
 	/// <summary>The most bulk data, in bytes, that the peer's tool takes on its stdin within a case's timeout.</summary>
 	public virtual int MaxStdinBulk => int.MaxValue;
 
-	/// <summary>Whether the peer's tool prints the last DTLS records of a burst only once another datagram arrives.</summary>
-	public virtual bool HoldsLastDatagrams => false;
+	/// <summary>Whether the runner sends the peer's tool an extra datagram every second while the tool has yet to print a DTLS burst.</summary>
+	public virtual bool GetsExtraDatagrams => false;
 
 	/// <summary>Whether the peer's tool, once its socket is quiet for a second, waits for a line on its stdin before it reads the socket again.</summary>
 	public virtual bool WaitsOnStdin => false;

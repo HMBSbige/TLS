@@ -735,7 +735,7 @@ internal sealed class ShimConfig
 	];
 
 	/// <summary>Client signature schemes from -verify-prefs, or null for the default.</summary>
-	/// <exception cref="UnimplementedException">A scheme that the library does not implement, such as one with SHA-1 (RFC 9155).</exception>
+	/// <exception cref="UnimplementedException">A scheme that <see cref="TlsSignatureScheme" /> does not define, such as one with SHA-1 (RFC 9155).</exception>
 	private List<TlsSignatureScheme>? SignatureAlgorithms => Defined(VerifyPrefs, static id => (TlsSignatureScheme)id, Capabilities.SignatureScheme, static id => $"Unsupported signature scheme 0x{id:X4}.");
 
 	private List<TlsKeyExchangeGroup>? KeyExchangeGroups => Defined(Curves, static id => (TlsKeyExchangeGroup)id, Capabilities.KeyExchangeGroup, static id => $"Unsupported group {id}.");

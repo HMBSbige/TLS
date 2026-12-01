@@ -37,7 +37,7 @@ public class CertificateValidationTests : DtlsTestBase
 		using X509Certificate2 leaf = issuer.Issue("CN=localhost", Cert.PublicKey);
 
 		// RFC 9846, Sections 4.3.3 and 4.5.1.3, and RFC 9325, Section 4.5: SHA-1, SHA-224 and DSA are not relied on, however the algorithm identifier names them; the RSASSA-PSS parameters default to SHA-1 (RFC 4055, Section 3.1).
-		// Windows cannot verify SHA-224 or DSA, and X509Chain throws for them.
+		// On Windows, X509Chain.Build throws for the ecdsa-with-SHA224 and dsa-with-sha256 certificates.
 		// macOS does not build a path through the OIW identifier or RSASSA-PSS, and reports only a partial chain, whose last certificate, the leaf here, is checked like any other.
 		await Assert.That(Refusal(protocol, [leaf.RawData], Trust(issuer.Root))).IsEqualTo(TlsAlertDescription.BadCertificate);
 	}

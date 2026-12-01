@@ -323,7 +323,7 @@ internal sealed partial class EngineCore
 
 		/// <summary>
 		/// Sends TicketsPerHandshake tickets after a certificate or resumed handshake, so that a client can resume several connections at a time without reusing a ticket (RFC 9846, Appendix C.4).
-		/// External PSK sessions get none: resuming one costs as much as its handshake.
+		/// (D)TLS 1.3 sessions that an external PSK authenticated get none, so that a post-handshake certificate never joins an external PSK (RFC 9846, Appendix F.1).
 		/// </summary>
 		/// <remarks>
 		/// All tickets go in one flight without waiting for ACKs between them (RFC 9147, Section 5.8.4).

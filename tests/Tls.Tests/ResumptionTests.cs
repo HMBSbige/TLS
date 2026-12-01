@@ -569,7 +569,7 @@ public class ResumptionTests : DtlsTestBase
 
 		using ProtocolPeers peers = endpoints.Connect();
 
-		// A resumption would cost as much as the external PSK handshake, one round trip with the same ECDHE, so the server sends no ticket, which RFC 9846, Section 4.7.1 makes a MAY, and the client, which keeps sessions, has none to resume.
+		// The server sends no ticket, which RFC 9846, Section 4.7.1 makes a MAY, so that a post-handshake certificate never joins the external PSK (Appendix F.1), and the client, which keeps sessions, has none to resume.
 		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.NewSessionTicket);
 		await Assert.That(endpoints.CachedTickets).IsEqualTo(0);
 		await Assert.That(peers.Client.IsResumed || peers.Server.IsResumed).IsFalse();

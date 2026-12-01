@@ -93,7 +93,9 @@ public sealed class CertificateChainConformanceTests : IDisposable
 	/// <summary>A root, three intermediates under it in order, the second with an RSA key, and a localhost leaf with its private key under the third.</summary>
 	private (X509Certificate2 Root, X509Certificate2 Leaf, X509Certificate2[] Intermediates) CreateChain()
 	{
-		// Names of their own, as without key identifiers the platform's chain engine matches issuers by name and would mix up those of other chains.
+		// Each chain gets names of its own.
+		// On Linux, X509Chain uses OpenSSL, which looks up issuer candidates by name and key identifiers, and these certificates have no key identifiers.
+		// With names shared between chains, OpenSSL may select a certificate of another chain first.
 		string unique = Guid.NewGuid().ToString("N");
 		ECDsa rootKey = Own(ECDsa.Create(ECCurve.NamedCurves.nistP256));
 		CertificateRequest rootRequest = new($"CN=Conformance Root {unique}", rootKey, HashAlgorithmName.SHA256);

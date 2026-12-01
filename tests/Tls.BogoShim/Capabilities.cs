@@ -125,15 +125,15 @@ internal static class Capabilities
 
 	public static readonly Capability KeyExchangeGroup = Add("key-exchange-group", "A key exchange group that the library does not implement.");
 
-	public static readonly Capability SignatureScheme = Add("signature-scheme", "A signature scheme that the library does not implement, such as one with SHA-1 (RFC 9155) or the legacy code points of RFC 9963, which no ClientHello lists.");
+	public static readonly Capability SignatureScheme = Add("signature-scheme", "A signature scheme that TlsSignatureScheme does not define: one that the library does not implement, such as one with SHA-1 (RFC 9155), or a legacy code point of RFC 9963, which no ClientHello lists and which a server adds to its CertificateRequest itself when AllowLegacyRsaPkcs1ClientSignatures is set.");
 
-	public static readonly Capability SignatureAlgorithmList = Add("signature-algorithm-list", "A -verify-prefs list that the library refuses for a client, which ShimContexts.RefusalCapability tells by the ArgumentException for SignatureAlgorithms whatever its reason: one that lists a scheme twice; one without a SHA-256 scheme while TLS 1.2 is enabled, which RFC 9325, Section 4.5 has a client request; one of RSASSA-PKCS1-v1_5 alone while TLS 1.3 is, which signs no TLS 1.3 handshake (RFC 9846, Section 4.3.3); and an empty one, which the shim never passes, as it sets no list without -verify-prefs. A scheme that the library does not implement is signature-scheme instead. BoringSSL refuses a duplicate too (sigalgs_unique in ssl/ssl_privkey.cc), but takes the other lists and fails the handshakes that need more.");
+	public static readonly Capability SignatureAlgorithmList = Add("signature-algorithm-list", "A -verify-prefs list that the library refuses for a client, which ShimContexts.RefusalCapability tells by the ArgumentException for SignatureAlgorithms whatever its reason: one that lists a scheme twice; one without a SHA-256 scheme while TLS 1.2 is enabled, which RFC 9325, Section 4.5 has a client request; one of rsa_pkcs1_* schemes alone while TLS 1.3 is, as those code points sign no TLS 1.3 handshake message (RFC 9846, Section 4.3.3); and an empty one, which the shim never passes, as it sets no list without -verify-prefs. A scheme that TlsSignatureScheme does not define is signature-scheme instead. BoringSSL refuses a duplicate too (sigalgs_unique in ssl/ssl_privkey.cc), but takes the other lists and fails the handshakes that need more.");
 
 	public static readonly Capability SrtpProfile = Add("srtp-profile", "An SRTP profile that the library does not implement.");
 
 	public static readonly Capability Version = Add("version", "A protocol version other than DTLS 1.0, 1.2 and 1.3 and TLS 1.0 to 1.3.");
 
-	public static readonly Capability CertificateKey = Add("certificate-key", "A certificate key that the library does not take: ML-DSA, which it does not implement, or RSA below 2048 bits, which RFC 9325, Section 4.5 forbids.");
+	public static readonly Capability CertificateKey = Add("certificate-key", "A certificate key that the library does not take: ML-DSA, which it does not implement, or RSA below 2048 bits, which RFC 9325, Section 4.5 forbids for servers' certificates and the library refuses for clients' certificates as well.");
 
 	public static readonly Capability CredentialFormat = Add("credential-format", "A certificate or private key file that does not load.");
 

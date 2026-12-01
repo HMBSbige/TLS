@@ -24,7 +24,7 @@ public sealed partial class DtlsListener
 	/// </remarks>
 	private sealed class ClientPath(DtlsListener listener, SocketAddress peer, byte[] clientRandom) : DatagramPath, IValueTaskSource<int>
 	{
-		/// <summary>How many times the listener asks for a connection ID that no other connection holds before it gives up.</summary>
+		/// <summary>How many times the listener asks for an unused connection ID before it gives up.</summary>
 		private const int ConnectionIdAttempts = 16;
 
 		/// <summary>
@@ -113,9 +113,9 @@ public sealed partial class DtlsListener
 		}
 
 		/// <summary>
-		/// Fills in a connection ID that no other connection of the listener receives, from the listener's generator, outside the lock, and routes it here; false when the generator gives none or the path is no longer routed.
+		/// Fills in an unused connection ID from the listener's generator, outside the lock, and routes it here; false when the generator gives none or the path is no longer routed.
 		/// </summary>
-		/// <exception cref="InvalidOperationException">The generator gave connection IDs that other connections hold, as many times as it may.</exception>
+		/// <exception cref="InvalidOperationException">The generator gave connection IDs that were already in use, as many times as it may.</exception>
 		//= 9147-9-11
 		public bool AddConnectionId(Span<byte> connectionId)
 		{
@@ -142,10 +142,14 @@ public sealed partial class DtlsListener
 				}
 			}
 
-			throw new InvalidOperationException($"The ConnectionIdGenerator gave {ConnectionIdAttempts} connection IDs in a row that other connections hold.");
+			throw new InvalidOperationException($"The ConnectionIdGenerator gave {ConnectionIdAttempts} connection IDs in a row that were already in use.");
 		}
 
-		/// <summary>The generator of the spares that the session hands out (RFC 9147, Section 9), in a step: one that fails hands out none, which is logged.</summary>
+		/// <summary>
+		/// The generator of the spares that the session hands out (RFC 9147, Section 9), in a step.
+		/// A failure stops the issuing at that spare, while the spares before it in the batch still go out.
+		/// Only an exception, from the listener's generator or for connection IDs already in use, is logged; a plain false is not.
+		/// </summary>
 		//= 9147-9-13
 		public bool TryAddConnectionId(Span<byte> connectionId)
 		{
@@ -155,7 +159,7 @@ public sealed partial class DtlsListener
 			}
 			catch (Exception exception)
 			{
-				_listener._logger.ConnectionIdGeneratorFailed(exception, _listener.LocalEndPoint, SocketAddresses.ToEndPoint(Peer), "no spare connection ID was handed out");
+				_listener._logger.ConnectionIdGeneratorFailed(exception, _listener.LocalEndPoint, SocketAddresses.ToEndPoint(Peer), "the next spare connection ID was not issued");
 				return false;
 			}
 		}

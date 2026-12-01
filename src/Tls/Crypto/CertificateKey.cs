@@ -166,7 +166,7 @@ internal sealed class CertificateKey : IDisposable
 
 		if (rsaKeySize is int bits and < MinRsaKeySize)
 		{
-			throw new NotSupportedException($"{owner} RSA key has {bits} bits; RFC 9325, Section 4.5 requires at least {MinRsaKeySize}.");
+			throw new NotSupportedException($"{owner} RSA key has {bits} bits; the library requires at least {MinRsaKeySize}, the minimum that RFC 9325, Section 4.5 sets for server certificates.");
 		}
 
 		CertificateKey local = new(key, type, rsaKeySize, ownsKey: false, pssAlgorithms);

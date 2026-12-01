@@ -728,7 +728,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		// The original rsa_pkcs1_* code points are restricted to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).
 		if (protocol is Versions.V13 && SignatureSchemes.IsRsaPkcs1(scheme))
 		{
-			throw AlertException.IllegalParameter("1.3 handshake signatures do not use RSASSA-PKCS1-v1_5.");
+			throw AlertException.IllegalParameter("The rsa_pkcs1_* code points sign no 1.3 handshake message (RFC 9846, Section 4.3.3).");
 		}
 
 		if (!SignatureSchemes.Fits(scheme, key, protocol))

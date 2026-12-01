@@ -40,10 +40,10 @@ public class BogoRunTests
 			InvalidOperationException? refusal = await Assert.That(() => BogoRun.FetchAsync(paths, new BoringSslLock(upstream, "main", second), cancellationToken)).ThrowsExactly<InvalidOperationException>();
 
 			await Assert.That(refusal?.Message).IsEqualTo($"""
-				artifacts/boringssl has local changes, which checking out BoringSSL {second} would discard:
+				artifacts/boringssl has local changes, which checking out BoringSSL {second} would discard or mix with it:
 				   M runner.go
 				  ?? extra.go
-				git -C artifacts/boringssl stash --include-untracked sets them aside; then fetch again.
+				From the repository root, git -C artifacts/boringssl stash --include-untracked sets them aside; then fetch again with dotnet run --project eng/Bogo -- fetch.
 				""".ReplaceLineEndings("\n"));
 			await Assert.That(await HeadAsync(paths.Checkout, cancellationToken)).IsEqualTo(first);
 			await Assert.That((await File.ReadAllTextAsync(runner, cancellationToken)).ReplaceLineEndings("\n")).IsEqualTo("package runner\n// Changed.\n");
@@ -51,6 +51,36 @@ public class BogoRunTests
 		finally
 		{
 			Delete(upstream);
+			Delete(root);
+		}
+	}
+
+	[Test]
+	public async Task Fetch_IntoACheckoutWithoutACommitOverLocalChanges_RefusesAndSuggestsMovingThem(CancellationToken cancellationToken)
+	{
+		string root = Path.Combine(TestsDirectory, Guid.NewGuid().ToString("N"));
+		try
+		{
+			// A fetch that failed after git init leaves the checkout without a commit, where git stash fails.
+			BogoPaths paths = new(root, BogoProtocol.Dtls);
+			Directory.CreateDirectory(paths.Checkout);
+			await ChildProcess.ReadAsync("git", ["-C", paths.Checkout, "init", "--quiet"], cancellationToken: cancellationToken);
+			string extra = Path.Combine(paths.Checkout, "extra.go");
+			await File.WriteAllTextAsync(extra, "package extra\n", cancellationToken);
+			// The refusal comes before any fetch, so the upstream need not exist.
+			string upstream = Path.Combine(TestsDirectory, Guid.NewGuid().ToString("N"));
+
+			InvalidOperationException? refusal = await Assert.That(() => BogoRun.FetchAsync(paths, new BoringSslLock(upstream, "main", "0123456789abcdef0123456789abcdef01234567"), cancellationToken)).ThrowsExactly<InvalidOperationException>();
+
+			await Assert.That(refusal?.Message).IsEqualTo("""
+				artifacts/boringssl has local changes, which checking out BoringSSL 0123456789abcdef0123456789abcdef01234567 would discard or mix with it:
+				  ?? extra.go
+				artifacts/boringssl has no commit, which git stash needs, so move the listed files out of it and unstage any staged ones; then fetch again with dotnet run --project eng/Bogo -- fetch.
+				""".ReplaceLineEndings("\n"));
+			await Assert.That((await File.ReadAllTextAsync(extra, cancellationToken)).ReplaceLineEndings("\n")).IsEqualTo("package extra\n");
+		}
+		finally
+		{
 			Delete(root);
 		}
 	}
