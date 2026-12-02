@@ -2312,7 +2312,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		serverInner.End();
 		await Assert.That(async () => await server.HandshakeAsync(cancellationToken)).Throws<IOException>();
 
-		// The session did not fail, but the handshake did, so it is not taken up again.
+		// The end of the transport failed the handshake, and the session with it, so it is not taken up again.
 		await Assert.That(async () => await server.HandshakeAsync(cancellationToken)).Throws<InvalidOperationException>();
 	}
 

@@ -64,7 +64,7 @@ internal sealed partial class EngineCore : IDisposable
 	private bool _peerClosed;
 	private bool _localClosed;
 
-	/// <summary>Whether <see cref="LogFailureOutsideSession" /> logged the session's end, so that a later end logs nothing.</summary>
+	/// <summary>Whether <see cref="FailOutsideSession" /> logged the session's end, so that a later end logs nothing.</summary>
 	private bool _failedOutside;
 
 	private readonly HandshakeContext _context;
@@ -1685,7 +1685,7 @@ internal sealed partial class EngineCore : IDisposable
 			error = WithoutAlert(error, unsent);
 		}
 
-		if (!_settings.IsServer && !_handedOut)
+		if (!_settings.IsServer && !_handedOut && ending is not Ending.OutsideSession)
 		{
 			// The first ClientHello still waits: the server has not heard of the client, and hears nothing of it from now on.
 			_output.Clear();
@@ -1714,8 +1714,8 @@ internal sealed partial class EngineCore : IDisposable
 			_tickets.ForgetCachedSessions();
 		}
 
-		// A handshake that the application shut down failed for no fault of the server.
-		if (!_localClosed)
+		// A handshake that the application shut down failed for no fault of the server, and one whose transport failed tells nothing of the server's groups.
+		if (!_localClosed && ending is not Ending.OutsideSession)
 		{
 			_client?.HandleFailure();
 		}
@@ -1775,7 +1775,13 @@ internal sealed partial class EngineCore : IDisposable
 		FatalAlertReceived,
 
 		/// <summary>Application code threw; the session fails with that exception as it is (<see cref="WithoutAlert" /> rewrites only the engine's own).</summary>
-		ApplicationThrew
+		ApplicationThrew,
+
+		/// <summary>
+		/// A failure that the session did not see, such as the end of its transport, which <see cref="FailOutsideSession" /> logged.
+		/// The session forgets its secrets and leaves the rest to the transport, which sends what the session queued as far as it still can.
+		/// </summary>
+		OutsideSession
 	}
 
 	/// <summary>
@@ -1876,13 +1882,16 @@ internal sealed partial class EngineCore : IDisposable
 	}
 
 	/// <summary>
-	/// Logs a transport handshake failure, such as a send error, through <see cref="LogFailure" /> without an alert.
-	/// Sets <see cref="_failedOutside" /> to suppress a second log on disposal.
+	/// Logs a failure that the session did not see, such as the end of its transport or a send error, through <see cref="LogFailure" /> without an alert.
+	/// Sets <see cref="_failedOutside" />, so that a later end of the session logs nothing.
+	/// A handshake under way fails with it (<see cref="Ending.OutsideSession" />), which forgets the handshake's secrets and a client's HPKE context at once rather than when the transport disposes of the session.
 	/// </summary>
 	/// <remarks>
+	/// After the handshake the session keeps its keys until it is disposed, as the exporter still serves the application.
 	/// Transports report I/O failures and truncation here and route cancellation and disposal through <see cref="AbandonHandshake" />.
 	/// </remarks>
-	internal void LogFailureOutsideSession(Exception error)
+	//= 9180-9.7.1-5 9846-6-4
+	internal void FailOutsideSession(Exception error)
 	{
 		if (_failure is not null || _disposed || _failedOutside)
 		{
@@ -1891,6 +1900,11 @@ internal sealed partial class EngineCore : IDisposable
 
 		LogFailure(error, alert: null, canceled: false);
 		_failedOutside = true;
+		if (!IsHandshakeComplete)
+		{
+			// The session's failure is what the exporter throws until disposal, which for a handshake that is not complete says so.
+			_ = FailWith(new InvalidOperationException("The handshake is not complete.", error), description: null, Ending.OutsideSession);
+		}
 	}
 
 	/// <summary>The TlsError, which tells timeouts and alerts apart (inside an AuthenticationException too), or else the exception's type.</summary>

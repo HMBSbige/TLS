@@ -4913,7 +4913,9 @@
 			"applies": "both",
 			"note": [
 				"`FailWith` calls `ReleaseKeys` whether or not it sends an alert, which zeroes all secrets, PSKs and record keys.",
-				"A logger or clock that throws does not stop this (`SessionTests.FailureThatTheClockFailsToTime_StillFailsTheSession_AndSendsItsAlertOnce`)."
+				"A logger or clock that throws does not stop this (`SessionTests.FailureThatTheClockFailsToTime_StillFailsTheSession_AndSendsItsAlertOnce`).",
+				"A handshake that fails for a reason the session did not see, such as the end of its transport, fails the session at once, so its secrets go then rather than when the application disposes of the connection (`EngineCore.FailOutsideSession`, `SecretLifetimeTests.HandshakeWhoseTransportEnds_ForgetsItsSecretsAsItFails`).",
+				"After the handshake, such a failure leaves the keys until the connection is disposed, as the exporter still serves the application."
 			]
 		},
 		{

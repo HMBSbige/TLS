@@ -424,6 +424,7 @@ internal abstract class Connection : IOperationOwner
 	/// <summary>
 	/// Records the first terminal failure and fails pending operations with it, unless disposal has started.
 	/// The engine's alert, if any, goes out like any other queued output.
+	/// A failure that the engine did not see fails a handshake under way in the engine too, which forgets its secrets at once (<see cref="EngineCore.FailOutsideSession" />).
 	/// </summary>
 	protected void Fail(in Step step, Exception failure)
 	{
@@ -433,8 +434,8 @@ internal abstract class Connection : IOperationOwner
 		}
 
 		_terminal = ExceptionDispatchInfo.Capture(failure);
-		// The engine logs its own failures, but not one it did not see, such as a failed transport.
-		Engine.Core.LogFailureOutsideSession(failure);
+		// The engine logs and ends the session for its own failures, but not for one it did not see, such as a failed transport.
+		Engine.Core.FailOutsideSession(failure);
 
 		AbandonPause();
 		_handshakeAwaitsDrain = false;

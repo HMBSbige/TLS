@@ -421,37 +421,64 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9180-9.7.1-5")]
 	[Arguments(TestProtocol.Tls)]
+	[Arguments(TestProtocol.TlsPipe)]
 	[Arguments(TestProtocol.Dtls)]
-	public async Task HandshakeThatLosesItsPeer_DiscardsTheHpkeContext(TestProtocol protocol)
+	public async Task HandshakeThatLosesItsPeer_DiscardsTheHpkeContext(TestProtocol protocol, CancellationToken cancellationToken)
 	{
-		ManualTimeProvider time = new();
-		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), ServerOptions(protocol), protocol.IsStream ? null : new DtlsEngineOptions { TimeProvider = time });
-		peers.Start();
-		bool heldForASecondClientHello = peers.Client.Core.HoldsEncryptedClientHelloContext;
-		int resent = 0;
-		Exception? loss = null;
-		if (peers.Client is DtlsEngine client)
+		if (protocol.IsStream)
 		{
-			// Nothing reaches the server, so the client resends its ClientHello on its timer until the handshake times out.
-			while (loss is null && client.GetNextTimeout() is { } next)
+			// The stream or the pipe under the client ends once its ClientHello went out, before the server answers.
+			await using ProtocolTransports transports = new(protocol, ClientOptions(ConfigList, protocol), ServerOptions(protocol));
+			ProtocolTransport client = transports.Client;
+			Task<Exception?> handshake = ProtocolTransports.CaptureAsync(client.HandshakeAsync(cancellationToken));
+			for (int attempt = 0; attempt < 500 && client.Sent.Length is 0; ++attempt)
 			{
-				time.Advance(next);
-				loss = ProtocolTransports.Capture(client.HandleTimeout);
-				resent += SessionPump.Drain(client).Count;
+				await Task.Delay(20, cancellationToken);
 			}
-		}
-		else
-		{
-			// The engine does no I/O, so TlsStream and TlsPipe, whose transport ended before the server answered, give the handshake up as they are disposed, before the engine goes.
-			peers.Client.Core.AbandonHandshake();
+
+			bool sent = client.Sent.Length is not 0;
+			bool heldForASecondClientHello = HoldsContext(client);
+			client.EndInnerTransport();
+			Exception? loss = await handshake;
+
+			// RFC 9180, Section 9.7.1: once the peer is lost, so is the context that would have sealed a second ClientHelloInner.
+			// It goes as the handshake fails, before the application disposes of the client.
+			await Assert.That(sent).IsTrue();
+			await Assert.That(heldForASecondClientHello).IsTrue();
+			await Assert.That(loss).IsTypeOf<IOException>();
+			await Assert.That(HoldsContext(client)).IsFalse();
+			return;
 		}
 
-		// RFC 9180, Section 9.7.1: once the peer is lost, so is the context that would have sealed a second ClientHelloInner.
-		await Assert.That(heldForASecondClientHello).IsTrue();
-		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
-		await Assert.That((loss as TlsException)?.Error).IsEqualTo(protocol.IsStream ? null : TlsError.HandshakeTimeout);
-		await Assert.That(resent > 0).IsEqualTo(!protocol.IsStream);
-		await Assert.That(peers.Client.Core.HoldsEncryptedClientHelloContext).IsFalse();
+		ManualTimeProvider time = new();
+		DtlsEngineOptions engineOptions = new() { TimeProvider = time };
+		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), ServerOptions(protocol), engineOptions);
+		peers.Start();
+		DtlsEngine dtls = (DtlsEngine)peers.Client;
+		bool held = dtls.Core.HoldsEncryptedClientHelloContext;
+
+		// Nothing reaches the server: the client resends its ClientHello once its timer fires, and gives the handshake up at its deadline.
+		TimeSpan retransmission = dtls.GetNextTimeout() ?? throw new InvalidOperationException("The client set no timer for its ClientHello.");
+		time.Advance(retransmission);
+		dtls.HandleTimeout();
+		int resent = SessionPump.Drain(dtls).Count;
+		bool heldAfterTheResend = dtls.Core.HoldsEncryptedClientHelloContext;
+		time.Advance(engineOptions.HandshakeTimeout - retransmission);
+		Exception? timeout = ProtocolTransports.Capture(dtls.HandleTimeout);
+
+		// RFC 9180, Section 9.7.1: a resend recovers what may have been lost, so the context stays for a second ClientHelloInner; the deadline is the loss that nothing recovers, and the context goes with it.
+		await Assert.That(held).IsTrue();
+		await Assert.That(resent).IsGreaterThan(0);
+		await Assert.That(heldAfterTheResend).IsTrue();
+		await Assert.That((timeout as TlsException)?.Error).IsEqualTo(TlsError.HandshakeTimeout);
+		await Assert.That(dtls.Core.HoldsEncryptedClientHelloContext).IsFalse();
+
+		static bool HoldsContext(ProtocolTransport end)
+		{
+			bool holds = false;
+			end.WithCore(core => holds = core.HoldsEncryptedClientHelloContext);
+			return holds;
+		}
 	}
 
 	[Test]

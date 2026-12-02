@@ -571,7 +571,11 @@
 			"quote": "When an unrecoverable loss is detected, the application MUST discard any associated HPKE context.",
 			"level": "MUST",
 			"applies": "both",
-			"note": "`ClientHandshake.ReleaseHelloState` drops the client's HPKE context when the handshake completes, fails or is disposed (`Rfc9849EchClientHelloOuterTests.ClientHelloState_GoesOnceTheHandshakeCompletes`)."
+			"note": [
+				"`ClientHandshake.ReleaseHelloState` drops the client's HPKE context when the handshake completes, fails or is disposed.",
+				"A DTLS client resends its ClientHello with the same context, and drops the context once the handshake times out.",
+				"A TLS client drops it as soon as its transport ends or fails, before the application disposes of the connection (`EngineCore.FailOutsideSession`, `Rfc9849EchClientHelloOuterTests.HandshakeThatLosesItsPeer_DiscardsTheHpkeContext`)."
+			]
 		}
 	]
 }

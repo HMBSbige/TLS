@@ -986,6 +986,39 @@ public class SecretLifetimeTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-6-4")]
+	[Arguments(TestProtocol.Tls)]
+	[Arguments(TestProtocol.TlsPipe)]
+	[Arguments(TestProtocol.Dtls)]
+	public async Task HandshakeWhoseTransportEnds_ForgetsItsSecretsAsItFails(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = new(protocol, ClientOptions(protocol), ServerOptions());
+		ProtocolTransport client = transports.Client;
+		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(client.HandshakeAsync(cancellationToken));
+		bool sent = await WaitForAsync(() => client.Sent.Length is not 0, cancellationToken);
+		(bool, bool) heldForTheServer = Held(client);
+		client.EndInnerTransport();
+		Exception? failure = await handshake;
+		Exception? export = ProtocolTransports.Capture(() => client.ExportKeyingMaterial("EXPORTER-test"u8, new byte[16]));
+
+		// RFC 9846, Section 6: the transport under the client ends once its first flight went out, and the client forgets the secrets of the failed handshake as it fails, before the application disposes of it.
+		// The exporter still says only that the handshake is not complete.
+		await Assert.That(sent).IsTrue();
+		await Assert.That(heldForTheServer).IsEqualTo((true, true));
+		await Assert.That(failure).IsTypeOf<IOException>();
+		await Assert.That(Held(client)).IsEqualTo((false, false));
+		await Assert.That(export).IsTypeOf<InvalidOperationException>();
+		await Assert.That(export?.Message).IsEqualTo("The handshake is not complete.");
+
+		static (bool EphemeralKey, bool HelloState) Held(ProtocolTransport end)
+		{
+			(bool, bool) held = default;
+			end.WithCore(core => held = (core.HoldsEphemeralKey, core.HoldsClientHelloState));
+			return held;
+		}
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task ExternalPsk_StaysWithTheConfiguration_AfterAHandshakeLetsGoOfIt(TestProtocol protocol)
