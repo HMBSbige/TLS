@@ -1845,7 +1845,7 @@
 			],
 			"quote": "The pre_master_secret should be deleted from memory once the master_secret has been computed.",
 			"applies": "both",
-			"note": "`HandshakeContext.DeriveKeys12` zeroes it, and the shared secret it came from, as soon as the extended master secret is derived."
+			"note": "`HandshakeContext.DeriveKeys12` zeroes it as soon as the extended master secret is derived; the ECDHE shared secret that an ECDHE_PSK premaster secret was built from goes once its caller has installed the keys."
 		},
 		{
 			"id": "5246-A.5-C1",
