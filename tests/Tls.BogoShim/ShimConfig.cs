@@ -524,6 +524,8 @@ internal sealed class ShimConfig
 		options.SignatureAlgorithms = SignatureAlgorithms;
 		options.ApplicationProtocols = ParseAlpnList(AdvertiseAlpn);
 		options.AllowResumption = !NoTicket;
+		// BoringSSL clients take a TLS 1.2 server without extended_master_secret.
+		options.AllowLegacyMainSecret = true;
 		// BoringSSL clients send their first key share in the same group on every connection, and the HelloRetryRequest tests expect the resumption to ask for its share again.
 		options.RememberKeyExchangeGroups = false;
 		options.UseGrease = EnableGrease;

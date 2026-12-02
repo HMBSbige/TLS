@@ -346,21 +346,18 @@
       "Kind": "bogo-specific",
       "Requirements": [
         "7627-5.2-3",
-        "7627-5.2-5",
+        "7627-5.3-1",
         "9325-3.5-4"
       ],
-      "Reason": "The peer does without the extended master secret (RFC 7627) in TLS 1.2, or resumes a session that had none. The library refuses a TLS 1.2 handshake without it on either side, with handshake_failure (`EngineCore.ServerHandshake.HandleClientHello12`, `EngineCore.ClientHandshake.HandleServerHello12`), so it never has such a session to resume; RFC 7627, Section 5.2 recommends this to an endpoint that does not wish to interoperate with legacy peers, and RFC 9325, Section 3.5 requires TLS 1.2 implementations to support the extension, but does not say to refuse a peer without it. BoringSSL takes such handshakes, and resumes a session without the extension when the peer does without it again; a BoringSSL server does a full handshake instead when the client offers the extension in resuming such a session, and a BoringSSL client aborts when the server resumes one and answers the extension.",
+      "Reason": "The peer does without the extended master secret (RFC 7627) in TLS 1.2. The library's server refuses such a client with handshake_failure (`EngineCore.ServerHandshake.HandleClientHello12`), which RFC 7627, Section 5.2 recommends to an endpoint that does not wish to interoperate with legacy peers; RFC 9325, Section 3.5 requires TLS 1.2 implementations to support the extension, but does not say to refuse a peer without it. The library's client takes a full handshake with such a server under `AllowLegacyMainSecret`, which the shim sets, but keeps no session of it (`EngineCore.ClientHandshake.CommitSession12`), as RFC 7627, Section 5.3 has a client not offer such a session, so the shim finds no new session cached. BoringSSL takes such handshakes on either side, and resumes a session without the extension when the peer does without it again; a BoringSSL server does a full handshake instead when the client offers the extension in resuming such a session, and a BoringSSL client aborts when the server resumes one and answers the extension.",
       "Tests": [
         "EmptyExtensions-ClientHello-TLS12",
-        "EmptyExtensions-ServerHello-TLS12",
         "ExtendedMasterSecret-NoToNo-Client",
         "ExtendedMasterSecret-NoToNo-Server",
         "ExtendedMasterSecret-NoToYes-Client",
         "ExtendedMasterSecret-NoToYes-Server",
-        "NoExtendedMasterSecret-TLS12-Client",
         "NoExtendedMasterSecret-TLS12-Server",
-        "OmitExtensions-ClientHello-TLS12",
-        "OmitExtensions-ServerHello-TLS12"
+        "OmitExtensions-ClientHello-TLS12"
       ]
     },
     "tls12-chain-signature-algorithms": {
@@ -520,6 +517,17 @@
         "TLS13-HRR-InvalidCompressionMethod",
         "UnencryptedEncryptedExtensions",
         "V2ClientHello-EmptyRecordPrefix"
+      ]
+    },
+    "renegotiation-info-required": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9325-3.5-3"
+      ],
+      "Reason": "The server sends a TLS 1.2 ServerHello without extensions, so without renegotiation_info, and the client refuses it with handshake_failure (`EngineCore.ClientHandshake.HandleServerHello12`), as RFC 9325, Section 3.5 requires. BoringSSL takes such a server.",
+      "Tests": [
+        "EmptyExtensions-ServerHello-TLS12",
+        "OmitExtensions-ServerHello-TLS12"
       ]
     },
     "renegotiation-refused-with-warning": {
