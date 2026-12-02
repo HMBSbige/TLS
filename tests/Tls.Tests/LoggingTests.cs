@@ -694,22 +694,25 @@ public class LoggingTests : DtlsTestBase
 		ProtocolTransport? end = null;
 		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
-		// The end validates its peer's certificate right before the message that completes its handshake, and from then on its sends fail: the flight that follows the completion, the client's Finished in 1.3 and the server's ChangeCipherSpec and Finished in 1.2, does not go out.
+		// The end logs its completion before the flight that follows it goes out, and from then on its sends fail: that flight, the client's Finished in 1.3 and the server's ChangeCipherSpec and Finished in 1.2, does not go out.
+		// Sends do not fail any earlier, as output queued before the completion may still be on its way, such as the ChangeCipherSpec that a TLS 1.3 client sends in middlebox compatibility mode once it has its handshake keys (RFC 9846, Appendix E.4).
+		log.Logged = entry =>
+		{
+			if (entry.EventId is HandshakeCompleted)
+			{
+				end?.FailSends();
+			}
+		};
 		if (server)
 		{
 			serverOptions.LoggerFactory = factory;
-			serverOptions.CertificateValidator = FailingSendsOnceValidated(serverOptions.CertificateValidator);
 		}
 		else
 		{
 			clientOptions.LoggerFactory = factory;
-			clientOptions.CertificateValidator = FailingSendsOnceValidated(clientOptions.CertificateValidator);
 		}
 
-		// The clocks stand still, so that nothing but the flight that follows the completion goes out once the sends fail.
-		// The timers of the session run while the validation waits, and the round trip in memory sets them to their least: a DTLS 1.2 server resends its flight, which waits for the client's Finished, from 100 ms on, and a DTLS 1.3 client acknowledges the server's flight 25 ms after it arrived.
-		// One that came due as the validation ended would go out after the sends failed, and fail the handshake before it completed.
-		await using ProtocolTransports transports = new(protocol, clientOptions, serverOptions, new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() });
+		await using ProtocolTransports transports = new(protocol, clientOptions, serverOptions);
 		end = server ? transports.Server : transports.Client;
 		ProtocolTransport peer = server ? transports.Client : transports.Server;
 		Task<Exception?> peerHandshake = ProtocolTransports.CaptureAsync(peer.HandshakeAsync(cancellationToken));
@@ -727,15 +730,6 @@ public class LoggingTests : DtlsTestBase
 		await Assert.That(outcomes[1].Category).IsEqualTo(protocol.IsStream ? "Tls.TlsEngine" : "Tls.DtlsEngine");
 		await Assert.That(outcomes[1]["Reason"]).IsEqualTo(nameof(IOException));
 		await Assert.That(outcomes[1]["Alert"]).IsEqualTo("none");
-
-		ICertificateValidator FailingSendsOnceValidated(ICertificateValidator? inner)
-		{
-			return new TestValidators.Wrapping(inner ?? throw new InvalidOperationException("No validator."), (_, result) =>
-			{
-				end?.FailSends();
-				return result;
-			});
-		}
 	}
 
 	[Test]

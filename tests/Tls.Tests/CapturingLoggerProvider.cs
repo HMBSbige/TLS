@@ -10,6 +10,9 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
 
 	public IReadOnlyList<LogEntry> Entries => [.. _entries];
 
+	/// <summary>Runs with each entry once it is kept, on the thread that logs it.</summary>
+	public Action<LogEntry>? Logged { get; set; }
+
 	/// <summary>Creates a factory with the given minimum level for the caller to dispose.</summary>
 	public ILoggerFactory CreateFactory(LogLevel minimumLevel = LogLevel.Trace)
 	{
@@ -45,7 +48,9 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
 		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
 		{
 			IReadOnlyList<KeyValuePair<string, object?>> values = state as IReadOnlyList<KeyValuePair<string, object?>> ?? [];
-			provider._entries.Enqueue(new LogEntry(category, logLevel, eventId.Id, formatter(state, exception), exception, [.. values]));
+			LogEntry entry = new(category, logLevel, eventId.Id, formatter(state, exception), exception, [.. values]);
+			provider._entries.Enqueue(entry);
+			provider.Logged?.Invoke(entry);
 		}
 	}
 }
