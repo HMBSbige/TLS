@@ -107,7 +107,7 @@ public class Rfc5705ExporterTests : DtlsTestBase
 		List<WireMessage> server = PlaintextMessages(peers.Protocol, peers.ServerSent);
 		// The transcript starts at the ClientHello that the server answered with a ServerHello, in DTLS the one that carries the cookie (RFC 6347, Section 4.2.1).
 		WireMessage clientHello = client.FindLast(static message => message.Type is HandshakeType.ClientHello) ?? throw new InvalidOperationException("No ClientHello.");
-		List<WireMessage> transcript = [clientHello, .. server.Where(static message => message.Type is HandshakeType.ServerHello or HandshakeType.Certificate or HandshakeType.ServerKeyExchange or HandshakeType.ServerHelloDone), client.Single(static message => message.Type is HandshakeType.ClientKeyExchange)];
+		List<WireMessage> transcript = [clientHello, .. server.Where(static message => message.Type is HandshakeType.ServerHello or HandshakeType.Certificate or HandshakeType.CertificateStatus or HandshakeType.ServerKeyExchange or HandshakeType.ServerHelloDone), client.Single(static message => message.Type is HandshakeType.ClientKeyExchange)];
 		byte[] clientRandom = clientHello.Body.AsSpan(2, 32).ToArray();
 		byte[] serverRandom = transcript[1].Body.AsSpan(2, 32).ToArray();
 
