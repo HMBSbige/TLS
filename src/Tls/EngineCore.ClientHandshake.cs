@@ -1162,10 +1162,21 @@ internal sealed partial class EngineCore
 				}
 			}
 
-			// RFC 7627 is required: without it the master secret is not bound to the handshake.
+			// RFC 7627: without it the master secret is not bound to the handshake, so a resumption never goes on (Section 5.3), and a full handshake only where allowed (Section 5.2).
 			if (!extendedMasterSecret)
 			{
-				throw AlertException.HandshakeFailure("The server does not support the extended master secret.");
+				if (resumed || !Settings.AllowLegacyMainSecret)
+				{
+					throw AlertException.HandshakeFailure("The server does not support the extended master secret.");
+				}
+
+				// Section 5.4 disables the exporter, which SRTP takes its keys from (RFC 5764, Section 4.2).
+				if (_context.SrtpProfile is not null)
+				{
+					throw AlertException.HandshakeFailure("The server selected an SRTP profile without the extended master secret that exporting its keys needs.");
+				}
+
+				_context.LegacyMasterSecret = true;
 			}
 
 			// A server without secure renegotiation is unsafe even if nobody renegotiates (RFC 9325, Section 3.5).
@@ -1862,12 +1873,19 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>Caches the 1.2 ticket, which the server's Finished has authenticated, or else the session under its session ID.</summary>
-		//= 5077-3.3-4 5077-4-1 7925-7-4 9147-5.3-2
+		/// <remarks>
+		/// A session without the extended master secret is not offered again (RFC 7627, Section 5.3); as it exports nothing either, its master secret goes at once.
+		/// </remarks>
+		//= 5077-3.3-4 5077-4-1 7627-5.3-1 7627-5.3-2 7925-7-4 9147-5.3-2
 		private void CommitSession12()
 		{
 			NewSessionTicketMessage? ticket = _pendingTicket12;
 			_pendingTicket12 = null;
-			if (ticket is { Ticket.Length: > 0 })
+			if (_context.LegacyMasterSecret)
+			{
+				_context.EraseExporterSecrets();
+			}
+			else if (ticket is { Ticket.Length: > 0 })
 			{
 				_session._tickets.CacheTicket12(ticket, _serverSessionId);
 			}

@@ -86,9 +86,9 @@ public abstract class TlsEngineBase : IDisposable
 	/// <summary>Whether the handshake resumed an earlier session, from a ticket or, in (D)TLS 1.2, a session ID.</summary>
 	public bool IsResumed => Core.IsResumed;
 
-	/// <summary>Whether the keys derive from a secret that covers the handshake transcript (RFC 7627); true once the handshake completes.</summary>
+	/// <summary>Whether the keys derive from a secret that covers the transcript of the full handshake the session began with (RFC 7627); false until the handshake completes.</summary>
 	/// <remarks>
-	/// (D)TLS 1.2 requires the extended_master_secret extension from every peer.
+	/// (D)TLS 1.2 requires the extended_master_secret extension from every peer; only a client with <see cref="TlsClientOptionsBase.AllowLegacyMainSecret" /> takes a server without it, and then reports false.
 	/// (D)TLS 1.3 always hashes in the transcript, so it reports true as well (RFC 9846, Appendix E).
 	/// </remarks>
 	public bool UsesExtendedMainSecret => Core.UsesExtendedMainSecret;
@@ -391,7 +391,7 @@ public abstract class TlsEngineBase : IDisposable
 	/// <exception cref="ArgumentException">The label is too long, empty in (D)TLS 1.3, contains nonprintable or non-ASCII bytes, or is reserved.</exception>
 	/// <exception cref="ArgumentOutOfRangeException">The context exceeds 65535 bytes, or in (D)TLS 1.3 the destination exceeds 255 times the negotiated hash length.</exception>
 	/// <exception cref="InvalidOperationException">
-	/// The handshake is not complete, <see cref="CompleteKeyingMaterialExport" /> was called, or the call is reentrant (see <see cref="TlsEngineBase" />).
+	/// The handshake is not complete, the session lacks the extended master secret (<see cref="TlsClientOptionsBase.AllowLegacyMainSecret" />), <see cref="CompleteKeyingMaterialExport" /> was called, or the call is reentrant (see <see cref="TlsEngineBase" />).
 	/// </exception>
 	public void ExportKeyingMaterial(ReadOnlySpan<byte> label, ReadOnlySpan<byte> context, Span<byte> destination)
 	{

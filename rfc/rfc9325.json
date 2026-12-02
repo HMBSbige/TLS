@@ -507,7 +507,7 @@
 			"quote": "TLS 1.2 implementations MUST support the extended_master_secret extension defined in [RFC7627].",
 			"level": "MUST",
 			"applies": "both",
-			"note": "Both endpoints require the extended master secret and answer handshake_failure without it."
+			"note": "Both endpoints require the extended master secret and answer handshake_failure without it, but for the full handshakes that a client with `AllowLegacyMainSecret` completes without it (7627-5.2-5)."
 		},
 		{
 			"id": "9325-3.6-1",

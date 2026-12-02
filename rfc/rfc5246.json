@@ -872,7 +872,7 @@
 			"quote": "the client MAY abort the handshake",
 			"level": "MAY",
 			"applies": "client",
-			"note": "The client aborts when the server does not answer extended_master_secret or renegotiation_info."
+			"note": "The client aborts when the server does not answer renegotiation_info or extended_master_secret, but for the full handshakes that `AllowLegacyMainSecret` lets go on without the latter (7627-5.2-5)."
 		},
 		{
 			"id": "5246-7.4.1.2-11",
@@ -1845,7 +1845,7 @@
 			],
 			"quote": "The pre_master_secret should be deleted from memory once the master_secret has been computed.",
 			"applies": "both",
-			"note": "`HandshakeContext.DeriveKeys12` zeroes it as soon as the extended master secret is derived; the ECDHE shared secret that an ECDHE_PSK premaster secret was built from goes once its caller has installed the keys."
+			"note": "`HandshakeContext.DeriveKeys12` zeroes it as soon as the master secret is derived; the ECDHE shared secret that an ECDHE_PSK premaster secret was built from goes once its caller has installed the keys."
 		},
 		{
 			"id": "5246-A.5-C1",

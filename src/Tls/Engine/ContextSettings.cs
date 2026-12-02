@@ -90,6 +90,9 @@ internal sealed class ContextSettings
 	/// <summary>1.3 client authentication with the legacy RSASSA-PKCS1-v1_5 code points (RFC 9963).</summary>
 	public bool AllowLegacyRsaPkcs1ClientSignatures { get; init; }
 
+	/// <summary>Client: full 1.2 handshakes with a server that lacks extended_master_secret (RFC 7627, Section 5.2).</summary>
+	public bool AllowLegacyMainSecret { get; init; }
+
 	public bool CookieRequired { get; init; }
 
 	public bool IsStream { get; init; }
@@ -431,6 +434,7 @@ internal sealed class ContextSettings
 				ImportedPsks = importedPsks,
 				PskWithoutForwardSecrecy = options.UsePskWithoutForwardSecrecy,
 				AllowLegacyRsaPkcs1ClientSignatures = options.AllowLegacyRsaPkcs1ClientSignatures,
+				AllowLegacyMainSecret = options.AllowLegacyMainSecret,
 				UseGrease = options.UseGrease,
 				ClientHelloLayout = layout,
 				EchConfig = echConfig,

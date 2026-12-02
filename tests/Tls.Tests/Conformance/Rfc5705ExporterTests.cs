@@ -103,14 +103,23 @@ public class Rfc5705ExporterTests : DtlsTestBase
 	/// </summary>
 	internal static byte[] ExpectedExport(ProtocolPeers peers, HashAlgorithmName hash, byte[] premaster, byte[] label, byte[]? context, int length)
 	{
+		(byte[] randoms, byte[] sessionHash) = WireTranscript(peers, hash);
+		// RFC 7627, Section 4.
+		byte[] masterSecret = Tls12KeyDerivation.Prf(hash, premaster, "extended master secret"u8, sessionHash, 48);
+		byte[] seed = context is null ? randoms : [.. randoms, (byte)(context.Length >> 8), (byte)context.Length, .. context];
+		return Tls12KeyDerivation.Prf(hash, masterSecret, label, seed, length);
+	}
+
+	/// <summary>
+	/// The client and server randoms of a full 1.2 handshake of <paramref name="peers" /> without client authentication, and the hash of its messages on the wire through the ClientKeyExchange.
+	/// </summary>
+	internal static (byte[] Randoms, byte[] SessionHash) WireTranscript(ProtocolPeers peers, HashAlgorithmName hash)
+	{
 		List<WireMessage> client = PlaintextMessages(peers.Protocol, peers.ClientSent);
 		List<WireMessage> server = PlaintextMessages(peers.Protocol, peers.ServerSent);
 		// The transcript starts at the ClientHello that the server answered with a ServerHello, in DTLS the one that carries the cookie (RFC 6347, Section 4.2.1).
 		WireMessage clientHello = client.FindLast(static message => message.Type is HandshakeType.ClientHello) ?? throw new InvalidOperationException("No ClientHello.");
 		List<WireMessage> transcript = [clientHello, .. server.Where(static message => message.Type is HandshakeType.ServerHello or HandshakeType.Certificate or HandshakeType.CertificateStatus or HandshakeType.ServerKeyExchange or HandshakeType.ServerHelloDone), client.Single(static message => message.Type is HandshakeType.ClientKeyExchange)];
-		byte[] clientRandom = clientHello.Body.AsSpan(2, 32).ToArray();
-		byte[] serverRandom = transcript[1].Body.AsSpan(2, 32).ToArray();
-
 		using IncrementalHash sessionHash = IncrementalHash.CreateHash(hash);
 		foreach (WireMessage message in transcript)
 		{
@@ -118,9 +127,6 @@ public class Rfc5705ExporterTests : DtlsTestBase
 			sessionHash.AppendData(message.Body);
 		}
 
-		// RFC 7627, Section 4.
-		byte[] masterSecret = Tls12KeyDerivation.Prf(hash, premaster, "extended master secret"u8, sessionHash.GetHashAndReset(), 48);
-		byte[] seed = context is null ? [.. clientRandom, .. serverRandom] : [.. clientRandom, .. serverRandom, (byte)(context.Length >> 8), (byte)context.Length, .. context];
-		return Tls12KeyDerivation.Prf(hash, masterSecret, label, seed, length);
+		return ([.. clientHello.Body.AsSpan(2, 32), .. transcript[1].Body.AsSpan(2, 32)], sessionHash.GetHashAndReset());
 	}
 }

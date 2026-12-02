@@ -25,7 +25,7 @@
 					"So, the client should follow the guidelines in Section 5.4 to avoid dangerous usage scenarios.",
 					"the server should follow the guidelines in Section 5.4"
 				],
-				"reason": "These concern handshakes without the extended master secret, which the library never completes (7627-5.2-3)."
+				"reason": "These restate Section 5.4, whose requirements record what a full handshake without the extended master secret may be used for (7627-5.4-1, 7627-5.4-2); the library resumes no session without it (7627-5.3-1)."
 			}
 		]
 	},
@@ -35,8 +35,9 @@
 				"- **Effect of RFC 9846**: it renames the extension and keeps the PRF label, but does not restate the TLS 1.2 rules. RFC 9325 still requires the extension (9325-3.5-4), so no requirement is superseded.",
 				"- **How the RFC applies**:",
 				"  - Only (D)TLS 1.2 uses the extension.",
-				"  - Both endpoints require it and abort with handshake_failure without it, so every 1.2 session uses the extended master secret. The rules for sessions without it are not-applicable.",
-				"  - Resumption uses tickets that only the library's server issues, or its session cache, so every resumed session also has the extended master secret."
+				"  - Both endpoints require it and abort with handshake_failure without it. Only a client with `TlsClientOptionsBase.AllowLegacyMainSecret`, off by default, completes a full handshake with a server that lacks it.",
+				"  - Such a session derives the master secret as RFC 5246, Section 8.1 has it, exports no keying material, fails when the server selects an SRTP profile, and is never cached. `UsesExtendedMainSecret` is false for it.",
+				"  - A server resumes from tickets that only the library's server issues, or from its session cache, and a client caches only sessions with the extended master secret, so every resumed session has it. The rules for resuming a session without it are not-applicable."
 			]
 		}
 	],
@@ -49,7 +50,10 @@
 			"quote": "Clients and servers SHOULD NOT accept handshakes that do not use the extended master secret",
 			"level": "SHOULD NOT",
 			"applies": "both",
-			"note": "Both endpoints refuse it with handshake_failure."
+			"note": [
+				"Both endpoints refuse it with handshake_failure.",
+				"A client completes a full one only with `AllowLegacyMainSecret`, for servers that offer neither the extension nor (D)TLS 1.3; the session then exports no keying material and is not resumed (7627-5.4-1, 7627-5.3-1)."
+			]
 		},
 		{
 			"id": "7627-5.1-1",
@@ -113,7 +117,10 @@
 			"quote": "If a client receives a ServerHello without the extension, it SHOULD abort the handshake if it does not wish to interoperate with legacy servers.",
 			"level": "SHOULD",
 			"applies": "client",
-			"note": "The client aborts with handshake_failure, and an extension with data gets decode_error (`ExtensionRules.CheckAnswer`)."
+			"note": [
+				"The client aborts with handshake_failure, and an extension with data gets decode_error (`ExtensionRules.CheckAnswer`).",
+				"With `AllowLegacyMainSecret`, which says that it wishes to interoperate with such servers, it aborts only when the server also selects an SRTP profile (7627-5.4-2)."
+			]
 		},
 		{
 			"id": "7627-5.2-6",
@@ -123,8 +130,11 @@
 			"quote": "If the client and server choose to continue a full handshake without the extension, they MUST use the standard master secret derivation for the new session.",
 			"level": "MUST",
 			"applies": "both",
-			"status": "not-applicable",
-			"reason": "The library never continues without the extension, and has no standard master secret derivation."
+			"note": [
+				"Only a client with `AllowLegacyMainSecret` continues; the server never does (7627-5.2-3).",
+				"`HandshakeContext.DeriveKeys12` then computes the PRF over the premaster secret and the two randoms with the label \"master secret\" (RFC 5246, Section 8.1).",
+				"The test recomputes the client's Finished from the messages on the wire with that master secret."
+			]
 		},
 		{
 			"id": "7627-5.3-1",
@@ -134,8 +144,7 @@
 			"quote": "The client SHOULD NOT offer an abbreviated handshake to resume a session that does not use an extended master secret.",
 			"level": "SHOULD NOT",
 			"applies": "client",
-			"status": "not-applicable",
-			"reason": "Every session uses the extended master secret."
+			"note": "The client keeps neither the ticket nor the session ID of a session without the extended master secret (`EngineCore.ClientHandshake.CommitSession12`), so it has none to offer."
 		},
 		{
 			"id": "7627-5.3-2",
@@ -145,8 +154,7 @@
 			"quote": "Instead, it SHOULD offer a full handshake.",
 			"level": "SHOULD",
 			"applies": "client",
-			"status": "not-applicable",
-			"reason": "The same as 7627-5.3-1."
+			"note": "The client keeps no such session (7627-5.3-1), so it has none to offer in place of a full handshake."
 		},
 		{
 			"id": "7627-5.3-3",
@@ -240,8 +248,10 @@
 			"quote": "Hence, the client or server MUST NOT export any key material based on the new master secret for any subsequent application-level authentication.",
 			"level": "MUST NOT",
 			"applies": "both",
-			"status": "not-applicable",
-			"reason": "This concerns sessions without the extended master secret, which the library does not have; the exporter (`HandshakeContext.Export12`) uses only the extended master secret."
+			"note": [
+				"Only a client has such a session (7627-5.2-6).",
+				"Its `ExportKeyingMaterial` throws InvalidOperationException, and its master secret is erased as the handshake completes (`EngineCore.ClientHandshake.CommitSession12`)."
+			]
 		},
 		{
 			"id": "7627-5.4-2",
@@ -251,8 +261,11 @@
 			"quote": "In particular, it MUST disable [RFC5705] and any Extensible Authentication Protocol (EAP) relying on compound authentication",
 			"level": "MUST",
 			"applies": "both",
-			"status": "not-applicable",
-			"reason": "The same as 7627-5.4-1."
+			"note": [
+				"The exporter is disabled as 7627-5.4-1 says.",
+				"A handshake in which the server also selects an SRTP profile, whose keys come from the exporter (RFC 5764, Section 4.2), fails with handshake_failure.",
+				"The library implements no EAP method."
+			]
 		},
 		{
 			"id": "7627-5.4-3",
@@ -263,7 +276,7 @@
 			"level": "MUST NOT",
 			"applies": "both",
 			"status": "not-applicable",
-			"reason": "This concerns sessions without the extended master secret, and the library exposes neither verify_data nor tls-unique."
+			"reason": "This concerns the resumption of a session without the extended master secret, which the library never does (7627-5.3-1); it also exposes neither verify_data nor tls-unique."
 		},
 		{
 			"id": "7627-5.4-4",

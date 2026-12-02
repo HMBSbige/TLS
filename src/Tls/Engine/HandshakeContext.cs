@@ -75,6 +75,12 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	public bool Resumed { get; set; }
 
 	/// <summary>
+	/// 1.2: whether the server lacks extended_master_secret, which leaves the master secret unbound to the handshake.
+	/// Such a session exports no keying material and is not resumed (RFC 7627, Sections 5.3 and 5.4).
+	/// </summary>
+	public bool LegacyMasterSecret { get; set; }
+
+	/// <summary>
 	/// 1.3: whether an external PSK authenticates the session.
 	/// No certificate of either side then joins it, during or after the handshake, nor in a session resumed from it (RFC 9846, Appendix F.1).
 	/// </summary>
@@ -147,14 +153,23 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 
 	// ----- 1.2 -----
 
-	/// <summary>Derives the extended master secret (RFC 7627) and returns the epoch 1 keys.</summary>
-	//= 5246-8.1-C1 5487-2-1 7627-5.1-1 7627-6.2-1 9325-3.5-4
+	/// <summary>
+	/// Derives the master secret and returns the epoch 1 keys: the extended one over the session hash (RFC 7627, Section 4), or with <see cref="LegacyMasterSecret" /> the one over the randoms (RFC 5246, Section 8.1).
+	/// </summary>
+	//= 5246-8.1-C1 5487-2-1 7627-5.1-1 7627-5.2-6 7627-6.2-1 9325-3.5-4
 	public (RecordProtection Write, RecordProtection Read) DeriveKeys12(byte[] preMasterSecret)
 	{
 		CipherSuiteInfo suite = Suite;
-		byte[] sessionHash = Transcript.Hash(suite.Hash, Versions.V12);
 		_masterSecret = new byte[48];
-		HashFunctions.Prf(suite.Hash, preMasterSecret, "extended master secret"u8, sessionHash, [], _masterSecret);
+		if (LegacyMasterSecret)
+		{
+			HashFunctions.Prf(suite.Hash, preMasterSecret, "master secret"u8, ClientRandom, ServerRandom, _masterSecret);
+		}
+		else
+		{
+			HashFunctions.Prf(suite.Hash, preMasterSecret, "extended master secret"u8, Transcript.Hash(suite.Hash, Versions.V12), [], _masterSecret);
+		}
+
 		CryptographicOperations.ZeroMemory(preMasterSecret);
 		return CreateKeys12();
 	}

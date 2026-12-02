@@ -6212,13 +6212,13 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"note": [
-				"`TlsEngineBase.UsesExtendedMainSecret` is true once the handshake completes, and `DtlsTransport.ConnectionInfo` reports the same.",
-				"DTLS 1.2 endpoints refuse peers without EMS, and DTLS 1.3 reports true as this section says."
+				"`TlsEngineBase.UsesExtendedMainSecret` is true once a DTLS 1.3 handshake completes, as this section says, and `DtlsTransport.ConnectionInfo` reports the same.",
+				"In DTLS 1.2 it is false only for a client's session with a server without EMS, which `AllowLegacyMainSecret` permits; otherwise the endpoints refuse peers without EMS."
 			],
 			"tls": {
 				"note": [
-					"`TlsEngineBase.UsesExtendedMainSecret` is true once the handshake completes, and `TlsStream.ConnectionInfo` reports the same.",
-					"TLS 1.2 endpoints refuse peers without EMS, and TLS 1.3 reports true as this section says."
+					"`TlsEngineBase.UsesExtendedMainSecret` is true once a TLS 1.3 handshake completes, as this section says, and `TlsStream.ConnectionInfo` reports the same.",
+					"In TLS 1.2 it is false only for a client's session with a server without EMS, which `AllowLegacyMainSecret` permits; otherwise the endpoints refuse peers without EMS."
 				]
 			}
 		},

@@ -48,6 +48,15 @@ public abstract class TlsClientOptionsBase
 	//= 9963-3-5 9963-3-7
 	public bool AllowLegacyRsaPkcs1ClientSignatures { get; set; }
 
+	/// <summary>
+	/// (D)TLS 1.2: completes a full handshake with a server that lacks extended_master_secret (RFC 7627), on the master secret of RFC 5246, Section 8.1; off by default, as RFC 7627, Section 5.2 recommends.
+	/// </summary>
+	/// <remarks>
+	/// Such a session is not bound to its handshake: it exports no keying material, so the handshake fails when the server selects an SRTP profile, and it is never resumed (RFC 7627, Sections 5.3 and 5.4).
+	/// <see cref="TlsEngineBase.UsesExtendedMainSecret" /> is false for it.
+	/// </remarks>
+	public bool AllowLegacyMainSecret { get; set; }
+
 	/// <summary>Validates server certificates; null selects a PlatformCertificateValidator with the system's roots, without revocation checks.</summary>
 	/// <remarks>
 	/// <para>

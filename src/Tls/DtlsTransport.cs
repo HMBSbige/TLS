@@ -363,7 +363,7 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 	/// <exception cref="ArgumentException">The label is too long, empty in DTLS 1.3, contains nonprintable or non-ASCII bytes, or is reserved by TLS.</exception>
 	/// <exception cref="ArgumentOutOfRangeException">The context exceeds 65535 bytes, or in DTLS 1.3 the destination exceeds 255 times the negotiated hash length.</exception>
 	/// <exception cref="InvalidOperationException">
-	/// The handshake is not complete, <see cref="CompleteKeyingMaterialExport" /> was called, or the call comes from code that the transport runs within its own steps.
+	/// The handshake is not complete, the session lacks the extended master secret (<see cref="TlsClientOptionsBase.AllowLegacyMainSecret" />), <see cref="CompleteKeyingMaterialExport" /> was called, or the call comes from code that the transport runs within its own steps.
 	/// The exporter reads the session's secrets, so it is not a query.
 	/// </exception>
 	/// <exception cref="ObjectDisposedException">The transport is disposed.</exception>

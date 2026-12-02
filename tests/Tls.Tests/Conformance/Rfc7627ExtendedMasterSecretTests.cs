@@ -9,6 +9,7 @@ namespace Tls.Tests.Conformance;
 
 /// <summary>
 /// Both sides require the extended master secret in TLS 1.2 and DTLS 1.2, for full and abbreviated handshakes (RFC 7627, Sections 4 and 5; RFC 9325, Section 3.5).
+/// A client with AllowLegacyMainSecret alone takes a full handshake without it, under the limits of Sections 5.3 and 5.4.
 /// </summary>
 public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 {
@@ -37,6 +38,8 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		byte[]? premaster = null;
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.CipherSuites = [suite];
+		// Allowing a server without the extension changes nothing with a server that has it.
+		clientOptions.AllowLegacyMainSecret = true;
 		// The ECDHE shared secret, which is the premaster secret (RFC 8422, Section 5.10).
 		// The client holds it from the ServerKeyExchange until its ClientKeyExchange, which follows the validation of the server's certificate.
 		TlsEngineBase? validated = null;
@@ -124,7 +127,14 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		[Matrix(false, true)] bool fromServer,
 		[Matrix(false, true)] bool resuming)
 	{
-		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		// An abbreviated handshake aborts even where a full one may go on without the extension, which the default forbids.
+		if (resuming)
+		{
+			clientOptions.AllowLegacyMainSecret = true;
+		}
+
+		using ProtocolEndpoints endpoints = new(protocol, clientOptions, ServerOptions());
 		if (resuming)
 		{
 			endpoints.Connect().Dispose();
@@ -157,6 +167,70 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		await Assert.That(resumptionOffered).IsEqualTo(resuming);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.HandshakeFailure);
 		await Assert.That(peers.Client.IsResumed || peers.Server.IsResumed).IsFalse();
+	}
+
+	[Test]
+	[Covers("7627-5.2-6")]
+	[Covers("7627-5.3-1")]
+	[Covers("7627-5.3-2")]
+	[Covers("7627-5.4-1")]
+	[Covers("7627-5.4-2")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task ServerWithoutExtendedMasterSecret_WhenAllowed_GetsTheMasterSecretOfRfc5246WithoutExporterOrResumption(TestProtocol protocol)
+	{
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CipherSuites = [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256];
+		clientOptions.AllowLegacyMainSecret = true;
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptions());
+		ActWithoutExtendedMasterSecret(peers.Server);
+		// The ECDHE shared secret, which is the premaster secret (RFC 8422, Section 5.10), is held until the ClientKeyExchange is sent; the Finished is read before its record is protected.
+		byte[] premaster = [];
+		byte[] verifyData = [];
+		peers.Client.Core.OutgoingMessageFilter = (type, body) =>
+		{
+			if (type is HandshakeType.ClientKeyExchange)
+			{
+				premaster = [.. SharedSecret12Of(HandshakeContextOf(peers.Client)) ?? []];
+			}
+			else if (type is HandshakeType.Finished)
+			{
+				verifyData = body;
+			}
+
+			return body;
+		};
+
+		peers.Handshake();
+		(byte[] randoms, byte[] handshakeHash) = Rfc5705ExporterTests.WireTranscript(peers, HashAlgorithmName.SHA256);
+		// RFC 5246, Sections 8.1 and 7.4.9; without client authentication the client's Finished covers the messages through the ClientKeyExchange.
+		byte[] masterSecret = Tls12KeyDerivation.Prf(HashAlgorithmName.SHA256, premaster, "master secret"u8, randoms, 48);
+		byte[] expected = Tls12KeyDerivation.Prf(HashAlgorithmName.SHA256, masterSecret, "client finished"u8, handshakeHash, 12);
+
+		// 7627-5.2-6: "they MUST use the standard master secret derivation for the new session".
+		await Assert.That(Convert.ToHexString(verifyData)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(peers.Client.UsesExtendedMainSecret).IsFalse();
+		// 7627-5.4-1, 7627-5.4-2: such a session "MUST NOT export any key material" and "MUST disable [RFC5705]".
+		await Assert.That(() => peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, new byte[32])).Throws<InvalidOperationException>();
+		await Assert.That(peers.Client.Core.HoldsExporterSecret).IsFalse();
+		// 7627-5.3-1, 7627-5.3-2: the client keeps no such session, so it has none to offer in place of a full handshake.
+		await Assert.That(peers.Client.Core.NewSessions).IsEqualTo(0);
+	}
+
+	[Test]
+	[CoversIndirectly("7627-5.4-2")]
+	public async Task ServerWithoutExtendedMasterSecret_ThatSelectsSrtp_IsRefused()
+	{
+		DtlsClientOptions clientOptions = ClientOptions(TestProtocol.Dtls12);
+		clientOptions.AllowLegacyMainSecret = true;
+		clientOptions.SrtpProfiles = [DtlsSrtpProfile.AeadAes128Gcm];
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.SrtpProfiles = [DtlsSrtpProfile.AeadAes128Gcm];
+		using ProtocolPeers peers = new(TestProtocol.Dtls12, clientOptions, serverOptions);
+		ActWithoutExtendedMasterSecret(peers.Server);
+
+		// 7627-5.4-2 disables the exporter that SRTP takes its keys from (RFC 5764, Section 4.2), so the session could protect no media.
+		await Assert.That(Refusal(peers, peers.Client)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
 	}
 
 	[Test]
@@ -201,5 +275,12 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		{
 			return string.Join(",", UnprotectedAlerts(protocol, sent).Select(static alert => Convert.ToHexString(alert.Payload)));
 		}
+	}
+
+	/// <summary>Has a server of the library act as one without the extension: its ServerHello leaves it out, and it derives the master secret that RFC 5246, Section 8.1 has.</summary>
+	private static void ActWithoutExtendedMasterSecret(TlsEngineBase server)
+	{
+		server.Core.OutgoingMessageFilter = EditServerHelloExtensions(static extensions => Without(extensions, ExtensionType.ExtendedMasterSecret));
+		HandshakeContextOf(server).LegacyMasterSecret = true;
 	}
 }

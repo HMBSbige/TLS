@@ -35,7 +35,7 @@
 				"- **How the RFC applies**:",
 				"  - RFC 9147 obsoletes RFC 6347, but RFC 6347 still defines DTLS 1.2. Of its updates, RFC 8996 forbids DTLS 1.0 (5246-E.1-6) and RFC 10015 forbids the RSA and finite-field DH cipher suites (5246-9-1); see [rfc5246.md](rfc5246.md).",
 				"  - RFC 6347, Section 4.2 keeps the message formats, flows and logic of TLS 1.2, so RFC 5246 applies wherever DTLS 1.2 does not change it; its requirements on the library are in [rfc5246.md](rfc5246.md).",
-				"  - The library implements a DTLS 1.2 client and server with only AEAD cipher suites, ECDHE or PSK key exchange and null compression. It does not support renegotiation, so DTLS 1.2 has only epochs 0 and 1. Both endpoints require extended_master_secret, and the client requires renegotiation_info.",
+				"  - The library implements a DTLS 1.2 client and server with only AEAD cipher suites, ECDHE or PSK key exchange and null compression. It does not support renegotiation, so DTLS 1.2 has only epochs 0 and 1. Both endpoints require extended_master_secret, but for the full handshakes that a client with `AllowLegacyMainSecret` completes without it (7627-5.2-5), and the client requires renegotiation_info.",
 				"  - `DtlsEngine` is a state machine without I/O, `DtlsTransport` serves one peer, and `DtlsListener` serves many clients on one UDP socket."
 			]
 		}

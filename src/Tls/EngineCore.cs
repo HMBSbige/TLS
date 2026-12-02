@@ -205,7 +205,7 @@ internal sealed partial class EngineCore : IDisposable
 	internal int NewSessionNotifications => _tickets.NewSessions + _tickets.ZeroLifetimeTickets;
 
 	//= 9846-E-6
-	public bool UsesExtendedMainSecret => IsHandshakeComplete;
+	public bool UsesExtendedMainSecret => IsHandshakeComplete && !_context.LegacyMasterSecret;
 
 	//= 6066-4-7 6066-11.2-C1 6347-4.1.1-1 6347-4.1.1-2 6347-4.1.1.1-5 8449-4-1 9147-4.3-2 9147-4.3-3 9147-4.4-4 9147-4.4-5 9147-4.4-6 9846-5.2-1
 	//= 9846-5.4-7
@@ -1187,12 +1187,17 @@ internal sealed partial class EngineCore : IDisposable
 		IsKeyingMaterialExportComplete = true;
 	}
 
-	//= 5705-4-1 5705-6-1 5764-5.1-1 9846-7.5-1 9846-F.1.4-1 9846-F.1.4-2
+	//= 5705-4-1 5705-6-1 5764-5.1-1 7627-5.4-1 7627-5.4-2 9846-7.5-1 9846-F.1.4-1 9846-F.1.4-2
 	private void ExportKeyingMaterialCore(ReadOnlySpan<byte> label, byte[]? context, Span<byte> destination)
 	{
 		using CallEntry entry = EnterCall();
 		ThrowIfUnavailable();
 		EnsureHandshakeComplete();
+		if (_context.LegacyMasterSecret)
+		{
+			throw new InvalidOperationException("A session without the extended master secret exports no keying material (RFC 7627, Section 5.4).");
+		}
+
 		if (IsKeyingMaterialExportComplete)
 		{
 			throw new InvalidOperationException("The keying material export is complete; the secrets it derives from are erased.");
