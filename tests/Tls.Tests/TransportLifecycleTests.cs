@@ -1737,6 +1737,12 @@ public class TransportLifecycleTests : DtlsTestBase
 		try
 		{
 			await validating.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+			// A TLS 1.3 client sends the dummy ChangeCipherSpec of middlebox compatibility mode while it validates (RFC 9846, Appendix E.4); a send of it that failed would fail the handshake before it is given up.
+			if (protocol.IsStream && protocol.Versions is DtlsProtocols.Dtls13)
+			{
+				await ChangeCipherSpecSentAsync(transports.Client, cancellationToken).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+			}
+
 			// The connection breaks under the client: its writes wait without end, as when the peer stopped reading, or fail.
 			if (hangs)
 			{
@@ -1760,6 +1766,14 @@ public class TransportLifecycleTests : DtlsTestBase
 			release.Release();
 			await transports.Server.DisposeAsync();
 			await serverHandshake;
+		}
+
+		static async Task ChangeCipherSpecSentAsync(ProtocolTransport client, CancellationToken cancellationToken)
+		{
+			while (!Array.Exists(client.Sent, static write => write is [(byte)ContentType.ChangeCipherSpec, ..]))
+			{
+				await Task.Delay(10, cancellationToken);
+			}
 		}
 	}
 
