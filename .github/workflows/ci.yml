@@ -146,6 +146,8 @@ jobs:
         with:
           package-runtimes: true
       - run: dotnet test -c Release
+        env:
+          RunAnalyzersDuringBuild: false
 
   # Tls.Tests with the ClientHello extensions permuted for each handshake of every client whose options set no layout, which shows that no part of a handshake depends on their order.
   # Tests that pin the library's extension order skip this run.
@@ -159,3 +161,5 @@ jobs:
         with:
           package-runtimes: true
       - run: dotnet test --project tests/Tls.Tests -c Release
+        env:
+          RunAnalyzersDuringBuild: false
