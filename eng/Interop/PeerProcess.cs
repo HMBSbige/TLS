@@ -36,8 +36,6 @@ internal sealed class PeerProcess : IAsyncDisposable
 			RedirectStandardOutput = true,
 			RedirectStandardError = true,
 			StandardInputEncoding = new UTF8Encoding(false),
-			StandardOutputEncoding = Encoding.Latin1,
-			StandardErrorEncoding = Encoding.Latin1,
 			WorkingDirectory = launch.WorkingDirectory
 		};
 		_process = new Process { StartInfo = start, EnableRaisingEvents = true };
@@ -61,7 +59,7 @@ internal sealed class PeerProcess : IAsyncDisposable
 		}
 
 		_process.StandardInput.AutoFlush = true;
-		_readers = Task.WhenAll(PumpAsync(_process.StandardOutput, _output), PumpAsync(_process.StandardError, _errors));
+		_readers = Task.WhenAll(PumpAsync(_process.StandardOutput.BaseStream, _output), PumpAsync(_process.StandardError.BaseStream, _errors));
 	}
 
 	public PeerLaunch Launch { get; }
@@ -233,17 +231,18 @@ internal sealed class PeerProcess : IAsyncDisposable
 		}
 	}
 
-	private async Task PumpAsync(StreamReader reader, StringBuilder text)
+	/// <remarks>A StreamReader that fills its buffer reads on before it returns, which holds back what it read until the peer prints more.</remarks>
+	private async Task PumpAsync(Stream stream, StringBuilder text)
 	{
-		char[] buffer = new char[16 * 1024];
+		byte[] buffer = new byte[16 * 1024];
 		try
 		{
 			int read;
-			while ((read = await reader.ReadAsync(buffer)) > 0)
+			while ((read = await stream.ReadAsync(buffer)) > 0)
 			{
 				lock (_gate)
 				{
-					text.Append(buffer, 0, read);
+					text.Append(Encoding.Latin1.GetString(buffer, 0, read));
 				}
 
 				Signal();
