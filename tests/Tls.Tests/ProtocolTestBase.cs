@@ -13,9 +13,23 @@ public abstract class ProtocolTestBase : IDisposable
 	protected static readonly byte[] PskKey = "0123456789abcdef0123456789abcdef"u8.ToArray();
 
 	protected readonly X509Certificate2 Cert = TestCertificateFactory.CreateEcdsaSelfSigned();
+	private readonly Lazy<TrustAnchorCertificateValidator> _fixtureTrust;
+
+	protected ProtocolTestBase()
+	{
+		_fixtureTrust = new(() => TestValidators.TrustAnchor(TestCredentials.Decode(Cert)));
+	}
+
+	/// <summary>Validates the local fixture without calling the platform chain builder for every handshake.</summary>
+	protected ICertificateValidator FixtureTrust => _fixtureTrust.Value;
 
 	public void Dispose()
 	{
+		if (_fixtureTrust.IsValueCreated)
+		{
+			_fixtureTrust.Value.Dispose();
+		}
+
 		Cert.Dispose();
 		GC.SuppressFinalize(this);
 	}
@@ -35,7 +49,7 @@ public abstract class ProtocolTestBase : IDisposable
 	/// <summary>A client of the versions of <paramref name="protocol" /> that trusts <see cref="Cert" />.</summary>
 	protected DtlsClientOptions ClientOptions(TestProtocol protocol)
 	{
-		return new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(Cert), EnabledProtocols = protocol.Versions };
+		return new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = FixtureTrust, EnabledProtocols = protocol.Versions };
 	}
 
 	/// <summary>A server of both versions with <see cref="Cert" />.</summary>

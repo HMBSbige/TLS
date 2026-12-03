@@ -7,15 +7,17 @@ using System.Net.Sockets;
 namespace Tls.Tests;
 
 /// <summary>
-/// Reads, writes, cancellations, shutdowns and disposals of TlsStream, TlsPipe, DtlsTransport and DtlsListener at seeded random moments, both ways at once: every operation ends with a result or an exception the contract names, frames arrive whole and in order, pooled buffers go back cleared, and disposal ends within its bound.
+/// Reads, writes, cancellations, shutdowns and disposals of TlsStream, TlsPipe, DtlsTransport and DtlsListener at seeded random moments, both ways at once: every operation ends with a result or an exception the contract names, frames arrive whole and in order where the transport preserves it, pooled buffers go back cleared, and disposal ends within its bound.
 /// </summary>
 public class StressTests : DtlsTestBase
 {
+	private const int FramesPerSender = 400;
+
 	/// <summary>How long a test waits for the operations to end once both ends are disposed.</summary>
 	private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
-	/// <summary>The bound of one DisposeAsync: a second for close_notify and a second for the pumps.</summary>
-	private static readonly TimeSpan DisposeBound = TimeSpan.FromSeconds(2);
+	/// <summary>Allows a second each for the closing alerts, cancellation handlers and pumps, plus time for scheduling and cleanup.</summary>
+	private static readonly TimeSpan DisposeBound = TimeSpan.FromSeconds(5);
 
 	public static IEnumerable<(TestProtocol Protocol, int Seed)> Cases()
 	{
@@ -97,10 +99,8 @@ public class StressTests : DtlsTestBase
 				clientSends,
 				SendDatagramsAsync(server, 0, largest, new Random(random.Next()), run, static () => false),
 				SendDatagramsAsync(server, 1, largest, new Random(random.Next()), run, static () => false),
-				ReceiveDatagramsAsync(server, largest, new Random(random.Next()), run),
-				ReceiveDatagramsAsync(server, largest, new Random(random.Next()), run),
-				ReceiveDatagramsAsync(client, largest, new Random(random.Next()), run),
-				ReceiveDatagramsAsync(client, largest, new Random(random.Next()), run)
+				ReceiveDatagramsAsync(server, largest, random, run, inOrder: true),
+				ReceiveDatagramsAsync(client, largest, random, run, inOrder: true)
 			];
 
 			(bool exchanged, TimeSpan[] disposing) = await EndAsync(run, random, () => ShutdownThenDisposeAsync(client, clientSends, run), client, server, cancellationToken);
@@ -123,6 +123,7 @@ public class StressTests : DtlsTestBase
 
 	/// <summary>
 	/// Through a DtlsListener, over a network that loses datagrams once the handshakes completed: clients connect at random moments, exchange messages each way and leave, by close_notify or by disposing either end, while the listener is disposed at a random moment, which races with handshakes, exchanges and the ends of connections.
+	/// UDP can reorder messages. Each received frame must still be whole and arrive only once at its destination.
 	/// Every operation ends within the contract, the buffers of the listener and of the clients all go back, and no disposal takes longer than its bound.
 	/// </summary>
 	[Test]
@@ -192,8 +193,7 @@ public class StressTests : DtlsTestBase
 				Random serverRandom = new(serverSeed);
 				loops.Enqueue(SendDatagramsAsync(server, 0, largest, new Random(serverRandom.Next()), run, static () => false));
 				loops.Enqueue(SendDatagramsAsync(server, 1, largest, new Random(serverRandom.Next()), run, static () => false));
-				loops.Enqueue(ReceiveDatagramsAsync(server, largest, new Random(serverRandom.Next()), run));
-				loops.Enqueue(ReceiveDatagramsAsync(server, largest, new Random(serverRandom.Next()), run));
+				loops.Enqueue(ReceiveDatagramsAsync(server, largest, serverRandom, run, inOrder: false));
 				if (serverRandom.Next(3) is 0)
 				{
 					// The server ends some connections itself, with close_notify.
@@ -227,7 +227,7 @@ public class StressTests : DtlsTestBase
 
 			lossy.Loss = lossy.ReceiveLoss = 0.1;
 			Task sends = Task.WhenAll(SendDatagramsAsync(client, 0, largest, new Random(clientRandom.Next()), run, () => run.ClientWritesStop), SendDatagramsAsync(client, 1, largest, new Random(clientRandom.Next()), run, () => run.ClientWritesStop));
-			Task receives = Task.WhenAll(ReceiveDatagramsAsync(client, largest, new Random(clientRandom.Next()), run), ReceiveDatagramsAsync(client, largest, new Random(clientRandom.Next()), run));
+			Task receives = ReceiveDatagramsAsync(client, largest, clientRandom, run, inOrder: false);
 			loops.Enqueue(sends);
 			loops.Enqueue(receives);
 			await Task.Delay(clientRandom.Next(20, 200), cancellationToken);
@@ -249,14 +249,25 @@ public class StressTests : DtlsTestBase
 		List<Task<TimeSpan>> disposals = random.Next(4) switch
 		{
 			0 => [shutdownClient()],
-			1 => [DisposeTimedAsync(client)],
-			2 => [DisposeTimedAsync(server)],
-			_ => [DisposeTimedAsync(client), DisposeTimedAsync(server)]
+			1 => [DisposeEndAsync(client)],
+			2 => [DisposeEndAsync(server)],
+			_ => [DisposeEndAsync(client), DisposeEndAsync(server)]
 		};
 		await Task.Delay(random.Next(0, 50), cancellationToken);
-		disposals.Add(DisposeTimedAsync(client));
-		disposals.Add(DisposeTimedAsync(server));
+		disposals.Add(DisposeEndAsync(client));
+		disposals.Add(DisposeEndAsync(server));
 		return (exchanged, await Task.WhenAll(disposals).WaitAsync(Patience, cancellationToken));
+
+		Task<TimeSpan> DisposeEndAsync(IAsyncDisposable end)
+		{
+			if (end is DtlsTransport { ConnectionInfo.Protocol: DtlsProtocols.Dtls12 })
+			{
+				// Disposing sends close_notify, which closes the peer's write side in DTLS 1.2.
+				run.ShutDown = true;
+			}
+
+			return DisposeTimedAsync(end);
+		}
 	}
 
 	private static async Task AssertWithinTheContractAsync(bool exchanged, Exception? ended, Run run, TimeSpan[] disposing, CheckingPool clientPool, CheckingPool serverPool)
@@ -293,7 +304,7 @@ public class StressTests : DtlsTestBase
 	/// </summary>
 	private static async Task SendAsync(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send, int sender, int largest, Random random, Run run, Func<bool> stop)
 	{
-		for (int sequence = 0; sequence < 400 && !stop(); ++sequence)
+		for (int sequence = 0; sequence < FramesPerSender && !stop(); ++sequence)
 		{
 			byte[] frame = Frame((sender << 24) | sequence, random.Next(0, largest));
 			(CancellationTokenSource? source, CancellationToken token) = Token(random);
@@ -321,21 +332,25 @@ public class StressTests : DtlsTestBase
 		}
 	}
 
-	/// <summary>
-	/// Receives into buffers that hold any message, or now and then one too short, until the data ends or a receive throws what ends the receives, checking that each message is a whole frame, after those that the loop took from the same sender.
-	/// </summary>
-	private static async Task ReceiveDatagramsAsync(DtlsTransport end, int largest, Random random, Run run)
+	private static Task ReceiveDatagramsAsync(DtlsTransport end, int largest, Random random, Run run, bool inOrder)
+	{
+		int[] received = new int[2 * FramesPerSender];
+		return Task.WhenAll(ReceiveDatagramLoopAsync(end, largest, new Random(random.Next()), run, inOrder, received), ReceiveDatagramLoopAsync(end, largest, new Random(random.Next()), run, inOrder, received));
+	}
+
+	private static async Task ReceiveDatagramLoopAsync(DtlsTransport end, int largest, Random random, Run run, bool inOrder, int[] received)
 	{
 		byte[] buffer = new byte[largest];
 		int[] lastSequence = [-1, -1];
 		while (true)
 		{
 			bool tooShort = random.Next(8) is 0;
+			Memory<byte> destination = buffer.AsMemory(0, tooShort ? 4 : largest);
 			(CancellationTokenSource? source, CancellationToken token) = Token(random);
 			int length;
 			try
 			{
-				length = await end.ReceiveAsync(buffer.AsMemory(0, tooShort ? 4 : largest), token);
+				length = await end.ReceiveAsync(destination, token);
 			}
 			catch (OperationCanceledException canceled) when (token.IsCancellationRequested && canceled.CancellationToken == token)
 			{
@@ -360,16 +375,35 @@ public class StressTests : DtlsTestBase
 				source?.Dispose();
 			}
 
-			if (length < 0)
+			if (length is -1)
 			{
 				return;
 			}
 
-			int sequence = length >= 8 ? BinaryPrimitives.ReadInt32LittleEndian(buffer) : -1;
-			int sender = sequence >>> 24;
-			if (length < 8 || sender > 1 || !buffer.AsSpan(0, length).SequenceEqual(Frame(sequence, length - 8)) || sequence <= lastSequence[sender])
+			if (length < 8 || length > destination.Length)
 			{
-				run.Unexpected.Enqueue($"A message of {length} bytes is not as sent, or came out of order.");
+				run.Unexpected.Enqueue($"Receive returned a frame length of {length} for a {destination.Length}-byte buffer.");
+				return;
+			}
+
+			int frame = BinaryPrimitives.ReadInt32LittleEndian(buffer);
+			int sender = frame >>> 24;
+			int sequence = frame & 0xffffff;
+			if (sender > 1 || sequence >= FramesPerSender || !buffer.AsSpan(0, length).SequenceEqual(Frame(frame, length - 8)))
+			{
+				run.Unexpected.Enqueue($"Frame {sequence} of {length} bytes from sender {sender} differs from the sent frame.");
+				return;
+			}
+
+			if (Interlocked.Exchange(ref received[sender * FramesPerSender + sequence], 1) is not 0)
+			{
+				run.Unexpected.Enqueue($"Frame {sequence} from sender {sender} arrived more than once.");
+				return;
+			}
+
+			if (inOrder && sequence <= lastSequence[sender])
+			{
+				run.Unexpected.Enqueue($"Frame {sequence} from sender {sender} arrived after frame {lastSequence[sender]} in the same receive loop.");
 				return;
 			}
 

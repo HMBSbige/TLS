@@ -13,7 +13,7 @@ public abstract class DtlsTestBase : ProtocolTestBase
 
 	protected DtlsClientOptions ClientOptions(DtlsProtocols protocols = AllProtocols)
 	{
-		return new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(Cert), EnabledProtocols = protocols };
+		return new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = FixtureTrust, EnabledProtocols = protocols };
 	}
 
 	protected DtlsServerOptions ServerOptions(DtlsProtocols protocols = AllProtocols)

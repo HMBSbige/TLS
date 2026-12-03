@@ -2,6 +2,7 @@ using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
@@ -73,7 +74,7 @@ public class ListenerTests : DtlsTestBase
 		List<DtlsTransport> transports = [];
 		try
 		{
-			List<Task<int>> exchanges = [];
+			List<Task> exchanges = [];
 			for (int index = 0; index < connections; ++index)
 			{
 				// One client at a time, so that the connection accepted next is its own.
@@ -81,12 +82,10 @@ public class ListenerTests : DtlsTestBase
 				transports.Add(client);
 				DtlsTransport server = await listener.AcceptAsync(cancellationToken);
 				transports.Add(server);
-				exchanges.Add(EchoAsync(client, server, roundTrips, cancellationToken));
+				exchanges.Add(EchoAsync(client, server, index, roundTrips, cancellationToken));
 			}
 
-			// The servers answer at once over the listener's socket, whose sends overlap, and every answer arrives.
-			int[] answered = await Task.WhenAll(exchanges);
-			await Assert.That(answered).All(static count => count is roundTrips);
+			await Task.WhenAll(exchanges);
 		}
 		finally
 		{
@@ -97,23 +96,60 @@ public class ListenerTests : DtlsTestBase
 		}
 	}
 
-	/// <summary>Has <paramref name="server" /> answer <paramref name="roundTrips" /> messages of <paramref name="client" />; returns the answers that came back whole.</summary>
-	private static async Task<int> EchoAsync(DtlsTransport client, DtlsTransport server, int roundTrips, CancellationToken cancellationToken)
+	/// <summary>Checks each round trip and resends a request if UDP loses it or its answer.</summary>
+	private static async Task EchoAsync(DtlsTransport client, DtlsTransport server, int connection, int roundTrips, CancellationToken cancellationToken)
 	{
+		const int attempts = 5;
 		byte[] message = new byte[64];
 		byte[] buffer = new byte[2048];
-		int answered = 0;
-		for (int index = 0; index < roundTrips; ++index)
+		BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(sizeof(int)), connection);
+		for (int sequence = 0; sequence < roundTrips; ++sequence)
 		{
-			message[0] = (byte)index;
-			await client.SendAsync(message, cancellationToken);
-			int length = await server.ReceiveAsync(buffer, cancellationToken);
-			await server.SendAsync(buffer.AsMemory(0, length), cancellationToken);
-			length = await client.ReceiveAsync(buffer, cancellationToken);
-			answered += buffer.AsSpan(0, length).SequenceEqual(message) ? 1 : 0;
+			BinaryPrimitives.WriteInt32LittleEndian(message, sequence);
+			for (int attempt = 1; ; ++attempt)
+			{
+				using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(1), cancellationToken);
+				try
+				{
+					await client.SendAsync(message, timeout.Token);
+					await ReceiveEchoAsync(server, message, buffer, sequence, timeout.Token);
+					await server.SendAsync(buffer.AsMemory(0, message.Length), timeout.Token);
+					await ReceiveEchoAsync(client, message, buffer, sequence, timeout.Token);
+					break;
+				}
+				catch (OperationCanceledException exception) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+				{
+					if (attempt is attempts)
+					{
+						throw new TimeoutException($"Connection {connection} did not complete round trip {sequence} after {attempts} attempts.", exception);
+					}
+				}
+			}
 		}
+	}
 
-		return answered;
+	private static async Task ReceiveEchoAsync(DtlsTransport end, byte[] message, byte[] buffer, int sequence, CancellationToken cancellationToken)
+	{
+		while (true)
+		{
+			int length = await end.ReceiveAsync(buffer, cancellationToken);
+			if (length != message.Length || !buffer.AsSpan(sizeof(int), length - sizeof(int)).SequenceEqual(message.AsSpan(sizeof(int))))
+			{
+				throw new InvalidDataException($"An invalid echo frame arrived during round trip {sequence}.");
+			}
+
+			int received = BinaryPrimitives.ReadInt32LittleEndian(buffer);
+			if (received == sequence)
+			{
+				return;
+			}
+
+			if (received < 0 || received > sequence)
+			{
+				throw new InvalidDataException($"Echo frame {received} arrived during round trip {sequence}.");
+			}
+			// A delayed copy of a retried frame can arrive after its round trip finished.
+		}
 	}
 
 	[Test]
@@ -1019,11 +1055,12 @@ public class ListenerTests : DtlsTestBase
 		TaskCompletionSource selecting = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		using DtlsConfiguration routing = PausingServerContext(selecting, loggerFactory);
 		CheckingPool pool = new();
-		await using DtlsListener listener = DtlsListener.Listen(AnyPort, routing);
+		IPEndPoint loopback = Socket.OSSupportsIPv6 ? new(IPAddress.IPv6Loopback, 0) : AnyPort;
+		await using DtlsListener listener = DtlsListener.Listen(loopback, routing);
 		listener.DatagramPool = pool;
 		try
 		{
-			using UdpClient udp = new(AnyPort);
+			using UdpClient udp = new(loopback);
 			UdpDatagramTransport path = new(udp, listener.LocalEndPoint);
 			using DtlsEngine client = ClientEngine();
 			// The ClientHello with the cookie starts a connection, whose handshake waits for the selector, during which its transport reads nothing.

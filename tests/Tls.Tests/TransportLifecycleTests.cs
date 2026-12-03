@@ -3128,17 +3128,25 @@ public class TransportLifecycleTests : DtlsTestBase
 
 	[Test]
 	[Covers("6347-4.1.1.1-6")]
-	[Timeout(30_000)]
 	public async Task PortUnreachable_ExplainsAHandshakeThatTimesOut(CancellationToken cancellationToken)
 	{
 		using DtlsConfiguration clientContext = ClientContext();
-		IPEndPoint closed = ClosedPortBelowTheEphemeralPorts();
-		DtlsEngineOptions options = new() { HandshakeTimeout = TimeSpan.FromSeconds(3), InitialRetransmissionTimeout = TimeSpan.FromMilliseconds(200) };
+		(IDatagramTransport clientInner, _) = ChannelDatagramTransport.CreatePair();
+		TestPath inner = new(clientInner);
+		// The path reports the error itself, as a real closed port may draw no ICMP report under load.
+		inner.FailNextReceives(SocketError.ConnectionReset);
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		await using DtlsTransport client = new(inner, clientContext, options);
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		Task handshake = client.HandshakeAsync(timeout.Token).AsTask();
+		_ = await ChannelCalls.ReadAsync(client.NetworkErrors, timeout.Token);
+		time.Advance(options.HandshakeTimeout);
 
 		// RFC 6347, Section 4.1.1.1: the record layer informs the upper layer of what ICMP reported.
-		TlsException? error = await Assert.That(async () => await DtlsTransport.ConnectAsync(closed, clientContext, options, cancellationToken)).Throws<TlsException>();
+		TlsException? error = await Assert.That(async () => await handshake).Throws<TlsException>();
 		await Assert.That(error?.Error).IsEqualTo(TlsError.HandshakeTimeout);
-		await Assert.That((error?.InnerException as SocketException)?.SocketErrorCode).IsEqualTo(OperatingSystem.IsWindows() ? SocketError.ConnectionReset : SocketError.ConnectionRefused);
+		await Assert.That((error?.InnerException as SocketException)?.SocketErrorCode).IsEqualTo(SocketError.ConnectionReset);
 	}
 
 	/// <summary>

@@ -12,7 +12,7 @@ namespace Tls.Tests.Conformance;
 /// </summary>
 /// <remarks>
 /// <para>
-/// These clients validate with a PlatformCertificateValidator, which takes no stapled response, so they send no status_request, and the tests add one to their ClientHellos.
+/// These clients' certificate validators ignore stapled responses, so the clients send no status_request, and the tests add one to their ClientHellos.
 /// Such a client still refuses what answers it, as it asked for nothing itself: a 1.3 server's Certificate goes to it without its extensions, which completes the handshake, and a 1.2 client refuses the ServerHello, after the server has sent its whole flight.
 /// </para>
 /// <para>
