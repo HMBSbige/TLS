@@ -1,4 +1,5 @@
 using RfcTrace;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -123,7 +124,7 @@ internal static class Program
 				return [.. active];
 			}
 		}, paths);
-		Parallel.For(0, targets.Count, new ParallelOptions { MaxDegreeOfParallelism = parallel }, index =>
+		ForEachTarget(targets.Count, parallel, index =>
 		{
 			FuzzTarget target = targets[index];
 			MutationalRun run = new(target, seed, TimeSpan.FromSeconds(seconds), runs, slow, Path.Combine(paths.Failures, Targets.FileName(target)), paths.Root);
@@ -148,6 +149,12 @@ internal static class Program
 		});
 
 		return Report.Finish(paths.Output, paths.Root, "built-in", [.. results], recording.Warnings);
+	}
+
+	/// <summary>Hands each worker one target at a time: Parallel.For hands out ranges of indexes, which leaves targets waiting for a busy worker while others are idle.</summary>
+	private static void ForEachTarget(int count, int parallel, Action<int> run)
+	{
+		Parallel.ForEach(Partitioner.Create(Enumerable.Range(0, count), EnumerablePartitionerOptions.NoBuffering), new ParallelOptions { MaxDegreeOfParallelism = parallel }, run);
 	}
 
 	/// <summary>Runs on a thread of its own, as allocations are counted per thread and a pool thread may run other work between inputs.</summary>
@@ -193,7 +200,7 @@ internal static class Program
 		LibFuzzerRunner runner = new(paths);
 		runner.Prepare();
 		TargetResult[] results = new TargetResult[targets.Count];
-		Parallel.For(0, targets.Count, new ParallelOptions { MaxDegreeOfParallelism = parallel }, index =>
+		ForEachTarget(targets.Count, parallel, index =>
 		{
 			FuzzTarget target = targets[index];
 			results[index] = runner.Run(target, [.. target.Seeds(recording), .. Stored(paths, target)], TimeSpan.FromSeconds(seconds), workers);
