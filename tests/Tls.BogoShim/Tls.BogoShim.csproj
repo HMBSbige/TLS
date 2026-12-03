@@ -4,6 +4,15 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
 
+  <!--
+    The runner starts the shim once per test, and a NativeAOT executable that loads no ICU starts much faster than one that the JIT compiles.
+    As in Tls.NativeAotSmoke, the property is set only with a runtime, so that a build of the solution does not restore ILC.
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../../src/Tls/Tls.csproj" />
   </ItemGroup>

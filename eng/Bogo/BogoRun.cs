@@ -22,6 +22,9 @@ internal sealed class BogoRun(BogoPaths paths, RunOptions options)
 	/// <summary>Makes the shim write its catalog of capabilities (Capabilities.Flag).</summary>
 	private const string CatalogFlag = "-bogo-capabilities";
 
+	/// <summary>How long the runner waits for a silent shim, 15 seconds by default, which many of the expected DTLS failures wait out.</summary>
+	private const string IdleTimeout = "5s";
+
 	/// <summary>
 	/// The variables by which the runner runs one shard of its selection (ssl/test/runner/sharding.go): those of a sharding harness, and their RUNNER_ forms, which the runner moves them to at startup and reads.
 	/// </summary>
@@ -102,9 +105,9 @@ internal sealed class BogoRun(BogoPaths paths, RunOptions options)
 		Console.WriteLine("Building the runner");
 		await ChildProcess.RunAsync("go", ["test", "-c", "-o", paths.Runner, "./ssl/test/runner"], paths.Checkout, cancellationToken);
 		Console.WriteLine("Building the shim");
-		await ChildProcess.RunAsync("dotnet", ["build", paths.ShimProject, "-c", options.Configuration, "--nologo", "-v", "quiet"], cancellationToken: cancellationToken);
+		await ChildProcess.RunAsync("dotnet", ["publish", paths.ShimProject, "-c", options.Configuration, "-r", RuntimeInformation.RuntimeIdentifier, "-o", paths.ShimOutput, "--nologo", "-v", "quiet"], cancellationToken: cancellationToken);
 
-		string shim = paths.Shim(options.Configuration);
+		string shim = paths.Shim;
 		await File.WriteAllTextAsync(paths.Catalog, await ChildProcess.ReadAsync(shim, [CatalogFlag], cancellationToken: cancellationToken) + "\n", cancellationToken);
 
 		Console.WriteLine("Listing the tests and what they lack");
@@ -134,7 +137,7 @@ internal sealed class BogoRun(BogoPaths paths, RunOptions options)
 	{
 		File.Delete(results);
 		Directory.CreateDirectory(paths.Temp);
-		List<string> common = ["-test.run", "TestAll", "-test.timeout", "0", "-shim-path", shim, "-shim-config", paths.Config, "-test", options.Selection, "-num-workers", options.Workers.ToString(CultureInfo.InvariantCulture), "-allow-unimplemented", "-pipe", "-json-output", results];
+		List<string> common = ["-test.run", "TestAll", "-test.timeout", "0", "-shim-path", shim, "-shim-config", paths.Config, "-test", options.Selection, "-num-workers", options.Workers.ToString(CultureInfo.InvariantCulture), "-idle-timeout", IdleTimeout, "-allow-unimplemented", "-pipe", "-json-output", results];
 		if (options.Skip.Length is not 0)
 		{
 			common.AddRange(["-skip", options.Skip]);

@@ -17,7 +17,8 @@ internal static class Program
 
 		Commands:
 		  run       Fetches the BoringSSL commit of tests/Tls.BogoShim/boringssl.lock.json into artifacts/boringssl, builds its runner
-		            (Go, as its go.mod requires) and the shim, runs the tests, then checks the results and writes the report (the default).
+		            (Go, as its go.mod requires) and the shim (NativeAOT, https://aka.ms/nativeaot-prerequisites), runs the tests, then
+		            checks the results and writes the report (the default).
 		            Local changes of the checkout, which git status lists, are built as they are, and make the run diagnostic; when the
 		            checkout is of another commit, run and fetch refuse to check out over them.
 		  fetch     Only fetches the pinned commit, as the CI job does before it sets up Go from its go.mod.

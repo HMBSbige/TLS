@@ -47,10 +47,9 @@ internal sealed class BogoPaths(string root, BogoProtocol protocol)
 
 	public static string ExecutableSuffix => OperatingSystem.IsWindows() ? ".exe" : "";
 
-	public string Shim(string configuration)
-	{
-		return Path.Combine(Root, "artifacts", "bin", "Tls.BogoShim", configuration.ToLowerInvariant(), "Tls.BogoShim" + ExecutableSuffix);
-	}
+	public string ShimOutput => Path.Combine(Bin, "shim");
+
+	public string Shim => Path.Combine(ShimOutput, "Tls.BogoShim" + ExecutableSuffix);
 
 	/// <summary>Repository-relative path with forward slashes.</summary>
 	public string Relative(string path)
