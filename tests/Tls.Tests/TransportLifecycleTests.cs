@@ -440,7 +440,8 @@ public class TransportLifecycleTests : DtlsTestBase
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 
 		// RFC 5246, Section 7.2.1: the client closes the connection without waiting for the close_notify that 1.2 answers with, which then fails to go out, as over a connection that the client reset.
-		transports.Server.FailSends();
+		// Sends fail no earlier, as a DTLS server may still answer a retransmission of the handshake before close_notify comes, and a failure of that answer ends the connection.
+		transports.Server.AlertReceived += (_, _) => transports.Server.FailSends();
 		await transports.Client.ShutdownAsync(timeout.Token);
 		await transports.Client.DisposeAsync();
 
@@ -821,9 +822,10 @@ public class TransportLifecycleTests : DtlsTestBase
 					keys.NextSequence = keys.SequenceLimit / 2 - 1;
 				});
 				connection.Inner.Lose(skipped: 1);
+				// The message and the KeyUpdate.
+				int sent = connection.Inner.Sent + 2;
 				await server.SendAsync("half"u8.ToArray(), timeout.Token);
 				// The client cannot tell the number of a record that far ahead of those it read, so what shows is the KeyUpdate going out again.
-				int sent = connection.Inner.Sent;
 				answered = () => connection.WaitUntilAsync(() => connection.Inner.Sent > sent, "The KeyUpdate did not go out again.", timeout.Token);
 				break;
 			default:
@@ -873,8 +875,9 @@ public class TransportLifecycleTests : DtlsTestBase
 				keys.NextSequence = keys.SequenceLimit / 2 - 1;
 			});
 			connection.Inner.Lose(skipped: 1);
+			// The message and the KeyUpdate.
+			int sent = connection.Inner.Sent + 2;
 			await server.SendAsync("half"u8.ToArray(), timeout.Token);
-			int sent = connection.Inner.Sent;
 
 			// RFC 9147, Section 5.8.4: the KeyUpdate has a state machine of its own, whose timer the pump arms while it waits for the validation too.
 			time.Advance(await connection.WaitForArmedTimerAsync(timeout.Token));
@@ -994,10 +997,12 @@ public class TransportLifecycleTests : DtlsTestBase
 		/// <remarks>
 		/// Moved on at once, the server's clock could send the server's flights again before the client, slow under load, acknowledged them, and back their timer off beyond a minute.
 		/// What the sides show counts only when no receive, datagram or timer changed while it was read.
+		/// A round trip flushes the outbound pumps, which may still hold a datagram taken out of the session, such as a flight that the client repeats as the ACK of it arrives, for which the server would put off another ACK.
 		/// </remarks>
 		public async Task SettleAsync(CancellationToken cancellationToken)
 		{
 			using CancellationTokenSource bound = Within(TimeSpan.FromSeconds(10), cancellationToken);
+			(int Server, int Client) flushed = default;
 			try
 			{
 				while (true)
@@ -1017,7 +1022,16 @@ public class TransportLifecycleTests : DtlsTestBase
 						{
 							if (client is null && !Array.Exists(changes, static change => change.IsCompleted))
 							{
-								return;
+								(int Server, int Client) sent = (Inner.Sent, ClientInner.Sent);
+								if (sent == flushed)
+								{
+									return;
+								}
+
+								// Only the two messages may have gone out since.
+								flushed = (sent.Server + 1, sent.Client + 1);
+								await AssertRoundTripAsync(Client, Server, bound.Token);
+								continue;
 							}
 						}
 						else if (_time.IsArmedFor(due) && (ack == due || client is null))
@@ -3379,8 +3393,9 @@ public class TransportLifecycleTests : DtlsTestBase
 	}
 
 	/// <summary>Runs a client session against a server through <paramref name="inner" /> until the server's fatal alert ends it.</summary>
+	/// <remarks>The client retransmits against a listener with few handshake slots, which drops its ClientHello while failed handshakes still hold them.</remarks>
 	/// <returns>The flight the alert answered.</returns>
-	internal static async Task<List<byte[]>> FailAgainstAsync(DtlsEngine client, IDatagramTransport inner, CancellationToken cancellationToken)
+	internal static async Task<List<byte[]>> FailAgainstAsync(DtlsEngine client, IDatagramTransport inner, CancellationToken cancellationToken, bool retransmits = false)
 	{
 		client.Handshake([], out _);
 		List<byte[]> flight = [];
@@ -3395,7 +3410,17 @@ public class TransportLifecycleTests : DtlsTestBase
 				}
 			}
 
-			byte[] answer = await ReceiveAsync(inner, cancellationToken);
+			byte[] answer;
+			try
+			{
+				answer = await ReceiveAsync(inner, cancellationToken, retransmits ? client.GetNextTimeout() : null);
+			}
+			catch (TimeoutException) when (retransmits && client.GetNextTimeout() is not null)
+			{
+				client.HandleTimeout();
+				continue;
+			}
+
 			try
 			{
 				client.Handshake(answer, out _);

@@ -554,7 +554,11 @@ public class ListenerTests : DtlsTestBase
 	public async Task ConnectionId_FollowsTheClientToANewAddress(DtlsProtocols protocol, CancellationToken cancellationToken)
 	{
 		using DtlsConfiguration serverContext = ServerContext();
-		await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext);
+		// Freezing the clock keeps timer T (three round trips, at least 100 ms) from ending the check before a slow client answers.
+		await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext, new DtlsListenerOptions
+		{
+			EngineOptions = new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() }
+		});
 		using DtlsConfiguration clientContext = ClientContext(protocol);
 		using MovableUdpTransport inner = new(listener.LocalEndPoint);
 		await using DtlsTransport client = new(inner, clientContext);
@@ -641,7 +645,12 @@ public class ListenerTests : DtlsTestBase
 	public async Task ClientAtANewAddress_IsFollowedOnlyOnceChecked(bool clientChecks, DtlsPeerAddressValidation validation, bool followed, CancellationToken cancellationToken)
 	{
 		using DtlsConfiguration serverContext = ServerContext();
-		await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext, new DtlsListenerOptions { PeerAddressValidation = validation });
+		ManualTimeProvider serverTime = new();
+		await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext, new DtlsListenerOptions
+		{
+			PeerAddressValidation = validation,
+			EngineOptions = new DtlsEngineOptions { TimeProvider = serverTime }
+		});
 		DtlsClientOptions clientOptions = ClientOptions(DtlsProtocols.Dtls13);
 		clientOptions.AllowReturnRoutabilityCheck = clientChecks;
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
@@ -651,10 +660,13 @@ public class ListenerTests : DtlsTestBase
 		await using DtlsTransport server = await listener.AcceptAsync(cancellationToken);
 		await AssertRoundTripAsync(client, server, cancellationToken);
 
-		// The old socket is gone, so a check on the old path goes unanswered and the new address is checked next (RFC 9853, Section 5.2).
+		// The old socket is gone, so a check on the old path goes unanswered and the new address is checked next (RFC 9853, Section 5.2), once timer T ran out.
 		inner.Move();
 		await client.SendAsync("moved"u8.ToArray(), cancellationToken);
 		await server.ReceiveAsync(new byte[16], cancellationToken);
+		TimeSpan timer = TimeSpan.Zero;
+		server.WithSession(session => timer = session.Core.PathValidationTimeout);
+		serverTime.Advance(timer);
 
 		// RFC 9146, Section 6 and RFC 9147, Section 11: a client that cannot be checked stays at its old address.
 		await Assert.That(await WaitForAsync(() => inner.LocalEndPoint.Equals(server.RemoteEndPoint), cancellationToken)).IsEqualTo(followed);
@@ -1239,7 +1251,12 @@ public class ListenerTests : DtlsTestBase
 		using (clientContext)
 		using (serverContext)
 		{
-			await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext);
+			// The server's clock moves only when the test says, so that the deadline of the answers stays ahead however slow the machine.
+			ManualTimeProvider time = new();
+			await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext, new DtlsListenerOptions
+			{
+				EngineOptions = new DtlsEngineOptions { TimeProvider = time }
+			});
 			using UdpClient udp = new(AnyPort);
 			UdpDatagramTransport inner = new(udp, listener.LocalEndPoint);
 			using DtlsEngine client = new(clientContext);
@@ -1247,7 +1264,8 @@ public class ListenerTests : DtlsTestBase
 			await Assert.That((await failures.NextAsync(cancellationToken)).Exception).IsTypeOf<TlsException>();
 
 			// After releasing the transport, the listener retains the alert so it can answer a retransmitted flight (RFC 9147, Section 5.10 and RFC 6347, Section 4.2.7).
-			await Task.Delay(150, cancellationToken);
+			await Assert.That(await WaitForAsync(() => listener.LingeringCount is 1, cancellationToken)).IsTrue();
+			time.Advance(TimeSpan.FromMilliseconds(150));
 			foreach (byte[] datagram in offending)
 			{
 				await inner.SendAsync(datagram, cancellationToken);
@@ -1279,7 +1297,7 @@ public class ListenerTests : DtlsTestBase
 			{
 				using UdpClient udp = new(AnyPort);
 				using DtlsEngine failing = new(failingContext);
-				await TransportLifecycleTests.FailAgainstAsync(failing, new UdpDatagramTransport(udp, listener.LocalEndPoint), cancellationToken);
+				await TransportLifecycleTests.FailAgainstAsync(failing, new UdpDatagramTransport(udp, listener.LocalEndPoint), cancellationToken, retransmits: true);
 				HandshakeFailure failure = await failures.NextAsync(cancellationToken);
 				await Assert.That((failure.Exception as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.NoApplicationProtocol);
 			}
@@ -1409,7 +1427,7 @@ public class ListenerTests : DtlsTestBase
 					sockets.Add(udp);
 					UdpDatagramTransport inner = new(udp, listener.LocalEndPoint);
 					using DtlsEngine client = new(clientContext);
-					clients.Add((inner, await TransportLifecycleTests.FailAgainstAsync(client, inner, cancellationToken)));
+					clients.Add((inner, await TransportLifecycleTests.FailAgainstAsync(client, inner, cancellationToken, retransmits: true)));
 					await Assert.That((await failures.NextAsync(cancellationToken)).Exception).IsTypeOf<TlsException>();
 					// The session logs its failure before the listener releases its transport, which then answers in its place, or is forgotten.
 					int answering = Math.Min(index + 1, 2);

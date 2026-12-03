@@ -985,8 +985,11 @@ public class TlsStreamTests : IDisposable
 
 		// The client reads nothing until the end, so it does not answer the request.
 		using CancellationTokenSource negotiationToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		Task negotiation = connection.Server.NegotiateClientCertificateAsync(negotiationToken.Token).AsTask();
 		connection.ServerWrites.Hold();
+		Task negotiation = connection.Server.NegotiateClientCertificateAsync(negotiationToken.Token).AsTask();
+		// The request goes out, so that the write held next is of the large one.
+		await connection.ServerWrites.HeldWriteAsync(cancellationToken);
+		connection.ServerWrites.Pass();
 		using (CancellationTokenSource writeToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
 		{
 			Task large = connection.Server.WriteAsync(new byte[PartwayLength], writeToken.Token).AsTask();

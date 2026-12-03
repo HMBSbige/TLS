@@ -27,7 +27,8 @@ public class Rfc5764ApplicationDataTests : DtlsTestBase
 		{
 			int handshake = recorder?.Sent.Length ?? throw new InvalidOperationException("No recorder.");
 			// A burst of distinct message lengths makes datagram coalescing visible.
-			int[] lengths = [.. Enumerable.Range(0, 16).Select(static i => 40 + 7 * i)];
+			// None has the ciphertext length of an ACK, which holds 16 bytes for each record number (RFC 9147, Section 7), or of the Finished, either of which the client may send late.
+			int[] lengths = [.. Enumerable.Range(0, 16).Select(static i => 40 + 16 * i)];
 			Task sends = Task.WhenAll(lengths.Select(length => client.SendAsync(new byte[length], cancellationToken).AsTask()));
 			byte[] buffer = new byte[DtlsEngine.MaxPlaintextRecordSize];
 			List<int> received = [];

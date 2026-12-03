@@ -1886,10 +1886,12 @@ public class TransportHandshakeTests : DtlsTestBase
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.TlsPipe13)]
 	[Arguments(TestProtocol.Dtls13)]
-	public async Task ClientCertificateRequestThatFailsTheSession_SendsItsAlertBeforeTheNegotiationThrows(TestProtocol protocol, CancellationToken cancellationToken)
+	public async Task ClientCertificateRequestThatFailsTheSession_SendsItsAlert(TestProtocol protocol, CancellationToken cancellationToken)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
-		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: false), cancellationToken);
+		// The clocks of DTLS stand still, so that the server does not send its alert again for a record of the client's that comes late (RFC 9147, Section 5.10).
+		DtlsEngineOptions? options = protocol.IsStream ? null : new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() };
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: false), cancellationToken, options);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		await transports.AssertRoundTripAsync(timeout.Token);
 		ConcurrentQueue<TlsAlert> sent = new();
@@ -1910,10 +1912,11 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		int sentBefore = transports.Server.Sent.Length;
 		Exception? error = await ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(timeout.Token));
-		bool alertWentOut = transports.Server.Sent.Length > sentBefore;
+		// The alert follows the exception where the outbound pump is still busy with the send before it.
+		bool alertWentOut = await WaitForAsync(() => transports.Server.Sent.Length > sentBefore, timeout.Token);
 		int end = protocol.IsStream ? await transports.Client.ReceiveAsync(new byte[16], timeout.Token) : -1;
 
-		// The failure of the session sends its alert before it reaches the caller, as every other does, here the close_notify that the last record takes, which a TLS client reads as the end of the data, as DtlsTransport sends it under its gate.
+		// The failure of the session sends its alert, as every other does, here the close_notify that the last record takes, which a TLS client reads as the end of the data, as DtlsTransport sends it under its gate.
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(alertWentOut).IsTrue();
 		await Assert.That(string.Join(", ", sent)).IsEqualTo(CloseNotifySent.ToString());

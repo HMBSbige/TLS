@@ -123,13 +123,15 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		ClockFailure failure = new();
 		time.BeforeNextReading = () => throw failure;
 		serverSide.NextSender = MovedAddress;
-		await client.SendAsync("moved"u8.ToArray(), cancellationToken);
+		// The alert can arrive before the send completes, which then throws it.
+		Exception? sending = await ProtocolTransports.CaptureAsync(client.SendAsync("moved"u8.ToArray(), cancellationToken).AsTask());
 		Exception? atServer = await ProtocolTransports.CaptureAsync(server.ReceiveAsync(new byte[16], cancellationToken).AsTask());
 		Exception? atClient = await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], cancellationToken).AsTask());
 
 		// RFC 9846, Section 6.2: what the clock throws as the inbound pump reads it for the check fails the session with internal_error, as within a call of the engine's, whose alert goes out, to the address that the check has not left, before ReceiveAsync throws it as it is.
 		await Assert.That(atServer).IsSameReferenceAs(failure);
 		await Assert.That((atClient as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
+		await Assert.That(sending ?? atClient).IsSameReferenceAs(atClient);
 	}
 
 	/// <summary>Drops every datagram once muted.</summary>

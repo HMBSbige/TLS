@@ -744,6 +744,7 @@ public class TlsPipeTests : ProtocolTestBase
 		Task<ReadResult> clientRead = connection.Client.Input.ReadAsync(stop.Token).AsTask();
 		Task<ReadResult> serverRead = connection.Server.Input.ReadAsync(stop.Token).AsTask();
 		await Task.Delay(Pause, cancellationToken);
+		await WaitUntilAsync(() => connection.Client.BlocksHeld is 0 && connection.Server.BlocksHeld is 0, cancellationToken);
 		int clientBlocks = connection.Client.BlocksHeld;
 		int serverBlocks = connection.Server.BlocksHeld;
 		bool pending = !clientRead.IsCompleted && !serverRead.IsCompleted;
@@ -983,6 +984,7 @@ public class TlsPipeTests : ProtocolTestBase
 		bool examinedAll = transportInput.ExaminedAllThatWasLeft;
 		reads = transportInput.Reads;
 		ValueTask<ReadResult> pending = connection.Server.Input.ReadAsync(cancellationToken);
+		await WaitUntilAsync(() => transportInput.Reads > reads, cancellationToken);
 		await Task.Delay(Pause, cancellationToken);
 		int readsWhileHalf = transportInput.Reads - reads;
 		await connection.ClientTransport.WriteRawAsync(second.AsMemory(second.Length / 2), cancellationToken);
