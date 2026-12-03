@@ -186,7 +186,7 @@ internal abstract class Connection : IOperationOwner
 			}
 			catch (Exception exception) when (Engine.Core.IsFaulted)
 			{
-				// The session's alert goes out before the negotiation throws.
+				// The session queued its alert, for which Fail wakes the outbound pump.
 				_negotiation.Return();
 				Fail(step, exception);
 				return ValueTask.FromException(exception);
