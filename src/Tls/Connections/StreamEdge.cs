@@ -1,5 +1,5 @@
-using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using Tls.Records;
 
 namespace Tls.Connections;
@@ -47,8 +47,14 @@ internal abstract partial class StreamEdge
 	{
 	}
 
-	/// <summary>Room for at least <paramref name="sizeHint" /> bytes after those advanced.</summary>
-	public abstract Span<byte> GetSpan(int sizeHint);
+	/// <summary>
+	/// The room that <see cref="GetSpan" /> gives without renting or growing a buffer, which is where it heeds its batch hint.
+	/// Unbounded for a transport that takes each record into room of its own.
+	/// </summary>
+	public virtual int Room => int.MaxValue;
+
+	/// <summary>Room for at least <paramref name="sizeHint" /> bytes after those advanced, with a <paramref name="batchHint" /> for a stream that coalesces writes.</summary>
+	public abstract Span<byte> GetSpan(int sizeHint, int batchHint);
 
 	public abstract void Advance(int bytes);
 
@@ -82,11 +88,15 @@ internal abstract partial class StreamEdge
 	/// </summary>
 	/// <remarks>
 	/// The buffers hold records, which hold secrets only in protected form, so they go back to the pool uncleared.
-	/// The receive buffer holds the longest record, so the rest of a record, moved to the start, has room to arrive whole.
+	/// The receive buffer starts small and only grows, up to the longest record: a read that fills it doubles the next one, so a read takes several records while more wait, and a partial record grows it to its declared length.
+	/// It never shrinks, as an idle connection holds none, and a buffer that followed each short read down would take a full record after it in two reads.
 	/// </remarks>
 	public sealed class ForStream(Stream inner, bool leaveOpen) : StreamEdge
 	{
+		private const int MinimumReceiveLength = 4096;
+
 		private byte[]? _received;
+		private int _receiveLength = MinimumReceiveLength;
 		private int _start;
 		private int _end;
 		private bool _ended;
@@ -108,6 +118,8 @@ internal abstract partial class StreamEdge
 		public override int Unsent => _unsentLength;
 
 		public override int BuffersHeld => (_received is null ? 0 : 1) + (_unsent is null ? 0 : 1);
+
+		public override int Room => _unsent is null ? 0 : _unsent.Length - _unsentLength;
 
 		public override void Consume(int bytes)
 		{
@@ -132,14 +144,28 @@ internal abstract partial class StreamEdge
 			}
 
 			_waited = false;
-			byte[] received = _received ??= ArrayPool<byte>.Shared.Rent(MaxRecordLength);
-			// Once the room after the start may not hold the longest record, the rest of the record moves to the start, so no receive reads a sliver.
-			if (_end == received.Length || received.Length - _start < MaxRecordLength)
+			byte[] received = _received ??= StreamBufferPool.Instance.Rent(_receiveLength);
+			ReadOnlySpan<byte> pending = received.AsSpan(_start, _end - _start);
+			int record = pending.Length < RecordProtection.TlsHeaderSize
+				? MinimumReceiveLength
+				: Math.Min(MaxRecordLength, RecordProtection.TlsHeaderSize + BinaryPrimitives.ReadUInt16BigEndian(pending.Slice(3)));
+			int wanted = Math.Max(record, _receiveLength);
+			if (received.Length < wanted)
 			{
-				int pending = _end - _start;
-				received.AsSpan(_start, pending).CopyTo(received);
+				_receiveLength = wanted;
+				byte[] larger = StreamBufferPool.Instance.Rent(wanted);
+				pending.CopyTo(larger);
+				StreamBufferPool.Instance.Return(received);
+				_received = received = larger;
 				_start = 0;
-				_end = pending;
+				_end = pending.Length;
+			}
+			else if (_start is not 0 && (_end == received.Length || received.Length - _start < MaxRecordLength))
+			{
+				// Once the room after the start may not hold the longest record, the rest of the record moves to the start, so no receive reads a sliver.
+				pending.CopyTo(received);
+				_start = 0;
+				_end = pending.Length;
 			}
 
 			_inFlight = true;
@@ -163,23 +189,29 @@ internal abstract partial class StreamEdge
 			_inFlight = false;
 			_end += received;
 			_ended = received is 0;
+			if (_received is { } buffer && _end == buffer.Length)
+			{
+				// More waited than the buffer took.
+				_receiveLength = Math.Min(MaxRecordLength, 2 * buffer.Length);
+			}
+
 			if (_start == _end)
 			{
 				ReturnReceived();
 			}
 		}
 
-		public override Span<byte> GetSpan(int sizeHint)
+		public override Span<byte> GetSpan(int sizeHint, int batchHint)
 		{
 			if (_unsent is null)
 			{
-				_unsent = ArrayPool<byte>.Shared.Rent(Math.Max(sizeHint, MaxRecordLength));
+				_unsent = StreamBufferPool.Instance.Rent(Math.Max(sizeHint, batchHint));
 			}
 			else if (_unsent.Length - _unsentLength < sizeHint)
 			{
-				byte[] larger = ArrayPool<byte>.Shared.Rent(Math.Max(2 * _unsent.Length, _unsentLength + sizeHint));
+				byte[] larger = StreamBufferPool.Instance.Rent(Math.Max(2 * _unsent.Length, _unsentLength + Math.Max(sizeHint, batchHint)));
 				_unsent.AsSpan(0, _unsentLength).CopyTo(larger);
-				ArrayPool<byte>.Shared.Return(_unsent);
+				StreamBufferPool.Instance.Return(_unsent);
 				_unsent = larger;
 			}
 
@@ -197,6 +229,7 @@ internal abstract partial class StreamEdge
 		}
 
 		/// <summary>Coalesces queued records into a single stream write before flushing.</summary>
+		[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
 		public override async ValueTask<bool> FlushAsync(CancellationToken cancellationToken)
 		{
 			try
@@ -240,7 +273,7 @@ internal abstract partial class StreamEdge
 			if (_received is { } received)
 			{
 				_received = null;
-				ArrayPool<byte>.Shared.Return(received);
+				StreamBufferPool.Instance.Return(received);
 			}
 
 			_start = _end = 0;
@@ -251,7 +284,7 @@ internal abstract partial class StreamEdge
 			if (_unsent is { } unsent)
 			{
 				_unsent = null;
-				ArrayPool<byte>.Shared.Return(unsent);
+				StreamBufferPool.Instance.Return(unsent);
 			}
 
 			_unsentLength = 0;

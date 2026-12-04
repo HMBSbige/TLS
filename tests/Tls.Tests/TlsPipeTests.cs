@@ -365,6 +365,55 @@ public class TlsPipeTests : ProtocolTestBase
 	}
 
 	[Test]
+	public async Task Flush_ThatTheTransportTakesAfterTheApplicationLeftItsBlock_LetsGoOfTheBlock(CancellationToken cancellationToken)
+	{
+		GatedWriter? gated = null;
+		await using Connection connection = await ConnectAsync(cancellationToken, clientTransport: transport => new Duplex(transport.Input, gated = new GatedWriter(transport.Output)));
+		GatedWriter transportOutput = gated ?? throw new InvalidOperationException("The client has no transport.");
+		PipeWriter output = connection.Client.Output;
+		transportOutput.Gate();
+
+		await WriteAsync(output, "ping"u8.ToArray(), flush: false);
+		// Lent as the flush commits it, so the block is still the writable one as its bytes are sealed, and stays.
+		output.GetMemory();
+		Task<FlushResult> flushing = output.FlushAsync(cancellationToken).AsTask();
+		bool sealedAll = await WaitUntilAsync(() => transportOutput.Waiting, cancellationToken);
+		output.CancelPendingFlush();
+		FlushResult canceled = await flushing.WaitAsync(Patience, cancellationToken);
+		// A larger hint than the block has room for takes another one, which leaves the sealed one out of the application's reach.
+		output.GetMemory(TlsEngine.MaxPlaintextRecordSize + 1);
+		output.Advance(0);
+		int held = connection.Client.BlocksHeld;
+		transportOutput.Open();
+		bool released = await WaitUntilAsync(() => connection.Client.BlocksHeld is 1, cancellationToken);
+
+		// The transport's flush ends with the sealed block's plaintext gone, rather than keep it until the application flushes again.
+		await Assert.That(sealedAll).IsTrue();
+		await Assert.That(canceled.IsCanceled).IsTrue();
+		await Assert.That(held).IsEqualTo(2);
+		await Assert.That(released).IsTrue();
+	}
+
+	[Test]
+	public async Task WritesThatFillTwoFullRecords_BorrowedAsOneJustOverARecordAndTheRest_GoOutAsTwoRecords(CancellationToken cancellationToken)
+	{
+		await using Connection connection = await ConnectAsync(cancellationToken);
+		connection.Client.SizesRecords = false;
+		PipeWriter output = connection.Client.Output;
+		int before = connection.ClientTransport.Written.Length;
+
+		// The second loan fits the block of the first, whose length is a whole number of records, so no record ends at a block's end short of full.
+		output.GetSpan(TlsEngine.MaxPlaintextRecordSize + 1).Slice(0, TlsEngine.MaxPlaintextRecordSize + 1).Fill(1);
+		output.Advance(TlsEngine.MaxPlaintextRecordSize + 1);
+		output.GetSpan(TlsEngine.MaxPlaintextRecordSize - 1).Slice(0, TlsEngine.MaxPlaintextRecordSize - 1).Fill(2);
+		output.Advance(TlsEngine.MaxPlaintextRecordSize - 1);
+		await output.FlushAsync(cancellationToken);
+		await ReadExactlyAsync(connection.Server.Input, 2 * TlsEngine.MaxPlaintextRecordSize, cancellationToken).WaitAsync(Patience, cancellationToken);
+
+		await Assert.That(RecordsSince(connection, before).Count).IsEqualTo(2);
+	}
+
+	[Test]
 	public async Task CancelPendingFlush_BeforeAFlush_EndsTheNextOne(CancellationToken cancellationToken)
 	{
 		await using Connection connection = await ConnectAsync(cancellationToken);
@@ -829,13 +878,14 @@ public class TlsPipeTests : ProtocolTestBase
 
 		// The application looks at its result's buffer after disposing, as a handler the connection's end interrupts may: the buffer stays its own, and goes back to the shared pool once the application is done with it.
 		await connection.Server.DisposeAsync();
-		bool kept = pool.IsOut(result.Buffer.First);
+		ReadOnlyMemory<byte> block = result.Buffer.First;
+		bool kept = pool.IsOut(block);
 		byte[] held = result.Buffer.ToArray();
 		connection.Server.Input.AdvanceTo(result.Buffer.End);
 
 		await Assert.That(kept).IsTrue();
 		await Assert.That(held.AsSpan().SequenceEqual(data)).IsTrue();
-		await Assert.That(pool.IsOut(result.Buffer.First)).IsFalse();
+		await Assert.That(pool.IsOut(block)).IsFalse();
 		await Assert.That(connection.Server.BlocksHeld).IsEqualTo(0);
 	}
 
@@ -1001,9 +1051,45 @@ public class TlsPipeTests : ProtocolTestBase
 	}
 
 	[Test]
+	public async Task ARecordOfTls12_LongerThanARecordMayBe_LeavesNoPlaintextInTheBlockItOpenedInto(CancellationToken cancellationToken)
+	{
+		// Arrays longer than asked for, with room for more than a record may hold.
+		CheckingPool pool = new(slack: 1024);
+		Exception? error;
+		await using (Connection connection = await ConnectAsync(cancellationToken, protocol: TestProtocol.TlsPipe12, pool: pool))
+		{
+			byte[] content = new byte[TlsEngine.MaxPlaintextRecordSize + 300];
+			content.AsSpan().Fill(0xA5);
+
+			connection.Server.WithCore(ProtocolTransports.LiftReadLimit);
+
+			// With no limit negotiated, TLS 1.2 finds a record overlong only once it is open.
+			Task<ReadResult> read = connection.Server.Input.ReadAsync(cancellationToken).AsTask();
+			await connection.ClientTransport.WriteRawAsync(ProtectRecord(connection, content), cancellationToken);
+			error = await ProtocolTransports.CaptureAsync(read.WaitAsync(Patience, cancellationToken));
+		}
+
+		await Assert.That((error as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.RecordOverflow);
+		await Assert.That(pool.Returned).IsEqualTo(pool.Rented);
+		await Assert.That(pool.ReturnedDirty).IsEqualTo(0);
+	}
+
+	[Test]
+	[Arguments(TlsEngine.MaxPlaintextRecordSize + 1, 2 * TlsEngine.MaxPlaintextRecordSize)]
+	// Past the last whole number of records that an array may hold, where rounding up would pass what an int holds.
+	[Arguments((131_071 * TlsEngine.MaxPlaintextRecordSize) + 1, (131_071 * TlsEngine.MaxPlaintextRecordSize) + 1)]
+	[Arguments(int.MaxValue, int.MaxValue)]
+	public async Task WriteBlockLength_IsAWholeNumberOfRecords_UnlessNoArrayIsThatLong(int needed, int expected, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+
+		await Assert.That(TlsPipe.WriteBlockLength(needed)).IsEqualTo(expected);
+	}
+
+	[Test]
 	[Arguments(TestProtocol.TlsPipe13)]
 	[Arguments(TestProtocol.TlsPipe12)]
-	public async Task ReadBlocks_OfFullRecords_AreNoLargerThanThePoolsSizeForTwoOfThem(TestProtocol protocol, CancellationToken cancellationToken)
+	public async Task ReadBlocks_OfFullRecords_RequestRoomForOneRecord(TestProtocol protocol, CancellationToken cancellationToken)
 	{
 		CheckingPool checking = new();
 		SizesPool pool = new(checking);
@@ -1011,12 +1097,12 @@ public class TlsPipeTests : ProtocolTestBase
 		{
 			// The server's blocks only, those it decrypts into.
 			connection.Server.BlockPool = pool;
-			// Past the records that start at a segment, so that most are full, and the end of a 32 KiB block cuts short every other one.
+			// Write far enough past the first records, which start at one segment, to open full-size records.
 			await SendAndReceiveAsync(connection, 600_000, cancellationToken);
 		}
 
-		// A request just over 2^15 bytes, as twice a full record's fragment is, the shared pool would round up to an array of twice that.
-		await Assert.That(pool.Largest).IsEqualTo(2 * TlsEngine.MaxPlaintextRecordSize);
+		int openedLength = TlsEngine.MaxPlaintextRecordSize + (protocol is TestProtocol.TlsPipe13 ? 1 : 0);
+		await Assert.That(pool.Largest).IsEqualTo(openedLength);
 		await Assert.That(checking.Returned).IsEqualTo(checking.Rented);
 		await Assert.That(checking.ReturnedDirty).IsEqualTo(0);
 	}
@@ -1777,6 +1863,39 @@ public class TlsPipeTests : ProtocolTestBase
 		public override ValueTask CompleteAsync(Exception? exception = null)
 		{
 			return Inner.CompleteAsync(exception);
+		}
+	}
+
+	/// <summary>
+	/// A transport's output whose flushes, once <see cref="Gate" /> armed it, wait for <see cref="Open" />, as over a peer that reads late.
+	/// </summary>
+	private sealed class GatedWriter(PipeWriter inner) : PassingWriter(inner)
+	{
+		private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		private volatile bool _gated;
+		private volatile bool _waiting;
+
+		public bool Waiting => _waiting;
+
+		public void Gate()
+		{
+			_gated = true;
+		}
+
+		public void Open()
+		{
+			_open.TrySetResult();
+		}
+
+		public override async ValueTask<FlushResult> FlushAsync(CancellationToken cancellationToken = default)
+		{
+			if (_gated)
+			{
+				_waiting = true;
+				await _open.Task.WaitAsync(cancellationToken);
+			}
+
+			return await Inner.FlushAsync(cancellationToken);
 		}
 	}
 

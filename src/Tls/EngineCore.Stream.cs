@@ -45,6 +45,12 @@ internal sealed partial class EngineCore
 	/// <summary>The longest 1.3 plaintext opened, content type and padding included, as record_size_limit counts it (RFC 8449, Section 4).</summary>
 	private int LongestProtectedPlaintext => _stream?.LongestProtectedPlaintext ?? _readEpochs.LongestProtectedPlaintext;
 
+	internal int GetStreamOpenedLength(int recordLength, out int maxContentLength)
+	{
+		StreamRecords stream = _stream ?? throw new InvalidOperationException();
+		return stream.GetOpenedLength(recordLength, out maxContentLength);
+	}
+
 	/// <summary>Tests: capacity of the TLS output buffer; 0 when none is held.</summary>
 	internal int StreamOutputBufferCapacity => _streamWriter?.BufferCapacity ?? 0;
 
@@ -156,7 +162,7 @@ internal sealed partial class EngineCore
 	}
 
 	/// <summary>Queued stream bytes, which must go out before the alerts that <see cref="Shutdown" /> writes; always 0 in DTLS.</summary>
-	private int PendingStreamOutput => (int)(_streamWriter?.PendingLength ?? 0);
+	internal int PendingStreamOutput => (int)(_streamWriter?.PendingLength ?? 0);
 
 	/// <summary>
 	/// Drains queued stream records, as many bytes as <paramref name="destination" /> holds; 0 in DTLS.
@@ -191,7 +197,7 @@ internal sealed partial class EngineCore
 		// Application data must fit the caller's buffer, because a record cannot be opened twice.
 		// It opens directly there when the buffer also holds the TLS 1.3 content type and padding.
 		bool protectedRecord = IsHandshakeComplete && stream.MayCarryApplicationData(record);
-		int maxContent = stream.GetMaxPlaintextLength(length);
+		int openedLength = stream.GetOpenedLength(length, out int maxContent);
 		// TLS 1.3 content is at most 2^14 bytes (RFC 9846, Section 5.4), so a destination that large takes any record that opens.
 		if (protectedRecord && applicationDestination.Length < Math.Min(maxContent, StreamRecords.MaxPlaintextLength))
 		{
@@ -199,7 +205,7 @@ internal sealed partial class EngineCore
 			return 0;
 		}
 
-		bool direct = protectedRecord && applicationDestination.Length >= stream.GetOpenedLength(length);
+		bool direct = protectedRecord && applicationDestination.Length >= openedLength;
 		byte[]? rented = direct ? null : RecordPool.Rent(length);
 		try
 		{

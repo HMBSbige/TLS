@@ -2,6 +2,8 @@ using CryptoBase.X509;
 using System.Buffers;
 using System.IO.Pipelines;
 using System.Net.Security;
+using System.Runtime.CompilerServices;
+using Tls.Records;
 using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
@@ -212,6 +214,18 @@ internal sealed class ProtocolTransports : IAsyncDisposable
 			return exception;
 		}
 	}
+
+	/// <summary>
+	/// Lifts the limit on the records that <paramref name="core" /> reads, as after a handshake with a peer that sent no record_size_limit (RFC 8449, Section 4).
+	/// Two ends of this library always negotiate one.
+	/// </summary>
+	public static void LiftReadLimit(EngineCore core)
+	{
+		ReadEpochsOf(core).Limit = default;
+	}
+
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_readEpochs")]
+	private static extern ref readonly ReadEpochs ReadEpochsOf(EngineCore core);
 
 	/// <summary>Awaits <paramref name="task" /> and returns its exception, or null.</summary>
 	public static async Task<Exception?> CaptureAsync(Task task)

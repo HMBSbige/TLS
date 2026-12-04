@@ -4,8 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace Tls.Tests;
 
-/// <summary>Rents fresh arrays and counts returns that contain nonzero bytes.</summary>
-internal sealed class CheckingPool : ArrayPool<byte>
+/// <summary>
+/// Rents fresh arrays and counts returns that contain nonzero bytes.
+/// Each array is <paramref name="slack" /> bytes longer than asked for, as a pool that rounds lengths up hands out.
+/// </summary>
+internal sealed class CheckingPool(int slack = 0) : ArrayPool<byte>
 {
 	private readonly ConcurrentDictionary<byte[], bool> _out = new(ReferenceEqualityComparer.Instance);
 	private int _rented;
@@ -15,7 +18,7 @@ internal sealed class CheckingPool : ArrayPool<byte>
 
 	public int Rented => _rented;
 
-	/// <summary>The largest length asked for, which each array rented has exactly.</summary>
+	/// <summary>The largest length asked for.</summary>
 	public int LargestRent => _largestRent;
 
 	public int Returned => _returned;
@@ -32,7 +35,7 @@ internal sealed class CheckingPool : ArrayPool<byte>
 
 	public override byte[] Rent(int minimumLength)
 	{
-		byte[] array = new byte[minimumLength];
+		byte[] array = new byte[minimumLength + slack];
 		_out[array] = true;
 		Interlocked.Increment(ref _rented);
 		int largest;

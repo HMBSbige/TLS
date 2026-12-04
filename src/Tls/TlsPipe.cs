@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipelines;
 using System.Security.Cryptography;
 using Tls.Connections;
+using Tls.Records;
 
 namespace Tls;
 
@@ -19,7 +20,7 @@ namespace Tls;
 /// Read-ahead continues while less than 64 KiB is buffered or the application has examined all buffered data and is waiting for more.
 /// A flush combines buffered writes into records that grow from one estimated TCP segment to full size over the first 128 KiB, as in <see cref="TlsStream" />.
 /// An idle connection holds no buffer.
-/// Buffers come from the shared <see cref="ArrayPool{T}" /> and go back cleared.
+/// Plaintext buffers go back to the pool cleared.
 /// </para>
 /// <para>
 /// After the handshake, the pipe processes what the peer sends only while the application reads or a client certificate negotiation runs.
@@ -97,6 +98,17 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 	}
 
 	/// <summary>Pool for plaintext blocks, which are cleared on return.</summary>
+	/// <summary>
+	/// The length of a block that takes <paramref name="needed" /> bytes of plaintext to write: a whole number of full records, and so at least one, which a series of small writes fills.
+	/// A block just over one record's length would leave its last bytes a record of their own.
+	/// A length past what an array may have stays as asked, for the pool to answer.
+	/// </summary>
+	internal static int WriteBlockLength(int needed)
+	{
+		long length = (needed + (long)TlsEngine.MaxPlaintextRecordSize - 1) / TlsEngine.MaxPlaintextRecordSize * TlsEngine.MaxPlaintextRecordSize;
+		return length <= Array.MaxLength ? (int)length : needed;
+	}
+
 	internal ArrayPool<byte> BlockPool
 	{
 		get => _core.BlockPool;
@@ -176,7 +188,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 
 		public PipeOutput Writer { get; }
 
-		public ArrayPool<byte> BlockPool { get; set; } = ArrayPool<byte>.Shared;
+		public ArrayPool<byte> BlockPool { get; set; } = StreamBufferPool.Instance;
 
 		public int BlocksHeld
 		{
@@ -201,13 +213,13 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 			}
 		}
 
-		protected override bool TryGetDestination(scoped in Step step, int fragmentLength, out Span<byte> destination)
+		protected override bool TryGetDestination(scoped in Step step, int openedLength, int contentLength, out Span<byte> destination)
 		{
-			destination = Reader.Destination(fragmentLength);
+			destination = Reader.Destination(openedLength);
 			return true;
 		}
 
-		protected override void Delivered(in Step step, int written, int consumed)
+		protected override void Delivered(in Step step, int written)
 		{
 			Reader.Delivered(written);
 		}
@@ -450,21 +462,18 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 			}
 
 			/// <summary>
-			/// Room for a record of <paramref name="fragmentLength" /> bytes in the tail block, or else in a new block.
-			/// A new block holds two such records and at least 4 KiB.
-			/// For full records that is 2^15 bytes, a pool bucket size, so the pool rounds nothing up.
+			/// Room for a record of <paramref name="openedLength" /> bytes in the tail block, or else in a new block.
 			/// </summary>
-			public Span<byte> Destination(int fragmentLength)
+			public Span<byte> Destination(int openedLength)
 			{
-				int room = Room(fragmentLength);
 				_beforeDestination = _tail;
-				if (_tail is { } last && last.Free >= room)
+				if (_tail is { } last && last.Free >= openedLength)
 				{
 					_destination = last;
-					return last.GetFree(fragmentLength);
+					return last.GetFree(openedLength);
 				}
 
-				int length = Math.Max(MinimumBlockLength, 2 * room);
+				int length = Math.Max(MinimumBlockLength, openedLength);
 				long runningIndex = _tail is { } before ? before.RunningIndex + before.End : 0;
 				Block block = _spare?.Reuse(core.BlockPool, length, runningIndex) ?? new(core.BlockPool, length, runningIndex);
 				_spare = null;
@@ -479,7 +488,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 				}
 
 				_tail = _destination = block;
-				return block.GetFree(fragmentLength);
+				return block.GetFree(openedLength);
 			}
 
 			public void Delivered(int written)
@@ -688,10 +697,6 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 		/// </summary>
 		public sealed class PipeOutput(Core core) : PipeWriter
 		{
-			/// <summary>Minimum block size in bytes, large enough for a full plaintext record.
-			/// Each record occupies a single span for sealing.</summary>
-			private const int BlockLength = TlsEngine.MaxPlaintextRecordSize;
-
 			/// <summary>
 			/// Small size hints borrow at most the default pipe segment size.
 			/// Limiting the loan bounds how much memory must be cleared on return.
@@ -930,10 +935,18 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 				{
 					block.Sealed += length;
 					_committedLeft -= length;
+					if (_committedLeft is 0)
+					{
+						_committed = null;
+						ReleaseSealed(byWriter: false);
+					}
 				}
 			}
 
-			/// <summary>Completes the pending flush and releases sealed blocks once the transport accepts all committed bytes.</summary>
+			/// <summary>
+			/// Completes the pending flush once the transport accepts all committed bytes.
+			/// A sealed block that was the writable one as it was sealed, and that the application has left since, goes back here.
+			/// </summary>
 			public void Flushed(in Step step)
 			{
 				if (HasPlaintext)
@@ -941,7 +954,6 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 					return;
 				}
 
-				_committed = null;
 				ReleaseSealed(byWriter: false);
 				_flush.Complete(step, new FlushResult(isCanceled: false, isCompleted: core.PeerReadsNoMore));
 			}
@@ -1000,7 +1012,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 					_head = _tail = null;
 				}
 
-				int length = Math.Max(BlockLength, needed);
+				int length = WriteBlockLength(needed);
 				WriteBlock block = _spare?.Reuse(core.BlockPool, length) ?? new(core.BlockPool, length);
 				_spare = null;
 				block.TryLend();
@@ -1194,12 +1206,15 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 
 		public Block? NextBlock => (Block?)Next;
 
-		/// <summary>The room after <see cref="End" />, which the engine may write <paramref name="extent" /> bytes of.</summary>
+		/// <summary>
+		/// The <paramref name="extent" /> bytes after <see cref="End" />, for the engine to write.
+		/// No more room than is cleared: TLS 1.2 with no limit negotiated opens a record before it finds it overlong.
+		/// </summary>
 		public Span<byte> GetFree(int extent)
 		{
 			byte[] array = _array ?? throw new ObjectDisposedException(typeof(TlsPipe).FullName);
-			_dirty = Math.Max(_dirty, Math.Min(End + extent, array.Length));
-			return array.AsSpan(End);
+			_dirty = Math.Max(_dirty, End + extent);
+			return array.AsSpan(End, extent);
 		}
 
 		public void Commit(int length)
@@ -1225,6 +1240,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 		{
 			if (Interlocked.Exchange(ref _array, null) is { } array)
 			{
+				Memory = default;
 				CryptographicOperations.ZeroMemory(array.AsSpan(0, Math.Max(_dirty, End)));
 				_pool.Return(array);
 			}

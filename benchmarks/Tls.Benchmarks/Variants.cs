@@ -40,7 +40,7 @@ public sealed class Connection(IDuplexPipe application, Func<ValueTask> dispose,
 
 public static class Variants
 {
-	/// <summary>Creates the plaintext buffer pool for each new TlsPipe connection, defaulting to the shared pool.</summary>
+	/// <summary>Creates the plaintext buffer pool for each new TlsPipe connection; null leaves the pipe its own.</summary>
 	internal static Func<ArrayPool<byte>>? BlockPool { get; set; }
 
 	/// <summary>Runs the handshake of one end of <paramref name="variant" /> over <paramref name="transport" /> and returns its plaintext pipe.</summary>

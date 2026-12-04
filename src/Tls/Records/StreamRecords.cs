@@ -122,19 +122,15 @@ internal sealed class StreamRecords : IDisposable
 		return source.Length < RecordProtection.TlsHeaderSize + length ? 0 : RecordProtection.TlsHeaderSize + length;
 	}
 
-	public int GetMaxPlaintextLength(int recordLength)
-	{
-		int opened = GetOpenedLength(recordLength);
-		return _read is { Protocol: Versions.V13 } ? Math.Max(0, opened - 1) : opened;
-	}
-
 	/// <summary>
 	/// The bytes <see cref="Open" /> writes for a record of <paramref name="recordLength" /> bytes: in 1.2 its content, in 1.3 its TLSInnerPlaintext with type and padding (RFC 9846, Section 5.2).
 	/// </summary>
-	public int GetOpenedLength(int recordLength)
+	public int GetOpenedLength(int recordLength, out int maxContentLength)
 	{
 		int fragment = recordLength - RecordProtection.TlsHeaderSize;
-		return _read is null ? fragment : Math.Max(0, fragment - _read.TagSize - (_read.Protocol is Versions.V12 ? _read.ExplicitNonceLength : 0));
+		int opened = _read is null ? fragment : Math.Max(0, fragment - _read.TagSize - (_read.Protocol is Versions.V12 ? _read.ExplicitNonceLength : 0));
+		maxContentLength = _read is { Protocol: Versions.V13 } ? Math.Max(0, opened - 1) : opened;
+		return opened;
 	}
 
 	public bool MayCarryApplicationData(ReadOnlySpan<byte> record)

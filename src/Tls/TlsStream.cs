@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using Tls.Connections;
+using Tls.Records;
 
 namespace Tls;
 
@@ -13,12 +14,13 @@ namespace Tls;
 /// A second concurrent read or write throws a <see cref="NotSupportedException" />.
 /// </para>
 /// <para>
-/// A read decrypts directly into the caller's buffer when no plaintext is buffered and the destination holds a full 16 KiB record.
+/// When no plaintext is buffered, a read uses the caller's buffer if it can hold the next record's content.
+/// A TLS 1.3 record opens there before its type is known, so a read may write to any part of the buffer, past the bytes it returns, also when it returns 0 or throws.
 /// Records start at one estimated TCP segment to limit first-byte latency, grow to full size over the first 128 KiB and start small again after half a second of inactivity.
 /// An idle connection with no outstanding data holds no record or plaintext buffer.
 /// With no buffered input, a read first waits on the inner stream with an empty buffer.
 /// A partial record keeps its buffer while waiting for the remaining bytes.
-/// Buffers come from the shared <see cref="ArrayPool{T}" />, and plaintext buffers go back cleared.
+/// Plaintext buffers go back to the pool cleared.
 /// </para>
 /// <para>
 /// A read returns 0 once the peer's close_notify arrived.
@@ -437,11 +439,13 @@ public sealed class TlsStream : Stream
 
 	/// <summary>
 	/// A read takes the plaintext that waits.
-	/// Otherwise the next record is decrypted straight into the caller's buffer when it has room for a full record's content, or else into a pool buffer, which goes back cleared once read.
+	/// Otherwise it delivers the next record into the caller's buffer when it fits, or into a pool buffer, which goes back cleared once read.
 	/// A write seals the caller's memory chunk by chunk.
 	/// </summary>
 	private sealed class Core : StreamConnection
 	{
+		private const int MinimumPlaintextLength = 4096;
+
 		private readonly Operation<int> _read;
 		private readonly Operation<bool> _write;
 
@@ -456,6 +460,7 @@ public sealed class TlsStream : Stream
 		/// </summary>
 		private Queue<Plaintext>? _full;
 		private Plaintext? _plaintext;
+		private Plaintext? _sparePlaintext;
 		private int _waiting;
 
 		/// <summary>The rest of the memory of the write in progress, and whether any of it was sealed.</summary>
@@ -469,7 +474,7 @@ public sealed class TlsStream : Stream
 			_write = new Operation<bool>(this);
 		}
 
-		public ArrayPool<byte> PlaintextPool { get; set; } = ArrayPool<byte>.Shared;
+		public ArrayPool<byte> PlaintextPool { get; set; } = StreamBufferPool.Instance;
 
 		public int BuffersHeld
 		{
@@ -614,9 +619,9 @@ public sealed class TlsStream : Stream
 			}
 		}
 
-		protected override bool TryGetDestination(scoped in Step step, int fragmentLength, out Span<byte> destination)
+		protected override bool TryGetDestination(scoped in Step step, int openedLength, int contentLength, out Span<byte> destination)
 		{
-			if (_read.IsPending && _waiting is 0 && _readBuffer.Length >= TlsEngine.MaxPlaintextRecordSize)
+			if (_read.IsPending && _waiting is 0 && !_readBuffer.IsEmpty && _readBuffer.Length >= contentLength)
 			{
 				try
 				{
@@ -636,21 +641,27 @@ public sealed class TlsStream : Stream
 			}
 
 			_direct = false;
-			if (_plaintext is not { } last || last.Free < Room(fragmentLength))
+			if (_plaintext is not { } last || last.Free < openedLength)
 			{
+				byte[] array = PlaintextPool.Rent(Math.Max(MinimumPlaintextLength, openedLength));
 				if (_plaintext is { } full)
 				{
 					(_full ??= new Queue<Plaintext>()).Enqueue(full);
 				}
 
-				_plaintext = last = new Plaintext(PlaintextPool.Rent(TlsEngine.MaxPlaintextRecordSize));
+				last = _sparePlaintext ?? new Plaintext();
+				_sparePlaintext = null;
+				last.Array = array;
+				_plaintext = last;
 			}
 
-			destination = last.Array.AsSpan(last.End);
+			// No more room than is cleared: TLS 1.2 with no limit negotiated opens a record before it finds it overlong.
+			last.Dirty = Math.Max(last.Dirty, last.End + openedLength);
+			destination = last.Array.AsSpan(last.End, openedLength);
 			return true;
 		}
 
-		protected override void Delivered(in Step step, int written, int consumed)
+		protected override void Delivered(in Step step, int written)
 		{
 			if (_direct)
 			{
@@ -669,8 +680,6 @@ public sealed class TlsStream : Stream
 				return;
 			}
 
-			// The engine writes no more of the buffer than the records it consumed, a record opened in place with its content type and padding.
-			plaintext.Dirty = Math.Min(plaintext.Array.Length, Math.Max(plaintext.Dirty, plaintext.End + Math.Max(written, consumed)));
 			plaintext.End += written;
 			_waiting += written;
 			if (plaintext.Start == plaintext.End)
@@ -773,6 +782,7 @@ public sealed class TlsStream : Stream
 			}
 
 			_full = null;
+			_sparePlaintext = null;
 			_waiting = 0;
 		}
 
@@ -841,14 +851,18 @@ public sealed class TlsStream : Stream
 		/// <summary>Clears the bytes the engine may have written, and gives the buffer back to the pool.</summary>
 		private void Return(Plaintext plaintext)
 		{
-			CryptographicOperations.ZeroMemory(plaintext.Array.AsSpan(0, plaintext.Dirty));
-			PlaintextPool.Return(plaintext.Array);
+			byte[] array = plaintext.Array;
+			CryptographicOperations.ZeroMemory(array.AsSpan(0, plaintext.Dirty));
+			plaintext.Array = [];
+			plaintext.Start = plaintext.End = plaintext.Dirty = 0;
+			PlaintextPool.Return(array);
+			_sparePlaintext ??= plaintext;
 		}
 
 		/// <summary>A buffer of plaintext: its bytes from <see cref="Start" /> to <see cref="End" /> wait, and its first <see cref="Dirty" /> are cleared before it goes back.</summary>
-		private sealed class Plaintext(byte[] array)
+		private sealed class Plaintext
 		{
-			public byte[] Array { get; } = array;
+			public byte[] Array { get; set; } = [];
 
 			public int Start { get; set; }
 

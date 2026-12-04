@@ -38,13 +38,40 @@ internal sealed class RecordSizer
 			_bytes = 0;
 		}
 
-		if (_bytes >= BoostThreshold)
+		return Limit(_records, _bytes, overhead);
+	}
+
+	/// <summary>
+	/// The bytes on the wire of the records that take <paramref name="plaintext" /> bytes from here, each of at most <paramref name="largest" />, sealed for as long as they come to less than <paramref name="room" />: the last may pass it.
+	/// With <paramref name="sized" /> false, every record is of full size.
+	/// </summary>
+	/// <remarks>Leaves out the idleness that <see cref="Next" /> checks, as the records are sealed in one go.</remarks>
+	public int Measure(long plaintext, int largest, int overhead, int room, bool sized)
+	{
+		int records = _records;
+		long bytes = sized ? _bytes : BoostThreshold;
+		int total = 0;
+		while (plaintext > 0 && total < room)
+		{
+			int length = (int)Math.Min(plaintext, Math.Min(largest, Limit(records, bytes, overhead)));
+			plaintext -= length;
+			total += length + overhead;
+			bytes += length + overhead;
+			++records;
+		}
+
+		return total;
+	}
+
+	private static int Limit(int records, long bytes, int overhead)
+	{
+		if (bytes >= BoostThreshold)
 		{
 			return TlsEngine.MaxPlaintextRecordSize;
 		}
 
 		int step = Math.Max(1, TcpSegmentEstimate - overhead);
-		return (int)Math.Min(TlsEngine.MaxPlaintextRecordSize, (long)step * (_records + 1));
+		return (int)Math.Min(TlsEngine.MaxPlaintextRecordSize, (long)step * (records + 1));
 	}
 
 	/// <summary>Counts a record of <paramref name="length" /> bytes on the wire.</summary>

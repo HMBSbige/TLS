@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
 using Tls.Records;
 
 namespace Tls.Connections;
@@ -109,6 +110,7 @@ internal abstract partial class StreamEdge
 			return ReceiveAsyncCore(pending, cancellationToken);
 		}
 
+		[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
 		private async ValueTask<int> ReceiveAsyncCore(ValueTask<ReadResult> pending, CancellationToken cancellationToken)
 		{
 			while (!TookRead(await pending.ConfigureAwait(false)))
@@ -157,7 +159,7 @@ internal abstract partial class StreamEdge
 			if (_scratch is { } scratch)
 			{
 				_scratch = null;
-				ArrayPool<byte>.Shared.Return(scratch);
+				StreamBufferPool.Instance.Return(scratch);
 			}
 		}
 
@@ -166,11 +168,14 @@ internal abstract partial class StreamEdge
 			if (_releaseDue)
 			{
 				_releaseDue = false;
-				_input.AdvanceTo(_consumed, _examined);
+				SequencePosition consumed = _consumed;
+				SequencePosition examined = _examined;
+				_consumed = _examined = default;
+				_input.AdvanceTo(consumed, examined);
 			}
 		}
 
-		public override Span<byte> GetSpan(int sizeHint)
+		public override Span<byte> GetSpan(int sizeHint, int batchHint)
 		{
 			return _output.GetSpan(sizeHint);
 		}
@@ -204,12 +209,14 @@ internal abstract partial class StreamEdge
 			return result is { IsCanceled: true, IsCompleted: false } ? FlushAgainAsync(cancellationToken) : new ValueTask<bool>(!result.IsCompleted);
 		}
 
+		[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
 		private async ValueTask<bool> FlushAsyncCore(ValueTask<FlushResult> pending, CancellationToken cancellationToken)
 		{
 			FlushResult result = await pending.ConfigureAwait(false);
 			return result is { IsCanceled: true, IsCompleted: false } ? await FlushAgainAsync(cancellationToken).ConfigureAwait(false) : !result.IsCompleted;
 		}
 
+		[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
 		private async ValueTask<bool> FlushAgainAsync(CancellationToken cancellationToken)
 		{
 			FlushResult result = await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -236,7 +243,7 @@ internal abstract partial class StreamEdge
 			if (pumpsEnded && _scratch is { } scratch)
 			{
 				_scratch = null;
-				ArrayPool<byte>.Shared.Return(scratch);
+				StreamBufferPool.Instance.Return(scratch);
 			}
 
 			if (leaveOpen)
@@ -289,14 +296,25 @@ internal abstract partial class StreamEdge
 		/// <summary>The first <paramref name="length" /> bytes of what was received, copied into <see cref="_scratch" /> once.</summary>
 		private ReadOnlySpan<byte> Copy(int length)
 		{
-			_scratch ??= ArrayPool<byte>.Shared.Rent(MaxRecordLength);
+			byte[]? scratch = _scratch;
+			if (scratch is null || scratch.Length < length)
+			{
+				byte[] larger = StreamBufferPool.Instance.Rent(length);
+				if (scratch is not null)
+				{
+					StreamBufferPool.Instance.Return(scratch);
+				}
+
+				_scratch = scratch = larger;
+			}
+
 			if (_copied < length)
 			{
-				_buffer.Slice(0, length).CopyTo(_scratch);
+				_buffer.Slice(0, length).CopyTo(scratch);
 				_copied = length;
 			}
 
-			return _scratch.AsSpan(0, length);
+			return scratch.AsSpan(0, length);
 		}
 	}
 }

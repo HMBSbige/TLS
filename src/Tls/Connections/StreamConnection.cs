@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using System.Security.Cryptography;
 using Tls.Engine;
 using Tls.Records;
 
@@ -104,6 +105,7 @@ internal abstract class StreamConnection : Connection
 	{
 		_configuration = configuration;
 		_engine = new TlsEngine(configuration, options);
+		_engine.Core.RecordPool = StreamBufferPool.Instance;
 		_shutdown = new Operation<bool>(this);
 		Edge = edge;
 	}
@@ -405,19 +407,13 @@ internal abstract class StreamConnection : Connection
 	}
 
 	/// <summary>
-	/// Room for the content of the next record, whose fragment is <paramref name="fragmentLength" /> bytes, of at least <see cref="Room" /> bytes.
+	/// Room for the next record, with up to <paramref name="contentLength" /> bytes of content and <paramref name="openedLength" /> bytes including its inner type and padding.
 	/// False when the plaintext side takes none after all.
 	/// </summary>
-	protected abstract bool TryGetDestination(scoped in Step step, int fragmentLength, out Span<byte> destination);
+	protected abstract bool TryGetDestination(scoped in Step step, int openedLength, int contentLength, out Span<byte> destination);
 
-	/// <summary>The room that a record of <paramref name="fragmentLength" /> bytes takes: the engine opens no record into less than its content may hold.</summary>
-	protected static int Room(int fragmentLength)
-	{
-		return Math.Min(fragmentLength, StreamRecords.MaxPlaintextLength);
-	}
-
-	/// <summary>The engine wrote <paramref name="written" /> bytes of application data into the destination, having consumed <paramref name="consumed" />.</summary>
-	protected abstract void Delivered(in Step step, int written, int consumed);
+	/// <summary>The engine wrote <paramref name="written" /> bytes of application data into the destination.</summary>
+	protected abstract void Delivered(in Step step, int written);
 
 	/// <summary>The data ended, by the peer's close_notify (<see cref="ReadEnded" />) or a failure (<see cref="Connection.Terminal" />).</summary>
 	protected abstract void ReadsEnded(in Step step);
@@ -533,8 +529,6 @@ internal abstract class StreamConnection : Connection
 	{
 		while (true)
 		{
-			ReadOnlySpan<byte> received = Edge.Received;
-			bool whole = StreamEdge.IsWholeRecord(received, out int fragment);
 			bool wants = ReadsRecords;
 			if (!wants && !_lookDue)
 			{
@@ -542,12 +536,19 @@ internal abstract class StreamConnection : Connection
 				break;
 			}
 
+			ReadOnlySpan<byte> received = Edge.Received;
+			bool whole = StreamEdge.IsWholeRecord(received, out int fragment);
 			_lookDue = false;
 			Span<byte> destination = default;
 			bool delivering = whole && wants;
-			if (delivering && !TryGetDestination(step, fragment, out destination))
+			if (delivering)
 			{
-				continue;
+				received = received.Slice(0, RecordProtection.TlsHeaderSize + fragment);
+				int openedLength = _engine.Core.GetStreamOpenedLength(received.Length, out int contentLength);
+				if (!TryGetDestination(step, Math.Min(openedLength, StreamRecords.MaxPlaintextLength + 1), Math.Min(contentLength, StreamRecords.MaxPlaintextLength), out destination))
+				{
+					continue;
+				}
 			}
 
 			TlsEngineStatus status;
@@ -566,7 +567,7 @@ internal abstract class StreamConnection : Connection
 			Edge.Consume(consumed);
 			if (delivering)
 			{
-				Delivered(step, written, consumed);
+				Delivered(step, written);
 			}
 
 			Settle(step);
@@ -709,14 +710,24 @@ internal abstract class StreamConnection : Connection
 				_sizer.Sent(now);
 			}
 
-			int limit = SizesRecords ? _sizer.Next(_engine.Core.TimeProvider, now, _engine.Core.ApplicationRecordOverhead) : TlsEngine.MaxPlaintextRecordSize;
+			int overhead = _engine.Core.ApplicationRecordOverhead;
+			int limit = SizesRecords ? _sizer.Next(_engine.Core.TimeProvider, now, overhead) : TlsEngine.MaxPlaintextRecordSize;
 			int length = Math.Min(Math.Min(plaintext.Length - consumed, _engine.MaxApplicationDataSize), limit);
 			int before = Edge.Unsent;
-			// Room for the rest of the chunk, so a transport that buffers what it sends sizes its buffer once.
-			TlsEngineStatus status = _engine.Write(plaintext.Slice(consumed, length), TransportSpan(Math.Min(plaintext.Length - consumed, ChunkLength - before) + RecordOverhead), out int written);
-			if (status is TlsEngineStatus.DestinationTooSmall)
+			// A stream coalesces records in a batch, which it sizes as it rents or grows its buffer. A pipe only needs a contiguous span for this record.
+			int batch = Edge.Room < length + overhead ? _sizer.Measure(plaintext.Length - consumed, _engine.MaxApplicationDataSize, overhead, ChunkLength - before, SizesRecords) : 0;
+			Span<byte> destination = TransportSpan(length + overhead, batch);
+			TlsEngineStatus status;
+			int written;
+			try
 			{
-				status = _engine.Write(plaintext.Slice(consumed, length), TransportSpan(length + StreamEdge.MaxRecordLength - TlsEngine.MaxPlaintextRecordSize), out written);
+				status = _engine.Write(plaintext.Slice(consumed, length), destination, out written);
+			}
+			catch
+			{
+				// The cipher may have copied the inner plaintext before failing to encrypt it.
+				CryptographicOperations.ZeroMemory(destination.Slice(0, length + overhead));
+				throw;
 			}
 
 			if (status is TlsEngineStatus.Closed)
@@ -793,18 +804,19 @@ internal abstract class StreamConnection : Connection
 	{
 		while (_engine.HasPendingOutput)
 		{
-			_engine.DrainPendingOutput(TransportSpan(DrainLength), out int written);
+			// A stream sizes its buffer to all that waits, rather than grow it a drain at a time.
+			_engine.DrainPendingOutput(TransportSpan(DrainLength, _engine.Core.PendingStreamOutput), out int written);
 			HandOver(written);
 		}
 	}
 
 	/// <summary>Room in the edge.
 	/// What the transport throws, as a completed pipe writer does, fails the connection as the transport's failure.</summary>
-	private Span<byte> TransportSpan(int sizeHint)
+	private Span<byte> TransportSpan(int sizeHint, int batchHint = 0)
 	{
 		try
 		{
-			return Edge.GetSpan(sizeHint);
+			return Edge.GetSpan(sizeHint, batchHint);
 		}
 		catch (Exception exception)
 		{

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -519,6 +520,94 @@ public class TlsStreamTests : IDisposable
 	}
 
 	[Test]
+	public async Task PartialRecordPartwayIntoTheReceiveBuffer_MovesToItsStart_SoOneReadTakesAllThatFollows(CancellationToken cancellationToken)
+	{
+		const int content = 4096;
+		using Configurations configurations = Configure(TlsProtocols.Tls13);
+		(MemoryDuplexStream clientInner, MemoryDuplexStream serverInner) = MemoryDuplexStream.CreatePair();
+		clientInner.ZeroByteReadsWait = true;
+		serverInner.ZeroByteReadsWait = true;
+		CountingReadStream counted = new(serverInner);
+		await using TlsStream client = new(clientInner, configurations.Client);
+		await using TlsStream server = new(counted, configurations.Server);
+		await HandshakeAsync(client, server, cancellationToken);
+		client.SizesRecords = false;
+		// More than the receive buffer holds waits before the server reads, which grows the buffer to its largest.
+		await client.WriteAsync(new byte[10 * TlsEngine.MaxPlaintextRecordSize], cancellationToken);
+		await ReadExactlyAsync(server, 10 * TlsEngine.MaxPlaintextRecordSize, cancellationToken).WaitAsync(Patience, cancellationToken);
+		byte[] records = [];
+		client.WithCore(core => records = [.. Enumerable.Range(0, 11).SelectMany(_ => core.ProtectRecord(ContentType.ApplicationData, new byte[content]))]);
+		int record = records.Length / 11;
+		int cut = (5 * record) - 100;
+
+		// Four records and most of a fifth: the server takes the four, and the fifth waits partway into the buffer.
+		Task<byte[]> first = ReadExactlyAsync(server, 4 * content, cancellationToken);
+		await clientInner.WriteAsync(records.AsMemory(0, cut), cancellationToken);
+		await first.WaitAsync(Patience, cancellationToken);
+		int before = counted.DataReads;
+		// The rest of the fifth and six more, less than the buffer holds past the part of the fifth, but more than the room after where that part lay.
+		Task<byte[]> rest = ReadExactlyAsync(server, 7 * content, cancellationToken);
+		await clientInner.WriteAsync(records.AsMemory(cut), cancellationToken);
+		await rest.WaitAsync(Patience, cancellationToken);
+
+		await Assert.That(counted.DataReads - before).IsEqualTo(1);
+	}
+
+	[Test]
+	public async Task FullRecordAfterAShortOne_IsReceivedInOneRead(CancellationToken cancellationToken)
+	{
+		using Configurations configurations = Configure();
+		(MemoryDuplexStream clientInner, MemoryDuplexStream serverInner) = MemoryDuplexStream.CreatePair();
+		clientInner.ZeroByteReadsWait = true;
+		serverInner.ZeroByteReadsWait = true;
+		CountingReadStream counted = new(serverInner);
+		await using TlsStream client = new(clientInner, configurations.Client);
+		await using TlsStream server = new(counted, configurations.Server);
+		await HandshakeAsync(client, server, cancellationToken);
+		client.SizesRecords = false;
+
+		// A full record, which grows the receive buffer to hold it, then a short one, which must not shrink it again.
+		await client.WriteAsync(new byte[TlsEngine.MaxPlaintextRecordSize], cancellationToken);
+		await ReadExactlyAsync(server, TlsEngine.MaxPlaintextRecordSize, cancellationToken).WaitAsync(Patience, cancellationToken);
+		await client.WriteAsync(new byte[10], cancellationToken);
+		await ReadExactlyAsync(server, 10, cancellationToken).WaitAsync(Patience, cancellationToken);
+		int before = counted.DataReads;
+		await client.WriteAsync(new byte[TlsEngine.MaxPlaintextRecordSize], cancellationToken);
+		await ReadExactlyAsync(server, TlsEngine.MaxPlaintextRecordSize, cancellationToken).WaitAsync(Patience, cancellationToken);
+
+		await Assert.That(counted.DataReads - before).IsEqualTo(1);
+	}
+
+	[Test]
+	public async Task FirstWriteOfTls12_JustUnderAChunk_GoesOutFromABufferOfItsOwnLength(CancellationToken cancellationToken)
+	{
+		using Configurations configurations = Configure(TlsProtocols.Tls12);
+		(MemoryDuplexStream clientInner, MemoryDuplexStream serverInner) = MemoryDuplexStream.CreatePair();
+		clientInner.ZeroByteReadsWait = true;
+		serverInner.ZeroByteReadsWait = true;
+		WriteRecordingStream writes = new(clientInner);
+		// A clock that stands still: a pause of half a second between two records would start their sizes over.
+		await using TlsStream client = new(writes, configurations.Client, options: new TlsEngineOptions { TimeProvider = new ManualTimeProvider() });
+		await using TlsStream server = new(serverInner, configurations.Server);
+		await HandshakeAsync(client, server, cancellationToken);
+		int overhead = ApplicationRecordOverhead(client);
+		int before = writes.Writes.Length;
+
+		// Eleven records that grow from one segment's worth: 65,000 bytes and eleven times the 29 that AES-GCM adds in TLS 1.2.
+		await client.WriteAsync(new byte[65_000], cancellationToken);
+		await ReadExactlyAsync(server, 65_000, cancellationToken).WaitAsync(Patience, cancellationToken);
+		(int Length, int Capacity)[] sent = writes.Writes[before..];
+
+		// One write of the records, from the array that holds just them: an estimate with room to spare would take the next size up.
+		await Assert.That(overhead).IsEqualTo(29);
+		await Assert.That(sent.Length).IsEqualTo(1);
+		await Assert.That(sent[0].Length).IsEqualTo(65_319);
+		// At least the write's length, which also tells that the write came from an array at all.
+		await Assert.That(sent[0].Capacity).IsGreaterThanOrEqualTo(sent[0].Length);
+		await Assert.That(sent[0].Capacity).IsLessThan(128 * 1024);
+	}
+
+	[Test]
 	public async Task Records_AreFull_WhileSizingIsOff(CancellationToken cancellationToken)
 	{
 		using Configurations configurations = Configure();
@@ -592,6 +681,32 @@ public class TlsStreamTests : IDisposable
 	}
 
 	[Test]
+	public async Task ARecordOfTls12_LongerThanARecordMayBe_LeavesNoPlaintextInTheBufferItOpenedInto(CancellationToken cancellationToken)
+	{
+		using Configurations configurations = Configure(TlsProtocols.Tls12);
+		// Arrays longer than asked for, with room for more than a record may hold.
+		CheckingPool pool = new(slack: 1024);
+		Exception? error;
+		await using (InMemory connection = await ConnectInMemoryAsync(configurations, zeroByteReadsWait: true, cancellationToken, pool: pool))
+		{
+			byte[] content = new byte[TlsEngine.MaxPlaintextRecordSize + 300];
+			content.AsSpan().Fill(0xA5);
+			byte[] record = [];
+			connection.Client.WithCore(core => record = core.ProtectRecord(ContentType.ApplicationData, content));
+			connection.Server.WithCore(ProtocolTransports.LiftReadLimit);
+
+			// A buffer too short for the record, which opens into one of the pool: with no limit negotiated, TLS 1.2 finds a record overlong only once it is open.
+			Task<int> read = connection.Server.ReadAsync(new byte[1], cancellationToken).AsTask();
+			await connection.ClientBytes.WriteAsync(record, cancellationToken);
+			error = await ProtocolTransports.CaptureAsync(read.WaitAsync(Patience, cancellationToken));
+		}
+
+		await Assert.That((error as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.RecordOverflow);
+		await Assert.That(pool.Returned).IsEqualTo(pool.Rented);
+		await Assert.That(pool.ReturnedDirty).IsEqualTo(0);
+	}
+
+	[Test]
 	[Arguments(false)]
 	[Arguments(true)]
 	public async Task Disposing_OverAnInnerStreamWhoseDisposeThrows_ReturnsTheBuffersCleared_AndThrowsIt(bool blocking, CancellationToken cancellationToken)
@@ -616,6 +731,7 @@ public class TlsStreamTests : IDisposable
 		await Assert.That(held).IsEqualTo(1);
 		await Assert.That(error).IsSameReferenceAs(failure);
 		await Assert.That(server.BuffersHeld).IsEqualTo(0);
+		await Assert.That(pool.LargestRent).IsLessThan(TlsEngine.MaxPlaintextRecordSize);
 		await Assert.That(pool.Returned).IsEqualTo(pool.Rented);
 		await Assert.That(pool.ReturnedDirty).IsEqualTo(0);
 	}
@@ -1404,6 +1520,54 @@ public class TlsStreamTests : IDisposable
 			}
 
 			await Inner.WriteAsync(buffer, cancellationToken);
+		}
+	}
+
+	/// <summary>A stream that passes all to <paramref name="inner" /> and notes, of each write, its length and the length of the array it came from.</summary>
+	private sealed class WriteRecordingStream(Stream inner) : PassingStream(inner)
+	{
+		private readonly Lock _sync = new();
+		private readonly List<(int Length, int Capacity)> _writes = [];
+
+		public (int Length, int Capacity)[] Writes
+		{
+			get
+			{
+				lock (_sync)
+				{
+					return [.. _writes];
+				}
+			}
+		}
+
+		public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			int capacity = MemoryMarshal.TryGetArray(buffer, out ArraySegment<byte> segment) && segment.Array is { } array ? array.Length : -1;
+			lock (_sync)
+			{
+				_writes.Add((buffer.Length, capacity));
+			}
+
+			return Inner.WriteAsync(buffer, cancellationToken);
+		}
+	}
+
+	/// <summary>A stream that passes all to <paramref name="inner" /> and counts the reads that returned data.</summary>
+	private sealed class CountingReadStream(Stream inner) : PassingStream(inner)
+	{
+		private int _dataReads;
+
+		public int DataReads => Volatile.Read(ref _dataReads);
+
+		public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			int read = await Inner.ReadAsync(buffer, cancellationToken);
+			if (read is not 0)
+			{
+				Interlocked.Increment(ref _dataReads);
+			}
+
+			return read;
 		}
 	}
 
