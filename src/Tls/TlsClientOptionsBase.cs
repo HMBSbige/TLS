@@ -69,7 +69,7 @@ public abstract class TlsClientOptionsBase
 	/// A PlatformCertificateValidator takes no response, so with one the client asks for none, and so does a validator with IgnoreStapledOcspResponse, which checks revocation without one.
 	/// </para>
 	/// <para>
-	/// A response that says that the certificate is revoked fails the handshake with certificate_revoked.
+	/// A validator that reports the certificate revoked by the response fails the handshake with certificate_revoked; one that trusts the server's certificate itself as an anchor checks no response for it.
 	/// One that the validator refuses otherwise, such as an expired one, one of unknown status or a tryLater, fails it with bad_certificate_status_response, even when the validator takes an unknown status without a response, as one with IgnoreRevocationUnknown does: the client must abort on an unsatisfactory response (RFC 6066, Section 8).
 	/// </para>
 	/// </remarks>
@@ -87,8 +87,26 @@ public abstract class TlsClientOptionsBase
 	/// </summary>
 	public List<TlsCertificateType>? ServerCertificateTypes { get; set; }
 
-	/// <summary>Confirms the server's raw public key in place of chain and name validation; AcceptWithDefaultValidation passes the engine as sender.</summary>
+	/// <summary>Confirms the server's raw public key in place of chain and name validation, for AcceptWithDefaultValidation and the transports.</summary>
 	public TlsRawPublicKeyValidationCallback? RawPublicKeyValidationCallback { get; set; }
+
+	/// <summary>
+	/// Checks the signed certificate timestamps of the server's certificate (RFC 6962) against the application's Certificate Transparency policy; null checks none, and asks for none.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// With a callback, the client asks for timestamps with signed_certificate_timestamp (RFC 6962, Section 3.3.1) whenever a server may authenticate with an X.509 certificate, and the callback gets those of the extension, of the certificate itself and of the stapled OCSP response, which comes only for a <see cref="CertificateValidator" /> that checks one (<see cref="ICertificateValidator.UsesStapledOcspResponse" />).
+	/// Without one, the client asks for none, as a client that receives timestamps must check them; the library has no Certificate Transparency policy of its own.
+	/// </para>
+	/// <para>
+	/// The callback runs after the validator and the library's rules accept the certificate, for AcceptWithDefaultValidation and SetRemoteCertificateValidationResult alike.
+	/// A refusal fails the handshake with certificate_unknown; a certificate whose embedded timestamps do not decode fails it with bad_certificate, and a stapled response whose timestamps do not decode, in a SingleResponse that names the certificate with the key of its issuer that the validation established, with bad_certificate_status_response.
+	/// Without that key, a SingleResponse of the certificate's serial number and issuer name may be that of another certificate, and its timestamps that do not decode refuse nothing.
+	/// A server's list that does not decode fails the handshake with decode_error before.
+	/// </para>
+	/// </remarks>
+	//= 6962-3.3-4 6962-3.3.1-1
+	public TlsSignedCertificateTimestampValidationCallback? SignedCertificateTimestampValidationCallback { get; set; }
 
 	/// <summary>The cipher suites in preference order; null selects the defaults.</summary>
 	/// <remarks>

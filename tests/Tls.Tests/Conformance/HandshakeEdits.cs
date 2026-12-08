@@ -7,6 +7,42 @@ namespace Tls.Tests.Conformance;
 
 internal static class HandshakeEdits
 {
+	/// <summary>The entries of a 1.3 Certificate body, read without checking their extensions.</summary>
+	public static List<(byte[] Certificate, List<Extension> Extensions)> ReadEntries13(byte[] body)
+	{
+		BufferReader reader = new(body);
+		reader.ReadVector8();
+		BufferReader list = new(reader.ReadVector24());
+		reader.EnsureEmpty();
+		List<(byte[] Certificate, List<Extension> Extensions)> entries = [];
+		while (!list.IsEmpty)
+		{
+			byte[] certificate = list.ReadVector24().ToArray();
+			entries.Add((certificate, Extension.ParseList(list.ReadVector16())));
+		}
+
+		return entries;
+	}
+
+	/// <summary>A 1.3 Certificate with the extensions of each entry as <paramref name="edit" /> rewrites them, given the entry's index from the leaf.</summary>
+	public static byte[] EditEntries13(byte[] body, Func<int, List<Extension>, List<Extension>> edit)
+	{
+		BufferReader reader = new(body);
+		ReadOnlySpan<byte> context = reader.ReadVector8();
+		BufferReader list = new(reader.ReadVector24());
+		BufferWriter writer = new(body.Length + 1024);
+		writer.WriteVector8(context);
+		int entries = writer.BeginVector(3);
+		for (int index = 0; !list.IsEmpty; ++index)
+		{
+			writer.WriteVector24(list.ReadVector24());
+			Extension.WriteList(writer, edit(index, Extension.ParseList(list.ReadVector16())));
+		}
+
+		writer.EndVector(entries, 3);
+		return writer.ToArray();
+	}
+
 	/// <summary>The ClientHello that starts a datagram, in one record.</summary>
 	public static ClientHello ReadClientHello(byte[] datagram)
 	{

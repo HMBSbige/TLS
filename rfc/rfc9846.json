@@ -3022,9 +3022,9 @@
 			"level": "MUST",
 			"applies": "server",
 			"note": [
-				"Only the leaf's CertificateEntry carries an extension, status_request, and only for a client that asked for OCSP stapling.",
+				"Only the leaf's CertificateEntry carries extensions: status_request for a client that asked for OCSP stapling, and signed_certificate_timestamp for one that asked for signed certificate timestamps.",
 				"All other entries are empty.",
-				"The client takes a status_request in an entry only when its ClientHello sent one, and refuses any other extension there (`CertificateMessage.Parse13`)."
+				"The client takes each of these in an entry only when its ClientHello sent it, and refuses any other extension there (`CertificateMessage.Parse13`)."
 			]
 		},
 		{
@@ -3046,7 +3046,7 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"status": "not-applicable",
-			"reason": "The only CertificateEntry extension that the library sends is status_request, which concerns the leaf alone and goes in its entry."
+			"reason": "The only CertificateEntry extensions that the library sends are status_request and signed_certificate_timestamp, which concern the leaf alone and go in its entry."
 		},
 		{
 			"id": "9846-4.5.1-9",

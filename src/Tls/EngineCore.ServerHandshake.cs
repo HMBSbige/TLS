@@ -77,6 +77,9 @@ internal sealed partial class EngineCore
 		/// <summary>The OCSP response stapled to the server's certificate (RFC 6066, Section 8), read once; null when none applies.</summary>
 		private byte[]? _ocspResponse;
 
+		/// <summary>The SignedCertificateTimestampList sent with the server's certificate (RFC 6962, Section 3.3.1), read once; null when none applies.</summary>
+		private byte[]? _timestampList;
+
 		private EchOutcome _echOutcome;
 
 		/// <summary>The accepted ECH of a ClientHello answered with a HelloRetryRequest, to open the second ClientHelloOuter without the cookie.</summary>
@@ -286,7 +289,7 @@ internal sealed partial class EngineCore
 			_offeredTickets?.Erase();
 		}
 
-		public bool HoldsHelloState => _echKeys is not null || _helloRetryEch is not null || _offeredTickets is not null || _clientCompressionAlgorithms is not null || _ocspResponse is not null
+		public bool HoldsHelloState => _echKeys is not null || _helloRetryEch is not null || _offeredTickets is not null || _clientCompressionAlgorithms is not null || _ocspResponse is not null || _timestampList is not null
 			|| _requestedSignatureSchemes is not null || _sessionCookieId is not null || _storedSessionKey.Length is not 0;
 
 		/// <summary>Releases what only the ClientHellos and the server's answers need, once the handshake completes, fails or is disposed.</summary>
@@ -302,6 +305,7 @@ internal sealed partial class EngineCore
 			_offeredTickets = null;
 			_clientCompressionAlgorithms = null;
 			_ocspResponse = null;
+			_timestampList = null;
 			_requestedSignatureSchemes = null;
 			_sessionCookieId = null;
 			_storedSessionId = [];

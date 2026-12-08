@@ -133,8 +133,8 @@ public sealed class TlsStream : Stream
 	/// <summary>
 	/// Runs the handshake once, without a TLS handshake timeout.
 	/// Cancellation or disposal abandons an active handshake.
-	/// The configuration's callbacks, such as its certificate validator, run on the thread pool with a token of their own, canceled when the handshake is given up.
-	/// What a callback throws ends the handshake with internal_error and is thrown as it is, except that a CryptographicException of the certificate validator is thrown as a <see cref="TlsException" />.
+	/// The configuration's callbacks run on the thread pool; those that take a token, such as the certificate validator, get one of their own, canceled when the handshake is given up, while RawPublicKeyValidationCallback and SignedCertificateTimestampValidationCallback, which take none, run to their end.
+	/// What the validator, RawPublicKeyValidationCallback, SignedCertificateTimestampValidationCallback, the configuration selector or the PSK resolver throws ends the handshake with internal_error and is thrown as it is, except that a CryptographicException of the validator or of those two callbacks is thrown as a <see cref="TlsException" />; a session store that fails is logged, and the handshake goes on.
 	/// </summary>
 	/// <exception cref="TlsException">The handshake failed, or the peer refused it.</exception>
 	/// <exception cref="System.Security.Authentication.AuthenticationException">The peer's certificate was refused.</exception>

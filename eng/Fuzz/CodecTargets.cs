@@ -34,6 +34,7 @@ internal static class Codecs
 			ExtensionType.MaxFragmentLength => Try(() => RecordSizeExtensions.ParseMaxFragmentLength(data)),
 			ExtensionType.StatusRequest when client => Try(() => CertificateStatus.RequestsOcsp(data)),
 			ExtensionType.StatusRequest => Try(() => CertificateStatus.ReadOcspResponse(data)),
+			ExtensionType.SignedCertificateTimestamp when !client => Try(() => SignedCertificateTimestampList.Read(data)),
 			ExtensionType.SupportedGroups or ExtensionType.SignatureAlgorithms or ExtensionType.SignatureAlgorithmsCert => Try(() => ExtensionCodec.ParseUInt16List(data)),
 			ExtensionType.EcPointFormats or ExtensionType.PskKeyExchangeModes => Try(() => ExtensionCodec.ParseByteList(data)),
 			ExtensionType.UseSrtp => Try(() => ExtensionCodec.ParseUseSrtp(data)),
@@ -269,12 +270,12 @@ internal sealed class CertificateTarget : FuzzTarget
 
 	private static readonly TlsCertificateCompressionAlgorithm[] Offered = Enum.GetValues<TlsCertificateCompressionAlgorithm>();
 
-	/// <summary>The status_request of a client that asks for a stapled OCSP response, which permits one in a CertificateEntry.</summary>
-	private static readonly Extension[] RequestedStatus = [new(ExtensionType.StatusRequest, CertificateStatus.EncodeOcspRequest())];
+	/// <summary>The status_request of a client that asks for a stapled OCSP response, and its signed_certificate_timestamp, which permit a response and a SignedCertificateTimestampList in a CertificateEntry.</summary>
+	private static readonly Extension[] RequestedStatus = [new(ExtensionType.StatusRequest, CertificateStatus.EncodeOcspRequest()), new(ExtensionType.SignedCertificateTimestamp, [])];
 
 	public override string Name => "codec/certificate";
 
-	public override string Description => "By selector: Certificate of 1.2, of 1.3, CompressedCertificate through CertificateCompression.Decompress (brotli, zlib, zstd) into a 1.3 Certificate, a 1.2 raw public key, a 1.3 Certificate after a ClientHello with status_request, a 1.2 CertificateStatus; AlertException alone; decompression allocates no more than the 64 KiB message limit allows";
+	public override string Description => "By selector: Certificate of 1.2, of 1.3, CompressedCertificate through CertificateCompression.Decompress (brotli, zlib, zstd) into a 1.3 Certificate, a 1.2 raw public key, a 1.3 Certificate after a ClientHello with status_request and signed_certificate_timestamp, a 1.2 CertificateStatus; AlertException alone; decompression allocates no more than the 64 KiB message limit allows";
 
 	public override InputLayout Layout => InputLayout.SelectorAndBody;
 
@@ -310,7 +311,7 @@ internal sealed class CertificateTarget : FuzzTarget
 		return $"{kind}:{outcome ?? (stapled ? "stapled" : "ok")}";
 	}
 
-	/// <summary>Returns whether the TLS 1.3 leaf entry contains an OCSP staple when the client offers status_request.</summary>
+	/// <summary>Returns whether the TLS 1.3 leaf entry contains an OCSP staple when the client offers status_request and signed_certificate_timestamp.</summary>
 	private static bool ParseRequested13(byte[] body)
 	{
 		return CertificateMessage.Parse13(body, RequestedStatus).OcspResponse.Length is not 0;

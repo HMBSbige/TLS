@@ -1,4 +1,3 @@
-using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Net;
@@ -70,7 +69,7 @@ internal static class PausePoints
 	private static Pause StartCertificateValidation(TlsEngineBase engine)
 	{
 		CertificateValidation.Request request = engine.Core.CreateCertificateValidation();
-		return Pause<CertificateValidationResult>.Start(request.RunAsync, static (core, exception) => core.FailCertificateValidation(exception), static (engine, validation) => engine.SetRemoteCertificateValidationResult(validation));
+		return Pause<CertificateValidation.Verdict>.Start(request.RunAsync, static (core, exception) => core.FailCertificateValidation(exception), static (engine, verdict) => engine.Core.ResolveCertificateValidation(verdict));
 	}
 
 	private static Pause? StartPreSharedKey(TlsEngineBase engine)

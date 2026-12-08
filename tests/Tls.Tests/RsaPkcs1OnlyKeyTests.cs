@@ -195,7 +195,7 @@ public class RsaPkcs1OnlyKeyTests : DtlsTestBase
 	private static TlsRawPublicKeyValidationCallback Pin(AsymmetricAlgorithm expected)
 	{
 		byte[] pinned = expected.ExportSubjectPublicKeyInfo();
-		return (_, key) => key.Encoded.Span.SequenceEqual(pinned);
+		return (key, _) => key.Encoded.Span.SequenceEqual(pinned);
 	}
 
 	/// <summary>The schemes the session signed with, as hex code points, once the handshake completes, or the alert that ended it.</summary>

@@ -34,6 +34,11 @@ public enum TlsClientHelloExtension : ushort
 	/// <summary>application_layer_protocol_negotiation (RFC 7301).</summary>
 	ApplicationLayerProtocolNegotiation = 16,
 
+	/// <summary>
+	/// signed_certificate_timestamp (RFC 6962, Section 3.3.1), which asks for signed certificate timestamps, when <see cref="TlsClientOptionsBase.SignedCertificateTimestampValidationCallback" /> is set and a server may authenticate with an X.509 certificate, as for <see cref="StatusRequest" />.
+	/// </summary>
+	SignedCertificateTimestamp = 18,
+
 	/// <summary>client_certificate_type (RFC 7250).</summary>
 	ClientCertificateType = 19,
 

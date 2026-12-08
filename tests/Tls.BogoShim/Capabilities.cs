@@ -29,8 +29,6 @@ internal static class Capabilities
 
 	public static readonly Capability ServerOcspCallbackFailure = Add("server-ocsp-callback-failure", "A server whose OCSP callback fails the handshake: the library staples the response of the TlsCertificateContext, and has no callback.");
 
-	public static readonly Capability SignedCertificateTimestamps = Add("signed-certificate-timestamps", "Signed certificate timestamps (RFC 6962), which the library does not implement.");
-
 	public static readonly Capability Alps = Add("alps", "ALPS, the application settings of draft-vvv-tls-alps, which the library does not implement.");
 
 	public static readonly Capability QuicTransportParameters = Add("quic-transport-parameters", "QUIC transport parameters, which do not apply to TLS and DTLS.");

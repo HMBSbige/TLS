@@ -16,7 +16,7 @@ internal sealed class Mutator(Random random)
 
 	private static readonly byte[] InterestingBytes = [0, 1, 2, 0x7F, 0x80, 0xFE, 0xFF];
 
-	private static readonly ushort[] ExtensionTypes = [0, 1, 5, 10, 11, 13, 14, 16, 19, 20, 21, 23, 27, 28, 35, 41, 42, 43, 44, 45, 47, 49, 50, 51, 54, 61, 0xfd00, 0xfe0d, 0xff01, 0x0A0A, 0xFFFF];
+	private static readonly ushort[] ExtensionTypes = [0, 1, 5, 10, 11, 13, 14, 16, 18, 19, 20, 21, 23, 27, 28, 35, 41, 42, 43, 44, 45, 47, 49, 50, 51, 54, 61, 0xfd00, 0xfe0d, 0xff01, 0x0A0A, 0xFFFF];
 
 	/// <summary>List items of the inputs mutated so far, by signature, to insert into other lists.</summary>
 	private readonly Dictionary<string, List<Node>> _pool = [];

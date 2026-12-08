@@ -67,13 +67,18 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		{
 			config.CheckOcspCallback();
 			List<(TlsCertificateContext Context, int Index)> certificates = [];
-			foreach ((string certFile, string keyFile, bool mustMatchIssuer, string? ocspResponse, int index) in config.Certificates)
+			foreach ((string certFile, string keyFile, bool mustMatchIssuer, string? ocspResponse, string? signedCertificateTimestamps, int index) in config.Certificates)
 			{
 				(TlsCertificateContext credential, ISignatureKey credentialKey) = PemCredentials.Load(certFile, keyFile, mustMatchIssuer);
 				privateKeys.Add(credentialKey);
 				if (ocspResponse is not null)
 				{
 					credential.UpdateOcspResponseUnchecked(Convert.FromBase64String(ocspResponse));
+				}
+
+				if (signedCertificateTimestamps is not null)
+				{
+					credential.UpdateSignedCertificateTimestampList(Convert.FromBase64String(signedCertificateTimestamps));
 				}
 
 				certificates.Add((credential, index));
@@ -114,7 +119,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		{
 			certificateContext?.Dispose();
 			privateKeys.ForEach(static key => key.Dispose());
-			if ((exception is ArgumentException or NotSupportedException or UnimplementedException) && versionsEnabled && !IsRefusedEchConfigList(exception))
+			if ((exception is ArgumentException or NotSupportedException or UnimplementedException) && versionsEnabled && !IsRefusedEchConfigList(exception) && !IsRefusedTimestampList(exception))
 			{
 				throw exception as UnimplementedException ?? new UnimplementedException(RefusalCapability(exception), $"The library refuses the configuration: {exception.Message}");
 			}
@@ -162,6 +167,14 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	private static bool IsRefusedEchConfigList(Exception exception)
 	{
 		return exception is ArgumentException { ParamName: nameof(DtlsClientOptions.EncryptedClientHelloConfigList) };
+	}
+
+	/// <summary>
+	/// A credential refuses a SignedCertificateTimestampList that does not decode or holds no timestamp, which BoringSSL fails with INVALID_SCT_LIST; the tests expect that failure.
+	/// </summary>
+	private static bool IsRefusedTimestampList(Exception exception)
+	{
+		return exception is ArgumentException { ParamName: "signedCertificateTimestampList" };
 	}
 
 	public void Dispose()

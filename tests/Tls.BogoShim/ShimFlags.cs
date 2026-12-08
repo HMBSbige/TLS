@@ -154,7 +154,7 @@ internal static class ShimFlags
 
 		// BoGo supplies arbitrary OCSP bytes, so the server uses TlsCertificateContext.UpdateOcspResponseUnchecked.
 		// Server OCSP callback flags apply uniformly across handshakes and determine each credential's stapled response.
-		["-ocsp-response"] = CredentialText(static (credential, value) => credential.OcspResponse = value, static (config, value) => config.OcspResponse = value),
+		["-ocsp-response"] = X509CredentialText(static (credential, value) => credential.OcspResponse = value, static (config, value) => config.OcspResponse = value),
 		["-use-ocsp-callback"] = Bool(static config => config.UseOcspCallback = true),
 		["-set-ocsp-in-callback"] = Bool(static config => config.SetOcspInCallback = true),
 		["-decline-ocsp-callback"] = Bool(static config => config.DeclineOcspCallback = true),
@@ -163,10 +163,12 @@ internal static class ShimFlags
 		["-enable-ocsp-stapling"] = Bool(static config => config.EnableOcspStapling = true),
 		["-expect-ocsp-response"] = Text(static (config, value) => config.ExpectOcspResponse = Convert.FromBase64String(value)),
 
+		// Signed certificate timestamps (RFC 6962): a server sends each credential's list from its TlsCertificateContext, and a client asks for them with a SignedCertificateTimestampValidationCallback.
+		["-signed-cert-timestamps"] = X509CredentialText(static (credential, value) => credential.SignedCertificateTimestamps = value, static (config, value) => config.SignedCertificateTimestamps = value),
+		["-enable-signed-cert-timestamps"] = Bool(static config => config.EnableSignedCertificateTimestamps = true),
+		["-expect-signed-cert-timestamps"] = Text(static (config, value) => config.ExpectSignedCertificateTimestamps = Convert.FromBase64String(value)),
+
 		// Unsupported: the flags of the DTLS tests that need what the library lacks, with whether test_config.cc gives them a parameter.
-		["-enable-signed-cert-timestamps"] = Unsupported(Capabilities.SignedCertificateTimestamps),
-		["-signed-cert-timestamps"] = Unsupported(Capabilities.SignedCertificateTimestamps, hasValue: true),
-		["-expect-signed-cert-timestamps"] = Unsupported(Capabilities.SignedCertificateTimestamps, hasValue: true),
 		["-application-settings"] = Unsupported(Capabilities.Alps, hasValue: true),
 		["-expect-peer-application-settings"] = Unsupported(Capabilities.Alps, hasValue: true),
 		["-alps-use-new-codepoint"] = Unsupported(Capabilities.Alps, hasValue: true),
@@ -408,6 +410,22 @@ internal static class ShimFlags
 				context(config, value);
 			}
 		});
+	}
+
+	/// <summary>
+	/// A <see cref="CredentialText" /> flag that only an X.509 credential takes: a parameter for another credential fails the configuration, as SSL_CREDENTIAL_set1_ocsp_response and SSL_CREDENTIAL_set1_signed_cert_timestamp_list fail.
+	/// </summary>
+	private static Flag X509CredentialText(Action<CredentialConfig, string> credential, Action<ShimConfig, string> context)
+	{
+		return CredentialText((last, value) =>
+		{
+			if (value.Length is not 0 && last.Kind is not CredentialKind.X509)
+			{
+				throw new ShimException($"A {last.Kind} credential takes no OCSP response or SignedCertificateTimestampList.");
+			}
+
+			credential(last, value);
+		}, context);
 	}
 
 	private static Flag Int(Action<ShimConfig, int> apply)

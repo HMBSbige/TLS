@@ -155,9 +155,9 @@ internal sealed partial class EngineCore
 
 					_state = ClientState.Wait13Certificate;
 					break;
-				// RFC 9846, Section 4.5.1.1: the entries may carry status_request only as the ClientHello did, the ClientHelloInner once ECH is accepted.
+				// RFC 9846, Section 4.5.1.1: the entries may carry status_request and signed_certificate_timestamp only as the ClientHello did, the ClientHelloInner once ECH is accepted.
 				case (ClientState.Wait13CertificateOrRequest or ClientState.Wait13Certificate, HandshakeType.Certificate or HandshakeType.CompressedCertificate):
-					(byte[] context, List<byte[]> chain, byte[] ocspResponse) = CertificateMessage.Parse13(_session.ReadCertificate13(message), Offer.Extensions);
+					(byte[] context, List<byte[]> chain, byte[] ocspResponse, byte[]? timestampList) = CertificateMessage.Parse13(_session.ReadCertificate13(message), Offer.Extensions);
 					if (context.Length is not 0)
 					{
 						throw AlertException.IllegalParameter("The server's Certificate has a certificate_request_context.");
@@ -175,15 +175,21 @@ internal sealed partial class EngineCore
 						CheckStapledCredential();
 					}
 
+					if (timestampList is not null)
+					{
+						CheckTimestampedCredential();
+					}
+
 					_context.LoadPeerCredential(chain);
 					StapledOcspResponse = ocspResponse;
+					ExtensionTimestampList = timestampList ?? [];
 					_state = ClientState.Wait13CertificateVerify;
 					break;
 				case (ClientState.Wait13CertificateVerify, HandshakeType.CertificateVerify):
 					_context.VerifyPeerSignature(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: true), _session._protocol, ServerSignatureSchemes);
 					_context.Transcript.Add(message);
 					_state = ClientState.Wait13Finished;
-					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation);
+					SuspendForValidation();
 					return;
 				case (ClientState.Wait13Finished, HandshakeType.Finished):
 					_context.AcceptFinished(_context.Finished13(_context.ServerHandshakeSecret), message);

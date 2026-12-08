@@ -9,7 +9,7 @@ namespace Tls.Engine;
 /// <summary>A local certificate chain and the private key of its leaf.</summary>
 /// <remarks>
 /// The caller owns and disposes the private key.
-/// It is immutable except for its OCSP response, which is replaced whole and shared by every context that shares the identity.
+/// It is immutable except for its attachments, the OCSP response and the SignedCertificateTimestampList, which are replaced whole and shared by every context that shares the identity.
 /// <paramref name="chainSignatures12" /> holds, for each certificate whose signature a peer validates, the TLS 1.2 pairs that name its signature algorithm.
 /// <paramref name="chainSignatures13" /> holds the same as TLS 1.3 schemes; ECDSA schemes also name the issuer's curve.
 /// </remarks>
@@ -35,12 +35,15 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	//= 8998-3.3.3-2
 	public bool FitsShangMi { get; } = key.Type is CertificateKeyType.Sm2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [(ushort)SignatureScheme.Sm2SigSm3];
 
-	/// <summary>The OCSP response a server staples to the leaf, or null.</summary>
-	public OcspStaple? OcspResponse
+	/// <summary>What a server sends beside the leaf, replaced whole under <see cref="UpdateLock" />, so that a handshake reads an OCSP response and a SignedCertificateTimestampList that were checked together.</summary>
+	public IdentityAttachments Attachments
 	{
 		get => Volatile.Read(ref field);
 		set => Volatile.Write(ref field, value);
-	}
+	} = IdentityAttachments.None;
+
+	/// <summary>Serializes the updates of <see cref="Attachments" />, each of which checks its new part against the other.</summary>
+	public Lock UpdateLock { get; } = new();
 
 	/// <summary>Validates a chain (leaf first) and the private key of its leaf.</summary>
 	/// <exception cref="ArgumentException">The chain is empty, holds null, is out of order or is too long for a Certificate message, or the key is not the leaf's private key or fails to sign.</exception>

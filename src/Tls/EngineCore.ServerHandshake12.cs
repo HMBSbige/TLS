@@ -137,7 +137,7 @@ internal sealed partial class EngineCore
 			{
 				ServerCredentialChoice used = choice ?? throw new InvalidOperationException();
 				key = UseServerCredential(used, typeAnswered);
-				_ocspResponse = StapledOcspResponse(hello);
+				ReadAttachments(hello);
 				scheme = used.Scheme;
 				_clientCertificateExpected = Settings.ClientCertificateRequested;
 				if (_clientCertificateExpected)
@@ -249,6 +249,13 @@ internal sealed partial class EngineCore
 			{
 				// RFC 5077, Section 3.2: an empty session_ticket promises a NewSessionTicket.
 				extensions.Add(new Extension(ExtensionType.SessionTicket, []));
+			}
+
+			// RFC 6962, Section 3.3.1: the list in extension_data, when the other extensions leave it room; a 1.3 CertificateEntry carries a longer one.
+			// A client then finds the timestamps that the certificate embeds or that the OCSP response carries, if any.
+			if (_timestampList is { } timestampList && Extension.GetListSize(extensions) + Extension.HeaderSize + timestampList.Length <= ushort.MaxValue)
+			{
+				extensions.Add(new Extension(ExtensionType.SignedCertificateTimestamp, timestampList));
 			}
 
 			return extensions;

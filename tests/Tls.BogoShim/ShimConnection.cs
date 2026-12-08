@@ -53,6 +53,9 @@ internal sealed class ShimConnection : IDisposable
 	/// <summary>Session notification count at handshake completion, used as the baseline for post-handshake tickets.</summary>
 	private int _sessionsOfHandshake;
 
+	/// <summary>The verification of the peer's credential in this connection; null before one.</summary>
+	private PeerVerification? _validated;
+
 	/// <summary>
 	/// Connects to the runner.
 	/// <paramref name="verification" /> is that of the session that this connection can resume, which a resumption keeps.
@@ -70,8 +73,10 @@ internal sealed class ShimConnection : IDisposable
 		_dtls = _session as DtlsEngine;
 	}
 
-	/// <summary>The verification of the peer's credential, which a resumption keeps from the original session.</summary>
-	public PeerVerification Verification { get; private set; }
+	/// <summary>
+	/// The verification of the peer's credential: this connection's, or in a resumption the original session's, which the constructor keeps; none for a connection that verified nothing, such as one that missed its session and took a PSK.
+	/// </summary>
+	public PeerVerification Verification => _validated ?? (_session.IsResumed ? field : PeerVerification.None);
 
 	/// <summary>
 	/// Whether the input holds more to pass to the session: the rest of a DTLS datagram, a whole TLS record, or the header of one too long, which the session refuses without the rest.
@@ -206,6 +211,12 @@ internal sealed class ShimConnection : IDisposable
 		if (_config.ExpectOcspResponse is { } expectedOcspResponse && !Verification.OcspResponse.AsSpan().SequenceEqual(expectedOcspResponse))
 		{
 			throw new ShimException("OCSP response mismatch.");
+		}
+
+		// CheckAuthProperties expects the original list on resumption, and checks none for an empty expectation.
+		if (_config.ExpectSignedCertificateTimestamps is { Length: > 0 } expectedTimestamps && !Verification.SignedCertificateTimestamps.AsSpan().SequenceEqual(expectedTimestamps))
+		{
+			throw new ShimException("SCT list mismatch.");
 		}
 
 		if (_config.ExpectVersion is not 0 && _session.NegotiatedWireVersion != _config.ExpectVersion)
@@ -684,6 +695,7 @@ internal sealed class ShimConnection : IDisposable
 			case TlsEngineStatus.NeedsCertificateValidation:
 				CheckEchNameOverride();
 				_session.SetRemoteCertificateValidationResult(ValidatePeer());
+
 				break;
 			case TlsEngineStatus.CertificateRequested:
 				_session.SetClientCertificateContext(_contexts.Credential);
@@ -710,7 +722,7 @@ internal sealed class ShimConnection : IDisposable
 		if (_session.GetRemoteCertificate() is not null)
 		{
 			CertificateValidationContext context = _session.CreateCertificateValidationContext();
-			Verification = new PeerVerification(_config.VerifyFail, context.StapledOcspResponse.ToArray());
+			_validated = new PeerVerification(_config.VerifyFail, context.StapledOcspResponse.ToArray(), _session.Core.ReceivedTimestampList);
 			return new ShimCertificateValidator(_config).Validate(context);
 		}
 
@@ -718,12 +730,12 @@ internal sealed class ShimConnection : IDisposable
 		{
 			// BoringSSL treats a rejected raw public key as fatal in every verify mode, including a mismatch with -expect-peer-rpk-sha256.
 			bool refused = _config.VerifyFail || !_config.MatchesExpectedRawPublicKey(rawPublicKey.Encoded.Span);
-			Verification = new PeerVerification(refused, []);
+			_validated = new PeerVerification(refused, [], []);
 			return refused ? ShimCertificateValidator.VerifyFailure : CertificateValidationResult.Valid;
 		}
 
 		// A client that sent no certificate.
-		Verification = new PeerVerification(_config.VerifyFail, []);
+		_validated = new PeerVerification(_config.VerifyFail, [], []);
 		return _config.VerifyFail && _config.VerificationIsFatal ? ShimCertificateValidator.VerifyFailure : CertificateValidationResult.Valid;
 	}
 
@@ -820,7 +832,8 @@ internal sealed class ShimConnection : IDisposable
 /// </summary>
 /// <param name="Failed">Verification failure reported by SSL_get_verify_result.</param>
 /// <param name="OcspResponse">Stapled OCSP response reported by SSL_get0_ocsp_response, empty if absent.</param>
-internal readonly record struct PeerVerification(bool Failed, byte[] OcspResponse)
+/// <param name="SignedCertificateTimestamps">The SignedCertificateTimestampList of signed_certificate_timestamp that SSL_get0_signed_cert_timestamp_list reports, empty if absent.</param>
+internal readonly record struct PeerVerification(bool Failed, byte[] OcspResponse, byte[] SignedCertificateTimestamps)
 {
-	public static PeerVerification None { get; } = new(false, []);
+	public static PeerVerification None { get; } = new(false, [], []);
 }

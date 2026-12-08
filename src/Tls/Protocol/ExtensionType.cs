@@ -13,6 +13,8 @@ internal enum ExtensionType : ushort
 	SignatureAlgorithms = 13,
 	UseSrtp = 14,
 	ApplicationLayerProtocolNegotiation = 16,
+	/// <summary>Signed certificate timestamps (RFC 6962, Section 3.3.1; RFC 9846, Section 4.5.1.1).</summary>
+	SignedCertificateTimestamp = 18,
 	//= 7250-C2
 	ClientCertificateType = 19,
 	//= 7250-C2

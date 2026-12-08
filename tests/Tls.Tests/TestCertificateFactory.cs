@@ -2,8 +2,10 @@ using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures.EdDsa;
 using CryptoBase.SM2;
 using CryptoBase.X509;
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Formats.Asn1;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -400,6 +402,43 @@ internal static class TestCertificateFactory
 		}
 
 		return writer.Encode();
+	}
+
+	/// <summary>
+	/// Signs with <paramref name="key" /> by RSASSA-PSS with SHA-256, MGF1 with SHA-256 and a salt of <paramref name="saltLength" /> bytes (RFC 8017, Section 8.1.1), which RSASignaturePadding.Pss makes only as long as the hash, and which the library verifies only so.
+	/// </summary>
+	public static SignatureGenerator PssSha256Generator(RSA key, int saltLength)
+	{
+		const string sha256Oid = "2.16.840.1.101.3.4.2.1";
+		return new SignatureGenerator(key, PssAlgorithmIdentifier(PssParameters(sha256Oid, sha256Oid, saltLength)), data =>
+		{
+			RSAParameters parameters = key.ExportParameters(true);
+			BigInteger modulus = new(parameters.Modulus, isUnsigned: true, isBigEndian: true);
+			int encodedBits = (int)modulus.GetBitLength() - 1;
+			int encodedLength = (encodedBits + 7) / 8;
+			byte[] salt = RandomNumberGenerator.GetBytes(saltLength);
+			byte[] hash = SHA256.HashData([.. new byte[8], .. SHA256.HashData(data), .. salt]);
+			// EMSA-PSS-ENCODE (RFC 8017, Section 9.1.1): DB = PS || 0x01 || salt, masked by MGF1 of the hash (Appendix B.2.1).
+			byte[] block = new byte[encodedLength - hash.Length - 1];
+			block[^(saltLength + 1)] = 1;
+			salt.CopyTo(block, block.Length - saltLength);
+			byte[] seed = [.. hash, 0, 0, 0, 0];
+			for (int offset = 0, counter = 0; offset < block.Length; offset += hash.Length, ++counter)
+			{
+				BinaryPrimitives.WriteInt32BigEndian(seed.AsSpan(hash.Length), counter);
+				byte[] mask = SHA256.HashData(seed);
+				for (int i = 0; i < mask.Length && offset + i < block.Length; ++i)
+				{
+					block[offset + i] ^= mask[i];
+				}
+			}
+
+			block[0] &= (byte)(0xFF >> ((8 * encodedLength) - encodedBits));
+			BigInteger signature = BigInteger.ModPow(new BigInteger([.. block, .. hash, 0xBC], isUnsigned: true, isBigEndian: true), new BigInteger(parameters.D, isUnsigned: true, isBigEndian: true), modulus);
+			byte[] encoded = new byte[parameters.Modulus!.Length];
+			_ = signature.TryWriteBytes(encoded.AsSpan(encoded.Length - signature.GetByteCount(isUnsigned: true)), out _, isUnsigned: true, isBigEndian: true);
+			return encoded;
+		});
 	}
 
 	private static X509Certificate2 CreateEcdsaSelfSigned(string subject, Action<SubjectAlternativeNameBuilder> addNames, TimeSpan validity)

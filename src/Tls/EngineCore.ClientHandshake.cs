@@ -32,6 +32,9 @@ internal sealed partial class EngineCore
 		/// <summary>Whether the ClientHellos ask for a stapled OCSP response (RFC 6066, Section 8); fixed by the first, which the others repeat.</summary>
 		private bool _requestsOcsp;
 
+		/// <summary>Whether the ClientHellos ask for signed certificate timestamps (RFC 6962, Section 3.3.1); fixed by the first, which the others repeat.</summary>
+		private bool _requestsTimestamps;
+
 		/// <summary>Whether the 1.2 ServerHello answered status_request, after which a CertificateStatus may follow the Certificate (RFC 6066, Section 8).</summary>
 		private bool _certificateStatusAnnounced;
 
@@ -102,6 +105,20 @@ internal sealed partial class EngineCore
 		/// <summary>The DER OCSPResponse that the server stapled for its certificate, which goes to the validator; empty for none.</summary>
 		/// <remarks>Handshake validation consumes the response before the hello state is released.</remarks>
 		public byte[] StapledOcspResponse { get; private set; } = [];
+
+		/// <summary>The SignedCertificateTimestampList of the server's signed_certificate_timestamp (RFC 6962, Section 3.3.1), which decodes; empty for none.</summary>
+		/// <remarks>Handshake validation consumes it before the hello state is released.</remarks>
+		public byte[] ExtensionTimestampList { get; private set; } = [];
+
+		/// <summary>The check of the timestamps of the server's certificate, made as the handshake stops for its validation; null without one.</summary>
+		public SignedCertificateTimestampCheck? TimestampCheck { get; private set; }
+
+		/// <summary>Stops for the validation of the server's credential, with the check of its timestamps made now, so that both ways to resolve it judge them by the same time.</summary>
+		private void SuspendForValidation(Action? resume = null)
+		{
+			TimestampCheck = _session.CreateTimestampCheck(ExtensionTimestampList);
+			_session.Suspend(TlsEngineStatus.NeedsCertificateValidation, resume);
+		}
 
 		/// <summary>Whether the server can answer only in 1.3: the ClientHello offered nothing else, or a HelloRetryRequest selected it.</summary>
 		public bool Expects13 => !_offered12 || _retrySuite is not null;
@@ -183,6 +200,7 @@ internal sealed partial class EngineCore
 			// A 1.2 client with a PSK offers PSK suites alone, under which no certificate comes to staple a response to.
 			//= 6066-8-1
 			_requestsOcsp = Settings.RequestsStapledOcspResponse && (Offered13 || (_offered12 && !Settings.HasPsk));
+			_requestsTimestamps = Settings.RequestsSignedCertificateTimestamps && (Offered13 || (_offered12 && !Settings.HasPsk));
 			// Before the ticket: a ClientHelloInner offers no 1.2 session (RFC 9849, Section 6.1).
 			StartEncryptedClientHello();
 			TakeTicket();
@@ -442,6 +460,13 @@ internal sealed partial class EngineCore
 			if (_requestsOcsp)
 			{
 				extensions.Add(new Extension(ExtensionType.StatusRequest, CertificateStatus.EncodeOcspRequest()));
+			}
+
+			// RFC 6962, Section 3.3.1: empty, also in a ClientHello that offers a session to resume, and alike in the ClientHelloInner and the ClientHelloOuter.
+			//= 6962-3.3.1-1 6962-3.3.1-3
+			if (_requestsTimestamps)
+			{
+				extensions.Add(new Extension(ExtensionType.SignedCertificateTimestamp, []));
 			}
 
 			// RFC 9147, Section 5.1: offer connection_id even without asking for one, so a server can; RFC 9146, Section 8: not where it is refused.
@@ -1004,6 +1029,17 @@ internal sealed partial class EngineCore
 			}
 		}
 
+		/// <summary>
+		/// Refuses signed certificate timestamps beside a raw public key with illegal_parameter: a log signs a certificate or a precertificate (RFC 6962, Section 3.2), never a raw public key (RFC 7250), which the timestamps then contradict.
+		/// </summary>
+		private void CheckTimestampedCredential()
+		{
+			if (_context.PeerCertificateType is TlsCertificateType.RawPublicKey)
+			{
+				throw AlertException.IllegalParameter("The server sent signed certificate timestamps with a raw public key, which no log signs.");
+			}
+		}
+
 		private static void CheckServerHelloDone(ReadOnlySpan<byte> body)
 		{
 			if (body.Length is not 0)
@@ -1139,7 +1175,7 @@ internal sealed partial class EngineCore
 		}
 
 		public bool HoldsHelloState => _clientHello is not null || _offeredPsks.Count is not 0 || _ticket is not null || _greaseEch is not null || _ech is { HoldsHelloState: true }
-			|| StapledOcspResponse.Length is not 0;
+			|| StapledOcspResponse.Length is not 0 || ExtensionTimestampList.Length is not 0 || TimestampCheck is not null;
 
 		/// <summary>Drops what only the ClientHellos and the server's answer need, once the handshake completes, fails or is disposed.</summary>
 		/// <remarks>
@@ -1154,6 +1190,8 @@ internal sealed partial class EngineCore
 			_offeredPsks.Clear();
 			_greaseEch = null;
 			StapledOcspResponse = [];
+			ExtensionTimestampList = [];
+			TimestampCheck = null;
 			ReleaseTicket();
 			_ech?.ReleaseHelloState();
 		}

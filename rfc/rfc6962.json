@@ -1,0 +1,204 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 6962,
+	"title": "Certificate Transparency",
+	"scope": {
+		"include": [
+			"1-11.2"
+		],
+		"exclude": [
+			{
+				"sections": [
+					"2-2.1.4",
+					"3.1-3.2",
+					"3.4-4.8",
+					"5.1",
+					"5.3-5.4"
+				],
+				"reason": "These sections bind logs, the CAs and submitters that give them certificates, and monitors and auditors, none of which the library is; a client decodes and verifies timestamps with CryptoBase.X509."
+			},
+			{
+				"quotes": [
+					"When a valid certificate is submitted to a log, the log MUST immediately return a Signed Certificate Timestamp (SCT).",
+					"If the log has previously seen the certificate, it MAY return the same SCT as it returned before.",
+					"The log MUST incorporate a certificate in its Merkle Tree within the Maximum Merge Delay period after the issuance of the SCT.",
+					"Log operators MUST NOT impose any conditions on retrieving or sharing data from the log.",
+					"All clients should gossip with each other, exchanging STHs at least; this is all that is required to ensure that they all have a consistent view."
+				],
+				"reason": "These sentences bind logs, and the clients that watch them, which the library is not."
+			},
+			{
+				"quotes": [
+					"Similarly, a certificate authority MAY submit a Precertificate to more than one log, and all obtained SCTs can be directly embedded in the final certificate, by encoding the SignedCertificateTimestampList structure as an ASN.1 OCTET STRING and inserting the resulting data in the TBSCertificate as an X.509v3 certificate extension (OID 1.3.6.1.4.1.11129.2.4.2).",
+					"TLS servers should send SCTs from multiple logs in case one or more logs are not acceptable to the client (for example, if a log has been struck off for misbehavior or has had a key compromise)."
+				],
+				"reason": [
+					"These sentences advise CAs and server operators on the timestamps to obtain.",
+					"The library takes a certificate as its CA issued it, and sends a list of the timestamps of any number of logs that the application supplies (6962-3.3-2)."
+				]
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **How the RFC applies**: the library is a TLS client and server, not a log, so Sections 3.3, 3.3.1 and 5.2 apply, to TLS and DTLS alike. A server sends the SignedCertificateTimestampList that the application sets on its `TlsCertificateContext`, in the 1.2 ServerHello or, as RFC 9846, Section 4.5.1.1 moves it, in the leaf's 1.3 CertificateEntry; timestamps that the certificate embeds or that its stapled OCSP response carries travel with them. A client asks for timestamps only with a `SignedCertificateTimestampValidationCallback`, and hands it those of the three sources, as a client that receives timestamps must check them and the logs to trust and the timestamps to require are the application's (`docs/design.md`). CryptoBase.X509 decodes and verifies them",
+				"- **Errata**: none concerns the library: 4286 (Reported, Editorial) adds precertificates to a sentence on logs, and 3686 and 4204 are in the sections on logs, all outside the scope",
+				"- **Obsoleted by**: RFC 9162 (Certificate Transparency Version 2.0), whose version 2 SCTs and transparency_info extension the library does not implement; the logs of the Web PKI issue the version 1 timestamps of RFC 6962, which clients still require"
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "6962-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "TLS servers MUST present an SCT from one or more logs to the TLS client together with the certificate.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server presents the timestamps that its operator obtained from the logs, which the library cannot obtain itself: those that the certificate embeds, those of the list of `TlsCertificateContext.UpdateSignedCertificateTimestampList`, and those of the OCSP response that it staples.",
+				"It sends the list to each client that asks for it, unless a 1.2 ServerHello has no room left for it (6962-3.3.1-2)."
+			]
+		},
+		{
+			"id": "6962-3-4",
+			"sections": [
+				"3"
+			],
+			"quote": "TLS clients MUST reject certificates that do not have a valid SCT for the end-entity certificate.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"A client takes part in Certificate Transparency when the application sets `SignedCertificateTimestampValidationCallback`, which decides which timestamps are valid, as only the application knows the logs that it trusts; a refusal fails the handshake with certificate_unknown (`SignedCertificateTimestampCheck.Run`).",
+				"The callback runs for every certificate that the validator and the library's rules accept, with or without timestamps, through `AcceptWithDefaultValidation`, `SetRemoteCertificateValidationResult` and the transports alike.",
+				"Without the callback the client asks for no timestamps and checks none, as other TLS libraries leave Certificate Transparency to the application."
+			]
+		},
+		{
+			"id": "6962-3.3-C1",
+			"kind": "convention",
+			"sections": [
+				"3.3"
+			],
+			"quote": "The SCT data corresponding to the end-entity certificate from at least one log must be included in the TLS handshake, either by using an X509v3 certificate extension as described below, by using a TLS extension (Section 7.4.1.4 of [RFC5246]) with type \"signed_certificate_timestamp\", or by using Online Certificate Status Protocol (OCSP) Stapling (also known as the \"Certificate Status Request\" TLS extension; see [RFC6066]), where the response includes an OCSP extension with OID 1.3.6.1.4.1.11129.2.4.5 (see [RFC2560]) and body:",
+			"applies": "both",
+			"note": [
+				"The extension_data of signed_certificate_timestamp is a SignedCertificateTimestampList, which a client reads with CryptoBase.X509 and refuses with decode_error when it does not decode (`SignedCertificateTimestampList.Read`).",
+				"Timestamps of a version after v1 are skipped, as Section 3.3 lets out-of-date clients do.",
+				"The client reads the list of each CertificateEntry of 1.3 and keeps that of the leaf, the end-entity certificate."
+			]
+		},
+		{
+			"id": "6962-3.3-1",
+			"sections": [
+				"3.3"
+			],
+			"quote": "At least one SCT MUST be included.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`TlsCertificateContext.UpdateSignedCertificateTimestampList` refuses a list without a timestamp, and a client refuses one with decode_error (`SignedCertificateTimestampList.Read`).",
+				"A server without a list sends no extension."
+			]
+		},
+		{
+			"id": "6962-3.3-2",
+			"sections": [
+				"3.3"
+			],
+			"quote": "Server operators MAY include more than one SCT.",
+			"level": "MAY",
+			"applies": "server",
+			"note": "The list takes the timestamps of any number of logs that fit the extension (`TlsCertificateContext.MaxSignedCertificateTimestampListLength`)."
+		},
+		{
+			"id": "6962-3.3-4",
+			"sections": [
+				"3.3"
+			],
+			"quote": "TLS clients MUST implement all three mechanisms.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The callback gets the timestamps that the certificate embeds, those of signed_certificate_timestamp, and those of the stapled OCSP response, each in a list of its own (`TlsSignedCertificateTimestampContext`).",
+				"A client asks for an OCSP response only when its validator takes one (6066-8-1); the timestamps come from the response as the server stapled it, which the validator need not have checked, such as for a certificate that it trusts itself, and the callback verifies them as it does the others.",
+				"Embedded timestamps that do not decode fail the handshake with bad_certificate, and those of the response, in a SingleResponse that names the certificate with the key of its issuer that the validation established (`TlsSignedCertificateTimestampContext.IssuerKey`), with bad_certificate_status_response; without that key, a SingleResponse of the serial number and the issuer's name may be another certificate's, and its timestamps refuse nothing."
+			]
+		},
+		{
+			"id": "6962-3.3-5",
+			"sections": [
+				"3.3"
+			],
+			"quote": "Servers MUST implement at least one of the three mechanisms.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server implements the TLS extension, and sends the certificate and the OCSP response as they are, with the timestamps that they carry."
+		},
+		{
+			"id": "6962-3.3.1-1",
+			"sections": [
+				"3.3.1"
+			],
+			"quote": "Clients that support the extension SHOULD send a ClientHello extension with the appropriate type and empty \"extension_data\".",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"A client with `SignedCertificateTimestampValidationCallback` sends signed_certificate_timestamp, empty, when it takes X.509 server certificates and offers a suite that authenticates the server with one, as it does status_request.",
+				"Every ClientHello of a handshake carries it: the one after a HelloRetryRequest or a HelloVerifyRequest, and the ClientHelloInner and ClientHelloOuter of ECH."
+			]
+		},
+		{
+			"id": "6962-3.3.1-2",
+			"sections": [
+				"3.3.1"
+			],
+			"quote": "Servers MUST only send SCTs to clients who have indicated support for the extension in the ClientHello, in which case the SCTs are sent by setting the \"extension_data\" to a \"SignedCertificateTimestampList\".",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server sends the list of its certificate only to a client whose ClientHello has signed_certificate_timestamp, in the 1.2 ServerHello or the leaf's 1.3 CertificateEntry (`EngineCore.ServerHandshake.TimestampList`).",
+				"A 1.2 ServerHello leaves out a list for which the other extensions leave no room within 2^16-1 bytes, as the timestamps that the certificate embeds or that the OCSP response carries may still serve.",
+				"A server that authenticates with a certificate or a raw public key reads the request, and refuses one with data, left over after the empty structure, with `decode_error` (RFC 9846, Section 4.3); a raw public key sends no list, and a PSK handshake and a resumption leave the request unread, as they do status_request."
+			]
+		},
+		{
+			"id": "6962-3.3.1-3",
+			"sections": [
+				"3.3.1"
+			],
+			"quote": "Session resumption uses the original session information: clients SHOULD include the extension type in the ClientHello, but if the session is resumed, the server is not expected to process it or include the extension in the ServerHello.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The client asks in a ClientHello that offers a session as in one that does not, and a resumption keeps the certificate that the original handshake checked.",
+				"A server that resumes sends no list; a 1.2 client reads the list of a resuming server, which the sentence does not forbid, and drops it, as BoringSSL does."
+			]
+		},
+		{
+			"id": "6962-5.2-C1",
+			"kind": "convention",
+			"sections": [
+				"5.2"
+			],
+			"quote": "In addition to normal validation of the certificate and its chain, they should validate the SCT by computing the signature input from the SCT data as well as the certificate and verifying the signature, using the corresponding log's public key.",
+			"applies": "client",
+			"note": [
+				"The callback runs after the validator accepts the chain, and verifies each timestamp with the key of its log through `TlsSignedCertificateTimestampContext.VerifyTimestamp`: over the certificate, as one delivered in the extension or the OCSP response may sign it, or over its precertificate, as an embedded one and one that the CA submitted as a precertificate sign it (Section 5.1), with one of `IssuerKeys`: the issuer's key that the validated path gives, in each encoding of it that the path, its trust anchor and the server's certificates hold, or without a path to the issuer, the key of each certificate of the issuer's name, whose log signature then binds it.",
+				"The library verifies no signature itself, as the logs' keys are the application's (`SignedCertificateTimestampCheck.Run`)."
+			]
+		},
+		{
+			"id": "6962-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "TLS clients MUST reject SCTs whose timestamp is in the future.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "The client leaves out of each list the timestamps after the time of its engine's clock when the validation was prepared, so the callback never counts them (`SignedCertificateTimestampCheck.Run`)."
+		}
+	]
+}

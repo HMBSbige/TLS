@@ -13,13 +13,16 @@ namespace Tls;
 /// </para>
 /// <para>
 /// All engines that share the context sign with the one key concurrently, so the key must allow concurrent calls, as <see cref="PlatformEcdsaKey" /> and <see cref="PlatformRsaKey" /> do.
-/// The context is immutable apart from its OCSP response, and needs no disposal.
+/// The context is immutable apart from its OCSP response and SignedCertificateTimestampList, and needs no disposal.
 /// </para>
 /// </remarks>
 public sealed class TlsCertificateContext
 {
 	/// <summary>The longest OCSP response accepted, 65,527 bytes: the most a TLS 1.3 CertificateEntry status_request carries (RFC 9846, Section 4.5.1).</summary>
 	public const int MaxOcspResponseLength = CertificateStatus.MaxResponseLength13;
+
+	/// <summary>The longest SignedCertificateTimestampList accepted, 65,531 bytes: the most that the signed_certificate_timestamp extension of a TLS 1.3 CertificateEntry carries (RFC 9846, Section 4.5.1).</summary>
+	public const int MaxSignedCertificateTimestampListLength = Protocol.SignedCertificateTimestampList.MaxLength;
 
 	private TlsCertificateContext(LocalIdentity identity)
 	{
@@ -38,7 +41,7 @@ public sealed class TlsCertificateContext
 
 	/// <summary>The OCSP response that a server staples to <see cref="TargetCertificate" />; empty for none.
 	/// An expired validated response remains available here after stapling stops.</summary>
-	public ReadOnlyMemory<byte> OcspResponse => Identity.OcspResponse?.Encoded;
+	public ReadOnlyMemory<byte> OcspResponse => Identity.Attachments.OcspResponse?.Encoded;
 
 	/// <summary>
 	/// The last time a server staples <see cref="OcspResponse" />, five minutes before the earliest matching nextUpdate or the delegated responder certificate expiry, whichever comes first.
@@ -46,7 +49,10 @@ public sealed class TlsCertificateContext
 	/// </summary>
 	/// <remarks>The application replaces the response before this time.
 	/// The 5-minute margin covers clients whose clocks run ahead.</remarks>
-	public DateTimeOffset? OcspResponseExpiration => Identity.OcspResponse?.Expiration;
+	public DateTimeOffset? OcspResponseExpiration => Identity.Attachments.OcspResponse?.Expiration;
+
+	/// <summary>The SignedCertificateTimestampList (RFC 6962, Section 3.3) that a server sends with <see cref="TargetCertificate" />; empty for none.</summary>
+	public ReadOnlyMemory<byte> SignedCertificateTimestampList => Identity.Attachments.TimestampList;
 
 	internal LocalIdentity Identity { get; }
 
@@ -59,7 +65,7 @@ public sealed class TlsCertificateContext
 	/// </para>
 	/// <para>
 	/// Clients abort on an unsatisfactory stapled response (RFC 6066, Section 8).
-	/// Validation requires a successful id-pkix-ocsp-basic response with a good status in every matching SingleResponse (RFC 6960, Section 4.2.1) and no critical response extension (Section 4.4; RFC 5280, Section 4.2).
+	/// Validation requires a successful id-pkix-ocsp-basic response with a good status in every matching SingleResponse (RFC 6960, Section 4.2.1), whose signed certificate timestamps, if any, decode (RFC 6962, Section 3.3), and no critical response extension (RFC 6960, Section 4.4; RFC 5280, Section 4.2).
 	/// Each matching thisUpdate may be at most 5 minutes ahead of <paramref name="timeProvider" />, and each nextUpdate must be at least 5 minutes away (Section 4.2.2.1).
 	/// The leaf issuer or a valid responder it authorizes must sign the response (Section 4.2.2.2).
 	/// A response without nextUpdate is refused, as no time is known until which every client accepts it.
@@ -76,7 +82,7 @@ public sealed class TlsCertificateContext
 	/// </param>
 	/// <param name="timeProvider">The clock to validate by; null for <see cref="TimeProvider.System" />.</param>
 	/// <exception cref="ArgumentException">
-	/// <paramref name="ocspResponse" /> is too long or fails the checks, or <paramref name="issuer" /> is null for a leaf that is alone and not self-signed.
+	/// <paramref name="ocspResponse" /> is too long, fails the checks or does not fit beside <see cref="SignedCertificateTimestampList" />, or <paramref name="issuer" /> is null for a leaf that is alone and not self-signed.
 	/// </exception>
 	/// <exception cref="NotSupportedException">
 	/// The signature of the response or of <see cref="TargetCertificate" />, or the key of the issuer, is of an algorithm that the library does not verify.
@@ -86,7 +92,7 @@ public sealed class TlsCertificateContext
 		CheckOcspResponseLength(ocspResponse);
 		if (ocspResponse.IsEmpty)
 		{
-			Identity.OcspResponse = null;
+			Attach(static attachments => attachments with { OcspResponse = null }, nameof(ocspResponse));
 			return;
 		}
 
@@ -107,7 +113,8 @@ public sealed class TlsCertificateContext
 			}
 		}
 
-		Identity.OcspResponse = OcspStaple.Check(ocspResponse, chain[0], issuer, (timeProvider ?? TimeProvider.System).GetUtcNow(), nameof(ocspResponse));
+		OcspStaple staple = OcspStaple.Check(ocspResponse, chain[0], issuer, (timeProvider ?? TimeProvider.System).GetUtcNow(), nameof(ocspResponse));
+		Attach(attachments => attachments with { OcspResponse = staple }, nameof(ocspResponse));
 	}
 
 	/// <summary>Sets the OCSP response that a server staples to <see cref="TargetCertificate" /> without validating it; an empty span clears it.</summary>
@@ -116,11 +123,62 @@ public sealed class TlsCertificateContext
 	/// This suits a response that <see cref="UpdateOcspResponse" /> cannot check or refuses, such as one from a responder that the clients trust by configuration (RFC 6960, Section 4.2.2.2) or one without nextUpdate.
 	/// </remarks>
 	/// <param name="ocspResponse">The DER OCSPResponse, of at most <see cref="MaxOcspResponseLength" /> bytes, or an empty span for none.</param>
-	/// <exception cref="ArgumentException"><paramref name="ocspResponse" /> is longer than <see cref="MaxOcspResponseLength" /> bytes.</exception>
+	/// <exception cref="ArgumentException"><paramref name="ocspResponse" /> is longer than <see cref="MaxOcspResponseLength" /> bytes or does not fit beside <see cref="SignedCertificateTimestampList" />.</exception>
 	public void UpdateOcspResponseUnchecked(ReadOnlySpan<byte> ocspResponse)
 	{
 		CheckOcspResponseLength(ocspResponse);
-		Identity.OcspResponse = ocspResponse.IsEmpty ? null : new OcspStaple(ocspResponse.ToArray(), null, null);
+		OcspStaple? staple = ocspResponse.IsEmpty ? null : new OcspStaple(ocspResponse.ToArray(), null, null);
+		Attach(attachments => attachments with { OcspResponse = staple }, nameof(ocspResponse));
+	}
+
+	/// <summary>Checks a SignedCertificateTimestampList (RFC 6962, Section 3.3) and sets it as the one that a server sends with <see cref="TargetCertificate" />; an empty span clears it.</summary>
+	/// <remarks>
+	/// <para>
+	/// A server sends the list in a full handshake for a client that sends signed_certificate_timestamp (RFC 6962, Section 3.3.1): in TLS 1.2 and DTLS 1.2 in the ServerHello's signed_certificate_timestamp, in TLS 1.3 and DTLS 1.3 in that of the leaf's CertificateEntry (RFC 9846, Section 4.5.1.1).
+	/// The library obtains no timestamp itself: the application gets them from the logs that it submitted the certificate to, and sends timestamps of several logs, as a client may trust only some (RFC 6962, Section 3.3).
+	/// Timestamps that the certificate embeds or that its stapled OCSP response carries go to the client without a list.
+	/// </para>
+	/// <para>
+	/// The list is checked as a client decodes it: it holds a timestamp at least, each SerializedSCT holds a byte at least, and each timestamp of version 1 holds its fields and nothing else.
+	/// The signatures, which only the keys of the logs verify, are not checked.
+	/// Together with <see cref="OcspResponse" />, the list must fit the 2^16-1 bytes of extensions of the leaf's TLS 1.3 CertificateEntry (RFC 9846, Section 4.5.1).
+	/// A (D)TLS 1.2 ServerHello leaves out a list near <see cref="MaxSignedCertificateTimestampListLength" /> bytes that its other extensions leave no room for.
+	/// A list near that length makes a TLS 1.3 Certificate, with the chain, or a 1.2 ServerHello, with its other fields, longer than the 64 KiB of MaxHandshakeMessageSize that a client of this library takes by default.
+	/// A refused list leaves the previous one in place.
+	/// </para>
+	/// <para>
+	/// The context copies the list.
+	/// This method is thread-safe: a handshake reads the list once, when it selects this certificate.
+	/// </para>
+	/// </remarks>
+	/// <param name="signedCertificateTimestampList">
+	/// The SignedCertificateTimestampList as signed_certificate_timestamp carries it, its 2-byte length first, of at most <see cref="MaxSignedCertificateTimestampListLength" /> bytes, or an empty span for none.
+	/// </param>
+	/// <exception cref="ArgumentException"><paramref name="signedCertificateTimestampList" /> is too long, does not decode, or does not fit beside <see cref="OcspResponse" />.</exception>
+	//= 6962-3-3 6962-3.3-1 6962-3.3-2 6962-3.3-5
+	public void UpdateSignedCertificateTimestampList(ReadOnlySpan<byte> signedCertificateTimestampList)
+	{
+		byte[]? list = null;
+		if (!signedCertificateTimestampList.IsEmpty)
+		{
+			if (signedCertificateTimestampList.Length > MaxSignedCertificateTimestampListLength)
+			{
+				throw new ArgumentException($"A SignedCertificateTimestampList of {signedCertificateTimestampList.Length} bytes is longer than the {MaxSignedCertificateTimestampListLength} bytes that the signed_certificate_timestamp of a TLS 1.3 CertificateEntry carries (RFC 9846, Section 4.5.1).", nameof(signedCertificateTimestampList));
+			}
+
+			try
+			{
+				_ = SignedCertificateTimestamp.DecodeList(signedCertificateTimestampList);
+			}
+			catch (ArgumentException exception)
+			{
+				throw new ArgumentException("The SignedCertificateTimestampList does not decode, or holds no timestamp, which a client refuses with decode_error (RFC 6962, Section 3.3).", nameof(signedCertificateTimestampList), exception);
+			}
+
+			list = signedCertificateTimestampList.ToArray();
+		}
+
+		Attach(attachments => attachments with { TimestampList = list }, nameof(signedCertificateTimestampList));
 	}
 
 	/// <summary>Validates a chain and the private key of its leaf, and creates a context from them.</summary>
@@ -165,6 +223,19 @@ public sealed class TlsCertificateContext
 	public static TlsCertificateContext Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer = false)
 	{
 		return new TlsCertificateContext(LocalIdentity.Create(chain, privateKey, requireAcceptableIssuer, nameof(chain), nameof(privateKey)));
+	}
+
+	/// <summary>Replaces the attachments of the identity with what <paramref name="change" /> makes of them, if the OCSP response and the list still fit the leaf's TLS 1.3 CertificateEntry.</summary>
+	/// <exception cref="ArgumentException">They do not fit; the attachments stay as they were.</exception>
+	private void Attach(Func<IdentityAttachments, IdentityAttachments> change, string paramName)
+	{
+		lock (Identity.UpdateLock)
+		{
+			IdentityAttachments changed = change(Identity.Attachments);
+			Identity.Attachments = changed.FitOneEntry
+				? changed
+				: throw new ArgumentException($"The OCSP response, of {changed.OcspResponse?.Encoded.Length} bytes, and the SignedCertificateTimestampList, of {changed.TimestampList?.Length} bytes, do not fit together in the 2^16-1 bytes of extensions of the TLS 1.3 CertificateEntry that carries them (RFC 9846, Section 4.5.1).", paramName);
+		}
 	}
 
 	private static void CheckOcspResponseLength(ReadOnlySpan<byte> ocspResponse)

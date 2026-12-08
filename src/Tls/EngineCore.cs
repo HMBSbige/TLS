@@ -83,7 +83,7 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>Ignores what the application's logger throws (<see cref="BestEffortLogger" />), so that logging never interrupts the session, such as before keys are erased.</summary>
 	private readonly ILogger _logger;
 
-	/// <summary>The public engine: the sender of callbacks, and the object that an ObjectDisposedException names.</summary>
+	/// <summary>The public engine, which an ObjectDisposedException names.</summary>
 	public object Owner { get; init; }
 
 	/// <param name="options">Validated by the caller (<see cref="ValidateOptions" />) and owned by the core.</param>
@@ -809,12 +809,12 @@ internal sealed partial class EngineCore : IDisposable
 	{
 		using CallEntry entry = EnterCall();
 		CertificateValidation.Request request = PrepareCertificateValidation();
-		CertificateValidationResult result;
+		CertificateValidation.Verdict verdict;
 		try
 		{
 			// A validator exception fails the session and alerts the peer.
 			// FailCertificateValidation classifies exceptions from the validator, which runs outside the engine call scope.
-			result = request.Run();
+			verdict = request.Run();
 		}
 		catch (Exception exception)
 		{
@@ -823,7 +823,7 @@ internal sealed partial class EngineCore : IDisposable
 			throw;
 		}
 
-		return CompleteCertificateValidation(result);
+		return CompleteCertificateValidation(verdict);
 	}
 
 	public CertificateValidationContext CreateCertificateValidationContext()
@@ -847,6 +847,29 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>The OCSP response that the server stapled for its certificate, which a client asked for (RFC 6066, Section 8); empty for none, and on a server.</summary>
 	private byte[] StapledOcspResponse => _client?.StapledOcspResponse ?? [];
 
+	/// <summary>
+	/// The check of the signed certificate timestamps (RFC 6962) of the server's certificate by SignedCertificateTimestampValidationCallback, by the engine's clock now; null without a certificate or without the callback.
+	/// A client makes it as the handshake suspends to validate the certificate, so that both ways to resolve NeedsCertificateValidation judge the timestamps by the same time.
+	/// Call it inside <see cref="EngineCall" />, which wraps the clock's exceptions.
+	/// </summary>
+	//= 6962-3.3-4
+	private SignedCertificateTimestampCheck? CreateTimestampCheck(byte[] extensionTimestampList)
+	{
+		return _context.PeerCertificates is { Count: > 0 } certificates && _settings.SignedCertificateTimestampValidationCallback is { } callback
+			? new SignedCertificateTimestampCheck(callback, certificates, CertificateHostName, extensionTimestampList.Length is 0 ? [] : SignedCertificateTimestampList.Read(extensionTimestampList), StapledOcspResponse, TimeProvider.GetUtcNow())
+			: null;
+	}
+
+	/// <summary>The library's rules on the peer's credential, with the check of the timestamps of a server's certificate, read under the session's lock.</summary>
+	private CertificateValidation.Rules CreateRules()
+	{
+		TlsAlertDescription refusal = _context.PeerRawPublicKey is not null ? TlsAlertDescription.CertificateUnknown : Uses13Alerts ? TlsAlertDescription.CertificateRequired : TlsAlertDescription.HandshakeFailure;
+		return new CertificateValidation.Rules(_context.PeerCertificates, _settings.IsServer, CertificateHostName, StapledOcspResponse.Length is not 0, refusal, _client?.TimestampCheck);
+	}
+
+	/// <summary>Tests: the SignedCertificateTimestampList that the server sent with its certificate, for the BoGo shim to compare; empty for none.</summary>
+	internal byte[] ReceivedTimestampList => _client?.ExtensionTimestampList ?? [];
+
 	/// <summary>Prepares the validation, so that a transport runs it outside its lock while NeedsCertificateValidation is pending.</summary>
 	//= 5246-7.4.6-3 9846-4.5.1.2-14
 	internal CertificateValidation.Request CreateCertificateValidation()
@@ -861,18 +884,19 @@ internal sealed partial class EngineCore : IDisposable
 		try
 		{
 			using EngineCall.Scope call = EngineCall.Begin();
+			CertificateValidation.Rules rules = CreateRules();
 			if (_context.PeerRawPublicKey is { } rawPublicKey)
 			{
-				return CertificateValidation.Request.ForRawPublicKey(_settings.RawPublicKeyValidationCallback, Owner, rawPublicKey);
+				return CertificateValidation.Request.ForRawPublicKey(_settings.RawPublicKeyValidationCallback, rawPublicKey, _settings.IsServer ? null : CertificateHostName, rules);
 			}
 
 			if (_context.PeerCertificates is not { Count: > 0 } certificates)
 			{
-				return CertificateValidation.Request.ForNoCertificate();
+				return CertificateValidation.Request.ForNoCertificate(rules);
 			}
 
 			ICertificateValidator validator = _settings.CertificateValidator;
-			return CertificateValidation.Request.ForCertificates(validator, CreateValidationContext(certificates, validator == CertificateValidation.DefaultValidator ? TimeProvider.Validation : TimeProvider.Application));
+			return CertificateValidation.Request.ForCertificates(validator, CreateValidationContext(certificates, validator == CertificateValidation.DefaultValidator ? TimeProvider.Validation : TimeProvider.Application), rules);
 		}
 		catch (Exception exception)
 		{
@@ -928,38 +952,53 @@ internal sealed partial class EngineCore : IDisposable
 		return limit <= TimeSpan.Zero ? now : limit < DateTimeOffset.MaxValue - now ? now + limit : DateTimeOffset.MaxValue;
 	}
 
+	/// <remarks>
+	/// The application validated the certificates itself, but the library's rules still apply, and the timestamps of what they accept still go to SignedCertificateTimestampValidationCallback, as a client that asked for them must check them (RFC 6962, Section 3.3).
+	/// A transport, which applied both with the validator, calls <see cref="ResolveCertificateValidation" /> instead.
+	/// </remarks>
 	//= 5246-7.4.6-3 9846-4.5.1.2-14 9846-4.5.1.3-3
 	public void SetRemoteCertificateValidationResult(CertificateValidationResult result)
 	{
 		using CallEntry entry = EnterCall();
-		_ = CompleteCertificateValidation(result);
+		EnsureSuspended(TlsEngineStatus.NeedsCertificateValidation);
+		CertificateValidation.Verdict verdict;
+		try
+		{
+			verdict = CreateRules().Apply(result);
+		}
+		catch (Exception exception)
+		{
+			_ = FailCertificateValidation(exception);
+			_failure?.Throw();
+			throw;
+		}
+
+		_ = CompleteCertificateValidation(verdict);
 	}
 
-	/// <summary>Applies the library's rules to <paramref name="result" />; they may refuse the peer with an alert.</summary>
+	/// <summary><see cref="SetRemoteCertificateValidationResult" /> for a transport, with the verdict of a prepared validation, which applied the rules and checked the timestamps already.</summary>
+	internal void ResolveCertificateValidation(CertificateValidation.Verdict verdict)
+	{
+		using CallEntry entry = EnterCall();
+		_ = CompleteCertificateValidation(verdict);
+	}
+
+	/// <summary>Resolves the validation with the <paramref name="verdict" /> of the library's rules, which may refuse the peer with an alert.</summary>
+	/// <remarks>
+	/// Only the application binds a raw public key to the peer (RFC 7250, Section 6).
+	/// When validation rejects an empty client Certificate, TLS 1.3 uses certificate_required (RFC 9846, Section 4.5.1.3).
+	/// </remarks>
 	/// <returns>The result with the errors that the rules add.</returns>
 	//= 5246-7.4.6-3 7925-6-2 9325-3.7-5 9846-4.5.1.2-14 9846-4.5.1.3-2 9846-4.5.1.3-3 9849-6.1.6-1 9849-6.1.7-2
-	private CertificateValidationResult CompleteCertificateValidation(CertificateValidationResult result)
+	private CertificateValidationResult CompleteCertificateValidation(CertificateValidation.Verdict verdict)
 	{
 		EnsureSuspended(TlsEngineStatus.NeedsCertificateValidation);
 		try
 		{
 			using EngineCall.Scope call = EngineCall.Begin();
-			TlsAlertDescription? alert;
-			string reason = "";
-			if (_context.PeerCertificates is { Count: > 0 } certificates)
+			if (verdict.Alert is { } description)
 			{
-				(result, alert, reason) = CertificateValidation.Review(result, certificates, _settings.IsServer, CertificateHostName, StapledOcspResponse.Length is not 0);
-			}
-			else
-			{
-				// Only the application binds a raw public key to the peer (RFC 7250, Section 6).
-				// When validation rejects an empty client Certificate, TLS 1.3 uses certificate_required (RFC 9846, Section 4.5.1.3).
-				alert = result.IsValid ? null : _context.PeerRawPublicKey is not null ? TlsAlertDescription.CertificateUnknown : Uses13Alerts ? TlsAlertDescription.CertificateRequired : TlsAlertDescription.HandshakeFailure;
-			}
-
-			if (alert is { } description)
-			{
-				Fail(new AlertException(description, $"Remote certificate rejected: {CertificateValidation.Describe(result, reason)}") { IsAuthentication = true });
+				Fail(new AlertException(description, $"Remote certificate rejected: {CertificateValidation.Describe(verdict.Result, verdict.Reason)}") { IsAuthentication = true });
 			}
 			else
 			{
@@ -971,7 +1010,7 @@ internal sealed partial class EngineCore : IDisposable
 				}
 			}
 
-			return result;
+			return verdict.Result;
 		}
 		catch (Exception exception)
 		{

@@ -293,7 +293,7 @@ internal sealed partial class EngineCore
 				ServerCredentialChoice choice = SelectServerCredential(hello, types, Versions.V13, out AlertException? failure) ?? throw failure ?? NoCommonServerCertificateType(hello);
 				key = UseServerCredential(choice, typeAnswered);
 				scheme = choice.Scheme;
-				_ocspResponse = StapledOcspResponse(hello);
+				ReadAttachments(hello);
 				_clientCertificateExpected = Settings.ClientCertificateRequested;
 				if (_clientCertificateExpected)
 				{
@@ -375,7 +375,7 @@ internal sealed partial class EngineCore
 					_session.AddMessage(flight, HandshakeType.CertificateRequest, request.Encode13(), 2);
 				}
 
-				_session.AddCertificate13(flight, CertificateMessage.Encode13([], ServerCertificateEntries(), _ocspResponse), _clientCompressionAlgorithms, 2);
+				_session.AddCertificate13(flight, CertificateMessage.Encode13([], ServerCertificateEntries(), _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
 				_session.AddMessage(flight, HandshakeType.CertificateVerify, HandshakeContext.Sign(key, scheme, fallback: null, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
 				_context.LocalCertificateSent = true;
 			}
@@ -397,7 +397,7 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate or HandshakeType.CompressedCertificate:
-					(byte[] context, List<byte[]> chain, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
+					(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
 					if (context.Length is not 0)
 					{
 						throw AlertException.IllegalParameter("Unexpected certificate_request_context.");

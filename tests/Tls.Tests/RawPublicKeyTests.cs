@@ -33,7 +33,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	private static TlsRawPublicKeyValidationCallback Pin(AsymmetricAlgorithm expected)
 	{
 		byte[] pinned = expected.ExportSubjectPublicKeyInfo();
-		return (_, key) => key.Encoded.Span.SequenceEqual(pinned);
+		return (key, _) => key.Encoded.Span.SequenceEqual(pinned);
 	}
 
 	/// <summary>A callback that takes the SubjectPublicKeyInfo that <paramref name="expected" /> exports alone, such as that of an id-RSASSA-PSS key.</summary>
@@ -41,7 +41,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	{
 		byte[] pinned = new byte[expected.SubjectPublicKeyInfoLength];
 		_ = expected.ExportSubjectPublicKeyInfo(pinned);
-		return (_, key) => key.Encoded.Span.SequenceEqual(pinned);
+		return (key, _) => key.Encoded.Span.SequenceEqual(pinned);
 	}
 
 	/// <summary>Client options of either protocol that take the server's raw public key alone and pin it.</summary>
@@ -178,12 +178,15 @@ public class RawPublicKeyTests : DtlsTestBase
 	public async Task Transport_ConfirmsTheKey_WithTheCallback(CancellationToken cancellationToken)
 	{
 		int confirmations = 0;
+		string? confirmedFor = null;
 		DtlsClientOptions clientOptions = RpkClientOptions(_serverKey);
+		clientOptions.TargetHost = "rpk.example";
 		TlsRawPublicKeyValidationCallback pin = Pin(_serverKey);
-		clientOptions.RawPublicKeyValidationCallback = (sender, key) =>
+		clientOptions.RawPublicKeyValidationCallback = (key, hostName) =>
 		{
 			Interlocked.Increment(ref confirmations);
-			return sender is DtlsEngine && pin(sender, key);
+			confirmedFor = hostName;
+			return pin(key, hostName);
 		};
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
 		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(RpkServerOptions(_serverKey));
@@ -192,7 +195,9 @@ public class RawPublicKeyTests : DtlsTestBase
 		await using (client)
 		await using (server)
 		{
+			// The callback gets the name that the server authenticates for, so that one configuration can pin a key per server.
 			await Assert.That(confirmations).IsEqualTo(1);
+			await Assert.That(confirmedFor).IsEqualTo("rpk.example");
 			await Assert.That(Hex(client.ConnectionInfo?.RemoteRawPublicKey)).IsEqualTo(Hex(_serverKey));
 			await Assert.That(client.ConnectionInfo?.RemoteCertificate).IsNull();
 			await AssertRoundTripAsync(client, server, cancellationToken);
@@ -641,7 +646,13 @@ public class RawPublicKeyTests : DtlsTestBase
 		serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
 		int confirmations = 0;
 		TlsRawPublicKeyValidationCallback pin = Pin(_clientKey);
-		serverOptions.RawPublicKeyValidationCallback = (sender, key) => ++confirmations > 0 && pin(sender, key);
+		bool named = false;
+		serverOptions.RawPublicKeyValidationCallback = (key, hostName) =>
+		{
+			++confirmations;
+			named |= hostName is not null;
+			return pin(key, hostName);
+		};
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		peers.Handshake();
 
@@ -651,6 +662,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		// A client supporting post-handshake authentication advertises post_handshake_auth with either credential type (RFC 9846, Section 4.3.6).
 		// Its later Certificate uses the negotiated client_certificate_type (Section 4.5.1).
 		await Assert.That(confirmations).IsEqualTo(2);
+		// A client identifies no host, so a server's callback gets no name.
+		await Assert.That(named).IsFalse();
 		await Assert.That(Hex(peers.Server.GetRemoteRawPublicKey())).IsEqualTo(Hex(_clientKey));
 		await Assert.That(peers.Server.GetRemoteCertificate()).IsNull();
 		await Assert.That(peers.Client.LocalRawPublicKey).IsNotNull();

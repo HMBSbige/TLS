@@ -377,7 +377,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 
 		// 9846-4.7.2-4: a client that declines "MUST send a Certificate message containing no certificates followed by Finished."
 		await Assert.That(string.Join(",", answer.Select(static message => message.Type))).IsEqualTo("Certificate,Finished");
-		(byte[] context, List<byte[]> chain, _) = CertificateMessage.Parse13(answer[0].Body);
+		(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(answer[0].Body);
 		await Assert.That(context).IsEquivalentTo((byte[])[1, 2, 3, 4, 5, 6, 7, 8], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 		await Assert.That(chain).IsEmpty();
 	}

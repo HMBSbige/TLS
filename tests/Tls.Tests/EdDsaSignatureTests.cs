@@ -68,7 +68,7 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		{
 			EnabledProtocols = protocol.Versions,
 			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
-			RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(serverPublicKey),
+			RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(serverPublicKey),
 			ClientRawPublicKeys = [_clientKey]
 		};
 		DtlsServerOptions serverOptions = new()
@@ -77,7 +77,7 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 			ServerRawPublicKeys = [_serverKey],
 			ClientCertificateRequired = true,
 			ClientCertificateTypes = [TlsCertificateType.RawPublicKey],
-			RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(clientPublicKey)
+			RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(clientPublicKey)
 		};
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<ushort> serverSchemes = HandshakeEdits.RecordSchemes(peers.Server);

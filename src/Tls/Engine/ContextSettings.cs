@@ -79,6 +79,15 @@ internal sealed class ContextSettings
 	/// </summary>
 	public bool RequestsStapledOcspResponse { get; init; }
 
+	/// <summary>Client: checks the signed certificate timestamps of the server's certificate (RFC 6962); null when the client checks none.</summary>
+	public TlsSignedCertificateTimestampValidationCallback? SignedCertificateTimestampValidationCallback { get; init; }
+
+	/// <summary>
+	/// Client: whether ClientHellos may ask for signed certificate timestamps (RFC 6962, Section 3.3.1), as the callback checks them and X.509 server certificates are accepted.
+	/// A TLS or DTLS 1.2-only PSK offer omits the request because its suites use no certificate.
+	/// </summary>
+	public bool RequestsSignedCertificateTimestamps { get; init; }
+
 	public bool ClientCertificateRequired { get; init; }
 
 	/// <summary>Whether certificate handshakes send a CertificateRequest; true also when the certificate is required.</summary>
@@ -402,7 +411,8 @@ internal sealed class ContextSettings
 			// RFC 6066, Section 8: a stapled response is of an X.509 server certificate and serves a validator that checks it.
 			// The validator gives the same answer for its whole life, so it is asked once.
 			//= 6066-8-1
-			bool requestsStapledOcspResponse = validator.UsesStapledOcspResponse && Array.IndexOf(peerCertificateTypes, TlsCertificateType.X509) >= 0;
+			bool acceptsCertificate = Array.IndexOf(peerCertificateTypes, TlsCertificateType.X509) >= 0;
+			bool requestsStapledOcspResponse = validator.UsesStapledOcspResponse && acceptsCertificate;
 			return new ContextSettings
 			{
 				IsServer = false,
@@ -422,6 +432,9 @@ internal sealed class ContextSettings
 				RawPublicKeyValidationCallback = options.RawPublicKeyValidationCallback,
 				CertificateValidator = validator,
 				RequestsStapledOcspResponse = requestsStapledOcspResponse,
+				SignedCertificateTimestampValidationCallback = options.SignedCertificateTimestampValidationCallback,
+				// RFC 6962, Section 3.3.1: a client that checks timestamps asks for them, which only an X.509 certificate has.
+				RequestsSignedCertificateTimestamps = options.SignedCertificateTimestampValidationCallback is not null && acceptsCertificate,
 				ApplicationProtocols = ValidateOfferedApplicationProtocols(options.ApplicationProtocols, greasesProtocols, nameof(TlsClientOptionsBase.ApplicationProtocols)),
 				SrtpProfiles = ValidateSrtpProfiles(datagram?.SrtpProfiles, datagram is { SrtpRequired: true }),
 				SrtpRequired = datagram is { SrtpRequired: true },

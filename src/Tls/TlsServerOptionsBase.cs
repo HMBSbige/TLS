@@ -70,7 +70,7 @@ public abstract class TlsServerOptionsBase
 	/// RawPublicKey needs <see cref="RawPublicKeyValidationCallback" />.</summary>
 	public List<TlsCertificateType>? ClientCertificateTypes { get; set; }
 
-	/// <summary>Confirms a client's raw public key, in place of chain validation; AcceptWithDefaultValidation invokes it with the engine as sender.</summary>
+	/// <summary>Confirms a client's raw public key, in place of chain validation, for AcceptWithDefaultValidation and the transports.</summary>
 	public TlsRawPublicKeyValidationCallback? RawPublicKeyValidationCallback { get; set; }
 
 	/// <summary>Validates client certificates; null selects a PlatformCertificateValidator with the system's roots, without revocation checks.</summary>

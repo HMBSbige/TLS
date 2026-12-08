@@ -640,6 +640,60 @@ public class CertificateValidationTests : DtlsTestBase
 	[Test]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
+	public async Task TimestampsThatTheCallbackRefuses_LeaveThePathAsTheValidatorTookIt(TestProtocol protocol)
+	{
+		using Issuer sha1 = Issuer.Create("sha1WithRSAEncryption");
+		using X509Certificate2 intermediate = sha1.Issue("CN=Test Intermediate", Cert.PublicKey);
+		Certificate[] path = [TestCredentials.Decode(Cert), TestCredentials.Decode(intermediate)];
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		// A validator that takes a path that misses its root, so that the last signature, with SHA-1, is neither verified nor relied on.
+		clientOptions.CertificateValidator = new TestValidators.Delegating(_ => CertificateValidationResult.Create([], path, CertificatePathEnd.MissingIssuer));
+		clientOptions.SignedCertificateTimestampValidationCallback = static _ => false;
+		CertificateValidationResult? result = null;
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptions(protocol.Versions))
+		{
+			Validate = peer =>
+			{
+				result = peer.AcceptWithDefaultValidation();
+				return null;
+			}
+		};
+
+		// The library's rules take the path, and the callback refuses the timestamps of what they take: certificate_unknown, not the bad_certificate of a signature that the path does not rely on.
+		// The result that refuses the certificate keeps the path as the validator took it.
+		await Assert.That(Conformance.ConformanceHandshake.Refusal(peers, peers.Client)).IsEqualTo(TlsAlertDescription.CertificateUnknown);
+		await Assert.That(string.Join(", ", result?.Errors ?? [])).IsEqualTo("Unspecified");
+		await Assert.That(result?.Path.Count).IsEqualTo(2);
+		await Assert.That(result?.Path[0]).IsSameReferenceAs(path[0]);
+		await Assert.That(result?.Path[1]).IsSameReferenceAs(path[1]);
+		await Assert.That(result?.PathEnd).IsEqualTo(CertificatePathEnd.MissingIssuer);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13, false)]
+	[Arguments(TestProtocol.Tls13, true)]
+	[Arguments(TestProtocol.Dtls13, false)]
+	[Arguments(TestProtocol.Dtls13, true)]
+	public async Task CertificateThatTheRulesRefuse_GoesToNoTimestampCallback(TestProtocol protocol, bool resultOfTheApplication)
+	{
+		using Issuer sha1 = Issuer.Create("sha1WithRSAEncryption");
+		using X509Certificate2 sha1Leaf = sha1.Issue("CN=localhost", Cert.PublicKey);
+		CertificateValidationResult path = IssuedByAnchorOf(sha1Leaf, sha1.Root);
+		int calls = 0;
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CertificateValidator = new TestValidators.Delegating(_ => path);
+		clientOptions.SignedCertificateTimestampValidationCallback = _ => ++calls > 0;
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptions(protocol.Versions)) { ValidationResult = resultOfTheApplication ? path : null };
+		peers.Server.Core.OutgoingMessageFilter = SendInstead(protocol, [sha1Leaf.RawData]);
+
+		// The validator, or the application, takes a path that relies on a SHA-1 signature, which the library's rules refuse with bad_certificate before the callback would see the certificate.
+		await Assert.That(Conformance.ConformanceHandshake.Refusal(peers, peers.Client)).IsEqualTo(TlsAlertDescription.BadCertificate);
+		await Assert.That(calls).IsEqualTo(0);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
 	public async Task ClientWithoutAHostName_RefusesALeafThatATrustAnchorOfANameAndAKeyIssued(TestProtocol protocol)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
@@ -952,7 +1006,6 @@ public class CertificateValidationTests : DtlsTestBase
 	/// <summary>
 	/// Handshakes over <paramref name="protocol" /> with a server that holds the key of <see cref="ProtocolTestBase.Cert" /> and sends <paramref name="chain" /> in its place, to a client without a host name that validates with <paramref name="validator" />, and returns what AcceptWithDefaultValidation gave the client and the client's failure, or null when the handshake completes.
 	/// </summary>
-
 	private (CertificateValidationResult? Result, TlsException? Failure) ValidateWithoutAHostName(TestProtocol protocol, IReadOnlyList<byte[]> chain, ICertificateValidator validator)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);

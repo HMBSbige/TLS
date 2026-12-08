@@ -4,7 +4,7 @@ namespace Tls;
 /// <param name="identity">The external identity the client offered.</param>
 /// <param name="cancellationToken">
 /// Canceled when the handshake stops waiting, such as at the DTLS handshake deadline, or when a TLS handshake is canceled or its stream or pipe disposed.
-/// The driver releases the token without canceling it when it accepts the result.
+/// The driver releases the token without canceling it once the engine took the result.
 /// </param>
 /// <remarks>
 /// <para>

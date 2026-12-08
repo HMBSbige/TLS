@@ -241,7 +241,7 @@ public class TlsFeatureTests : IDisposable
 	{
 		byte[] pinned = new byte[expected.SubjectPublicKeyInfoLength];
 		_ = expected.ExportSubjectPublicKeyInfo(pinned);
-		return (_, key) => key.Encoded.Span.SequenceEqual(pinned);
+		return (key, _) => key.Encoded.Span.SequenceEqual(pinned);
 	}
 
 	[Test]

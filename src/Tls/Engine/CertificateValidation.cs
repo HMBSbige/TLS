@@ -56,11 +56,9 @@ internal static class CertificateValidation
 	/// A refused result gets no NameMismatch for the missing name: a name would not make it acceptable, and the hint to set one would hide the validator's own reason, such as a certificate that matches no pin.
 	/// </para>
 	/// </remarks>
-	/// <returns>
-	/// The result with the added errors, the alert (null when accepted), and the added reasons alone for <see cref="Describe" />; they name no host and no certificate.
-	/// </returns>
+	/// <returns>The result with the added errors, and the alert, null when the result is accepted.</returns>
 	//= 5246-7.4.6-3 7925-4.4.4-1 9325-3.7-5 9846-4.5.1.2-14 9846-C.5-1 9846-E-5
-	public static (CertificateValidationResult Result, TlsAlertDescription? Alert, string Reason) Review(CertificateValidationResult result, IReadOnlyList<Certificate> certificates, bool isServer, string? hostName, bool stapled)
+	private static Verdict Review(CertificateValidationResult result, IReadOnlyList<Certificate> certificates, bool isServer, string? hostName, bool stapled)
 	{
 		Certificate leaf = certificates[0];
 		List<CertificateValidationError> errors = [.. result.Errors];
@@ -85,13 +83,18 @@ internal static class CertificateValidation
 
 		if (errors.Count == result.Errors.Count)
 		{
-			return (result, result.IsValid ? null : Alert(result.Errors, stapled), "");
+			return new Verdict(result, result.IsValid ? null : Alert(result.Errors, stapled), "");
 		}
 
 		string reason = string.Join(" ", reasons);
-		string? reviewedMessage = result.Message is { Length: > 0 } message ? reason.Length is 0 ? message : $"{message} {reason}" : reason;
-		CertificateValidationResult reviewed = CertificateValidationResult.Create(errors, result.Path, result.PathEnd, reviewedMessage, result.TrustAnchor);
-		return (reviewed, Alert(reviewed.Errors, stapled), reason);
+		CertificateValidationResult reviewed = CertificateValidationResult.Create(errors, result.Path, result.PathEnd, WithReason(result.Message, reason), result.TrustAnchor);
+		return new Verdict(reviewed, Alert(reviewed.Errors, stapled), reason);
+	}
+
+	/// <summary>The validator's <paramref name="message" /> followed by the library's <paramref name="reason" />, for the message of a result that the library refuses.</summary>
+	internal static string WithReason(string? message, string reason)
+	{
+		return message is { Length: > 0 } ? $"{message} {reason}" : reason;
 	}
 
 	/// <summary>Describes a refused result for an exception message: its errors, then the library's added <paramref name="reason" />.</summary>
@@ -200,6 +203,35 @@ internal static class CertificateValidation
 		}
 	}
 
+	/// <summary>A validation as the library's rules decide it: the result, the alert that refuses the peer, null when accepted, and the reasons that the rules added, for <see cref="Describe" />; they name no host and no certificate.</summary>
+	internal readonly record struct Verdict(CertificateValidationResult Result, TlsAlertDescription? Alert, string Reason);
+
+	/// <summary>The library's rules on what the peer authenticated with, with what they need read under the session's lock, so that a transport applies them away from it.</summary>
+	/// <param name="certificates">The peer's certificates; null for a raw public key or no credential, whose refused result gets <paramref name="refusal" />.</param>
+	/// <param name="isServer">Whether the session is a server's.</param>
+	/// <param name="hostName">The name that the server's certificate must identify; null on a server.</param>
+	/// <param name="stapled">Whether the server stapled an OCSP response; false on a server.</param>
+	/// <param name="refusal">The alert that refuses a raw public key or a missing certificate.</param>
+	/// <param name="timestamps">The application's check of the server's signed certificate timestamps, if any.</param>
+	internal sealed class Rules(IReadOnlyList<Certificate>? certificates, bool isServer, string? hostName, bool stapled, TlsAlertDescription refusal, SignedCertificateTimestampCheck? timestamps)
+	{
+		/// <summary>
+		/// Applies the library's rules to the validator's <paramref name="result" />, then hands what they accept to the check of the timestamps, so that the application judges the timestamps of certificates that the library takes alone.
+		/// </summary>
+		/// <remarks>Only a transport that gave the validation up cancels <paramref name="cancellationToken" />, which then stops the rules, and the timestamp callback, from starting.</remarks>
+		public Verdict Apply(CertificateValidationResult result, CancellationToken cancellationToken = default)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			if (certificates is not { Count: > 0 })
+			{
+				return new Verdict(result, result.IsValid ? null : refusal, "");
+			}
+
+			Verdict verdict = Review(result, certificates, isServer, hostName, stapled);
+			return verdict.Alert is null && timestamps is not null ? timestamps.Run(verdict, cancellationToken) : verdict;
+		}
+	}
+
 	/// <summary>Validation prepared under the session's lock and run elsewhere, such as on the thread pool.</summary>
 	/// <remarks>Its inputs stay unchanged while the session waits for the result.</remarks>
 	//= 9325-7.5-1
@@ -208,62 +240,97 @@ internal static class CertificateValidation
 		private readonly ICertificateValidator? _validator;
 		private readonly CertificateValidationContext? _context;
 		private readonly TlsRawPublicKeyValidationCallback? _callback;
-		private readonly object? _sender;
 		private readonly SubjectPublicKeyInfo? _rawPublicKey;
+		private readonly string? _hostName;
+		private readonly Rules _rules;
 
-		private Request(ICertificateValidator? validator, CertificateValidationContext? context, TlsRawPublicKeyValidationCallback? callback, object? sender, SubjectPublicKeyInfo? rawPublicKey)
+		private Request(ICertificateValidator? validator, CertificateValidationContext? context, TlsRawPublicKeyValidationCallback? callback, SubjectPublicKeyInfo? rawPublicKey, string? hostName, Rules rules)
 		{
 			_validator = validator;
 			_context = context;
 			_callback = callback;
-			_sender = sender;
 			_rawPublicKey = rawPublicKey;
+			_hostName = hostName;
+			_rules = rules;
 		}
 
-		public static Request ForCertificates(ICertificateValidator validator, CertificateValidationContext context)
+		/// <summary>Runs <paramref name="validator" />, then <paramref name="rules" /> on its result.</summary>
+		public static Request ForCertificates(ICertificateValidator validator, CertificateValidationContext context, Rules rules)
 		{
-			return new Request(validator, context, null, null, null);
+			return new Request(validator, context, null, null, null, rules);
 		}
 
 		/// <summary>
-		/// Asks <paramref name="callback" /> to confirm a raw public key, since nothing else binds it to the peer (RFC 7250, Sections 4.3, 4.4 and 6).
+		/// Asks <paramref name="callback" /> to confirm a raw public key for <paramref name="hostName" />, since nothing else binds it to the peer (RFC 7250, Sections 4.3, 4.4 and 6).
 		/// Without a callback the key is refused.
 		/// </summary>
 		//= 7250-C7 7250-C8 7925-6-3
-		public static Request ForRawPublicKey(TlsRawPublicKeyValidationCallback? callback, object sender, SubjectPublicKeyInfo rawPublicKey)
+		public static Request ForRawPublicKey(TlsRawPublicKeyValidationCallback? callback, SubjectPublicKeyInfo rawPublicKey, string? hostName, Rules rules)
 		{
-			return new Request(null, null, callback, sender, rawPublicKey);
+			return new Request(null, null, callback, rawPublicKey, hostName, rules);
 		}
 
 		/// <summary>For a client that answers a post-handshake request without a certificate.</summary>
-		public static Request ForNoCertificate()
+		public static Request ForNoCertificate(Rules rules)
 		{
-			return new Request(null, null, null, null, null);
+			return new Request(null, null, null, null, null, rules);
 		}
 
 		/// <summary>Runs on the caller's thread until the validator awaits.</summary>
-		public ValueTask<CertificateValidationResult> RunAsync(CancellationToken cancellationToken)
+		public ValueTask<Verdict> RunAsync(CancellationToken cancellationToken)
 		{
-			if (_context is not null)
+			if (_validator is not { } validator || _context is not { } context)
 			{
-				return (_validator ?? throw new InvalidOperationException()).ValidateAsync(_context, cancellationToken);
+				return ValueTask.FromResult(RunWithoutValidator());
 			}
 
-			if (_rawPublicKey is not null)
-			{
-				return ValueTask.FromResult(_callback?.Invoke(_sender ?? throw new InvalidOperationException(), _rawPublicKey) is true
-					? CertificateValidationResult.Valid
-					: CertificateValidationResult.Invalid(CertificateValidationError.Unspecified, "RawPublicKeyValidationCallback did not confirm the raw public key."));
-			}
-
-			return ValueTask.FromResult(NoCertificate);
+			ValueTask<CertificateValidationResult> validation = validator.ValidateAsync(context, cancellationToken);
+			return validation.IsCompletedSuccessfully ? ValueTask.FromResult(_rules.Apply(validation.Result, cancellationToken)) : ApplyAsync(validation.AsTask(), cancellationToken);
 		}
 
-		/// <summary>Validates and blocks until the result is in.</summary>
-		public CertificateValidationResult Run()
+		/// <summary>Validates and blocks until the verdict is in, applying the rules, and so running the timestamp callback, on the caller's thread, which may hold a lock that the callback takes.</summary>
+		public Verdict Run()
 		{
-			ValueTask<CertificateValidationResult> validation = RunAsync(CancellationToken.None);
-			return validation.IsCompleted ? validation.GetAwaiter().GetResult() : validation.AsTask().GetAwaiter().GetResult();
+			if (_validator is not { } validator || _context is not { } context)
+			{
+				return RunWithoutValidator();
+			}
+
+			ValueTask<CertificateValidationResult> validation = validator.ValidateAsync(context);
+			return _rules.Apply(validation.IsCompleted ? validation.GetAwaiter().GetResult() : validation.AsTask().GetAwaiter().GetResult());
+		}
+
+		private Verdict RunWithoutValidator()
+		{
+			if (_rawPublicKey is null)
+			{
+				return _rules.Apply(NoCertificate);
+			}
+
+			return _rules.Apply(_callback?.Invoke(_rawPublicKey, _hostName) is true
+				? CertificateValidationResult.Valid
+				: CertificateValidationResult.Invalid(CertificateValidationError.Unspecified, "RawPublicKeyValidationCallback did not confirm the raw public key."));
+		}
+
+		/// <summary>Applies the rules to a validation that ends later, on the thread pool.</summary>
+		/// <remarks>
+		/// What awaits the validator's task may run on the thread that ends it, which may hold a lock that the timestamp callback takes, so the rules run on the thread pool; ForceYielding would not move a continuation that the task's end runs.
+		/// A transport that gives the validation up stops the wait, so that a validator that never ends keeps none of the request; its late exception is observed.
+		/// </remarks>
+		private async ValueTask<Verdict> ApplyAsync(Task<CertificateValidationResult> validation, CancellationToken cancellationToken)
+		{
+			CertificateValidationResult result;
+			try
+			{
+				result = await validation.WaitAsync(cancellationToken).ConfigureAwait(false);
+			}
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+			{
+				ApplicationCall.Observe(validation);
+				throw;
+			}
+
+			return await Task.Run(() => _rules.Apply(result, cancellationToken), cancellationToken).ConfigureAwait(false);
 		}
 	}
 }

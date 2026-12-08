@@ -384,7 +384,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		peers.Server.Core.OutgoingMessageFilter = (type, body) => type switch
 		{
 			HandshakeType.CertificateStatus => malformed,
-			HandshakeType.Certificate when protocol.Versions is DtlsProtocols.Dtls13 => EditEntries13(body, (index, extensions) => index is 0 ? HandshakeEdits.Replace(extensions, new Extension(ExtensionType.StatusRequest, malformed)) : extensions),
+			HandshakeType.Certificate when protocol.Versions is DtlsProtocols.Dtls13 => HandshakeEdits.EditEntries13(body, (index, extensions) => index is 0 ? HandshakeEdits.Replace(extensions, new Extension(ExtensionType.StatusRequest, malformed)) : extensions),
 			_ => body
 		};
 
@@ -408,7 +408,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		using ProtocolPeers peers = new(protocol, StaplingClientOptions(protocol, validator), WithCookie(protocol, new DtlsServerOptions { ServerCertificateContexts = [context] }, cookieRequired: false));
 		byte[] status = decodes ? CertificateStatus.Encode([0x30, 0x03, 0x0A, 0x01, 0x02]) : [CertificateStatus.Ocsp];
 		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.Certificate
-			? EditEntries13(body, (index, extensions) => index is 1 ? [new Extension(ExtensionType.StatusRequest, status)] : extensions)
+			? HandshakeEdits.EditEntries13(body, (index, extensions) => index is 1 ? [new Extension(ExtensionType.StatusRequest, status)] : extensions)
 			: body;
 
 		TlsAlertDescription? alert = Refusal(peers, peers.Client);
@@ -441,7 +441,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		if (protocol.Versions is DtlsProtocols.Dtls13)
 		{
 			peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.Certificate
-				? EditEntries13(body, (_, extensions) => [.. extensions, new Extension(ExtensionType.StatusRequest, status)])
+				? HandshakeEdits.EditEntries13(body, (_, extensions) => [.. extensions, new Extension(ExtensionType.StatusRequest, status)])
 				: body;
 			alert = Refusal(peers, peers.Client);
 		}
@@ -526,25 +526,6 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 	{
 		List<byte[]> records = [.. messages.Select((message, index) => EncodePlaintextMessage(protocol, message.Type, message.Body, (ushort)(first.MessageSequence + index), first.RecordSequence + (ulong)index))];
 		return protocol.IsStream ? [[.. records.SelectMany(static record => record)]] : records;
-	}
-
-	/// <summary>A 1.3 Certificate with the extensions of each entry as <paramref name="edit" /> rewrites them, given the entry's index from the leaf.</summary>
-	private static byte[] EditEntries13(byte[] body, Func<int, List<Extension>, List<Extension>> edit)
-	{
-		BufferReader reader = new(body);
-		ReadOnlySpan<byte> context = reader.ReadVector8();
-		BufferReader list = new(reader.ReadVector24());
-		BufferWriter writer = new(body.Length + 1024);
-		writer.WriteVector8(context);
-		int entries = writer.BeginVector(3);
-		for (int index = 0; !list.IsEmpty; ++index)
-		{
-			writer.WriteVector24(list.ReadVector24());
-			Extension.WriteList(writer, edit(index, Extension.ParseList(list.ReadVector16())));
-		}
-
-		writer.EndVector(entries, 3);
-		return writer.ToArray();
 	}
 
 	/// <summary>

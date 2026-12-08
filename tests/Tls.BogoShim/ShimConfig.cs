@@ -53,6 +53,9 @@ internal sealed class CredentialConfig
 
 	/// <summary>Base64 OCSP response supplied by -ocsp-response for this credential (SSL_CREDENTIAL_set1_ocsp_response).</summary>
 	public string? OcspResponse { get; set; }
+
+	/// <summary>Base64 SignedCertificateTimestampList supplied by -signed-cert-timestamps for this credential (SSL_CREDENTIAL_set1_signed_cert_timestamp_list).</summary>
+	public string? SignedCertificateTimestamps { get; set; }
 }
 
 /// <summary>Per-connection options parsed by <see cref="ShimFlags" /> from the bssl_shim command line.</summary>
@@ -123,6 +126,15 @@ internal sealed class ShimConfig
 
 	/// <summary>Stapled bytes the client expects to have available during certificate verification.</summary>
 	public byte[]? ExpectOcspResponse { get; set; }
+
+	/// <summary>Base64 SignedCertificateTimestampList for the default credential (SSL_CTX_set_signed_cert_timestamp_list).</summary>
+	public string? SignedCertificateTimestamps { get; set; }
+
+	/// <summary>A client asks for signed certificate timestamps (SSL_enable_signed_cert_timestamps); a server ignores it.</summary>
+	public bool EnableSignedCertificateTimestamps { get; set; }
+
+	/// <summary>The SignedCertificateTimestampList that the client expects the server to have sent (SSL_get0_signed_cert_timestamp_list).</summary>
+	public byte[]? ExpectSignedCertificateTimestamps { get; set; }
 
 	/// <summary>
 	/// Whether a client's OCSP callback fails the handshake: BoringSSL calls a client's after it verifies the certificate, with or without a stapled response, but only once it asked for one (ssl_verify_peer_cert in ssl/handshake.cc).
@@ -321,25 +333,25 @@ internal sealed class ShimConfig
 	/// </summary>
 	/// <remarks>
 	/// The context takes them in this order, and the handshake picks among them and the raw public keys.
-	/// Entries with identical files, issuer requirements and OCSP responses are one credential, with the first index.
-	/// The OCSP response, in base64, is the one that a server staples (<see cref="StapledOcspResponse" />).
+	/// Entries with identical files, issuer requirements, OCSP responses and timestamp lists are one credential, with the first index.
+	/// The OCSP response, in base64, is the one that a server staples (<see cref="StapledOcspResponse" />), and the SignedCertificateTimestampList, in base64, the one that it sends.
 	/// </remarks>
-	public List<(string CertFile, string KeyFile, bool MustMatchIssuer, string? OcspResponse, int Index)> Certificates
+	public List<(string CertFile, string KeyFile, bool MustMatchIssuer, string? OcspResponse, string? SignedCertificateTimestamps, int Index)> Certificates
 	{
 		get
 		{
-			List<(string CertFile, string KeyFile, bool MustMatchIssuer, string? OcspResponse, int Index)> certificates = [];
+			List<(string CertFile, string KeyFile, bool MustMatchIssuer, string? OcspResponse, string? SignedCertificateTimestamps, int Index)> certificates = [];
 			foreach ((CredentialConfig credential, int index) in CredentialsOf(CredentialKind.X509))
 			{
-				certificates.Add((credential.CertFile ?? throw new ShimException("-new-x509-credential without -cert-file."), credential.KeyFile ?? throw new ShimException("-new-x509-credential without -key-file."), credential.MustMatchIssuer, StapledOcspResponse(credential.OcspResponse, defaultCredential: false), index));
+				certificates.Add((credential.CertFile ?? throw new ShimException("-new-x509-credential without -cert-file."), credential.KeyFile ?? throw new ShimException("-new-x509-credential without -key-file."), credential.MustMatchIssuer, StapledOcspResponse(credential.OcspResponse, defaultCredential: false), credential.SignedCertificateTimestamps, index));
 			}
 
 			if (CertFile is not null || KeyFile is not null)
 			{
-				certificates.Add((CertFile ?? throw new ShimException("-key-file without -cert-file."), KeyFile ?? throw new ShimException("-cert-file without -key-file."), false, StapledOcspResponse(OcspResponse, defaultCredential: true), -1));
+				certificates.Add((CertFile ?? throw new ShimException("-key-file without -cert-file."), KeyFile ?? throw new ShimException("-cert-file without -key-file."), false, StapledOcspResponse(OcspResponse, defaultCredential: true), SignedCertificateTimestamps, -1));
 			}
 
-			return Distinct(certificates, static certificate => (certificate.CertFile, certificate.KeyFile, certificate.MustMatchIssuer, certificate.OcspResponse));
+			return Distinct(certificates, static certificate => (certificate.CertFile, certificate.KeyFile, certificate.MustMatchIssuer, certificate.OcspResponse, certificate.SignedCertificateTimestamps));
 		}
 	}
 
@@ -451,9 +463,12 @@ internal sealed class ShimConfig
 	/// <summary>Whether a failed verification fails the handshake: either flag sets SSL_VERIFY_PEER, under which -verify-fail is fatal.</summary>
 	public bool VerificationIsFatal => VerifyPeer || RequireAnyClientCertificate;
 
-	/// <summary>What the context options depend on; a resumption reuses the contexts, which hold the tickets, only when it matches.</summary>
+	/// <summary>
+	/// What the context options depend on; a resumption reuses the contexts, which hold the tickets, only when it matches.
+	/// Flags that only a client acts on, such as -enable-ocsp-stapling, count for a client alone, so that a server keeps its session cache when they change.
+	/// </summary>
 	public string ContextKey => string.Join('\n', IsServer, EnabledProtocols, Cipher, string.Join(',', Curves), string.Join(';', Certificates), string.Join(';', RawPublicKeys), string.Join(',', AcceptedPeerCertificateTypes), UseOldClientCertCallback, VerifyPeer, RequireAnyClientCertificate, ClientTargetHost,
-		RoutesByServerName, AdvertiseAlpn, SelectAlpn, DeclineAlpn, RejectAlpn, SrtpProfiles, Psk, PskIdentity, PskCredentialKey, NoTicket, EnableGrease, PermuteExtensions, string.Join(',', VerifyPrefs), EnableOcspStapling,
+		RoutesByServerName, AdvertiseAlpn, SelectAlpn, DeclineAlpn, RejectAlpn, SrtpProfiles, Psk, PskIdentity, PskCredentialKey, NoTicket, EnableGrease, PermuteExtensions, string.Join(',', VerifyPrefs), !IsServer && EnableOcspStapling, !IsServer && EnableSignedCertificateTimestamps,
 		ScopeKey, KeyShares is null ? "default" : string.Join(',', KeyShares),
 		Convert.ToBase64String(EchConfigList), EnableEchGrease, RejectUnusableEchConfig, string.Join(',', EchServerConfigs.Select(Convert.ToBase64String)),
 		string.Join(',', EchServerKeys.Select(Convert.ToBase64String)), string.Join(',', EchIsRetryConfig));
@@ -519,6 +534,8 @@ internal sealed class ShimConfig
 		options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
 		// The context's validator controls status_request, while each connection validates using its own flags.
 		options.CertificateValidator = new ShimCertificateValidator(this);
+		// bssl_shim checks none of the timestamps that it asked for, and compares the list that the engine received.
+		options.SignedCertificateTimestampValidationCallback = EnableSignedCertificateTimestamps ? static _ => true : null;
 		options.CipherSuites = CipherSuites;
 		options.KeyExchangeGroups = KeyExchangeGroups;
 		options.SignatureAlgorithms = SignatureAlgorithms;

@@ -125,7 +125,7 @@ internal static class Material
 	/// <summary><see cref="AcceptAny" /> that asks for a stapled OCSP response, so that the client sends status_request.</summary>
 	public static ICertificateValidator AcceptAnyStapled { get; } = new StaplingValidator(AcceptAny);
 
-	public static bool AcceptRawPublicKey(object _1, SubjectPublicKeyInfo _2)
+	public static bool AcceptRawPublicKey(SubjectPublicKeyInfo _1, string? _2)
 	{
 		return true;
 	}

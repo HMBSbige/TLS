@@ -192,7 +192,7 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate or HandshakeType.CompressedCertificate when !pending.CertificateReceived:
-					(byte[] context, List<byte[]> chain, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
+					(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
 					if (!context.AsSpan().SequenceEqual(pending.Context))
 					{
 						throw AlertException.IllegalParameter("The Certificate answers an unknown certificate_request_context.");

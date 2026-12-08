@@ -45,6 +45,8 @@ public class ExtensionRulesTests
 		[ExtensionType.UseSrtp] = ClientHello | ServerHello12 | EncryptedExtensions,
 		// RFC 7301, Section 3.1; RFC 9846, Table 1: "CH, EE".
 		[ExtensionType.ApplicationLayerProtocolNegotiation] = ClientHello | ServerHello12 | EncryptedExtensions,
+		// RFC 6962, Section 3.3.1; RFC 9846, Table 1: "CH, CR, CT".
+		[ExtensionType.SignedCertificateTimestamp] = ClientHello | ServerHello12 | CertificateRequest | Certificate,
 		// RFC 7250, Section 4; RFC 9846, Table 1: "CH, EE".
 		[ExtensionType.ClientCertificateType] = ClientHello | ServerHello12 | EncryptedExtensions,
 		[ExtensionType.ServerCertificateType] = ClientHello | ServerHello12 | EncryptedExtensions,

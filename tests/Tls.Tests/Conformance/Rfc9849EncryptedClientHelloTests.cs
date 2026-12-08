@@ -407,25 +407,44 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9849-6.1.7-1")]
 	[MatrixDataSource]
-	public async Task StapledResponse_IsCheckedForTheNameThatTheServerAuthenticates([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(true, false)] bool accepted)
+	public async Task StapledResponseAndTimestamps_AreCheckedForTheNameThatTheServerAuthenticates([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(true, false)] bool accepted)
 	{
-		// The server's certificate names both, and it staples a response for it to either ClientHello, both of which ask for one.
+		// The server's certificate names both, and it staples a response and sends timestamps for it to either ClientHello, both of which ask for them.
 		// A client of a stale config, of a key that the server does not have, has the server go on with the ClientHelloOuter.
 		using TestStaplingChain chain = new(PublicName, SecretName);
+		using TestLog log = new();
 		byte[] response = chain.Response();
+		TlsCertificateContext context = chain.Context(response);
+		context.UpdateSignedCertificateTimestampList(TestLog.List(log.Sign(chain.Leaf.RawData)));
 		TestValidators.Recording validator = new(chain.Validator());
 		byte[] configList = accepted ? ConfigList : TlsEncryptedClientHelloKey.CreateConfigList([TlsEncryptedClientHelloKey.Generate(PublicName, 7)]);
 		DtlsClientOptions clientOptions = ClientOptions(configList, protocol);
 		clientOptions.CertificateValidator = validator;
-		DtlsServerOptions serverOptions = ProtocolTestBase.WithCookie(protocol, new DtlsServerOptions { ServerCertificateContexts = [chain.Context(response)], EncryptedClientHelloKeys = new TlsEncryptedClientHelloKeyRing([Key]) }, cookieRequired: false);
+		TlsSignedCertificateTimestampContext? timestamps = null;
+		clientOptions.SignedCertificateTimestampValidationCallback = received =>
+		{
+			timestamps = received;
+			return true;
+		};
+		DtlsServerOptions serverOptions = ProtocolTestBase.WithCookie(protocol, new DtlsServerOptions { ServerCertificateContexts = [context], EncryptedClientHelloKeys = new TlsEncryptedClientHelloKeyRing([Key]) }, cookieRequired: false);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 
-		(Exception? clientFailure, _) = RunToFailure(peers);
+		(Exception? clientFailure, Exception? serverFailure) = RunToFailure(peers);
 
-		// The validator checks the response with the certificate for secret.example once ECH is accepted, and for public.example once it is not (9849-6.1.7-1), after which the client fails with ech_required as it would without stapling (RFC 9849, Section 6.1.6).
+		// The validator checks the response, and the callback the timestamps, with the certificate for secret.example once ECH is accepted, and for public.example once it is not (9849-6.1.7-1), after which the client fails with ech_required as it would without them (RFC 9849, Section 6.1.6).
 		await Assert.That(validator.Contexts.Single().HostName).IsEqualTo(accepted ? SecretName : PublicName);
 		await Assert.That(Convert.ToHexString(validator.Contexts.Single().StapledOcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
-		await Assert.That((clientFailure as TlsException)?.Alert).IsEqualTo(accepted ? null : TlsAlertDescription.EchRequired);
+		await Assert.That(timestamps?.HostName).IsEqualTo(accepted ? SecretName : PublicName);
+		await Assert.That(timestamps?.ExtensionTimestamps.Single().VerifySignature(log.PublicKey, timestamps.Certificate)).IsTrue();
+		if (accepted)
+		{
+			await Assert.That(clientFailure).IsNull();
+			await Assert.That(serverFailure).IsNull();
+		}
+		else
+		{
+			await Assert.That((clientFailure as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.EchRequired);
+		}
 	}
 
 	[Test]

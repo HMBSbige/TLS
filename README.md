@@ -16,7 +16,7 @@ A fully managed TLS and DTLS library for .NET.
 | Resumption | Tickets, 1.2 session IDs, ticket keys shared across servers, a pluggable session store |
 | Privacy | Encrypted Client Hello (client, shared-mode server, split-mode backend), GREASE, ClientHello padding and extension order |
 | DTLS | Stateless cookies, connection IDs, return routability checks (RFC 9853), DTLS-SRTP, path MTU handling |
-| Extensions | SNI, ALPN, OCSP stapling, certificate compression, record_size_limit, max_fragment_length, keying material exporters |
+| Extensions | SNI, ALPN, OCSP stapling, signed certificate timestamps, certificate compression, record_size_limit, max_fragment_length, keying material exporters |
 
 ## Usage
 
@@ -147,6 +147,7 @@ A configuration is immutable and thread-safe. Create one and share it across con
 - The default `PlatformCertificateValidator` builds the chain to the system roots and matches `TargetHost` against subjectAltName. It does not check revocation.
 - Set `CertificateValidator` to a `TrustAnchorCertificateValidator` for a private PKI, or to a `FingerprintCertificateValidator` to pin certificates.
 - To check revocation, set `X509RevocationMode.Online` or `Offline` on the validator. A `TrustAnchorCertificateValidator` then also checks a stapled OCSP response.
+- For Certificate Transparency, set `SignedCertificateTimestampValidationCallback`. The client then asks for signed certificate timestamps (RFC 6962) and passes those of the certificate, the TLS extension and a stapled OCSP response to the callback, which verifies them with the keys of the logs it trusts through `TlsSignedCertificateTimestampContext.VerifyTimestamp`. The client asks for a stapled OCSP response only for a validator that checks one, such as a `TrustAnchorCertificateValidator` that checks revocation, so the default validator gets no timestamps from OCSP. A server sends the list set with `TlsCertificateContext.UpdateSignedCertificateTimestampList`.
 - On Windows the platform validator cannot verify Ed25519, Ed448 or SM2 chains.
 
 ### Certificates and client authentication
@@ -174,7 +175,7 @@ Server names arrive in lowercase. Returning null refuses the handshake.
 using DtlsConfiguration client = DtlsConfiguration.CreateClient(new DtlsClientOptions
 {
     ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
-    RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(pinnedServerKey),
+    RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(pinnedServerKey),
 });
 using DtlsConfiguration server = DtlsConfiguration.CreateServer(new DtlsServerOptions { ServerRawPublicKeys = [serverKey] });
 ```
@@ -251,7 +252,7 @@ TlsClientOptions options = new()
 - **Closing**: `ShutdownAsync` sends close_notify. Disposing sends it too if it was not sent.
 - **Failures**: a failure ends the connection, and every pending and later call throws it. A transport failure surfaces as an `IOException` with the transport's exception inside.
 - **Cancellation**: canceling a TLS read leaves the connection as it is. Canceling a TLS write once part of it was sealed ends the write side.
-- **Callbacks**: the transports run the validator, selector, PSK resolver and session store on the thread pool. An exception from them fails the handshake and is rethrown.
+- **Callbacks**: the transports run the validator, with `RawPublicKeyValidationCallback` and `SignedCertificateTimestampValidationCallback`, the selector, the PSK resolver and the session store on the thread pool. An exception from the validator, those callbacks, the selector or the PSK resolver fails the handshake and is rethrown, a `CryptographicException` of the validator or those callbacks as a `TlsException`. A session store that fails or times out is logged instead: a lookup falls back to a full handshake, and a write is dropped, an invalidation after two retries.
 - **Reentrancy**: code that the library runs inside a call (clock, logger, transport) must not call methods of the same object that change state, or make a blocking call on any connection.
 
 ## Algorithms
@@ -281,7 +282,7 @@ TlsClientOptions options = new()
 | 1.2 cipher suites | RFC 5289, RFC 7251, RFC 7905, RFC 4279, RFC 5487, RFC 5489, RFC 6655, RFC 8442 |
 | ShangMi | RFC 8998 (TLS 1.3, opt-in) |
 | External PSKs | RFC 9257, importer (RFC 9258) |
-| Extensions | RFC 6066 (server_name, max_fragment_length, status_request), RFC 7301, RFC 7250, RFC 5764, RFC 7714, RFC 7627, RFC 5746, RFC 5077, RFC 7507 (servers), RFC 8449, RFC 8879, RFC 7685 (clients) |
+| Extensions | RFC 6066 (server_name, max_fragment_length, status_request), RFC 6962 (signed_certificate_timestamp), RFC 7301, RFC 7250, RFC 5764, RFC 7714, RFC 7627, RFC 5746, RFC 5077, RFC 7507 (servers), RFC 8449, RFC 8879, RFC 7685 (clients) |
 | Exporters | RFC 5705, RFC 9846 Section 7.5 |
 | Certificates | RFC 5280 path validation through CryptoBase.X509, RFC 9525 name matching |
 | Encrypted Client Hello | RFC 9849, HPKE (RFC 9180) |

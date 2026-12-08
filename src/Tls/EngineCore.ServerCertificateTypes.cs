@@ -230,23 +230,49 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>
-		/// The OCSP response to staple when the client's status_request asks for OCSP (RFC 6066, Section 8).
-		/// Null for a raw public key.
+		/// Reads once what goes beside the server's certificate, from the attachments of its identity, which the application may replace meanwhile: the OCSP response and the SignedCertificateTimestampList.
+		/// Neither goes with a raw public key.
 		/// </summary>
+		/// <exception cref="AlertException">decode_error: the status_request does not parse.</exception>
+		private void ReadAttachments(ClientHello hello)
+		{
+			IdentityAttachments attachments = _context.UsedIdentity?.Attachments ?? IdentityAttachments.None;
+			_ocspResponse = StapledOcspResponse(hello, attachments.OcspResponse);
+			_timestampList = TimestampList(hello, attachments.TimestampList);
+		}
+
+		/// <summary>The OCSP response to staple when the client's status_request asks for OCSP (RFC 6066, Section 8).</summary>
 		/// <remarks>
 		/// Only a current response goes out (<see cref="TlsCertificateContext.UpdateOcspResponse" />).
 		/// A client treats a stale response as unreliable (RFC 6960, Section 4.2.2.1) but a missing one as a server without stapling.
 		/// </remarks>
 		/// <exception cref="AlertException">decode_error: the status_request does not parse.</exception>
 		//= 6066-8-4 6066-8-8 9325-7.5-2 9849-10.7-2
-		private byte[]? StapledOcspResponse(ClientHello hello)
+		private byte[]? StapledOcspResponse(ClientHello hello, OcspStaple? staple)
 		{
 			if (hello.FindExtension(ExtensionType.StatusRequest) is not { } request || !CertificateStatus.RequestsOcsp(request))
 			{
 				return null;
 			}
 
-			return _context.UsedIdentity?.OcspResponse is { } staple && staple.IsCurrent(_session.TimeProvider.GetUtcNow()) ? staple.Encoded : null;
+			return staple is not null && staple.IsCurrent(_session.TimeProvider.GetUtcNow()) ? staple.Encoded : null;
+		}
+
+		/// <summary>The SignedCertificateTimestampList to send when the client's ClientHello has signed_certificate_timestamp (RFC 6962, Section 3.3.1).</summary>
+		/// <remarks>
+		/// The request is empty, so data in it is left over after the structure, whether or not the server has a list to send (RFC 9846, Section 4.3).
+		/// A resumption sends none, as it uses the session's original information (RFC 6962, Section 3.3.1).
+		/// </remarks>
+		/// <exception cref="AlertException">decode_error: the signed_certificate_timestamp has data.</exception>
+		//= 6962-3.3.1-2 6962-3.3.1-3 9846-4.3-2
+		private static byte[]? TimestampList(ClientHello hello, byte[]? list)
+		{
+			return hello.FindExtension(ExtensionType.SignedCertificateTimestamp) switch
+			{
+				null => null,
+				[] => list,
+				_ => throw AlertException.Decode("signed_certificate_timestamp of the ClientHello must be empty.")
+			};
 		}
 
 		/// <summary>The 1.2 Certificate body; for a raw public key, one 24-bit length-prefixed SubjectPublicKeyInfo (RFC 7250, Section 3).</summary>

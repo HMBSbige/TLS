@@ -488,6 +488,29 @@
 				}
 			}
 		},
+		"6962": {
+			"sha256": "08fdf31c10b9f20872a65c027a9fe8cee27280f930120784241a57de744752af",
+			"obsoletedBy": [
+				9162
+			],
+			"errata": {
+				"3686": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "4.2"
+				},
+				"4204": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "3.1"
+				},
+				"4286": {
+					"status": "Reported",
+					"type": "Editorial",
+					"section": "3"
+				}
+			}
+		},
 		"7250": {
 			"sha256": "834f7695e5258237efd4638f573203b325dbe8bce66a5690f6ff730fb00538dd",
 			"errata": {
@@ -2139,6 +2162,13 @@
 					"name": "application_layer_protocol_negotiation",
 					"recommended": "Y",
 					"tls13": "CH, EE",
+					"dtlsOnly": "N"
+				},
+				{
+					"value": "18",
+					"name": "signed_certificate_timestamp",
+					"recommended": "N",
+					"tls13": "CH, CR, CT",
 					"dtlsOnly": "N"
 				},
 				{

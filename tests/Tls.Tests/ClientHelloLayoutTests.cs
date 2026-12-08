@@ -215,10 +215,10 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 	[Arguments(TestProtocol.Tls, (ushort)41)]
 	[Arguments(TestProtocol.Tls, (ushort)0x0a0a)]
 	[Arguments(TestProtocol.Dtls, (ushort)41)]
-	[Arguments(TestProtocol.Dtls, (ushort)18)]
+	[Arguments(TestProtocol.Dtls, (ushort)22)]
 	public async Task ExtensionThatTheLibraryDoesNotPlace_IsRefused(TestProtocol protocol, ushort type)
 	{
-		// pre_shared_key goes last whatever the layout, GREASE extensions keep their places, and signed_certificate_timestamp is not implemented.
+		// pre_shared_key goes last whatever the layout, GREASE extensions keep their places, and encrypt_then_mac is not implemented.
 		DtlsClientOptions options = ClientOptions(protocol);
 		options.ClientHelloLayout = new TlsClientHelloLayout { ExtensionOrder = [TlsClientHelloExtension.ServerName, (TlsClientHelloExtension)type] };
 

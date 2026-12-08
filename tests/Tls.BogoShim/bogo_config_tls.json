@@ -287,8 +287,9 @@
         "6066-1.1-4",
         "6066-3-15"
       ],
-      "Reason": "The runner's server answers status_request or server_name in the ServerHello that resumes a TLS 1.2 session, where RFC 6066, Section 1.1 has a server that resumes send none of the extension types of RFC 6066, and Section 3 forbids server_name there in particular. So the library aborts with illegal_parameter (`EngineCore.ClientHandshake.HandleServerHello12`). BoringSSL takes the extensions and ignores them.",
+      "Reason": "The runner's server answers status_request or server_name in the ServerHello that resumes a TLS 1.2 session, where RFC 6066, Section 1.1 has a server that resumes send none of the extension types of RFC 6066, and Section 3 forbids server_name there in particular. So the library aborts with illegal_parameter (`EngineCore.ClientHandshake.HandleServerHello12`). BoringSSL takes the extensions and ignores them. In AllExtensions-Client-Permute-TLS-TLS12 the runner's server answers server_name in every ServerHello (SendServerNameAck), the one that resumes too.",
       "Tests": [
+        "AllExtensions-Client-Permute-TLS-TLS12",
         "SendOCSPResponseOnResume-TLS12",
         "TolerateServerNameAck-TLS-TLS12"
       ]
@@ -370,7 +371,7 @@
         "9846-4.5.1.2-11",
         "9846-4.5.1.2-13"
       ],
-      "Reason": "In TLS 1.2 each certificate of the chain that is not self-signed must be signed with an algorithm that the peer lists in signature_algorithms (RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6), which the library enforces (`LocalIdentity.IsChainSignedWith`): a server without such a chain refuses with handshake_failure, and a client sends an empty Certificate, which the runner, as it requires a certificate, answers with bad_certificate. The shim's chain is a leaf issued by a self-signed root of the same key, which it does not send, and the runner signs it with SHA-256 whatever the key, with rsa_pkcs1_sha256 or ecdsa_secp256r1_sha256. In these tests the runner lists an algorithm for the leaf's key, besides unknown values or algorithms for other keys, but not the one that signs the leaf: one with SHA-384 or SHA-512, or RSASSA-PSS for an RSA leaf signed with RSASSA-PKCS1-v1_5. BoringSSL matches the list against the leaf's key alone (`tls1_choose_signature_algorithm`) and does not look at how the chain is signed. In TLS 1.3 the library only prefers a chain signed with the listed algorithms, and sends another where it has none (RFC 9846, Section 4.5.1.2), so the TLS 1.3 variants do not fail on this.",
+      "Reason": "In TLS 1.2 each certificate of the chain that is not self-signed must be signed with an algorithm that the peer lists in signature_algorithms (RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6), which the library enforces (`LocalIdentity.IsChainSignedWith`): a server without such a chain refuses with handshake_failure, and a client sends an empty Certificate, which the runner, as it requires a certificate, answers with bad_certificate. The shim's chain is a leaf issued by a self-signed root of the same key, which it does not send, and the runner signs it with SHA-256 whatever the key, with rsa_pkcs1_sha256 or ecdsa_secp256r1_sha256. In these tests the runner lists an algorithm for the leaf's key, besides unknown values or algorithms for other keys, but not the one that signs the leaf: one with SHA-384 or SHA-512, or RSASSA-PSS for an RSA leaf signed with RSASSA-PKCS1-v1_5. In CertificateSelection-Server-OCSP-SCT-TLS-TLS12 the runner lists rsa_pss_rsae_sha256 alone and expects the shim to select its RSA chain, whose intermediate and leaf it signs with rsa_pkcs1_sha256 (`chooseDefaultX509SignatureAlgorithm`). BoringSSL matches the list against the leaf's key alone (`tls1_choose_signature_algorithm`) and does not look at how the chain is signed. In TLS 1.3 the library only prefers a chain signed with the listed algorithms, and sends another where it has none (RFC 9846, Section 4.5.1.2), so the TLS 1.3 variants do not fail on this.",
       "Tests": [
         "Client-SignDefault-ECDSA_P384_SHA384-TLS12",
         "Client-SignDefault-ECDSA_P521_SHA512-TLS12",
@@ -379,6 +380,7 @@
         "Client-SignDefault-RSA_PSS_SHA256-TLS12",
         "Client-SignDefault-RSA_PSS_SHA384-TLS12",
         "Client-SignDefault-RSA_PSS_SHA512-TLS12",
+        "CertificateSelection-Server-OCSP-SCT-TLS-TLS12",
         "ClientAuth-SignatureType",
         "CredentialSessionIDContext-MultipleCredentials-ResumeDifferent-SamePartition-TLS12",
         "RSA-PSS-Default-Sign",
@@ -856,6 +858,9 @@
     ":UNUSABLE_ECH_CONFIG_LIST:": [
       "ArgumentException: EncryptedClientHelloRequired needs",
       "ArgumentException: Encrypted Client Hello needs TLS 1.3"
+    ],
+    ":INVALID_SCT_LIST:": [
+      "ArgumentException: The SignedCertificateTimestampList does not decode"
     ],
     ":BAD_ECPOINT:": [
       "local alert illegal_parameter"

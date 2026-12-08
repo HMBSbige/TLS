@@ -391,6 +391,19 @@ public sealed class OcspResponseCheckTests : IDisposable
 	}
 
 	[Test]
+	public async Task ResponseWithTimestampsThatDoNotDecode_IsRefused()
+	{
+		TlsCertificateContext context = TestCredentials.Context(_leaf, [_root]);
+		byte[] before = new TestOcspResponse().Encode(_leaf, _root, _root, _rootKey);
+		context.UpdateOcspResponse(before);
+		byte[] response = new TestOcspResponse { SingleExtensions = [new X509Extension(TestLog.OcspExtensionOid, TestLog.ExtensionValue([0, 0]), critical: false)] }.Encode(_leaf, _root, _root, _rootKey);
+
+		// A client that asks for signed certificate timestamps refuses a response whose list for its certificate does not decode (RFC 6962, Section 3.3; RFC 6066, Section 8), even with timestamps from elsewhere.
+		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining("signed certificate timestamps");
+		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(before));
+	}
+
+	[Test]
 	public async Task ResponseUnderAnIssuerOfAnotherName_IsRefused()
 	{
 		// A certificate of the key of the leaf's CA under another name, as a renamed CA may hold: its key verifies the leaf and signs the response, but a client finds the issuer by the leaf's issuer name, and so neither this certificate nor the responder that the response names by its name.

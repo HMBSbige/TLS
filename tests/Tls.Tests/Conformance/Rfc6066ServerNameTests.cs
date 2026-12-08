@@ -106,7 +106,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 			case "a raw public key":
 				serverOptions = new DtlsServerOptions { ServerRawPublicKeys = [TestCredentials.Key(serverKey)] };
 				clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
-				clientOptions.RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(pinned);
+				clientOptions.RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(pinned);
 				break;
 			case "an external PSK":
 				// The server has a certificate that names localhost beside the PSK, which authenticates the handshake instead.

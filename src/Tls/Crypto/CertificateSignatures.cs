@@ -1,4 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Signatures;
 using CryptoBase.X509;
 using System.Security.Cryptography;
 
@@ -55,7 +56,7 @@ internal static class CertificateSignatures
 	/// </remarks>
 	public static bool IsSelfSigned(Certificate certificate)
 	{
-		return certificate.Subject.Span.SequenceEqual(certificate.Issuer.Span) && (VerifiesWithItsOwnKey(certificate) ?? IsSelfIssuedWithItsOwnKey(certificate));
+		return certificate.Subject.Span.SequenceEqual(certificate.Issuer.Span) && (Verifies(certificate, certificate.PublicKeyInfo) ?? IsSelfIssuedWithItsOwnKey(certificate));
 	}
 
 	/// <summary>
@@ -85,27 +86,28 @@ internal static class CertificateSignatures
 		}
 	}
 
-	/// <summary>Whether the certificate's own key verifies its signature; null when the library does not support the signature algorithm or cannot import the key.</summary>
-	private static bool? VerifiesWithItsOwnKey(Certificate certificate)
+	/// <summary>Whether <paramref name="key" /> verifies the signature of <paramref name="certificate" />; null when the library does not support the signature algorithm or cannot import the key.</summary>
+	/// <remarks>The key is a CA's, of any algorithm that CryptoBase verifies certificates with, such as ML-DSA, not only one that signs handshakes.</remarks>
+	public static bool? Verifies(Certificate certificate, SubjectPublicKeyInfo key)
 	{
 		if (!certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out _))
 		{
 			return null;
 		}
 
-		CertificateKey? key;
+		ISignatureKey imported;
 		try
 		{
-			key = CertificateKey.FromSubjectPublicKeyInfo(certificate.PublicKeyInfo);
+			imported = SignatureKey.ImportSubjectPublicKeyInfo(key.Encoded.Span);
 		}
-		catch (CryptographicException)
+		catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
 		{
 			return null;
 		}
 
-		using (key)
+		using (imported)
 		{
-			return key is null ? null : certificate.VerifySignature(key.Key);
+			return certificate.VerifySignature(imported);
 		}
 	}
 

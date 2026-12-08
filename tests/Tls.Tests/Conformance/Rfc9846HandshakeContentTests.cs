@@ -233,11 +233,11 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
 		clientOptions.ClientRawPublicKeys = [TestCredentials.PrivateKey(clientCertificate)];
 		clientOptions.ServerCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
-		clientOptions.RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(serverPublicKey);
+		clientOptions.RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(serverPublicKey);
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
 		serverOptions.ServerRawPublicKeys = [TestCredentials.PrivateKey(Cert)];
 		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
-		serverOptions.RawPublicKeyValidationCallback = (_, key) => key.Encoded.Span.SequenceEqual(clientPublicKey);
+		serverOptions.RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(clientPublicKey);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<(HandshakeType Type, byte[] Body)> clientMessages = RecordMessages(peers.Client);
 		List<(HandshakeType Type, byte[] Body)> serverMessages = RecordMessages(peers.Server);

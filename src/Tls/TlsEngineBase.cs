@@ -17,7 +17,7 @@ namespace Tls;
 /// <para>
 /// Misuse, such as reading before the handshake completes or resolving a status the engine is not waiting for, throws an <see cref="InvalidOperationException" /> or an <see cref="ArgumentException" /> before anything changes.
 /// Past those checks, a call that changes the session fails it on any error: a fatal protocol error throws a <see cref="TlsException" />, a failed authentication an <see cref="System.Security.Authentication.AuthenticationException" />, and anything else, such as what the application's clock, validator or connection ID generator throws, fails the session with internal_error and propagates unchanged.
-/// A certificate validator's <see cref="System.Security.Cryptography.CryptographicException" /> is wrapped in a <see cref="TlsException" />.
+/// A <see cref="System.Security.Cryptography.CryptographicException" /> of the certificate validator, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback is wrapped in a <see cref="TlsException" />.
 /// The session queues its fatal alert unless no alert may go out: a client sends none before its ClientHello, and nothing follows this side's close_notify.
 /// Once failed, each such call throws the failure, while DrainPendingOutput still writes the alert and <see cref="TryDequeueAlert" /> and <see cref="Dispose" /> still work.
 /// Queries change nothing; what they throw leaves the session as it was.
@@ -184,12 +184,13 @@ public abstract class TlsEngineBase : IDisposable
 	/// <para>
 	/// A raw public key (RFC 7250) is decided by RawPublicKeyValidationCallback alone and refused with certificate_unknown if not confirmed.
 	/// A client that answers a post-handshake request with no certificate is refused with certificate_required.
+	/// A certificate that the validator and the library's rules accept then goes to SignedCertificateTimestampValidationCallback, if the client has one, as <see cref="SetRemoteCertificateValidationResult" /> describes.
 	/// </para>
 	/// <para>
-	/// This call blocks until the validator finishes.
+	/// This call blocks until the validator, and then SignedCertificateTimestampValidationCallback, finish.
 	/// The context supplies a network deadline for operations such as revocation downloads (<see cref="CreateCertificateValidationContext" />).
-	/// To avoid blocking, validate elsewhere with that context and call <see cref="SetRemoteCertificateValidationResult" />.
-	/// A CryptographicException from the validator is thrown as a <see cref="TlsException" />; anything else it throws propagates unchanged.
+	/// To avoid blocking, validate elsewhere with that context and call <see cref="SetRemoteCertificateValidationResult" />, as on a thread whose SynchronizationContext runs one thing at a time, such as a UI thread, where a validator that resumes on that context never finishes.
+	/// A CryptographicException from the validator, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback is thrown as a <see cref="TlsException" />; anything else they throw propagates unchanged.
 	/// </para>
 	/// </remarks>
 	public CertificateValidationResult AcceptWithDefaultValidation()
@@ -228,6 +229,12 @@ public abstract class TlsEngineBase : IDisposable
 	/// A client with a host name rejects an undecodable subjectAltName.
 	/// Without a host name, a valid result must directly trust the certificate as an anchor because no name binds it to the server.
 	/// Otherwise the client reports NameMismatch for a valid result or preserves the errors of an invalid result.
+	/// </para>
+	/// <para>
+	/// On a client with SignedCertificateTimestampValidationCallback, a result for a certificate that these rules accept then goes to the callback with the server's signed certificate timestamps (RFC 6962), which a client that asked for them checks (<see cref="TlsSignedCertificateTimestampContext" />).
+	/// The callback runs within this call, on its thread, so a caller that must not block, such as a UI thread, makes this call elsewhere for a callback that may take long, one call on the engine at a time.
+	/// A CryptographicException from the callback is thrown as a <see cref="TlsException" />; anything else it throws propagates unchanged.
+	/// The result then refuses the certificate, with its path, for Unspecified when the callback refuses, for Malformed when the embedded timestamps do not decode, and for InvalidOcspResponse when those of the stapled OCSP response do not, in a SingleResponse that names the certificate with the key of its issuer that the validation established (<see cref="TlsSignedCertificateTimestampContext.IssuerKey" />).
 	/// </para>
 	/// <para>
 	/// A refusal queues a fatal alert chosen from the errors, in this order: bad_certificate, unknown_ca, certificate_revoked, certificate_expired, unsupported_certificate, on a client whose server stapled an OCSP response bad_certificate_status_response for <see cref="CertificateValidationError.InvalidOcspResponse" /> (RFC 6066, Section 8), then certificate_unknown.

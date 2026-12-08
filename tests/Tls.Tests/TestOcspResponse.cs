@@ -45,8 +45,14 @@ internal sealed record TestOcspResponse
 
 	public IReadOnlyList<X509Extension> SingleExtensions { get; init; } = [];
 
+	/// <summary>The hashAlgorithm of each CertID, as an encoded AlgorithmIdentifier, and the hash that it names; null for SHA-256 with NULL parameters.</summary>
+	public (byte[] AlgorithmIdentifier, HashAlgorithmName Hash)? CertificateIdHash { get; init; }
+
 	/// <summary>Further certificates of the same issuer with a good status, each with its singleExtensions, as in an answer to a request for several.</summary>
 	public IReadOnlyList<(X509Certificate2 Certificate, IReadOnlyList<X509Extension> Extensions)> OtherResponses { get; init; } = [];
+
+	/// <summary>Certificates of their own issuers with a good status, each with its singleExtensions, before that of the certificate, as a response that a responder of several CAs gives.</summary>
+	public IReadOnlyList<(X509Certificate2 Certificate, X509Certificate2 Issuer, IReadOnlyList<X509Extension> Extensions)> EarlierResponses { get; init; } = [];
 
 	public byte[] Encode(X509Certificate2 certificate, X509Certificate2 issuer, X509Certificate2 responder, AsymmetricAlgorithm responderKey)
 	{
@@ -167,6 +173,11 @@ internal sealed record TestOcspResponse
 			writer.WriteGeneralizedTime(DateTimeOffset.UtcNow, omitFractionalSeconds: true);
 			using (writer.PushSequence())
 			{
+				foreach ((X509Certificate2 earlier, X509Certificate2 earlierIssuer, IReadOnlyList<X509Extension> extensions) in EarlierResponses)
+				{
+					WriteSingleResponse(writer, earlier, earlierIssuer, CertStatus.Good, extensions);
+				}
+
 				WriteSingleResponse(writer, certificate, issuer, CertificateStatus, SingleExtensions);
 				foreach ((X509Certificate2 other, IReadOnlyList<X509Extension> extensions) in OtherResponses)
 				{
@@ -183,14 +194,25 @@ internal sealed record TestOcspResponse
 	/// <summary>A SingleResponse (RFC 6960, Section 4.2.1).</summary>
 	private void WriteSingleResponse(AsnWriter writer, X509Certificate2 certificate, X509Certificate2 issuer, CertStatus status, IReadOnlyList<X509Extension> extensions)
 	{
-		OcspCertificateId id = OcspRequest.Create(TestCredentials.Decode(certificate), TestCredentials.Decode(issuer)).CertificateId;
+		Certificate decoded = TestCredentials.Decode(certificate);
+		OcspCertificateId id = OcspRequest.Create(decoded, TestCredentials.Decode(issuer)).CertificateId;
 		using (writer.PushSequence())
 		{
 			using (writer.PushSequence())
 			{
-				writer.WriteEncodedValue(id.HashAlgorithm.Encoded.Span);
-				writer.WriteOctetString(id.IssuerNameHash.Span);
-				writer.WriteOctetString(id.IssuerKeyHash.Span);
+				if (CertificateIdHash is ({ } algorithm, var hash))
+				{
+					writer.WriteEncodedValue(algorithm);
+					writer.WriteOctetString(CryptographicOperations.HashData(hash, decoded.Issuer.Span));
+					writer.WriteOctetString(CryptographicOperations.HashData(hash, TestCredentials.Decode(issuer).PublicKeyInfo.PublicKey.Span));
+				}
+				else
+				{
+					writer.WriteEncodedValue(id.HashAlgorithm.Encoded.Span);
+					writer.WriteOctetString(id.IssuerNameHash.Span);
+					writer.WriteOctetString(id.IssuerKeyHash.Span);
+				}
+
 				writer.WriteInteger(id.SerialNumber.Span);
 			}
 

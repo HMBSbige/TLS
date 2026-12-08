@@ -33,6 +33,31 @@ internal sealed class TestStaplingChain : IDisposable
 		return TestCertificateFactory.WithPrivateKey(issued, key);
 	}
 
+	/// <summary>
+	/// Another localhost certificate of the root, with its private key, whose extension 1.3.6.1.4.1.11129.2.4.2 holds what <paramref name="embed" /> returns for its precertificate (RFC 6962, Section 3.2): the TBSCertificate without the extension, and the root's DER SubjectPublicKeyInfo.
+	/// </summary>
+	public X509Certificate2 IssueWithEmbeddedTimestamps(Func<byte[], byte[], byte[]> embed)
+	{
+		using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		CertificateRequest request = new("CN=localhost", key, HashAlgorithmName.SHA256);
+		SubjectAlternativeNameBuilder alternativeNames = new();
+		alternativeNames.AddDnsName("localhost");
+		request.CertificateExtensions.Add(alternativeNames.Build());
+		X509SignatureGenerator generator = X509SignatureGenerator.CreateForECDsa(_rootKey);
+		DateTimeOffset now = DateTimeOffset.UtcNow;
+		byte[] serialNumber = RandomNumberGenerator.GetBytes(8);
+		byte[] tbsCertificate;
+		using (X509Certificate2 precertificate = request.Create(Root.SubjectName, generator, now.AddMinutes(-1), now.AddDays(1), serialNumber))
+		{
+			tbsCertificate = TestCredentials.Decode(precertificate).TbsCertificate.ToArray();
+		}
+
+		// The same TBSCertificate with the extension last, which the log's signature leaves out.
+		request.CertificateExtensions.Add(new X509Extension(TestLog.CertificateExtensionOid, embed(tbsCertificate, TestCredentials.Decode(Root).PublicKeyInfo.Encoded.ToArray()), critical: false));
+		using X509Certificate2 issued = request.Create(Root.SubjectName, generator, now.AddMinutes(-1), now.AddDays(1), serialNumber);
+		return TestCertificateFactory.WithPrivateKey(issued, key);
+	}
+
 	private X509Certificate2 Issue(string[] names)
 	{
 		using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

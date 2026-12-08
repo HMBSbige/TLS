@@ -63,7 +63,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 
 			// 6066-8-4, 9846-4.5.1.1-1: the leaf's entry carries status_request, whose body is a CertificateStatus of the ocsp type with the response; the intermediate's entry carries nothing (9846-4.5.1-6).
 			// The client takes the Certificate without them and completes, also through the HelloRetryRequest of the DTLS cookie exchange, whose second ClientHello asks again.
-			List<(byte[] Certificate, List<Extension> Extensions)> entries = ReadEntries13(certificates.Single());
+			List<(byte[] Certificate, List<Extension> Extensions)> entries = HandshakeEdits.ReadEntries13(certificates.Single());
 			await Assert.That(entries).Count().IsEqualTo(2);
 			await Assert.That(Hex(entries[0].Certificate)).IsEqualTo(Hex(leaf.RawData));
 			await Assert.That(entries[0].Extensions).HasSingleItem();
@@ -189,7 +189,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 			}
 			else if (type is HandshakeType.Certificate && protocol.Versions is DtlsProtocols.Dtls13)
 			{
-				await Assert.That(ReadEntries13(body)).All(static entry => entry.Extensions.Count is 0);
+				await Assert.That(HandshakeEdits.ReadEntries13(body)).All(static entry => entry.Extensions.Count is 0);
 			}
 		}
 
@@ -265,7 +265,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		byte[] certificate = HandshakeEdits.Single(sent, HandshakeType.Certificate);
 		byte[] compressed = HandshakeEdits.Single(sent, HandshakeType.CompressedCertificate);
 		await Assert.That(Hex(CertificateCompression.Decompress(compressed, CertificateCompression.DefaultAlgorithms, 1 << 16))).IsEqualTo(Hex(certificate));
-		await Assert.That(Hex(Extension.Find(ReadEntries13(certificate)[0].Extensions, ExtensionType.StatusRequest))).IsEqualTo(Hex(Status(response)));
+		await Assert.That(Hex(Extension.Find(HandshakeEdits.ReadEntries13(certificate)[0].Extensions, ExtensionType.StatusRequest))).IsEqualTo(Hex(Status(response)));
 	}
 
 	[Test]
@@ -337,7 +337,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		peers.Handshake();
 
 		// 9846-4.5.1-7: the server's CertificateRequest asks for no OCSP response, so the client's entry carries none, though its context has one.
-		await Assert.That(ReadEntries13(HandshakeEdits.Single(sent, HandshakeType.Certificate)).Single().Extensions).IsEmpty();
+		await Assert.That(HandshakeEdits.ReadEntries13(HandshakeEdits.Single(sent, HandshakeType.Certificate)).Single().Extensions).IsEmpty();
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -445,7 +445,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 			}
 
 			certificates.Add(body);
-			return CertificateMessage.Encode13([], [.. ReadEntries13(body).Select(static entry => entry.Certificate)]);
+			return CertificateMessage.Encode13([], [.. HandshakeEdits.ReadEntries13(body).Select(static entry => entry.Certificate)]);
 		};
 		return certificates;
 	}
@@ -461,7 +461,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		AskForOcsp(peers);
 		List<byte[]> certificates = StripCertificateExtensions(peers.Server);
 		peers.Handshake();
-		return Extension.Find(ReadEntries13(certificates.Single())[0].Extensions, ExtensionType.StatusRequest);
+		return Extension.Find(HandshakeEdits.ReadEntries13(certificates.Single())[0].Extensions, ExtensionType.StatusRequest);
 	}
 
 	private static int CompressionsOf(TlsConfigurationBase server)
@@ -475,23 +475,6 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		{
 			settings.Release();
 		}
-	}
-
-	/// <summary>The entries of a 1.3 Certificate body, read without checking their extensions, as a client that asked for them would.</summary>
-	private static List<(byte[] Certificate, List<Extension> Extensions)> ReadEntries13(byte[] body)
-	{
-		BufferReader reader = new(body);
-		reader.ReadVector8();
-		BufferReader list = new(reader.ReadVector24());
-		reader.EnsureEmpty();
-		List<(byte[] Certificate, List<Extension> Extensions)> entries = [];
-		while (!list.IsEmpty)
-		{
-			byte[] certificate = list.ReadVector24().ToArray();
-			entries.Add((certificate, Extension.ParseList(list.ReadVector16())));
-		}
-
-		return entries;
 	}
 
 	/// <summary>Issues an ECDSA root, an intermediate under it with its private key, and a localhost leaf with its private key under the intermediate.</summary>

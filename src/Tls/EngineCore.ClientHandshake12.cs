@@ -71,6 +71,7 @@ internal sealed partial class EngineCore
 
 			bool extendedMasterSecret = false;
 			bool secureRenegotiation = false;
+			bool timestamps = false;
 			foreach (Extension extension in hello.Extensions)
 			{
 				ExtensionRules.CheckAnswer(extension, ExtensionContext.ServerHello12, Offer.Extensions);
@@ -110,6 +111,17 @@ internal sealed partial class EngineCore
 					case ExtensionType.StatusRequest:
 						_certificateStatusAnnounced = true;
 						break;
+					// RFC 6962, Section 3.3.1: a resumption uses the original session information, so the client reads the timestamps of a resuming server, which RFC 6962 does not forbid it to send, and drops them.
+					//= 6962-3.3.1-3
+					case ExtensionType.SignedCertificateTimestamp:
+						_ = SignedCertificateTimestampList.Read(extension.Data);
+						if (!resumed)
+						{
+							ExtensionTimestampList = extension.Data;
+							timestamps = true;
+						}
+
+						break;
 					case ExtensionType.ApplicationLayerProtocolNegotiation:
 					case ExtensionType.UseSrtp:
 						AcceptServerExtension(extension);
@@ -142,6 +154,12 @@ internal sealed partial class EngineCore
 			if (!secureRenegotiation)
 			{
 				throw AlertException.HandshakeFailure("The server does not support secure renegotiation.");
+			}
+
+			// After the loop, as server_certificate_type may follow.
+			if (timestamps)
+			{
+				CheckTimestampedCredential();
 			}
 
 			RequireSrtp(hello.Extensions);
@@ -201,7 +219,7 @@ internal sealed partial class EngineCore
 					}
 					else
 					{
-						_session.Suspend(TlsEngineStatus.NeedsCertificateValidation, AfterServerAuthentication12);
+						SuspendForValidation(AfterServerAuthentication12);
 					}
 
 					return;

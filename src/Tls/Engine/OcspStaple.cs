@@ -36,7 +36,7 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 	/// <remarks>
 	/// <para>
 	/// The response must be a successful basic response.
-	/// Every SingleResponse whose CertID names <paramref name="certificate" /> and <paramref name="issuer" /> must say good, with a thisUpdate at most <see cref="ClockSkew" /> ahead and a nextUpdate at least <see cref="ClockSkew" /> away.
+	/// Every SingleResponse whose CertID names <paramref name="certificate" /> and <paramref name="issuer" /> must say good, with a thisUpdate at most <see cref="ClockSkew" /> ahead and a nextUpdate at least <see cref="ClockSkew" /> away, and signed certificate timestamps, if any, that decode.
 	/// A missing nextUpdate is refused although RFC 6960, Section 4.2.2.1 allows it: clients of RFC 5019 and RFC 9919 reject it, and it sets when stapling ends.
 	/// Critical extensions in the response are refused, because the check processes none (<see cref="CriticalExtensionOfTheResponse" />).
 	/// </para>
@@ -86,6 +86,8 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 			{
 				throw new ArgumentException($"The OCSP response gives the certificate the status {status}, with which a client that asked for it fails the handshake (RFC 6066, Section 8).", paramName);
 			}
+
+			CheckTimestamps(single, paramName);
 
 			DateTimeOffset nextUpdate = CheckValidity(single.ThisUpdate, single.NextUpdate, now, paramName);
 			start = Later(start, single.ThisUpdate);
@@ -253,6 +255,30 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 			OcspCertificateStatus.Revoked revoked => $"{nameof(OcspCertificateStatus.Revoked)} at {revoked.RevocationTime:u}",
 			OcspCertificateStatus.Unknown => nameof(OcspCertificateStatus.Unknown)
 		};
+	}
+
+	/// <summary>
+	/// Checks that the signed certificate timestamps of a SingleResponse of the certificate decode, as a client that asks for them refuses a response whose list does not (RFC 6962, Section 3.3; RFC 6066, Section 8), even with timestamps from elsewhere.
+	/// </summary>
+	/// <exception cref="ArgumentException">A list does not decode.</exception>
+	private static void CheckTimestamps(OcspSingleResponse single, string paramName)
+	{
+		foreach (CertificateExtension extension in single.Extensions)
+		{
+			if (extension.Oid is not SignedCertificateTimestampCheck.OcspExtensionOid)
+			{
+				continue;
+			}
+
+			try
+			{
+				_ = SignedCertificateTimestamp.DecodeExtension(extension.Value.Span);
+			}
+			catch (ArgumentException exception)
+			{
+				throw new ArgumentException("The OCSP response's extension of signed certificate timestamps for the certificate does not decode, with which a client that asks for timestamps fails the handshake (RFC 6962, Section 3.3; RFC 6066, Section 8).", paramName, exception);
+			}
+		}
 	}
 
 	/// <summary>Imports the key of the issuer as a CA's: of any algorithm that CryptoBase verifies certificates with, such as ML-DSA, not only one that signs handshakes.</summary>

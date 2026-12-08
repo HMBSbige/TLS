@@ -72,8 +72,8 @@ internal static class ExtensionRules
 			// RFC 8449, Section 7 and RFC 9846, Table 1 place record_size_limit in 1.3 EncryptedExtensions.
 			// RFC 8446, Section 4.2 places max_fragment_length there too, although RFC 9846 does not list it.
 			ExtensionType.MaxFragmentLength or ExtensionType.RecordSizeLimit => ExtensionContext.ClientHello | ExtensionContext.ServerHello12 | ExtensionContext.EncryptedExtensions,
-			// RFC 6066, Section 8: an empty answer in a 1.2 ServerHello; RFC 9846, Table 1: "CH, CR, CT" in 1.3.
-			ExtensionType.StatusRequest => ExtensionContext.ClientHello | ExtensionContext.ServerHello12 | ExtensionContext.CertificateRequest | ExtensionContext.Certificate,
+			// In a 1.2 ServerHello, an empty answer (RFC 6066, Section 8) or the list (RFC 6962, Section 3.3.1); "CH, CR, CT" in 1.3, by RFC 9846, Table 1 for status_request and RFC 8446, Section 4.2 for signed_certificate_timestamp, whose row RFC 9846 gives to transparency_info.
+			ExtensionType.StatusRequest or ExtensionType.SignedCertificateTimestamp => ExtensionContext.ClientHello | ExtensionContext.ServerHello12 | ExtensionContext.CertificateRequest | ExtensionContext.Certificate,
 			// RFC 7250, Section 4; RFC 9846, Table 1.
 			ExtensionType.ClientCertificateType or ExtensionType.ServerCertificateType => ExtensionContext.ClientHello | ExtensionContext.ServerHello12 | ExtensionContext.EncryptedExtensions,
 			ExtensionType.EcPointFormats or ExtensionType.ExtendedMasterSecret or ExtensionType.SessionTicket or ExtensionType.RenegotiationInfo

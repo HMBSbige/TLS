@@ -19,7 +19,7 @@ namespace Tls;
 /// One timer on the engine's clock drives retransmissions and other connection deadlines.
 /// </para>
 /// <para>
-/// Configuration callbacks for certificate validation, PSK resolution, server configuration selection and session storage run on the thread pool with their own cancellation token.
+/// Configuration callbacks for certificate validation, PSK resolution, server configuration selection and session storage run on the thread pool; those that take a token get one of their own, canceled when the handshake stops waiting, while RawPublicKeyValidationCallback and SignedCertificateTimestampValidationCallback, which take none, run to their end.
 /// Connection timers and the handshake deadline continue while a callback is pending.
 /// </para>
 /// <para>
@@ -37,7 +37,7 @@ namespace Tls;
 /// <list type="bullet">
 /// <item><description>a <see cref="TlsException" /> or <see cref="System.Security.Authentication.AuthenticationException" /> of the protocol;</description></item>
 /// <item><description>an <see cref="IOException" /> once the inner transport failed, with its exception inside, or ended before the peer's close_notify;</description></item>
-/// <item><description>the exception from an application callback, with a certificate validator's CryptographicException wrapped in a <see cref="TlsException" />.</description></item>
+/// <item><description>the exception from an application callback but the session store, whose failures are logged, with a CryptographicException of the certificate validator, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback wrapped in a <see cref="TlsException" />.</description></item>
 /// </list>
 /// <para>
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
