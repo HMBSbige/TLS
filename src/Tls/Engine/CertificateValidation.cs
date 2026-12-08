@@ -319,17 +319,7 @@ internal static class CertificateValidation
 		/// </remarks>
 		private async ValueTask<Verdict> ApplyAsync(Task<CertificateValidationResult> validation, CancellationToken cancellationToken)
 		{
-			CertificateValidationResult result;
-			try
-			{
-				result = await validation.WaitAsync(cancellationToken).ConfigureAwait(false);
-			}
-			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-			{
-				ApplicationCall.Observe(validation);
-				throw;
-			}
-
+			CertificateValidationResult result = await ApplicationCall.WaitAsync(validation, cancellationToken).ConfigureAwait(false);
 			return await Task.Run(() => _rules.Apply(result, cancellationToken), cancellationToken).ConfigureAwait(false);
 		}
 	}

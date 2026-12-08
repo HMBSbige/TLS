@@ -19,7 +19,7 @@ namespace Tls;
 /// One timer on the engine's clock drives retransmissions and other connection deadlines.
 /// </para>
 /// <para>
-/// Configuration callbacks for certificate validation, PSK resolution, server configuration selection and session storage run on the thread pool; those that take a token get one of their own, canceled when the handshake stops waiting, while RawPublicKeyValidationCallback and SignedCertificateTimestampValidationCallback, which take none, run to their end.
+/// Configuration callbacks for certificate validation, PSK resolution, server configuration selection and session storage run on the thread pool; those that take a token get one of their own, canceled when the handshake stops waiting, or for a call of the session store at SessionStoreTimeout, while RawPublicKeyValidationCallback and SignedCertificateTimestampValidationCallback, which take none, run to their end.
 /// Connection timers and the handshake deadline continue while a callback is pending.
 /// </para>
 /// <para>

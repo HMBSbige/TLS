@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
@@ -446,6 +447,15 @@ public class SessionStoreTests : DtlsTestBase
 	}
 
 	[Test]
+	public async Task LookupOfAKeyThatTheStoreDoesNotHold_GetsNoRecord()
+	{
+		ReadOnlyMemory<byte>? record = await SessionStoreCalls.LookUpAsync(new TlsMemorySessionStore(), new byte[16], TimeSpan.FromSeconds(1), TimeProvider.System, NullLogger.Instance, null, CancellationToken.None);
+
+		// The store's null for a key without a record stays null, not an empty record.
+		await Assert.That(record.HasValue).IsFalse();
+	}
+
+	[Test]
 	public async Task LookupThatBlocksBeforeItAnswers_GetsNoRecordAtTheTimeout(CancellationToken cancellationToken)
 	{
 		ManualTimeProvider time = new();
@@ -632,6 +642,76 @@ public class SessionStoreTests : DtlsTestBase
 		await Assert.That(logged.Count).IsEqualTo(1);
 		await Assert.That(logged[0].Exception).IsTypeOf<ClockFailure>();
 		await Assert.That(logged[0].Level).IsEqualTo(operation is TlsSessionStoreOperation.Create ? LogLevel.Warning : LogLevel.Error);
+	}
+
+	[Test]
+	public async Task LookupThatTimesOut_KeepsNeitherTheStoreNorTheKey_AndReadsNoRecordThatComesLater(CancellationToken cancellationToken)
+	{
+		ManualTimeProvider time = new();
+		TimeSpan timeout = TimeSpan.FromSeconds(1);
+		TaskCompletionSource<ReadOnlyMemory<byte>?> shared = new();
+		TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		(Task<ReadOnlyMemory<byte>?> lookup, WeakReference store, WeakReference key) = StartLookup(shared.Task, entered, timeout, time);
+		await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+		await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+		time.Advance(timeout);
+		ReadOnlyMemory<byte>? record = await lookup.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+		await CollectAsync(() => store.IsAlive || key.IsAlive, cancellationToken);
+		ThrowingMemory late = new(new InvalidOperationException("The lookup read a record after it gave the store up."));
+		shared.SetResult(late.Of(32));
+
+		// The store's task, which another lookup may share, never ends in time; what waits for it no longer holds the store, the key or the call, and a record that it gives later is not read, as the store's code may run to read it.
+		await Assert.That(record).IsNull();
+		await Assert.That(store.IsAlive).IsFalse();
+		await Assert.That(key.IsAlive).IsFalse();
+		await Assert.That(late.Reads).IsEqualTo(0);
+	}
+
+	[Test]
+	public async Task LookupGivenUp_ReadsNoRecordThatTheStoreReturnsAfterward()
+	{
+		using CancellationTokenSource givenUp = new();
+		ThrowingMemory late = new(new InvalidOperationException("The lookup read a record after it was given up."));
+		// A store that blocked before it returned its task, until after the lookup was given up, and then returns a record at once.
+		CallbackStore store = new((_, _) =>
+		{
+			_ = givenUp.CancelAsync();
+			return new ValueTask<ReadOnlyMemory<byte>?>(late.Of(32));
+		});
+
+		Exception? thrown = await ProtocolTransports.CaptureAsync(SessionStoreCalls.GetCopyAsync(store, new byte[16], givenUp.Token).AsTask());
+
+		// The record is not read, as the store's code may run to read it.
+		await Assert.That(thrown).IsTypeOf<OperationCanceledException>();
+		await Assert.That(late.Reads).IsEqualTo(0);
+	}
+
+	[Test]
+	public async Task LookupGivenUpWhileTheStoreWaits_EndsAtOnce_AndReadsNoRecordThatComesLater(CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource givenUp = new();
+		TaskCompletionSource<ReadOnlyMemory<byte>?> answer = new();
+		ThrowingMemory late = new(new InvalidOperationException("The lookup read a record after it was given up."));
+		CallbackStore store = new((_, _) => new ValueTask<ReadOnlyMemory<byte>?>(answer.Task));
+		Task<byte[]?> copy = SessionStoreCalls.GetCopyAsync(store, new byte[16], givenUp.Token).AsTask();
+
+		await givenUp.CancelAsync();
+		Exception? thrown = await ProtocolTransports.CaptureAsync(copy.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+		bool answered = answer.Task.IsCompleted;
+		answer.SetResult(late.Of(32));
+
+		// The copy ends as it is given up, while the store has not answered, and the record that the store gives afterward, whose continuations run as it does, is not read.
+		await Assert.That(thrown).IsAssignableTo<OperationCanceledException>();
+		await Assert.That(answered).IsFalse();
+		await Assert.That(late.Reads).IsEqualTo(0);
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private static (Task<ReadOnlyMemory<byte>?> Lookup, WeakReference Store, WeakReference Key) StartLookup(Task<ReadOnlyMemory<byte>?> answer, TaskCompletionSource entered, TimeSpan timeout, TimeProvider time)
+	{
+		SharedAnswerStore store = new(answer, entered);
+		byte[] key = new byte[16];
+		return (SessionStoreCalls.LookUpAsync(store, key, timeout, time, NullLogger.Instance, null, CancellationToken.None).AsTask(), new WeakReference(store), new WeakReference(key));
 	}
 
 	/// <summary>Has a lookup time out while the store's answer waits, then fails the answer with <paramref name="marker" />; returns what the lookup gave.</summary>
@@ -1154,6 +1234,45 @@ public class SessionStoreTests : DtlsTestBase
 			});
 			_registered.TrySetResult();
 			await new TaskCompletionSource().Task;
+		}
+	}
+
+	/// <summary>Answers each lookup with what <paramref name="get" /> returns, and takes every write at once.</summary>
+	private sealed class CallbackStore(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<ReadOnlyMemory<byte>?>> get) : ITlsSessionStore
+	{
+		public ValueTask<ReadOnlyMemory<byte>?> GetAsync(ReadOnlyMemory<byte> key, CancellationToken cancellationToken)
+		{
+			return get(key, cancellationToken);
+		}
+
+		public ValueTask CreateAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> record, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+		{
+			return ValueTask.CompletedTask;
+		}
+
+		public ValueTask InvalidateAsync(ReadOnlyMemory<byte> key, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+		{
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	/// <summary>Answers each lookup with <paramref name="answer" />, a task that it does not own, such as one that lookups of one key share, and completes <paramref name="entered" /> as a lookup comes.</summary>
+	private sealed class SharedAnswerStore(Task<ReadOnlyMemory<byte>?> answer, TaskCompletionSource entered) : ITlsSessionStore
+	{
+		public ValueTask<ReadOnlyMemory<byte>?> GetAsync(ReadOnlyMemory<byte> key, CancellationToken cancellationToken)
+		{
+			entered.TrySetResult();
+			return new ValueTask<ReadOnlyMemory<byte>?>(answer);
+		}
+
+		public ValueTask CreateAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> record, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+		{
+			return ValueTask.CompletedTask;
+		}
+
+		public ValueTask InvalidateAsync(ReadOnlyMemory<byte> key, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+		{
+			return ValueTask.CompletedTask;
 		}
 	}
 

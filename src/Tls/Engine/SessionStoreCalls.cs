@@ -54,14 +54,22 @@ internal static class SessionStoreCalls
 		}
 
 		call.Complete();
-		return record is null ? null : new ReadOnlyMemory<byte>(record);
+		// A null array would convert to an empty memory, not to null.
+		return record is null ? null : (ReadOnlyMemory<byte>?)record;
 	}
 
 	/// <summary>Copies the record inside the call, since reading the store's memory may run store code (a MemoryManager) and must stay within the timeout.</summary>
-	/// <remarks>The record is sealed by the resumption keys, so the copy holds no secret.</remarks>
-	private static async ValueTask<byte[]?> GetCopyAsync(ITlsSessionStore store, ReadOnlyMemory<byte> key, CancellationToken cancellationToken)
+	/// <remarks>
+	/// The record is sealed by the resumption keys, so the copy holds no secret.
+	/// A lookup that the caller gave up stops the wait, so that a store task that never ends keeps neither this call, the store and the key, nor its token, and a record that comes later, also from a store that blocked before it returned its task, is not read; its late exception is observed.
+	/// Internal for tests.
+	/// </remarks>
+	internal static async ValueTask<byte[]?> GetCopyAsync(ITlsSessionStore store, ReadOnlyMemory<byte> key, CancellationToken cancellationToken)
 	{
-		return await store.GetAsync(key, cancellationToken).ConfigureAwait(false) is { IsEmpty: false } record ? record.ToArray() : null;
+		ValueTask<ReadOnlyMemory<byte>?> lookup = store.GetAsync(key, cancellationToken);
+		ReadOnlyMemory<byte>? record = lookup.IsCompleted ? lookup.GetAwaiter().GetResult() : await ApplicationCall.WaitAsync(lookup.AsTask(), cancellationToken).ConfigureAwait(false);
+		cancellationToken.ThrowIfCancellationRequested();
+		return record is { IsEmpty: false } copied ? copied.ToArray() : null;
 	}
 
 	/// <summary>

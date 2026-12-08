@@ -20,7 +20,7 @@ namespace Tls;
 /// DtlsTransport, DtlsListener, TlsStream and TlsPipe wait at most <see cref="TlsServerOptionsBase.SessionStoreTimeout" /> for each call.
 /// A lookup that fails or times out gets a full handshake; a failed write is logged, and a failed invalidation is retried twice first.
 /// Each call starts on the thread pool, so the timeout also bounds synchronous work before the call returns its task.
-/// On timeout the call's token is canceled and its result dropped, though a blocking call keeps its thread until it returns.
+/// On timeout the call's token is canceled and its result dropped, though a blocking call keeps its thread until it returns, and a write may still take effect after the calls that follow it began, such as the retry of an invalidation.
 /// Calls may come from several threads at once.
 /// </para>
 /// </remarks>

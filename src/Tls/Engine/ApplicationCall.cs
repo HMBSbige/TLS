@@ -71,6 +71,23 @@ internal sealed class ApplicationCall
 		}
 	}
 
+	/// <summary>
+	/// Waits for <paramref name="task" />, which an application's code returned, until <paramref name="cancellationToken" /> gives the wait up.
+	/// The wait then leaves the task, which keeps nothing of the waiter, and observes its late exception.
+	/// </summary>
+	public static async Task<T> WaitAsync<T>(Task<T> task, CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			Observe(task);
+			throw;
+		}
+	}
+
 	/// <summary>Ends the call after the library took its result, disposing the source without canceling it.</summary>
 	public void Complete()
 	{
