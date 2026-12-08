@@ -1,4 +1,3 @@
-using CryptoBase.Hashes;
 using CryptoBase.Hashes.Sha2;
 using CryptoBase.X509;
 using System.Formats.Asn1;
@@ -1026,7 +1025,7 @@ public class CertificateValidationTests : DtlsTestBase
 		private static byte[] Sha224(byte[] data)
 		{
 			byte[] hash = new byte[28];
-			HashAlgorithm<Sha224Core>.HashData(data, hash);
+			Sha224Core.HashData(data, hash);
 			return hash;
 		}
 	}

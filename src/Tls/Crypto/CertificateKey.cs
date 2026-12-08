@@ -382,9 +382,9 @@ internal sealed class CertificateKey : IDisposable
 			RsaPeerKeys.RsassaPssOid => CertificateKeyType.RsaPss,
 			_ => key.KeyAlgorithm switch
 			{
-				PublicKeyAlgorithm.EcdsaP256 => CertificateKeyType.EcdsaP256,
-				PublicKeyAlgorithm.EcdsaP384 => CertificateKeyType.EcdsaP384,
-				PublicKeyAlgorithm.EcdsaP521 => CertificateKeyType.EcdsaP521,
+				PublicKeyAlgorithm.EcP256 => CertificateKeyType.EcdsaP256,
+				PublicKeyAlgorithm.EcP384 => CertificateKeyType.EcdsaP384,
+				PublicKeyAlgorithm.EcP521 => CertificateKeyType.EcdsaP521,
 				PublicKeyAlgorithm.SM2 => CertificateKeyType.Sm2,
 				PublicKeyAlgorithm.Ed25519 => CertificateKeyType.Ed25519,
 				PublicKeyAlgorithm.Ed448 => CertificateKeyType.Ed448,

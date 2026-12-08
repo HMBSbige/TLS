@@ -32,9 +32,9 @@ internal static class CertificateSignatures
 			SignatureAlgorithm.RsaPkcs1Sha256 => [(ushort)SignatureScheme.RsaPkcs1Sha256],
 			SignatureAlgorithm.RsaPkcs1Sha384 => [(ushort)SignatureScheme.RsaPkcs1Sha384],
 			SignatureAlgorithm.RsaPkcs1Sha512 => [(ushort)SignatureScheme.RsaPkcs1Sha512],
-			SignatureAlgorithm.EcdsaSha256 => EcdsaSchemes(SignatureScheme.EcdsaSecp256r1Sha256, PublicKeyAlgorithm.EcdsaP256, issuerKey, protocol),
-			SignatureAlgorithm.EcdsaSha384 => EcdsaSchemes(SignatureScheme.EcdsaSecp384r1Sha384, PublicKeyAlgorithm.EcdsaP384, issuerKey, protocol),
-			SignatureAlgorithm.EcdsaSha512 => EcdsaSchemes(SignatureScheme.EcdsaSecp521r1Sha512, PublicKeyAlgorithm.EcdsaP521, issuerKey, protocol),
+			SignatureAlgorithm.EcdsaSha256 => EcdsaSchemes(SignatureScheme.EcdsaSecp256r1Sha256, PublicKeyAlgorithm.EcP256, issuerKey, protocol),
+			SignatureAlgorithm.EcdsaSha384 => EcdsaSchemes(SignatureScheme.EcdsaSecp384r1Sha384, PublicKeyAlgorithm.EcP384, issuerKey, protocol),
+			SignatureAlgorithm.EcdsaSha512 => EcdsaSchemes(SignatureScheme.EcdsaSecp521r1Sha512, PublicKeyAlgorithm.EcP521, issuerKey, protocol),
 			SignatureAlgorithm.RsaPssSha256 => PssSchemes(SignatureScheme.RsaPssRsaeSha256, SignatureScheme.RsaPssPssSha256, issuerKey),
 			SignatureAlgorithm.RsaPssSha384 => PssSchemes(SignatureScheme.RsaPssRsaeSha384, SignatureScheme.RsaPssPssSha384, issuerKey),
 			SignatureAlgorithm.RsaPssSha512 => PssSchemes(SignatureScheme.RsaPssRsaeSha512, SignatureScheme.RsaPssPssSha512, issuerKey),
@@ -126,7 +126,7 @@ internal static class CertificateSignatures
 	//= 9846-4.3.3-1 9846-4.5.1.2-9
 	private static ushort[] EcdsaSchemes(SignatureScheme scheme, PublicKeyAlgorithm curve, SubjectPublicKeyInfo? issuerKey, Versions protocol)
 	{
-		return protocol is Versions.V12 || issuerKey?.KeyAlgorithm is not (PublicKeyAlgorithm.EcdsaP256 or PublicKeyAlgorithm.EcdsaP384 or PublicKeyAlgorithm.EcdsaP521) || issuerKey.KeyAlgorithm == curve ? [(ushort)scheme] : [];
+		return protocol is Versions.V12 || issuerKey?.KeyAlgorithm is not (PublicKeyAlgorithm.EcP256 or PublicKeyAlgorithm.EcP384 or PublicKeyAlgorithm.EcP521) || issuerKey.KeyAlgorithm == curve ? [(ushort)scheme] : [];
 	}
 
 	/// <summary>

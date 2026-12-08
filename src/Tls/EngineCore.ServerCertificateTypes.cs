@@ -176,7 +176,7 @@ internal sealed partial class EngineCore
 
 			try
 			{
-				return identity.Certificate.MatchHostName(name) is HostNameMatch.Match;
+				return identity.Certificate.MatchHostName(name) is IdentityMatch.Match;
 			}
 			catch (ArgumentException)
 			{

@@ -1,5 +1,4 @@
 using CryptoBase.Abstractions.Hashes;
-using CryptoBase.Hashes;
 using CryptoBase.Hashes.Sha2;
 using CryptoBase.Hashes.SM3;
 using CryptoBase.Kdf;
@@ -26,14 +25,14 @@ internal static class HashFunctions
 		switch (kind)
 		{
 			case HashKind.Sha256:
-				HashAlgorithm<Sha256Core>.HashData(source, destination);
+				Sha256Core.HashData(source, destination);
 				break;
 			case HashKind.Sha384:
-				HashAlgorithm<Sha384Core>.HashData(source, destination);
+				Sha384Core.HashData(source, destination);
 				break;
 			//= 8998-3.5-C1
 			case HashKind.Sm3:
-				HashAlgorithm<SM3Core>.HashData(source, destination);
+				SM3Core.HashData(source, destination);
 				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(kind));

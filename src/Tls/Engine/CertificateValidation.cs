@@ -153,7 +153,7 @@ internal static class CertificateValidation
 	}
 
 	/// <summary>
-	/// Checks path keys and signatures against <see cref="CertificateAlgorithmPolicy" />, independently of validator policy (RFC 9846, Section 4.5.1.3 and Appendix C.2).
+	/// Checks path keys and signatures against <see cref="CertificateAlgorithmPolicy.Default" />, independently of validator policy (RFC 9846, Section 4.5.1.3 and Appendix C.2).
 	/// </summary>
 	/// <remarks>
 	/// An accepted path's last signature is not relied on (trust anchor, root, or unknown issuer).
@@ -172,7 +172,7 @@ internal static class CertificateValidation
 			// The validator evaluates signature algorithms classified as Unsupported.
 			CertificateSignatureStrength strength = last && (accepted || end is not CertificatePathEnd.MissingIssuer) ? CertificateSignatureStrength.Acceptable : CertificateAlgorithmPolicy.GetSignatureStrength(certificate.SignatureAlgorithm);
 			forbidden |= strength is CertificateSignatureStrength.Forbidden && !last;
-			weak |= strength >= CertificateSignatureStrength.Weak || !CertificateAlgorithmPolicy.IsAcceptableInPath(certificate.PublicKeyInfo);
+			weak |= strength >= CertificateSignatureStrength.Weak || !CertificateAlgorithmPolicy.Default.IsAcceptableInPath(certificate.PublicKeyInfo);
 		}
 
 		return forbidden ? "The path relies on a signature with MD2, MD4, MD5 or SHA-0, or with RSASSA-PSS or ecdsa-with-Specified parameters that are absent or do not decode (RFC 9846, Section 4.5.1.3)."
