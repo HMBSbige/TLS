@@ -22,6 +22,80 @@ namespace Tls.Tests;
 /// </summary>
 public class TransportLifecycleTests : DtlsTestBase
 {
+	/// <summary>A value that only the disposal of transports sees, as a request's logging scope or Activity holds.</summary>
+	private static readonly AsyncLocal<object?> DisposalScope = new();
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	public async Task ValidationThatNeverEnds_KeepsNoTransportThatGaveItUp(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		EndlessValidator validator = new();
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CertificateValidator = validator;
+
+		(WeakReference client, WeakReference scope) = await GiveUpAsync(protocol, clientOptions, ServerOptions(), validator.Validating, server: false, cancellationToken);
+		WeakReference context = validator.Context ?? throw new InvalidOperationException("No validation.");
+		await CollectAsync(() => client.IsAlive || context.IsAlive || scope.IsAlive, cancellationToken);
+
+		// The validator's call never ends and keeps what waits for its end, which no longer reaches the connection, nor what the validation was of, once the transport gave the validation up, nor the ExecutionContext of the disposal.
+		await Assert.That(client.IsAlive).IsFalse();
+		await Assert.That(context.IsAlive).IsFalse();
+		await Assert.That(scope.IsAlive).IsFalse();
+		GC.KeepAlive(validator);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.TlsPipe12)]
+	public async Task PskResolverThatNeverEnds_KeepsNoTransportThatGaveItUp(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		TaskCompletionSource resolving = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		TaskCompletionSource<ReadOnlyMemory<byte>?> never = new();
+		TaskCompletionSource<bool> canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		WeakReference? handle = null;
+		DtlsServerOptions serverOptions = PskServerOptions();
+		// A resolver that waits, whatever its token, on a call that it cannot cancel, handles its token without an ExecutionContext of its own, telling whether the handler saw the disposal's, and keeps no token but has its handle made.
+		serverOptions.PskKeyResolver = (identity, token) =>
+		{
+			_ = token.UnsafeRegister(static state => ((TaskCompletionSource<bool>)state!).TrySetResult(DisposalScope.Value is not null), canceled);
+			handle = new WeakReference(token.WaitHandle);
+			resolving.TrySetResult();
+			return new ValueTask<ReadOnlyMemory<byte>?>(never.Task);
+		};
+
+		(WeakReference server, WeakReference scope) = await GiveUpAsync(protocol, PskClientOptions(protocol), serverOptions, resolving.Task, server: true, cancellationToken);
+		WeakReference tokenHandle = handle ?? throw new InvalidOperationException("No resolution.");
+		await CollectAsync(() => server.IsAlive || scope.IsAlive || tokenHandle.IsAlive, cancellationToken);
+
+		// The resolver's call keeps what waits for its end, which no longer reaches the connection once the transport gave the call up, nor the call's token and its handle, nor the ExecutionContext of the disposal, in which the library cancels nothing.
+		await Assert.That(server.IsAlive).IsFalse();
+		await Assert.That(tokenHandle.IsAlive).IsFalse();
+		await Assert.That(scope.IsAlive).IsFalse();
+		await Assert.That(await canceled.Task.WaitAsync(cancellationToken)).IsFalse();
+		GC.KeepAlive(never);
+	}
+
+	[Test]
+	public async Task TransportCancellation_RunsInNoExecutionContextOfTheDisposal(CancellationToken cancellationToken)
+	{
+		using DtlsConfiguration clientContext = ClientContext(DtlsProtocols.Dtls13);
+		using DtlsConfiguration serverContext = ServerContext(DtlsProtocols.Dtls13);
+		ScopeRecordingTransport? recording = null;
+		(DtlsTransport client, DtlsTransport server) = await ConnectAsync(clientContext, serverContext, cancellationToken, wrapClient: inner => recording = new ScopeRecordingTransport(inner));
+		await using (server)
+		{
+			DisposalScope.Value = new object();
+			await client.DisposeAsync();
+			DisposalScope.Value = null;
+		}
+
+		// The transport handles the token of its receive without an ExecutionContext of its own, so the handler runs in that of whoever cancels it, which the disposal is not.
+		await Assert.That(await (recording ?? throw new InvalidOperationException("No transport.")).Canceled.WaitAsync(cancellationToken)).IsFalse();
+	}
+
 	[Test]
 	[Covers("5246-6.2.1-6")]
 	public async Task SendAsync_SendsTheRecordsQueuedBeforeItsOwnFirst(CancellationToken cancellationToken)
@@ -3449,6 +3523,81 @@ public class TransportLifecycleTests : DtlsTestBase
 		catch (Exception exception) when (exception is OperationCanceledException or SocketException { SocketErrorCode: SocketError.OperationAborted } && timer.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
 		{
 			throw new TimeoutException("No datagram arrived in time.", exception);
+		}
+	}
+
+	/// <summary>
+	/// Starts a handshake, disposes the transports once <paramref name="called" /> tells that an application call that never ends began, and returns the transport of the server or of the client and a value of <see cref="DisposalScope" /> that the disposal saw, weakly.
+	/// </summary>
+	private static async Task<(WeakReference Transport, WeakReference Scope)> GiveUpAsync(TestProtocol protocol, DtlsClientOptions clientOptions, DtlsServerOptions serverOptions, Task called, bool server, CancellationToken cancellationToken)
+	{
+		ProtocolTransports transports = new(protocol, clientOptions, serverOptions);
+		Task<(Exception? Client, Exception? Server)> handshake = transports.TryHandshakeAsync(cancellationToken);
+		WeakReference transport;
+		WeakReference scope;
+		try
+		{
+			_ = await Task.WhenAny(called, handshake).WaitAsync(cancellationToken);
+			if (!called.IsCompleted)
+			{
+				throw new InvalidOperationException("The handshake ended before the call.");
+			}
+
+			ProtocolTransport side = server ? transports.Server : transports.Client;
+			transport = new WeakReference(side.Dtls ?? side.Tls ?? (object?)side.Pipe);
+		}
+		finally
+		{
+			object value = new();
+			scope = new WeakReference(value);
+			DisposalScope.Value = value;
+			await transports.DisposeAsync();
+		}
+
+		_ = await handshake;
+		return (transport, scope);
+	}
+
+	/// <summary>Handles the token of its first receive without an ExecutionContext of its own, telling whether the handler saw a value of <see cref="DisposalScope" />.</summary>
+	private sealed class ScopeRecordingTransport(IDatagramTransport inner) : IDatagramTransport
+	{
+		private readonly TaskCompletionSource<bool> _canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		private int _registered;
+
+		public Task<bool> Canceled => _canceled.Task;
+
+		public ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			if (Interlocked.Exchange(ref _registered, 1) is 0)
+			{
+				_ = cancellationToken.UnsafeRegister(static state => ((TaskCompletionSource<bool>)state!).TrySetResult(DisposalScope.Value is not null), _canceled);
+			}
+
+			return inner.ReceiveAsync(buffer, cancellationToken);
+		}
+
+		public ValueTask SendAsync(ReadOnlyMemory<byte> datagram, CancellationToken cancellationToken = default)
+		{
+			return inner.SendAsync(datagram, cancellationToken);
+		}
+	}
+
+	/// <summary>A validator whose validation never ends, whatever its token, as one that waits on a call it cannot cancel.</summary>
+	private sealed class EndlessValidator : ICertificateValidator
+	{
+		private readonly TaskCompletionSource _validating = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		private readonly TaskCompletionSource<CertificateValidationResult> _never = new();
+
+		public Task Validating => _validating.Task;
+
+		/// <summary>The context of the validation, weakly, as the validator keeps none of it.</summary>
+		public WeakReference? Context { get; private set; }
+
+		public ValueTask<CertificateValidationResult> ValidateAsync(CertificateValidationContext context, CancellationToken cancellationToken = default)
+		{
+			Context = new WeakReference(context);
+			_validating.TrySetResult();
+			return new ValueTask<CertificateValidationResult>(_never.Task);
 		}
 	}
 

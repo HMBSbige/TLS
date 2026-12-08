@@ -46,7 +46,7 @@ internal abstract class Connection : IOperationOwner
 
 	private static readonly ContextCallback StartPumpsCallback = static connection => ((Connection)connection!).StartPumps();
 
-	private static readonly Action<Task, object?> PauseEndedCallback = static (ended, state) => ((Connection)state!).ResolvePause(ended);
+	private static readonly Action<Task, object?> PauseEndedCallback = static (ended, state) => ((PauseWait)state!).Connection?.ResolvePause(ended);
 
 	private static readonly TimerCallback NegotiationEndDueCallback = static state => ((Connection)state!).NegotiationEndDue();
 
@@ -58,7 +58,7 @@ internal abstract class Connection : IOperationOwner
 	private volatile ConnectionState _state;
 	private volatile TlsConnectionInfoBase? _info;
 	private volatile bool _exportComplete;
-	private PausePoints.Pause? _pause;
+	private PauseWait? _pause;
 	private Task _storeWrites = Task.CompletedTask;
 	private Task? _inboundPump;
 	private Task? _outboundPump;
@@ -289,8 +289,8 @@ internal abstract class Connection : IOperationOwner
 		}
 
 		// The transport's cancellation handlers run in the background, which observes what they throw, and disposing waits for them at most ClosingTimeout.
-		// They run before the transport is stopped, which would end what they wait for and unregister them.
-		Task canceled = _lifetime.CancelAsync();
+		// They run before the transport is stopped, which would end what they wait for and unregister them, and those registered without an ExecutionContext of their own in none of the disposal's.
+		Task canceled = ExecutionFlow.Suppressed(static lifetime => lifetime.CancelAsync(), _lifetime);
 		ApplicationCall.Observe(canceled);
 		await canceled.WaitAsync(ClosingTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 		ExceptionDispatchInfo? failure = await DisposingSteps.RunAsync(StopTransportAsync, null).ConfigureAwait(false);
@@ -494,9 +494,10 @@ internal abstract class Connection : IOperationOwner
 			return false;
 		}
 
-		_pause = pause;
-		// On the thread pool, as the call may end on a thread that runs a step of this connection.
-		_ = pause.Ended.ContinueWith(PauseEndedCallback, this, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+		PauseWait wait = new(this, pause);
+		_pause = wait;
+		// On the thread pool, as the call may end on a thread that runs a step of this connection, and in no ExecutionContext of the step, as the pumps run in none.
+		_ = ExecutionFlow.Suppressed(static state => state.Ended.ContinueWith(PauseEndedCallback, state.wait, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default), (pause.Ended, wait));
 		return true;
 	}
 
@@ -551,7 +552,7 @@ internal abstract class Connection : IOperationOwner
 	private void ResolvePause(Task ended)
 	{
 		using Step step = Gate.Enter();
-		if (_pause is not { } pause || pause.Ended != ended)
+		if (_pause is not { Pause: { } pause } || pause.Ended != ended)
 		{
 			return;
 		}
@@ -590,9 +591,10 @@ internal abstract class Connection : IOperationOwner
 
 	private void AbandonPause()
 	{
-		if (_pause is { } pause)
+		if (_pause is { Pause: { } pause } wait)
 		{
 			_pause = null;
+			wait.Detach();
 			pause.Abandon();
 		}
 	}
@@ -638,6 +640,26 @@ internal abstract class Connection : IOperationOwner
 	/// <summary>The last step: gives back the plaintext buffers.
 	/// Those the application still holds go back once it lets go of them.</summary>
 	protected abstract void Released(in Step step);
+
+	/// <summary>
+	/// A pause that the connection waits for, which the end of its application call reaches the connection through.
+	/// It forgets the connection and the pause once the connection gives the pause up, so that a call that never ends, such as a validator that ignores its token, keeps neither a disposed connection nor the call's token.
+	/// </summary>
+	private sealed class PauseWait(Connection connection, PausePoints.Pause pause)
+	{
+		private Connection? _connection = connection;
+
+		/// <summary>The pause, until the connection gives it up, under its lock.</summary>
+		public PausePoints.Pause? Pause { get; private set; } = pause;
+
+		public Connection? Connection => Volatile.Read(ref _connection);
+
+		public void Detach()
+		{
+			Pause = null;
+			Volatile.Write(ref _connection, null);
+		}
+	}
 
 	/// <summary>What is asked to go out once the data sent before it did.</summary>
 	private protected enum Closure

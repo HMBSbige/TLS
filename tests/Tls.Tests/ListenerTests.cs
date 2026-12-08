@@ -48,6 +48,19 @@ public class ListenerTests : DtlsTestBase
 	}
 
 	[Test]
+	public async Task Listener_KeepsNothingOfTheAmbientStateOfWhatCreatedIt(CancellationToken cancellationToken)
+	{
+		using DtlsConfiguration serverContext = ServerContext();
+		(DtlsListener listener, WeakReference request) = ListenWithinARequest(serverContext);
+		await using (listener)
+		{
+			// The receive loop lives as long as the listener, past the request that created it.
+			await CollectAsync(() => request.IsAlive, cancellationToken);
+			await Assert.That(request.IsAlive).IsFalse();
+		}
+	}
+
+	[Test]
 	[Arguments(DtlsProtocols.Dtls12)]
 	[Arguments(DtlsProtocols.Dtls13)]
 	public async Task ConnectAsync_ReachesTheListener(DtlsProtocols protocol, CancellationToken cancellationToken)
@@ -2434,5 +2447,18 @@ public class ListenerTests : DtlsTestBase
 	private static void FailSession(DtlsTransport server)
 	{
 		server.WithSession(static session => session.Core.FailWith(new InvalidOperationException("The test fails the connection."), TlsAlertDescription.InternalError));
+	}
+
+	/// <summary>Creates a listener with request state in an AsyncLocal.</summary>
+	/// <remarks>Returning from this method releases the request's stack reference before collection.</remarks>
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private static (DtlsListener Listener, WeakReference Request) ListenWithinARequest(DtlsConfiguration serverContext)
+	{
+		AsyncLocal<object?> ambient = new();
+		object request = new();
+		ambient.Value = request;
+		DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext);
+		ambient.Value = null;
+		return (listener, new WeakReference(request));
 	}
 }

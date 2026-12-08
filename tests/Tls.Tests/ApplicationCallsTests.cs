@@ -52,7 +52,7 @@ public class ApplicationCallsTests : DtlsTestBase
 	}
 
 	[Test]
-	public async Task PauseGivenUpBeforeTheCallEnds_CancelsTheCallsToken_AndFailsNothing(CancellationToken cancellationToken)
+	public async Task PauseGivenUpBeforeTheCallEnds_CancelsTheCallsToken_WhichTheCallStillUses_AndFailsNothing(CancellationToken cancellationToken)
 	{
 		using DtlsEngine engine = ClientEngine();
 		TaskCompletionSource<CancellationToken> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,7 +67,30 @@ public class ApplicationCallsTests : DtlsTestBase
 		pause.Abandon();
 		bool canceled = await WaitForAsync(() => callToken.IsCancellationRequested, cancellationToken);
 
+		// The call goes on with its token, such as to wait on its handle while it ends its own work.
 		await Assert.That(canceled).IsTrue();
+		await Assert.That(callToken.WaitHandle.WaitOne(0)).IsTrue();
+		await Assert.That(engine.Core.IsFaulted).IsFalse();
+		unanswered.SetResult(0);
+	}
+
+	[Test]
+	public async Task CallThatEnds_KeepsItsTokenUsable_WhileTheEngineTakesWhatItReturned(CancellationToken cancellationToken)
+	{
+		using DtlsEngine engine = ClientEngine();
+		CancellationToken callToken = default;
+		bool? set = null;
+		// The engine takes the result as a key that the application's memory gives, which reads the call's token, such as to tell whether the call was given up.
+		PausePoints.Pause<int> pause = PausePoints.Pause<int>.Start(token =>
+		{
+			callToken = token;
+			return ValueTask.FromResult(1);
+		}, static (core, exception) => core.FailCallback(exception), (_, _) => set = callToken.WaitHandle.WaitOne(0));
+		await pause.Ended.WaitAsync(cancellationToken);
+
+		pause.Resolve(engine);
+
+		await Assert.That(set).IsFalse();
 		await Assert.That(engine.Core.IsFaulted).IsFalse();
 	}
 

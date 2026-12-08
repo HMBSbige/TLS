@@ -7,9 +7,10 @@ namespace Tls.Engine;
 /// It starts on the thread pool, so a callback that blocks before returning its task holds up neither the connection's timers nor its deadlines.
 /// </summary>
 /// <remarks>
-/// Each call has its own token, linked to no library or caller token, so a deadline, caller cancellation or disposal never runs application handlers on the library's thread, and releasing the source waits for no handler.
+/// Each call has its own token, linked to no library or caller token, so a deadline, caller cancellation or disposal never runs application handlers on the library's thread.
 /// Only <see cref="Abandon" /> cancels the token, never <see cref="Complete" />, so state tied to it, such as a key erased on cancellation, stays intact while the library uses the result.
-/// An abandoned call's result is dropped and its exception observed.
+/// An abandoned call's result is dropped and its exception observed, and a call abandoned before it starts does not start.
+/// The source of an abandoned call is never disposed, as the application may still use its token, whose WaitHandle a disposed source no longer gives; it has no timer and no link, so the collector frees all that it holds.
 /// </remarks>
 internal sealed class ApplicationCall
 {
@@ -39,13 +40,13 @@ internal sealed class ApplicationCall
 	/// </para>
 	/// </remarks>
 	[field: MaybeNull]
-	public Task Ended => field ??= Task.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+	public Task Ended => field ??= ExecutionFlow.Suppressed(static task => task.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default), Task);
 
 	public static ApplicationCall Start<T>(Func<CancellationToken, ValueTask<T>> call, out Task<T> result)
 	{
 		CancellationTokenSource source = new();
 		CancellationToken token = source.Token;
-		result = Task.Run(() => call(token).AsTask(), CancellationToken.None);
+		result = Task.Run(() => token.IsCancellationRequested ? Task.FromCanceled<T>(token) : call(token).AsTask(), CancellationToken.None);
 		return new ApplicationCall(source, result);
 	}
 
@@ -53,7 +54,7 @@ internal sealed class ApplicationCall
 	{
 		CancellationTokenSource source = new();
 		CancellationToken token = source.Token;
-		result = Task.Run(() => call(token).AsTask(), CancellationToken.None);
+		result = Task.Run(() => token.IsCancellationRequested ? Task.FromCanceled(token) : call(token).AsTask(), CancellationToken.None);
 		return new ApplicationCall(source, result);
 	}
 
@@ -66,7 +67,7 @@ internal sealed class ApplicationCall
 		}
 		else
 		{
-			_ = task.ContinueWith(static task => task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+			_ = ExecutionFlow.Suppressed(static task => task.ContinueWith(static task => task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default), task);
 		}
 	}
 
@@ -80,7 +81,7 @@ internal sealed class ApplicationCall
 	}
 
 	/// <summary>
-	/// Cancels the token asynchronously, so application handlers neither throw into nor block the caller, disposes the source after they ran, and observes the exceptions of the call and of cancellation.
+	/// Cancels the token asynchronously, so application handlers neither throw into nor block the caller, and observes the exceptions of the call and of cancellation.
 	/// </summary>
 	public void Abandon()
 	{
@@ -90,20 +91,7 @@ internal sealed class ApplicationCall
 		}
 
 		Observe(Task);
-		CancellationTokenSource source = _source;
-		Task cancellation = source.CancelAsync();
-		if (cancellation.IsCompleted)
-		{
-			_ = cancellation.Exception;
-			source.Dispose();
-		}
-		else
-		{
-			_ = cancellation.ContinueWith(task =>
-			{
-				_ = task.Exception;
-				source.Dispose();
-			}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-		}
+		// Handlers registered without an ExecutionContext of their own run in none of the caller's.
+		Observe(ExecutionFlow.Suppressed(static source => source.CancelAsync(), _source));
 	}
 }

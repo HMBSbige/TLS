@@ -142,6 +142,18 @@ public abstract class DtlsTestBase : ProtocolTestBase
 		return condition();
 	}
 
+	/// <summary>Collects garbage until <paramref name="alive" /> is false, or five seconds pass: what ends after a transport, such as the timer that bounds its closing, may hold it for a while.</summary>
+	protected static async Task CollectAsync(Func<bool> alive, CancellationToken cancellationToken)
+	{
+		for (int attempt = 0; attempt < 50 && alive(); ++attempt)
+		{
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+			await Task.Delay(100, cancellationToken);
+		}
+	}
+
 	/// <summary>How many connection IDs of its peer a transport holds in reserve.</summary>
 	protected static int SpareCount(DtlsTransport transport)
 	{

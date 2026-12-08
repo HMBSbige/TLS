@@ -197,8 +197,15 @@ internal static class PausePoints
 				throw new UnreachableException();
 			}
 
-			Call.Complete();
-			_resolve(engine, value);
+			// The token stays usable until the engine took the result, such as a key whose memory the application reads with it.
+			try
+			{
+				_resolve(engine, value);
+			}
+			finally
+			{
+				Call.Complete();
+			}
 		}
 	}
 }

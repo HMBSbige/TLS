@@ -114,7 +114,8 @@ public sealed partial class DtlsListener : IAsyncDisposable
 		_accepted = Channel.CreateBounded<DtlsTransport>(new BoundedChannelOptions(options.AcceptBacklog) { FullMode = BoundedChannelFullMode.Wait });
 		LocalEndPoint = socket.LocalEndPoint as IPEndPoint ?? throw new InvalidOperationException("The socket is not bound.");
 		_logger.Listening(LocalEndPoint);
-		_ = Task.Run(ReceiveLoopAsync, CancellationToken.None);
+		// The loop lives as long as the listener, so it carries nothing of its creator's flow, as the connections' pumps carry nothing of their callers'.
+		_ = ExecutionFlow.Suppressed(static listener => Task.Run(listener.ReceiveLoopAsync, CancellationToken.None), this);
 	}
 
 	/// <summary>
