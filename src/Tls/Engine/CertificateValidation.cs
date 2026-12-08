@@ -176,7 +176,7 @@ internal static class CertificateValidation
 			bool relied = i < path.Count - 1 || anchorKey is not null;
 			// The validator evaluates signature algorithms classified as Unsupported.
 			CertificateSignatureStrength strength = !relied && (result.IsValid || result.PathEnd is not CertificatePathEnd.MissingIssuer) ? CertificateSignatureStrength.Acceptable : CertificateAlgorithmPolicy.GetSignatureStrength(certificate.SignatureAlgorithm);
-			forbidden |= strength is CertificateSignatureStrength.Forbidden && relied;
+			forbidden |= strength is CertificateSignatureStrength.Forbidden;
 			weak |= strength >= CertificateSignatureStrength.Weak || !CertificateAlgorithmPolicy.Default.IsAcceptableInPath(certificate.PublicKeyInfo);
 		}
 

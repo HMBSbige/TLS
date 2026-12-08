@@ -168,6 +168,23 @@ public class CertificateValidationTests : DtlsTestBase
 	}
 
 	[Test]
+	public async Task RefusedPathThatMissesTheIssuerOfAnMd5Signature_TellsOfMd5()
+	{
+		using Issuer issuer = Issuer.Create("md5WithRSAEncryption");
+		using RSA intermediateKey = RSA.Create(2048);
+		using X509Certificate2 intermediate = issuer.Issue(TestCertificateFactory.UniqueCaName("CN=Test Intermediate"), new PublicKey(intermediateKey));
+		using X509Certificate2 leaf = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, intermediate.SubjectName, X509SignatureGenerator.CreateForRSA(intermediateKey, RSASignaturePadding.Pkcs1));
+		Certificate[] path = [TestCredentials.Decode(leaf), TestCredentials.Decode(intermediate)];
+		CertificateValidation.Rules rules = new(path, isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps: null);
+
+		CertificateValidation.Verdict verdict = rules.Apply(CertificateValidationResult.Create([CertificateValidationError.UntrustedRoot], path, CertificatePathEnd.MissingIssuer));
+
+		// A refused path that misses the issuer of its last certificate counts that certificate's MD5 signature, which the refusal names.
+		await Assert.That(verdict.Alert).IsEqualTo(TlsAlertDescription.BadCertificate);
+		await Assert.That(verdict.Reason).Contains("MD5");
+	}
+
+	[Test]
 	[Covers("9846-4.5.1.3-4")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
