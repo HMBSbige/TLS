@@ -1,7 +1,6 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Signatures;
 using CryptoBase.X509;
-using System.Security.Cryptography;
-using Tls.Crypto;
 
 namespace Tls.Engine;
 
@@ -43,9 +42,9 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 	/// </para>
 	/// <para>
 	/// The signer must be an authorized responder (RFC 6960, Section 4.2.2.2), as <see cref="OcspResponse.Basic.FindResponder" /> finds it: <paramref name="issuer" /> itself, or a certificate in the response that the ResponderID names, that <paramref name="issuer" /> issued with id-kp-OCSPSigning, and whose extensions, algorithm and key pass the policy of CryptoBase's validator, an RSA key of at least 2048 bits among them.
-	/// Its key must be one that the library verifies with.
+	/// Its key, as that of <paramref name="issuer" />, may be of any algorithm that CryptoBase verifies with, as for a CA, not only one that signs handshakes.
 	/// A delegated responder, the first certificate found, must also be valid at <paramref name="now" /> within the same allowance.
-	/// When <paramref name="issuer" /> and <paramref name="certificate" /> differ in their DER encoding, the issuer's key must verify the certificate's signature.
+	/// The subject of <paramref name="issuer" /> must be the certificate's issuer name, and its key must verify the certificate's signature, as a client finds the issuer, even when the certificate is its own issuer.
 	/// A responder that clients trust by local configuration cannot be checked here, and is refused.
 	/// </para>
 	/// <para>
@@ -108,25 +107,28 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 			throw new NotSupportedException($"The OCSP response is signed with the algorithm {response.SignatureAlgorithm.Oid}, which the library does not verify.");
 		}
 
-		using CertificateKey issuerKey = ImportKey(issuer);
+		using ISignatureKey issuerKey = ImportKey(issuer);
 		// RFC 6960, Section 4.2.2.2: a delegation counts only if the delegated certificate and the checked certificate were signed by the same key.
 		// The CertID names the issuer given, which may share the name but not the key of the CA that signed the leaf, as after a CA key rollover.
 		// A client takes the CA whose key verifies the leaf, and would find no status for it.
-		// A self-signed leaf is its own issuer.
-		if (!certificate.Encoded.Span.SequenceEqual(issuer.Encoded.Span))
+		// A self-signed leaf, its own issuer, is verified too: names and key identifiers alone do not tell it from one that another key signed.
+		if (!certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out _))
 		{
-			if (!certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out _))
-			{
-				throw new NotSupportedException($"The certificate is signed with the algorithm {certificate.SignatureAlgorithm.Oid}, which the library does not verify, so it cannot tell whether the issuer of the OCSP response signed it.");
-			}
-
-			if (!certificate.VerifySignature(issuerKey.Key))
-			{
-				throw new ArgumentException("The OCSP response holds no status for the certificate as its issuer issued it: its CertID names the issuer given, which did not sign the certificate, while a client takes the issuer whose key verifies it (RFC 6960, Sections 4.1.1 and 4.2.2.2).", paramName);
-			}
+			throw new NotSupportedException($"The certificate is signed with the algorithm {certificate.SignatureAlgorithm.Oid}, which the library does not verify, so it cannot tell whether the issuer of the OCSP response signed it.");
 		}
 
-		Certificate responder = response.FindResponder(issuer, ImportResponderKey, out string? problem)
+		if (!certificate.VerifySignature(issuerKey))
+		{
+			throw new ArgumentException("The OCSP response holds no status for the certificate as its issuer issued it: its CertID names the issuer given, which did not sign the certificate, while a client takes the issuer whose key verifies it (RFC 6960, Sections 4.1.1 and 4.2.2.2).", paramName);
+		}
+
+		// A client finds the issuer by the certificate's issuer name, and a responder named byName by the issuer's subject, so an issuer of another name with the same key, which the CertID and the signatures would take, is not the one that a client finds.
+		if (!issuer.Subject.Span.SequenceEqual(certificate.Issuer.Span))
+		{
+			throw new ArgumentException("The OCSP response holds no status that a client finds for the certificate: the subject of the issuer given is not the certificate's issuer name, by which a client finds the issuer (RFC 5280, Section 6.1; RFC 6960, Section 4.2.2.2).", paramName);
+		}
+
+		Certificate responder = response.FindResponder(issuer, SignatureKey.ImportSubjectPublicKeyInfo, out string? problem)
 			?? throw new ArgumentException($"The OCSP response is not signed by an authorized responder of the certificate's issuer (RFC 6960, Section 4.2.2.2): {problem} {nameof(TlsCertificateContext.UpdateOcspResponseUnchecked)} sets a response without the check, for clients known to take it.", paramName);
 		if (ReferenceEquals(responder, issuer))
 		{
@@ -253,25 +255,17 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 		};
 	}
 
-	/// <summary>Imports a responder's key as a peer's: only the keys and RSA parameters that the library verifies handshakes with.</summary>
-	/// <exception cref="NotSupportedException">The library does not verify with the key.</exception>
-	private static ISignatureKey ImportResponderKey(ReadOnlySpan<byte> subjectPublicKeyInfo)
+	/// <summary>Imports the key of the issuer as a CA's: of any algorithm that CryptoBase verifies certificates with, such as ML-DSA, not only one that signs handshakes.</summary>
+	/// <exception cref="NotSupportedException">CryptoBase does not verify with the key.</exception>
+	private static ISignatureKey ImportKey(Certificate certificate)
 	{
-		return CertificateKey.FromSubjectPublicKeyInfo(SubjectPublicKeyInfo.Decode(subjectPublicKeyInfo))?.Key ?? throw new NotSupportedException("The responder's key is not one that the library verifies with.");
-	}
-
-	private static CertificateKey ImportKey(Certificate certificate)
-	{
-		CertificateKey? key;
 		try
 		{
-			key = CertificateKey.FromSubjectPublicKeyInfo(certificate.PublicKeyInfo);
+			return SignatureKey.ImportSubjectPublicKeyInfo(certificate.PublicKeyInfo.Encoded.Span);
 		}
-		catch (CryptographicException)
+		catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
 		{
-			key = null;
+			throw new NotSupportedException($"The key of the issuer, of the algorithm {certificate.PublicKeyInfo.Algorithm.Oid}, is not one that the library verifies the signature of an OCSP response with.", exception);
 		}
-
-		return key ?? throw new NotSupportedException($"The key of the issuer, of the algorithm {certificate.PublicKeyInfo.Algorithm.Oid}, is not one that the library verifies the signature of an OCSP response with.");
 	}
 }

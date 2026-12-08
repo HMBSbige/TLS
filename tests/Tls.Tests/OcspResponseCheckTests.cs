@@ -1,3 +1,6 @@
+using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Signatures.Ecdsa;
+using CryptoBase.Signatures.MLDsa;
 using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
@@ -11,6 +14,8 @@ namespace Tls.Tests;
 public sealed class OcspResponseCheckTests : IDisposable
 {
 	private const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
+
+	private const string OcspSigningOid = "1.3.6.1.5.5.7.3.9";
 
 	/// <summary>A private-enterprise OID unrecognized by the OCSP validator.</summary>
 	private const string UnknownExtensionOid = "1.3.6.1.4.1.55555.99";
@@ -195,7 +200,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 	[Arguments("responder that has expired", "certificate a client would not take at this time: it has expired")]
 	[Arguments("responder that has expired and that the issuer did not sign", "not signed by an authorized responder")]
 	[Arguments("responder whose certificate is left out", "not signed by an authorized responder")]
-	[Arguments("responder whose key the library does not verify", "The responder's key is not one that the library verifies with.")]
+	[Arguments("responder whose key the library does not verify", "The responder's key cannot be imported")]
 	[Arguments("responder with a critical extension that the library does not know", "critical extension 1.3.6.1.4.1.55555.99")]
 	[Arguments("responder with a critical extension that does not decode", "has an extension that does not decode")]
 	[Arguments("responder with a critical basic constraints that encodes the default cA", "has an extension that does not decode")]
@@ -243,7 +248,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 			"responder that has expired and that the issuer did not sign" => SignedBy(TestOcspResponse.CreateResponder(_responderKey, _root, _otherRootKey, validity: expired)),
 			"responder whose certificate is left out" => SignedWithoutTheResponderCertificate(),
 			// The response is signed with an algorithm that the library verifies, and by another key: the responder's own is refused on import, before it could be tried.
-			"responder whose key the library does not verify" => SignedBy(TestOcspResponse.CreateResponder(MlDsa65PublicKey(), _root, _rootKey)),
+			"responder whose key the library does not verify" => SignedBy(TestOcspResponse.CreateResponder(UnknownPublicKey(), _root, _rootKey)),
 			// RFC 5280, Section 4.2: "A certificate-using system MUST reject the certificate if it encounters a critical extension it does not recognize or a critical extension that contains information that it cannot process."
 			// Either is told only of a certificate that is otherwise a responder.
 			"responder with a critical extension that the library does not know" => SignedBy(TestOcspResponse.CreateResponder(_responderKey, _root, _rootKey, extensions: [unknownCritical])),
@@ -359,6 +364,71 @@ public sealed class OcspResponseCheckTests : IDisposable
 		// A client takes the CA whose key verifies the leaf, whose CertID is not this one.
 		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining("did not sign the certificate");
 		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(before));
+	}
+
+	[Test]
+	public async Task ResponseUnderAnIssuerWhoseKeySignsNoHandshake_IsTaken()
+	{
+		using MLDsa65 rootKey = MLDsa65.GenerateKey();
+		using EcdsaP256 leafKey = EcdsaP256.GenerateKey();
+		Certificate root = TestCertificateFactory.CreateRoot(rootKey, SignatureAlgorithm.MLDsa65);
+		Certificate leaf = TestCertificateFactory.CreateLeaf(root, rootKey, SignatureAlgorithm.MLDsa65, leafKey);
+		// A delegated responder with an ECDSA key, as TestOcspResponse signs with platform keys alone.
+		CertificateBuilder builder = new(new X500DistinguishedName("CN=Test Responder").RawData);
+		X509EnhancedKeyUsageExtension usage = new([new Oid(OcspSigningOid)], false);
+		builder.Extensions.Add(new CertificateExtension("2.5.29.37", usage.Critical, usage.RawData));
+		Certificate responder = builder.CreateSigned(root, rootKey, SignatureAlgorithm.MLDsa65, SubjectPublicKeyInfo.Decode(_responderKey.ExportSubjectPublicKeyInfo()), DateTimeOffset.UtcNow.AddMinutes(-1), root.NotAfter);
+		using X509Certificate2 platformLeaf = X509CertificateLoader.LoadCertificate(leaf.Encoded.Span);
+		using X509Certificate2 platformRoot = X509CertificateLoader.LoadCertificate(root.Encoded.Span);
+		using X509Certificate2 platformResponder = X509CertificateLoader.LoadCertificate(responder.Encoded.Span);
+		byte[] response = new TestOcspResponse { Certificates = [platformResponder] }.Encode(platformLeaf, platformRoot, platformResponder, _responderKey);
+		TlsCertificateContext context = TlsCertificateContext.Create([leaf, root], leafKey);
+
+		context.UpdateOcspResponse(response);
+
+		// The CA's ML-DSA key signs certificates, among them the responder's, but no handshake, and a client's validator verifies with any key that CryptoBase takes.
+		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+	}
+
+	[Test]
+	public async Task ResponseUnderAnIssuerOfAnotherName_IsRefused()
+	{
+		// A certificate of the key of the leaf's CA under another name, as a renamed CA may hold: its key verifies the leaf and signs the response, but a client finds the issuer by the leaf's issuer name, and so neither this certificate nor the responder that the response names by its name.
+		using X509Certificate2 renamed = SelfSigned(_rootKey, new X500DistinguishedName("CN=Test Renamed Root"));
+		TlsCertificateContext context = TestCredentials.Context(_leaf, [_root]);
+		byte[] response = new TestOcspResponse().Encode(_leaf, renamed, renamed, _rootKey);
+
+		await Assert.That(() => context.UpdateOcspResponse(response, TestCredentials.Decode(renamed))).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining("not the certificate's issuer name");
+		await Assert.That(context.OcspResponse.IsEmpty).IsTrue();
+	}
+
+	[Test]
+	public async Task LeafThatIsNotSelfSigned_IsNotItsOwnIssuer()
+	{
+		using ECDsa leafKey = TestCertificateFactory.PrivateEcdsaKey(_leaf) ?? throw new InvalidOperationException("No ECDSA key.");
+		TlsCertificateContext context = TestCredentials.Context(_leaf, [_root]);
+		byte[] response = new TestOcspResponse().Encode(_leaf, _leaf, _leaf, leafKey);
+
+		// The leaf did not sign itself, so a status under its own name and key, which it signs as its own responder, is none that a client finds for it (RFC 6960, Section 4.1.1).
+		await Assert.That(() => context.UpdateOcspResponse(response, TestCredentials.Decode(_leaf))).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining("did not sign the certificate");
+	}
+
+	[Test]
+	public async Task SelfIssuedLeafThatTheLibraryCannotVerify_IsNotTakenForSelfSigned()
+	{
+		using ECDsa leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		X500DistinguishedName name = new("CN=Test Self-Issued");
+		// Its issuer is its subject and it has no authority key identifier, as a self-signed certificate may, but another key signed it, with ECDSA and SHA-1, which the library does not verify.
+		TestCertificateFactory.SignatureGenerator generator = new(_otherRootKey, TestCertificateFactory.AlgorithmIdentifier("1.2.840.10045.4.1", nullParameters: false), data => _otherRootKey.SignData(data, HashAlgorithmName.SHA1, DSASignatureFormat.Rfc3279DerSequence));
+		using X509Certificate2 issued = TestCertificateFactory.Create(name.Name, new PublicKey(leafKey), name, generator);
+		using X509Certificate2 leaf = TestCertificateFactory.WithPrivateKey(issued, leafKey);
+		TlsCertificateContext context = TestCredentials.Context(leaf);
+		byte[] response = new TestOcspResponse().Encode(leaf, leaf, leaf, leafKey);
+
+		// Names and key identifiers alone do not tell a self-signed leaf from one that another key signed, so the check verifies the leaf's signature, which it cannot.
+		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<NotSupportedException>();
+		await Assert.That(() => context.UpdateOcspResponse(response, TestCredentials.Decode(leaf))).Throws<NotSupportedException>();
+		await Assert.That(context.OcspResponse.IsEmpty).IsTrue();
 	}
 
 	[Test]
@@ -502,20 +572,18 @@ public sealed class OcspResponseCheckTests : IDisposable
 		return new X509Extension("1.3.6.1.5.5.7.48.1.2", writer.Encode(), critical);
 	}
 
-	/// <summary>
-	/// An ML-DSA-65 public key (RFC 9881), which the library does not verify with, of random bytes: written out, as no platform need support ML-DSA to hold it in a certificate.
-	/// </summary>
-	private static PublicKey MlDsa65PublicKey()
+	/// <summary>A public key of an algorithm that neither the library nor CryptoBase knows, of random bytes.</summary>
+	private static PublicKey UnknownPublicKey()
 	{
 		AsnWriter writer = new(AsnEncodingRules.DER);
 		using (writer.PushSequence())
 		{
 			using (writer.PushSequence())
 			{
-				writer.WriteObjectIdentifier("2.16.840.1.101.3.4.3.18");
+				writer.WriteObjectIdentifier("1.3.6.1.4.1.55555.1");
 			}
 
-			writer.WriteBitString(RandomNumberGenerator.GetBytes(1952));
+			writer.WriteBitString(RandomNumberGenerator.GetBytes(64));
 		}
 
 		return PublicKey.CreateFromSubjectPublicKeyInfo(writer.Encode(), out _);
