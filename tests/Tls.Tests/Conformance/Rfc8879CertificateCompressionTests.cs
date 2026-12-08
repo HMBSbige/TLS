@@ -798,24 +798,26 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 	[Test]
 	[Covers("8879-4-1")]
-	public async Task Cache_KeepsTwoCertificatesOfEachAlgorithm_ForClientsThatAlternate()
+	public async Task Cache_KeepsFourCertificatesOfEachAlgorithm_ForClientsThatAlternate()
 	{
 		CertificateCompression.Cache cache = new();
-		byte[] plain = RepetitiveCertificate(97);
-		byte[] stapled = RepetitiveCertificate(89);
+		// A server's Certificate without attachments, with its OCSP response, with its SignedCertificateTimestampList, and with both.
+		byte[][] certificates = [RepetitiveCertificate(97), RepetitiveCertificate(89), RepetitiveCertificate(83), RepetitiveCertificate(79)];
 		List<(TlsCertificateCompressionAlgorithm Algorithm, byte[] Certificate, byte[] Message)> sent = [];
 
 		for (int round = 0; round < 3; ++round)
 		{
 			foreach (TlsCertificateCompressionAlgorithm algorithm in CertificateCompression.DefaultAlgorithms)
 			{
-				sent.Add((algorithm, plain, cache.GetOrCompress(algorithm, plain)));
-				sent.Add((algorithm, stapled, cache.GetOrCompress(algorithm, stapled)));
+				foreach (byte[] certificate in certificates)
+				{
+					sent.Add((algorithm, certificate, cache.GetOrCompress(algorithm, certificate)));
+				}
 			}
 		}
 
-		// A server's Certificate with its OCSP response and the one without, for clients that ask for it and clients that do not, by turns: each is compressed once with each algorithm, and each session gets the message of its own Certificate and algorithm.
-		await Assert.That(cache.Compressions).IsEqualTo(4);
+		// Clients that ask for each attachment or not, by turns: each Certificate is compressed once with each of the two algorithms, and each session gets the message of its own Certificate and algorithm.
+		await Assert.That(cache.Compressions).IsEqualTo(8);
 		foreach ((TlsCertificateCompressionAlgorithm algorithm, byte[] certificate, byte[] message) in sent)
 		{
 			await Assert.That(CompressedCertificateMessage.Parse(message).Algorithm).IsEqualTo((ushort)algorithm);
@@ -831,9 +833,11 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 		byte[] first = RepetitiveCertificate(97);
 		byte[] second = RepetitiveCertificate(89);
 		byte[] third = RepetitiveCertificate(83);
+		byte[] fourth = RepetitiveCertificate(79);
+		byte[] fifth = RepetitiveCertificate(73);
 
-		// The third Certificate replaces the second, which was used longer ago than the first, so the first is still there and the second is compressed anew.
-		await Assert.That(CompressionsAfterEach(cache, first, second, first, third, first, second)).IsEqualTo("1,2,2,3,3,4");
+		// The fifth Certificate replaces the second, which was used longest ago, so the first is still there and the second is compressed anew.
+		await Assert.That(CompressionsAfterEach(cache, first, second, third, fourth, first, fifth, first, second)).IsEqualTo("1,2,3,4,4,5,5,6");
 	}
 
 	[Test]
@@ -843,13 +847,15 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 		CertificateCompression.Cache cache = new();
 		byte[] first = RepetitiveCertificate(97);
 		byte[] second = RepetitiveCertificate(89);
+		byte[] third = RepetitiveCertificate(83);
+		byte[] fourth = RepetitiveCertificate(79);
 		// The certificate_request_context of a post-handshake CertificateRequest, which the answer echoes, has a byte here.
 		byte[] answer = [1, 0x2A, .. first.AsSpan(1)];
 
-		string compressions = CompressionsAfterEach(cache, first, second, answer, answer, first, second);
+		string compressions = CompressionsAfterEach(cache, first, second, third, fourth, answer, answer, first, second, third, fourth);
 
-		// Each answer is compressed, and neither takes the place of the Certificates of the handshakes.
-		await Assert.That(compressions).IsEqualTo("1,2,3,4,4,4");
+		// Each answer is compressed, and neither takes the place of the Certificates of the handshakes, which fill the cache.
+		await Assert.That(compressions).IsEqualTo("1,2,3,4,5,6,6,6,6,6");
 		byte[] message = cache.GetOrCompress(TlsCertificateCompressionAlgorithm.Brotli, answer);
 		await Assert.That(CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff).AsSpan().SequenceEqual(answer)).IsTrue();
 	}

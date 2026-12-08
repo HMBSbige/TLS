@@ -95,7 +95,7 @@ internal static class CertificateCompression
 	/// <summary>Caches recent compression results per algorithm for sessions sharing a context.</summary>
 	/// <remarks>
 	/// <para>
-	/// Each algorithm keeps the <see cref="EntriesPerAlgorithm" /> most recently used Certificates: a server's Certificate differs with and without its stapled OCSP response, and its clients may alternate.
+	/// Each algorithm keeps the <see cref="EntriesPerAlgorithm" /> most recently used Certificates: a server's Certificate differs with and without its stapled OCSP response and its SignedCertificateTimestampList, and its clients may alternate.
 	/// A Certificate with a certificate_request_context (the answer to a post-handshake CertificateRequest) is unique, so it bypasses the cache.
 	/// </para>
 	/// <para>
@@ -107,8 +107,8 @@ internal static class CertificateCompression
 	//= 8879-4-1
 	internal sealed class Cache
 	{
-		/// <summary>Room for a server's Certificate with and without its OCSP response, or for two certificates.</summary>
-		public const int EntriesPerAlgorithm = 2;
+		/// <summary>Room for a server's Certificate with and without each of its OCSP response and its SignedCertificateTimestampList, or for four certificates.</summary>
+		public const int EntriesPerAlgorithm = 4;
 
 		/// <summary>Indexed by code point, most recently used first.</summary>
 		private readonly Entry[]?[] _entries = new Entry[]?[(int)Enum.GetValues<TlsCertificateCompressionAlgorithm>().Max() + 1];
