@@ -44,12 +44,12 @@ internal static class CertificateValidation
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// The reported path must not rely on MD5 (RFC 9846, Section 4.5.1.3), SHA-1, SHA-224 or DSA signatures, nor on an RSA key that is invalid, under 2048 bits or not a whole number of bytes long, an EC key off P-256, P-384, P-521 and the SM2 curve, or a DSA key (RFC 9846, Section 4.5.1.3 and Appendix C.2; RFC 9325, Section 4.5).
+	/// The reported path, with the key of a trust anchor of a name and a key that ends it, must not rely on MD5 (RFC 9846, Section 4.5.1.3), SHA-1, SHA-224 or DSA signatures, nor on an RSA key that is invalid, under 2048 bits or not a whole number of bytes long, an EC key off P-256, P-384, P-521 and the SM2 curve, or a DSA key (RFC 9846, Section 4.5.1.3 and Appendix C.2; RFC 9325, Section 4.5).
 	/// A result without a path, such as a pinned certificate, leaves the algorithms to the validator.
 	/// </para>
 	/// <para>
 	/// With a host name, a subjectAltName that does not decode makes the certificate corrupt (RFC 9846, Section 6.2).
-	/// Without one, nothing binds the certificate to the server, so a result that accepts it must trust the leaf itself: a one-certificate path that ends at a trust anchor.
+	/// Without one, nothing binds the certificate to the server, so a result that accepts it must trust the leaf itself: a path of the leaf alone whose trust anchor is the leaf, not one of a name and a key that issued it.
 	/// RFC 9525 leaves such pinning to the application.
 	/// </para>
 	/// <para>
@@ -65,7 +65,7 @@ internal static class CertificateValidation
 		Certificate leaf = certificates[0];
 		List<CertificateValidationError> errors = [.. result.Errors];
 		List<string> reasons = [];
-		if (CheckPath(result.Path, result.PathEnd, result.IsValid) is { } weakness)
+		if (CheckPath(result) is { } weakness)
 		{
 			errors.Add(CertificateValidationError.WeakAlgorithm);
 			reasons.Add(weakness);
@@ -90,7 +90,7 @@ internal static class CertificateValidation
 
 		string reason = string.Join(" ", reasons);
 		string? reviewedMessage = result.Message is { Length: > 0 } message ? reason.Length is 0 ? message : $"{message} {reason}" : reason;
-		CertificateValidationResult reviewed = CertificateValidationResult.Create(errors, result.Path, result.PathEnd, reviewedMessage);
+		CertificateValidationResult reviewed = CertificateValidationResult.Create(errors, result.Path, result.PathEnd, reviewedMessage, result.TrustAnchor);
 		return (reviewed, Alert(reviewed.Errors, stapled), reason);
 	}
 
@@ -156,22 +156,24 @@ internal static class CertificateValidation
 	/// Checks path keys and signatures against <see cref="CertificateAlgorithmPolicy.Default" />, independently of validator policy (RFC 9846, Section 4.5.1.3 and Appendix C.2).
 	/// </summary>
 	/// <remarks>
-	/// An accepted path's last signature is not relied on (trust anchor, root, or unknown issuer).
+	/// An accepted path's last signature is not relied on (trust anchor, root, or unknown issuer), unless a trust anchor of a name and a key, which the path does not hold, made it with its key, which then counts as one of the path's.
 	/// A refused path that misses an issuer still counts it, so a weak signature yields bad_certificate rather than unknown_ca.
 	/// </remarks>
 	/// <returns>Why the path is refused, or null.</returns>
 	//= 9325-4.5-5 9846-4.3.3-17 9846-4.3.3-21 9846-4.5.1.2-10 9846-4.5.1.2-14 9846-4.5.1.3-4 9846-4.5.1.3-5 9846-C.2-1 9846-E-5
-	private static string? CheckPath(IReadOnlyList<Certificate> path, CertificatePathEnd end, bool accepted)
+	private static string? CheckPath(CertificateValidationResult result)
 	{
+		IReadOnlyList<Certificate> path = result.Path;
+		SubjectPublicKeyInfo? anchorKey = result.TrustAnchor is { Certificate: null } anchor ? anchor.PublicKeyInfo : null;
 		bool forbidden = false;
-		bool weak = false;
+		bool weak = anchorKey is not null && !CertificateAlgorithmPolicy.Default.IsAcceptableInPath(anchorKey);
 		for (int i = 0; i < path.Count; ++i)
 		{
 			Certificate certificate = path[i];
-			bool last = i == path.Count - 1;
+			bool relied = i < path.Count - 1 || anchorKey is not null;
 			// The validator evaluates signature algorithms classified as Unsupported.
-			CertificateSignatureStrength strength = last && (accepted || end is not CertificatePathEnd.MissingIssuer) ? CertificateSignatureStrength.Acceptable : CertificateAlgorithmPolicy.GetSignatureStrength(certificate.SignatureAlgorithm);
-			forbidden |= strength is CertificateSignatureStrength.Forbidden && !last;
+			CertificateSignatureStrength strength = !relied && (result.IsValid || result.PathEnd is not CertificatePathEnd.MissingIssuer) ? CertificateSignatureStrength.Acceptable : CertificateAlgorithmPolicy.GetSignatureStrength(certificate.SignatureAlgorithm);
+			forbidden |= strength is CertificateSignatureStrength.Forbidden && relied;
 			weak |= strength >= CertificateSignatureStrength.Weak || !CertificateAlgorithmPolicy.Default.IsAcceptableInPath(certificate.PublicKeyInfo);
 		}
 
@@ -182,7 +184,7 @@ internal static class CertificateValidation
 
 	private static bool TrustsItself(CertificateValidationResult result, Certificate leaf)
 	{
-		return result is { IsValid: true, PathEnd: CertificatePathEnd.TrustAnchor, Path: [var only] } && only.Encoded.Span.SequenceEqual(leaf.Encoded.Span);
+		return result is { IsValid: true, Path: [_], TrustAnchor.Certificate: { } anchor } && anchor.Encoded.Span.SequenceEqual(leaf.Encoded.Span);
 	}
 
 	private static bool HasDecodableSubjectAlternativeName(Certificate leaf)

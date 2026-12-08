@@ -221,8 +221,8 @@ public abstract class TlsEngineBase : IDisposable
 	/// <remarks>
 	/// <para>
 	/// For reported paths, the engine rejects MD2, MD4, MD5, SHA-0, SHA-1, SHA-224 and DSA signatures and invalid RSASSA-PSS or ecdsa-with-Specified parameters (RFC 9846, Section 4.5.1.3 and Appendix C.2).
-	/// It skips the final certificate's signature unless the validator rejected the path with a missing issuer.
-	/// Key checks apply throughout the path and reject invalid RSA keys, RSA moduli shorter than 2048 bits or not a whole number of bytes, DSA keys, and EC curves other than P-256, P-384, P-521 and SM2.
+	/// It skips the final certificate's signature unless the validator rejected the path with a missing issuer, or a trust anchor without a certificate, a name and a key alone, made that signature.
+	/// Key checks apply throughout the path, and to the key of such a trust anchor, and reject invalid RSA keys, RSA moduli shorter than 2048 bits or not a whole number of bytes, DSA keys, and EC curves other than P-256, P-384, P-521 and SM2.
 	/// The 2048-bit minimum is the one that RFC 9325, Section 4.5 sets for servers' certificates; the library applies it to clients' certificates as well.
 	/// Without a reported path, the validator is responsible for these checks.
 	/// A client with a host name rejects an undecodable subjectAltName.

@@ -1,4 +1,5 @@
 using CryptoBase.Hashes.Sha2;
+using CryptoBase.Signatures;
 using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Numerics;
@@ -352,6 +353,24 @@ public class CertificateValidationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-4.5.1.3-5")]
+	[Covers("9846-C.2-1")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task TrustAnchorOfANameAndAKey_IsHeldToTheRulesOfThePath(TestProtocol protocol)
+	{
+		using X509Certificate2 shortRoot = TestCertificateFactory.CreateRsaRoot(1024);
+		using RSA shortKey = TestCertificateFactory.PrivateRsaKey(shortRoot) ?? throw new InvalidOperationException("No RSA key.");
+		using X509Certificate2 shortLeaf = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, shortRoot.SubjectName, X509SignatureGenerator.CreateForRSA(shortKey, RSASignaturePadding.Pkcs1));
+		using Issuer sha1 = Issuer.Create("sha1WithRSAEncryption");
+		using X509Certificate2 sha1Leaf = sha1.Issue("CN=localhost", Cert.PublicKey);
+
+		// The path holds the leaf alone, as the anchor is no certificate, but the anchor's key verifies the leaf's signature, so a weak key or a weak signature leaves the path weak, as with an anchor that is a certificate.
+		await Assert.That(Refusal(protocol, [shortLeaf.RawData], Trust(shortRoot), _ => IssuedByAnchorOf(shortLeaf, shortRoot))).IsEqualTo(TlsAlertDescription.BadCertificate);
+		await Assert.That(Refusal(protocol, [sha1Leaf.RawData], Trust(sha1.Root), _ => IssuedByAnchorOf(sha1Leaf, sha1.Root))).IsEqualTo(TlsAlertDescription.BadCertificate);
+	}
+
+	[Test]
 	[Covers("9846-C.2-1")]
 	[Arguments(TestProtocol.Tls13, 16392, 65537)]
 	[Arguments(TestProtocol.Tls13, 2048, 65538)]
@@ -619,6 +638,26 @@ public class CertificateValidationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task ClientWithoutAHostName_RefusesALeafThatATrustAnchorOfANameAndAKeyIssued(TestProtocol protocol)
+	{
+		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
+		using X509Certificate2 leaf = Leaf(root);
+		Certificate issuer = TestCredentials.Decode(root);
+		TrustAnchor anchor = new(issuer.Subject.Span, issuer.PublicKeyInfo);
+
+		(CertificateValidationResult? result, TlsException? failure) = ValidateWithoutAHostName(protocol, [leaf.RawData], new TrustAnchorCertificateValidator([anchor], static key => SignatureKey.ImportSubjectPublicKeyInfo(key)));
+
+		// The path holds the leaf alone, as the anchor is no certificate, but the anchor trusts the leaf's issuer, not the leaf, so no name binds the leaf to the server.
+		// The result that the session returns keeps the anchor that the validator found.
+		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.CertificateUnknown);
+		await Assert.That(string.Join(", ", result?.Errors ?? [])).IsEqualTo("NameMismatch");
+		await Assert.That(result?.Path.Count).IsEqualTo(1);
+		await Assert.That(result?.TrustAnchor).IsSameReferenceAs(anchor);
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls12)]
@@ -873,7 +912,7 @@ public class CertificateValidationTests : DtlsTestBase
 	/// <summary>Accepts what the validator found, path and all, as an application that overrides the validator's errors does.</summary>
 	private static CertificateValidationResult AcceptPath(CertificateValidationResult result)
 	{
-		return CertificateValidationResult.Create([], result.Path, result.PathEnd);
+		return CertificateValidationResult.Create([], result.Path, result.PathEnd, trustAnchor: result.TrustAnchor);
 	}
 
 	/// <summary>
@@ -903,9 +942,17 @@ public class CertificateValidationTests : DtlsTestBase
 		}
 	}
 
+	/// <summary>The result of a validator that trusts <paramref name="root" /> as a name and a key alone, which ends a path of <paramref name="leaf" /> alone.</summary>
+	private static CertificateValidationResult IssuedByAnchorOf(X509Certificate2 leaf, X509Certificate2 root)
+	{
+		Certificate issuer = TestCredentials.Decode(root);
+		return CertificateValidationResult.Create([], [TestCredentials.Decode(leaf)], CertificatePathEnd.TrustAnchor, trustAnchor: new TrustAnchor(issuer.Subject.Span, issuer.PublicKeyInfo));
+	}
+
 	/// <summary>
 	/// Handshakes over <paramref name="protocol" /> with a server that holds the key of <see cref="ProtocolTestBase.Cert" /> and sends <paramref name="chain" /> in its place, to a client without a host name that validates with <paramref name="validator" />, and returns what AcceptWithDefaultValidation gave the client and the client's failure, or null when the handshake completes.
 	/// </summary>
+
 	private (CertificateValidationResult? Result, TlsException? Failure) ValidateWithoutAHostName(TestProtocol protocol, IReadOnlyList<byte[]> chain, ICertificateValidator validator)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
