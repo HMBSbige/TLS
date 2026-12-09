@@ -6,10 +6,13 @@ internal static class Timestamps
 	/// <summary>Half the positive range, so that a timestamp up to it plus the longest delay stays in range; about 146 years at 1 GHz.</summary>
 	private const long MaxTicks = long.MaxValue / 2;
 
-	/// <remarks>Saturates at 2^62, <see cref="MaxTicks" /> rounded to a double, as for a timeout of <see cref="TimeSpan.MaxValue" />.</remarks>
+	/// <remarks>
+	/// Rounds up, so that a deadline that a delay sets comes no sooner than the delay, even on a clock of coarse ticks; saturates at <see cref="MaxTicks" />, as for a timeout of <see cref="TimeSpan.MaxValue" />.
+	/// </remarks>
 	public static long ToTicks(TimeProvider time, TimeSpan value)
 	{
-		return (long)Math.Min(value.TotalSeconds * time.TimestampFrequency, MaxTicks);
+		Int128 ticks = ((Int128)value.Ticks * time.TimestampFrequency + (TimeSpan.TicksPerSecond - 1)) / TimeSpan.TicksPerSecond;
+		return (long)Int128.Min(ticks, MaxTicks);
 	}
 
 	/// <summary>The earlier of two deadlines, either of which may be absent.</summary>
@@ -23,14 +26,22 @@ internal static class Timestamps
 		return time.GetTimestamp() + ToTicks(time, delay);
 	}
 
-	/// <summary>Returns zero once <paramref name="deadline" /> has passed.</summary>
+	/// <summary>How long to wait for <paramref name="deadline" />; zero once it has passed.</summary>
 	public static TimeSpan Until(TimeProvider time, long deadline)
 	{
 		return Until(time, time.GetTimestamp(), deadline);
 	}
 
+	/// <inheritdoc cref="Until(TimeProvider, long)" />
+	/// <remarks>Rounds up, so that a wait of that long reaches the deadline, even on a clock of coarse ticks; GetElapsedTime, which measures, rounds down.</remarks>
 	public static TimeSpan Until(TimeProvider time, long now, long deadline)
 	{
-		return deadline <= now ? TimeSpan.Zero : time.GetElapsedTime(now, deadline);
+		if (deadline <= now)
+		{
+			return TimeSpan.Zero;
+		}
+
+		Int128 ticks = (((Int128)deadline - now) * TimeSpan.TicksPerSecond + (time.TimestampFrequency - 1)) / time.TimestampFrequency;
+		return TimeSpan.FromTicks((long)Int128.Min(ticks, TimeSpan.MaxValue.Ticks));
 	}
 }

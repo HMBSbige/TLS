@@ -4,6 +4,9 @@ namespace Tls.Tests;
 /// <remarks>Safe to advance while a transport's threads arm and stop timers; timer callbacks run on the advancing thread, outside the lock.</remarks>
 internal sealed class ManualTimeProvider : TimeProvider
 {
+	/// <summary>The longest due time or period that a timer takes, about 49.7 days, beyond which those of <see cref="TimeProvider.System" /> throw.</summary>
+	public static readonly TimeSpan LongestTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
 	private readonly Lock _sync = new();
 	private readonly DateTimeOffset _start = DateTimeOffset.UtcNow;
 	private readonly List<ManualTimer> _timers = [];
@@ -110,6 +113,7 @@ internal sealed class ManualTimeProvider : TimeProvider
 
 	public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
 	{
+		ThrowIfTooLong(dueTime, period);
 		ManualTimer timer = new(this, callback, state);
 		lock (_sync)
 		{
@@ -118,6 +122,12 @@ internal sealed class ManualTimeProvider : TimeProvider
 
 		timer.Change(dueTime, period);
 		return timer;
+	}
+
+	private static void ThrowIfTooLong(TimeSpan dueTime, TimeSpan period)
+	{
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(dueTime, LongestTimerDelay);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(period, LongestTimerDelay);
 	}
 
 	private sealed class ManualTimer(ManualTimeProvider time, TimerCallback callback, object? state) : ITimer
@@ -130,6 +140,7 @@ internal sealed class ManualTimeProvider : TimeProvider
 
 		public bool Change(TimeSpan dueTime, TimeSpan period)
 		{
+			ThrowIfTooLong(dueTime, period);
 			lock (time._sync)
 			{
 				Due = dueTime == Timeout.InfiniteTimeSpan ? null : time._elapsed + dueTime;

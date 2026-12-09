@@ -420,6 +420,33 @@ public class TransportHandshakeTests : DtlsTestBase
 		return serverError;
 	}
 
+	[Test]
+	public async Task HandshakeTimeoutBeyondTheLongestTimer_EndsAServerThatNoClientHelloReaches(CancellationToken cancellationToken)
+	{
+		ManualTimeProvider time = new();
+		TimeSpan longest = ManualTimeProvider.LongestTimerDelay;
+		TimeSpan timeout = TimeSpan.FromDays(50);
+		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(new DtlsServerOptions { PskKeyResolver = static (_, _) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(null) });
+		(IDatagramTransport clientTransport, IDatagramTransport serverTransport) = ChannelDatagramTransport.CreatePair();
+		await using DtlsTransport server = new(serverTransport, serverContext, new DtlsEngineOptions { HandshakeTimeout = timeout, TimeProvider = time });
+		using CancellationTokenSource limit = Within(TimeSpan.FromSeconds(20), cancellationToken);
+		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(server.HandshakeAsync(limit.Token));
+		bool armed = await WaitForAsync(() => time.IsArmedFor(longest), cancellationToken);
+
+		time.Advance(longest);
+		bool rearmed = await WaitForAsync(() => time.IsArmedFor(timeout - longest), cancellationToken);
+		bool ended = handshake.IsCompleted;
+		time.Advance(timeout - longest);
+		Exception? failure = await handshake.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+
+		// The timer fires at its longest due time, before the deadline, and is armed again for the rest, so the deadline still ends the handshake.
+		await Assert.That(armed).IsTrue();
+		await Assert.That(rearmed).IsTrue();
+		await Assert.That(ended).IsFalse();
+		await Assert.That((failure as TlsException)?.Error).IsEqualTo(TlsError.HandshakeTimeout);
+		GC.KeepAlive(clientTransport);
+	}
+
 	/// <summary>
 	/// The configurations of a TLS client and server whose ServerConfigurationSelector, when <paramref name="selector" />, or PskKeyResolver otherwise calls <paramref name="callback" /> with its token, for a client that needs it: one that authenticates the server with a certificate, or by an external PSK.
 	/// </summary>

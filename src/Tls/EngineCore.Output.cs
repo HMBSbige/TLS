@@ -250,7 +250,7 @@ internal sealed partial class EngineCore
 	{
 		foreach (OutgoingFlight? flight in _flights.All)
 		{
-			if (flight is { IsAcknowledged: false, ArmsTimer: true, ProgressedAt: { } since } && TimeProvider.GetElapsedTime(since, now) >= _options.HandshakeTimeout)
+			if (flight is { IsAcknowledged: false, ArmsTimer: true, ProgressedAt: { } since } && now >= HandshakeTimeoutAt(since))
 			{
 				_flights.Remove(flight);
 			}

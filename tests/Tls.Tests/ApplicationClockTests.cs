@@ -592,6 +592,79 @@ public class ApplicationClockTests : DtlsTestBase
 		public override string Message => throw new InvalidOperationException("The message of the clock's exception cannot be read.");
 	}
 
+	[Test]
+	[Arguments(1L, 1.5, 20_000_000L)]
+	[Arguments(3L, 0.3, 3_333_334L)]
+	[Arguments(19L, 1.0, 10_000_000L)]
+	public async Task HandshakeTimeoutOnACoarseClock_EndsTheHandshakeAtTheFirstTickPastIt_ForACallerThatWaitsAsTheEngineSays(long frequency, double seconds, long elapsedTicks)
+	{
+		CoarseClock time = new(frequency);
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time, HandshakeTimeout = TimeSpan.FromSeconds(seconds) });
+		client.Handshake([], out _);
+		SessionPump.Drain(client);
+		TlsException? timeout = null;
+		for (int waits = 0; timeout is null && waits < 8; ++waits)
+		{
+			time.Elapsed += client.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed.");
+			try
+			{
+				client.HandleTimeout();
+				SessionPump.Drain(client);
+			}
+			catch (TlsException exception)
+			{
+				timeout = exception;
+			}
+		}
+
+		// 1.5 seconds pass at no tick of 1 Hz, and at 3 Hz a third of a second and at 19 Hz a second's ticks are no whole number of TimeSpan ticks, so the engine has the caller wait until the first tick at which the timeout has passed, and ends the handshake there, neither a tick before nor after.
+		await Assert.That(timeout?.Error).IsEqualTo(TlsError.HandshakeTimeout);
+		await Assert.That(time.Elapsed).IsEqualTo(TimeSpan.FromTicks(elapsedTicks));
+	}
+
+	[Test]
+	public async Task ValidationDeadlineOnACoarseClock_IsThatOfTheHandshake()
+	{
+		CoarseClock time = new(1);
+		DtlsEngineOptions options = new() { TimeProvider = time, HandshakeTimeout = TimeSpan.FromSeconds(1.5) };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, options);
+		using DtlsEngine server = ServerEngine(DtlsProtocols.Dtls13, options);
+		CertificateValidationContext? created = null;
+
+		new SessionPump(client, server)
+		{
+			Validate = session =>
+			{
+				created = session.CreateCertificateValidationContext();
+				_ = session.AcceptWithDefaultValidation();
+				return null;
+			}
+		}.Handshake();
+
+		// On a clock of a tick a second, the handshake of 1.5 seconds times out at the second tick, as no tick before has 1.5 seconds passed, and the validation may wait as long.
+		await Assert.That(created?.Deadline).IsEqualTo(time.GetUtcNow() + TimeSpan.FromSeconds(2));
+	}
+
+	/// <summary>A clock of <paramref name="frequency" /> ticks a second, which counts the whole ticks of the time that the test lets pass.</summary>
+	private sealed class CoarseClock(long frequency) : TimeProvider
+	{
+		private readonly DateTimeOffset _start = DateTimeOffset.UtcNow;
+
+		public TimeSpan Elapsed { get; set; }
+
+		public override long TimestampFrequency => frequency;
+
+		public override long GetTimestamp()
+		{
+			return Elapsed.Ticks * frequency / TimeSpan.TicksPerSecond;
+		}
+
+		public override DateTimeOffset GetUtcNow()
+		{
+			return _start + Elapsed;
+		}
+	}
+
 	/// <summary>Supplies a configurable timestamp frequency.</summary>
 	private sealed class FrequencyClock(long frequency) : TimeProvider
 	{

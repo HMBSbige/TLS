@@ -29,6 +29,7 @@ public sealed class DtlsEngineOptions
 	/// <remarks>
 	/// <para>
 	/// The <see cref="TimeProvider.TimestampFrequency" /> is read once, when the engine, transport or listener is created; one that is not positive throws an <see cref="ArgumentException" /> there.
+	/// The engine adds its delays to the clock's timestamps, which therefore stay below 2^62, as those of a clock that counts from the system's start or an epoch do.
 	/// </para>
 	/// <para>
 	/// An exception from the clock propagates unchanged from the engine call that read it, and is never taken for a protocol error.

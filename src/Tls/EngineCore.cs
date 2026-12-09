@@ -632,10 +632,18 @@ internal sealed partial class EngineCore : IDisposable
 		// The handshake, and after it each flight waiting for its acknowledgement, gets HandshakeTimeout.
 		if ((IsHandshakeComplete ? UnacknowledgedSince() : _startedAt) is { } since)
 		{
-			deadline = Timestamps.Earliest(deadline, since + Timestamps.ToTicks(TimeProvider, _options.HandshakeTimeout));
+			deadline = Timestamps.Earliest(deadline, HandshakeTimeoutAt(since));
 		}
 
 		return deadline;
+	}
+
+	/// <summary>
+	/// When a wait that began at <paramref name="since" />, the handshake's or a flight's for its acknowledgement, runs out of HandshakeTimeout: the deadline that the timer is armed for and that <see cref="HandleTimeout" /> checks, so a timer that fires there finds it passed.
+	/// </summary>
+	private long HandshakeTimeoutAt(long since)
+	{
+		return since + Timestamps.ToTicks(TimeProvider, _options.HandshakeTimeout);
 	}
 
 	//= 6347-4.2.7-2 9147-4.2.1-2 9147-5.8.1-2 9147-5.10-3 9147-7-3 9147-7.1-3 9147-7.1-7 9846-4.7.2-7
@@ -652,14 +660,14 @@ internal sealed partial class EngineCore : IDisposable
 		{
 			using EngineCall.Scope call = EngineCall.Begin();
 			long now = TimeProvider.GetTimestamp();
-			if (!IsHandshakeComplete && TimeProvider.GetElapsedTime(_startedAt, now) >= _options.HandshakeTimeout)
+			if (!IsHandshakeComplete && now >= HandshakeTimeoutAt(_startedAt))
 			{
 				throw TimeOutHandshake();
 			}
 
 			// Retransmissions end once a post-handshake flight has made no progress for the handshake timeout, as the peer is gone (RFC 9147, Section 7.3).
 			// A peer that sent close_notify acknowledges nothing more, so its flights end quietly.
-			if (IsHandshakeComplete && UnacknowledgedSince() is { } since && TimeProvider.GetElapsedTime(since, now) >= _options.HandshakeTimeout)
+			if (IsHandshakeComplete && UnacknowledgedSince() is { } since && now >= HandshakeTimeoutAt(since))
 			{
 				if (!_peerClosed)
 				{
@@ -941,13 +949,13 @@ internal sealed partial class EngineCore : IDisposable
 	}
 
 	/// <summary>
-	/// When validation stops waiting for the network: the rest of the handshake timeout, or a whole timeout after the handshake and in TLS.
+	/// When validation stops waiting for the network: at the deadline of a DTLS handshake (<see cref="HandshakeTimeoutAt" />), or a whole timeout after the handshake and in TLS.
 	/// A timeout near TimeSpan.MaxValue, which stands for none, saturates at DateTimeOffset.MaxValue.
 	/// </summary>
 	//= 5246-7.4.6-3 9325-7.5-1
 	private DateTimeOffset ValidationDeadline()
 	{
-		TimeSpan limit = IsHandshakeComplete || IsStream ? _options.HandshakeTimeout : _options.HandshakeTimeout - TimeProvider.GetElapsedTime(_startedAt);
+		TimeSpan limit = IsHandshakeComplete || IsStream ? _options.HandshakeTimeout : Timestamps.Until(TimeProvider, HandshakeTimeoutAt(_startedAt));
 		DateTimeOffset now = TimeProvider.GetUtcNow();
 		return limit <= TimeSpan.Zero ? now : limit < DateTimeOffset.MaxValue - now ? now + limit : DateTimeOffset.MaxValue;
 	}
