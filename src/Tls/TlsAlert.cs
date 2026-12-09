@@ -13,7 +13,7 @@ public enum TlsAlertLevel : byte
 	Fatal = 2
 }
 
-/// <summary>An alert an engine sent or received, for logging (RFC 9846, Section 6.2).</summary>
+/// <summary>An alert an engine queued for the peer or received, for logging (RFC 9846, Section 6.2).</summary>
 /// <param name="Level">The level as sent on the wire.</param>
 /// <param name="Description">What the alert says.</param>
 /// <param name="IsReceived">True for an alert received from the peer.</param>

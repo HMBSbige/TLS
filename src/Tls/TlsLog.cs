@@ -35,18 +35,19 @@ internal static partial class TlsLog
 	/// <paramref name="alert" /> is the alert queued for the peer as the session failed, or none.
 	/// The transport sends it after the event, best effort, so it may not reach the peer.
 	/// </remarks>
-	[LoggerMessage(EventId = 3, Message = "Handshake as the {Role} with {RemoteEndPoint} failed: {Reason}; alert sent: {Alert}", SkipEnabledCheck = true)]
+	[LoggerMessage(EventId = 3, Message = "Handshake as the {Role} with {RemoteEndPoint} failed: {Reason}; alert queued: {Alert}", SkipEnabledCheck = true)]
 	public static partial void HandshakeFailed(this ILogger logger, LogLevel level, Exception exception, string role, EndPoint? remoteEndPoint, string reason, string alert);
 
 	[LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "The application abandoned the handshake with {RemoteEndPoint}")]
 	public static partial void HandshakeCanceled(this ILogger logger, EndPoint? remoteEndPoint);
 
 	/// <remarks><paramref name="alert" /> is the alert of the failure, as for <see cref="HandshakeFailed" />.</remarks>
-	[LoggerMessage(EventId = 5, Level = LogLevel.Warning, Message = "The connection with {RemoteEndPoint} failed: {Reason}; alert sent: {Alert}", SkipEnabledCheck = true)]
+	[LoggerMessage(EventId = 5, Level = LogLevel.Warning, Message = "The connection with {RemoteEndPoint} failed: {Reason}; alert queued: {Alert}", SkipEnabledCheck = true)]
 	public static partial void ConnectionFailed(this ILogger logger, Exception exception, EndPoint? remoteEndPoint, string reason, string alert);
 
+	/// <remarks>Logged as the engine queues the alert, which goes out as its output is drained.</remarks>
 	//= 9846-6.2-6
-	[LoggerMessage(EventId = 6, Level = LogLevel.Debug, Message = "Sent a {AlertLevel} {AlertDescription} alert to {RemoteEndPoint}")]
+	[LoggerMessage(EventId = 6, Level = LogLevel.Debug, Message = "Queued a {AlertLevel} {AlertDescription} alert for {RemoteEndPoint}")]
 	public static partial void AlertSent(this ILogger logger, TlsAlertLevel alertLevel, TlsAlertDescription alertDescription, EndPoint? remoteEndPoint);
 
 	//= 9846-6.1-5 9846-6.2-6

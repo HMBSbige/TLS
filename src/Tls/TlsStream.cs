@@ -39,7 +39,7 @@ namespace Tls;
 /// A failure ends the connection.
 /// Every pending and later call throws it, except that reads first return the data that came before.
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
-/// The engine logs each alert that it sends or receives.
+/// The engine logs each alert that it queues or receives.
 /// </para>
 /// <para>
 /// Disposing sends close_notify, or user_canceled and close_notify during the handshake, as best effort within a second.

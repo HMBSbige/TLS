@@ -130,7 +130,7 @@ public abstract class TlsEngineBase : IDisposable
 	/// <summary>Server: at NeedsStoredSession, the key under which the session store keeps the session offered for resumption; empty otherwise.</summary>
 	public ReadOnlyMemory<byte> StoredSessionKey => Core.StoredSessionKey;
 
-	/// <summary>Returns the oldest alert the engine sent or received and has not returned yet, for logging (RFC 9846, Section 6.2).</summary>
+	/// <summary>Returns the oldest alert the engine queued for the peer or received and has not returned yet, for logging (RFC 9846, Section 6.2).</summary>
 	/// <remarks>Covers warnings and closure alerts too.
 	/// The engine keeps the latest 16 alerts not yet returned.</remarks>
 	public bool TryDequeueAlert(out TlsAlert alert)
