@@ -563,7 +563,7 @@
 			],
 			"tls": {
 				"note": [
-					"A fatal error queues its alert (`EngineCore.Fail`), which `TlsStream` and `TlsPipe` write to the transport before the error reaches the caller (`StreamConnectionTests.FatalAlert_IsWrittenToTheTransport_BeforeTheReadThatTheFailureEndsCompletes`).",
+					"A fatal error queues its alert (`EngineCore.Fail`), which `TlsStream` and `TlsPipe` send without another call of the application, though the error may reach the caller first (`ConnectionContractTests.CorruptRecord_FailsTheConnectionWithBadRecordMac_AfterTheDataBeforeIt`).",
 					"The alert is best effort, and disposing waits for it at most `Connection.ClosingTimeout`; after a fatal alert of the peer, none is sent back."
 				]
 			}

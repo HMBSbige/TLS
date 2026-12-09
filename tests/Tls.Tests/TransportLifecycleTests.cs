@@ -241,7 +241,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		Exception? shuttingDown = await ProtocolTransports.CaptureAsync(transports.Client.ShutdownAsync(timeout.Token));
 		Exception? atServer = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
 
-		// RFC 9846, Section 6.2: the engine, which the clock left halfway through the records, fails with internal_error, whose alert goes out before the read throws what the clock threw, as it is, which the writes, the reads and the shutdown after it throw too.
+		// RFC 9846, Section 6.2: the engine, which the clock left halfway through the records, fails with internal_error, whose alert it raises before the read throws what the clock threw, as it is, which the writes, the reads and the shutdown after it throw too.
 		await Assert.That(failure).IsTypeOf<ClockFailure>();
 		await Assert.That(Describe(raised)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.InternalError, false)]));
 		await Assert.That(writing).IsSameReferenceAs(failure);
@@ -269,7 +269,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		Exception? next = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
 		Exception? atServer = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
 
-		// RFC 9846, Section 6.2: what the clock throws as the stream or the pipe reads it for itself fails the session with internal_error, as within a call of the engine's, whose alert goes out before the write throws it as it is, as the session's failure, which the write after it throws too.
+		// RFC 9846, Section 6.2: what the clock throws as the stream or the pipe reads it for itself fails the session with internal_error, as within a call of the engine's, whose alert it raises before the write throws it as it is, as the session's failure, which the write after it throws too.
 		await Assert.That(writing).IsSameReferenceAs(failure);
 		await Assert.That(Describe(raised)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.InternalError, false)]));
 		await Assert.That(next).IsSameReferenceAs(failure);

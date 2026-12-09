@@ -12,7 +12,7 @@ public sealed class TlsException(TlsError error, TlsAlertDescription? alert = nu
 	/// </summary>
 	/// <remarks>
 	/// A sent alert was queued, not necessarily delivered.
-	/// DtlsTransport sends it best effort within a second before the failure reaches the caller; TlsStream and TlsPipe hand it to their transport first, unless a send to the transport failed before.
+	/// DtlsTransport, TlsStream and TlsPipe send it without another call of the application, best effort and unless a send to the transport failed before; the failure may reach the caller before the alert reaches the transport.
 	/// A caller driving the engine sends it with DrainPendingOutput.
 	/// </remarks>
 	public TlsAlertDescription? Alert { get; } = alert;

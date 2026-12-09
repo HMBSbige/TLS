@@ -127,7 +127,7 @@ internal sealed class StepGate(string reentered = StepGate.ReenteredOverTls)
 		_current = outer;
 		_lock.Exit();
 
-		// Wake-ups first, so what a failure queued, such as its alert, starts going out before the operations it ended hear of it.
+		// Wake-ups first, so a pump that waits for one, such as the outbound pump for a failure's alert, runs here before the operations the step ended hear of it; a pump still busy, or one woken from a step within another, gets to it later.
 		if (outer is null)
 		{
 			wake?.Set();

@@ -36,6 +36,8 @@ public partial class ConnectionContractTests
 	}
 
 	[Test]
+	[Covers("5246-7.2.2-3")]
+	[Covers("9846-6.2-2")]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.TlsPipe12)]

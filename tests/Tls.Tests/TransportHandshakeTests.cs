@@ -529,7 +529,7 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		(Exception? clientError, Exception? serverError) = await transports.TryHandshakeAsync(cancellationToken);
 
-		// RFC 9846, Section 6.2: the key that the resolver returned is the application's memory, whose span is the application's code to read, so what it throws fails the session as what the resolver throws does, with internal_error, whose alert goes out before the handshake throws the exception as it is.
+		// RFC 9846, Section 6.2: the key that the resolver returned is the application's memory, whose span is the application's code to read, so what it throws fails the session as what the resolver throws does, with internal_error, whose alert reaches the client, and the handshake throws the exception as it is.
 		await Assert.That(memory.Reads).IsGreaterThan(0);
 		await Assert.That(serverError).IsSameReferenceAs(failure);
 		await Assert.That(clientError is TlsException { Error: TlsError.AlertReceived, Alert: TlsAlertDescription.InternalError }).IsTrue();
@@ -1512,7 +1512,7 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		(Exception? clientError, Exception? serverError) = await transports.TryHandshakeAsync(cancellationToken);
 
-		// RFC 9846, Section 6.2: the transport takes what the pause of the validation asks for before the validator runs, the deadline of the validation among it, which reads the UTC time of the clock; what the clock throws there fails the session with internal_error, whose alert goes out before the handshake throws what the clock threw as it is.
+		// RFC 9846, Section 6.2: the transport takes what the pause of the validation asks for before the validator runs, the deadline of the validation among it, which reads the UTC time of the clock; what the clock throws there fails the session with internal_error, whose alert reaches the server, and the handshake throws what the clock threw as it is.
 		await Assert.That(clientError).IsSameReferenceAs(failure);
 		await Assert.That(serverError is TlsException { Error: TlsError.AlertReceived, Alert: TlsAlertDescription.InternalError }).IsTrue();
 	}
@@ -1537,7 +1537,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		Exception? serverError = await ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(timeout.Token));
 		Exception? clientError = await clientReceive;
 
-		// RFC 9846, Section 6.2: what the clock throws as the server takes the deadline of the validation of the client's answer fails the session with internal_error, whose alert goes out before the negotiation throws what the clock threw as it is, as during the handshake.
+		// RFC 9846, Section 6.2: what the clock throws as the server takes the deadline of the validation of the client's answer fails the session with internal_error, whose alert reaches the client, and the negotiation throws what the clock threw as it is, as during the handshake.
 		await Assert.That(serverError).IsSameReferenceAs(failure);
 		await Assert.That((clientError as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 		await Assert.That(time.Failures).IsEqualTo(1);
@@ -1729,7 +1729,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		int held = await client.ReceiveAsync(buffer, timeout.Token);
 		int end = await client.ReceiveAsync(buffer, timeout.Token);
 
-		// The close_notify that the cancellation asks for goes out after the datagram that the transport holds, so the negotiation returns only once the datagram went and the close_notify was sealed, as a failure's alert goes out before the calls that the failure ends return (RFC 9846, Section 6.2).
+		// The close_notify that the cancellation asks for goes out after the datagram that the transport holds, so the negotiation returns only once the datagram went and the close_notify was sealed.
 		await Assert.That(error is OperationCanceledException).IsTrue();
 		await Assert.That(returnedWhileHeld).IsFalse();
 		await Assert.That(string.Join(", ", sentBeforeTheNegotiationReturned)).IsEqualTo(CloseNotifySent.ToString());

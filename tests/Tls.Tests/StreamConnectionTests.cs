@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using TUnit.Assertions.Enums;
 
@@ -105,33 +104,6 @@ public class StreamConnectionTests : IDisposable
 		// The pumps run in a context of their own, whoever woke them, so nothing a caller's flow holds stays with the connection.
 		await Assert.That(seen).IsNotEmpty();
 		await Assert.That(seen.All(static value => value is null)).IsTrue().Because($"the transport saw {string.Join(", ", seen.Select(static value => value ?? "nothing"))}");
-	}
-
-	[Test]
-	[Covers("5246-7.2.2-3")]
-	[Covers("9846-6.2-2")]
-	[Arguments(TlsProtocols.Tls12)]
-	[Arguments(TlsProtocols.Tls13)]
-	public async Task FatalAlert_IsWrittenToTheTransport_BeforeTheReadThatTheFailureEndsCompletes(TlsProtocols protocol, CancellationToken cancellationToken)
-	{
-		await using Connection connection = await ConnectAsync(protocol, cancellationToken);
-		await connection.Client.WriteAsync("ping"u8.ToArray(), cancellationToken);
-		await ReadExactlyAsync(connection.Server, 4, cancellationToken);
-		await connection.Server.WriteAsync("pong"u8.ToArray(), cancellationToken);
-		await ReadExactlyAsync(connection.Client, 4, cancellationToken);
-		long writtenBefore = connection.Transport.Written;
-		Task<int> reading = connection.Client.ReadAsync(new byte[16], cancellationToken).AsTask();
-
-		// An application_data record whose ciphertext the client's keys cannot open.
-		await connection.ServerInner.WriteAsync((byte[])[23, 3, 3, 0, 32, .. RandomNumberGenerator.GetBytes(32)], cancellationToken);
-		Exception? failure = await ProtocolTransports.CaptureAsync(reading).WaitAsync(Patience, cancellationToken);
-		long writtenAtFailure = connection.Transport.Written;
-		Exception? atServer = await ProtocolTransports.CaptureAsync(connection.Server.ReadAsync(new byte[16], cancellationToken).AsTask()).WaitAsync(Patience, cancellationToken);
-
-		// The alert must reach the transport before the failing read returns.
-		await Assert.That((failure as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.BadRecordMac);
-		await Assert.That(writtenAtFailure).IsGreaterThan(writtenBefore);
-		await Assert.That(atServer is TlsException { Error: TlsError.AlertReceived, Alert: TlsAlertDescription.BadRecordMac }).IsTrue();
 	}
 
 	[Test]

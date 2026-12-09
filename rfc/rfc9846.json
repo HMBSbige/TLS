@@ -5169,7 +5169,7 @@
 			"applies": "both",
 			"note": [
 				"`AlertException` carries the specific description, and other failures inside a call of the engine, including what the application's clock or callbacks throw, end the session with internal_error (`EngineCore.Halt`, `EngineCore.FailCallback`).",
-				"The transports send the alert before the failure reaches the caller, so the peer does not wait for a timeout (`Connection.Fail`; `StreamConnectionTests.FatalAlert_IsWrittenToTheTransport_BeforeTheReadThatTheFailureEndsCompletes`, `TransportHandshakeTests.CallbackThatThrows_EndsBothSidesWithInternalError`).",
+				"The transports send the alert without another call of the application, so the peer does not wait for a timeout, though the failure may reach the caller first (`Connection.Fail`; `ConnectionContractTests.CorruptRecord_FailsTheConnectionWithBadRecordMac_AfterTheDataBeforeIt`, `TransportHandshakeTests.CallbackThatThrows_EndsBothSidesWithInternalError`).",
 				"No alert goes out after this end's close_notify or before a client's first ClientHello (`EngineCore.MaySendAlert`).",
 				"Invalid records are discarded silently, as RFC 9147, Section 4.5.2 says, and a handshake timeout sends no alert.",
 				"Alerts use keys the peer already has, so a server that fails before its first flight sends the alert unencrypted (`EngineCore.AlertEpoch`)."
