@@ -7,12 +7,23 @@ internal static class Timestamps
 	private const long MaxTicks = long.MaxValue / 2;
 
 	/// <remarks>
-	/// Rounds up, so that a deadline that a delay sets comes no sooner than the delay, even on a clock of coarse ticks; saturates at <see cref="MaxTicks" />, as for a timeout of <see cref="TimeSpan.MaxValue" />.
+	/// Rounds up, so that a deadline that a delay sets comes no sooner than the delay, even on a clock of coarse ticks; saturates at <see cref="MaxTicks" />.
 	/// </remarks>
 	public static long ToTicks(TimeProvider time, TimeSpan value)
 	{
-		Int128 ticks = ((Int128)value.Ticks * time.TimestampFrequency + (TimeSpan.TicksPerSecond - 1)) / TimeSpan.TicksPerSecond;
-		return (long)Int128.Min(ticks, MaxTicks);
+		return (long)Int128.Min(CeilingTicks(time, value), MaxTicks);
+	}
+
+	/// <summary>The ticks of a timeout as <see cref="ToTicks" /> gives them, or null for one that reaches <see cref="MaxTicks" />, such as <see cref="TimeSpan.MaxValue" />, which never runs out.</summary>
+	public static long? TimeoutTicks(TimeProvider time, TimeSpan timeout)
+	{
+		Int128 ticks = CeilingTicks(time, timeout);
+		return ticks < MaxTicks ? (long)ticks : null;
+	}
+
+	private static Int128 CeilingTicks(TimeProvider time, TimeSpan value)
+	{
+		return ((Int128)value.Ticks * time.TimestampFrequency + (TimeSpan.TicksPerSecond - 1)) / TimeSpan.TicksPerSecond;
 	}
 
 	/// <summary>The earlier of two deadlines, either of which may be absent.</summary>
