@@ -645,6 +645,31 @@ public class ApplicationClockTests : DtlsTestBase
 		await Assert.That(created?.Deadline).IsEqualTo(time.GetUtcNow() + TimeSpan.FromSeconds(2));
 	}
 
+	[Test]
+	[Arguments(TimeSpan.TicksPerSecond, null)]
+	[Arguments(1_000_000_000L, (long.MaxValue / 2 + 99) / 100)]
+	public async Task LongestHandshakeTimeout_GivesTheValidationTheLatestDeadlineOfTheClock(long frequency, long? ticksAway)
+	{
+		CoarseClock time = new(frequency);
+		DtlsEngineOptions options = new() { TimeProvider = time, HandshakeTimeout = TimeSpan.MaxValue };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, options);
+		using DtlsEngine server = ServerEngine(DtlsProtocols.Dtls13, options);
+		CertificateValidationContext? created = null;
+
+		new SessionPump(client, server)
+		{
+			Validate = session =>
+			{
+				created = session.CreateCertificateValidationContext();
+				_ = session.AcceptWithDefaultValidation();
+				return null;
+			}
+		}.Handshake();
+
+		// The engine keeps its deadlines within 2^62 ticks of the clock: past what DateTimeOffset holds at Windows' 10 MHz, but about 146 years ahead at the 1 GHz of Linux and macOS, where the handshake, and so its validation, ends.
+		await Assert.That(created?.Deadline).IsEqualTo(ticksAway is { } ticks ? time.GetUtcNow() + TimeSpan.FromTicks(ticks) : DateTimeOffset.MaxValue);
+	}
+
 	/// <summary>A clock of <paramref name="frequency" /> ticks a second, which counts the whole ticks of the time that the test lets pass.</summary>
 	private sealed class CoarseClock(long frequency) : TimeProvider
 	{

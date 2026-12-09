@@ -835,26 +835,6 @@ public class CertificateValidationTests : DtlsTestBase
 	}
 
 	[Test]
-	public async Task LongestHandshakeTimeout_GivesTheLatestDeadline()
-	{
-		DateTimeOffset? deadline = null;
-		DtlsClientOptions clientOptions = ClientOptions(DtlsProtocols.Dtls13);
-		clientOptions.CertificateValidator = new TestValidators.Wrapping(Trusting(Cert), (context, result) =>
-		{
-			deadline = context.Deadline;
-			return result;
-		});
-		DtlsEngineOptions options = new() { HandshakeTimeout = TimeSpan.MaxValue };
-		using DtlsEngine client = ClientEngine(clientOptions, options);
-		using DtlsEngine server = ServerEngine(DtlsProtocols.Dtls13, options);
-
-		new SessionPump(client, server).Handshake();
-
-		// An unlimited timeout saturates the deadline at its maximum representable value.
-		await Assert.That(deadline).IsEqualTo(DateTimeOffset.MaxValue);
-	}
-
-	[Test]
 	[RunsTls]
 	[RunsDtls]
 	[Covers("9846-4.5.1.2-14")]
