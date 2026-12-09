@@ -107,6 +107,13 @@ public sealed class TlsStream : Stream
 		set => _core.AlertObserved = value;
 	}
 
+	/// <inheritdoc cref="Connection.ClosingClock" />
+	internal TimeProvider ClosingClock
+	{
+		get => _core.ClosingClock;
+		set => _core.ClosingClock = value;
+	}
+
 	/// <summary>Pool for plaintext buffers, including synchronous I/O buffers, which are cleared on return.</summary>
 	internal ArrayPool<byte> PlaintextPool
 	{

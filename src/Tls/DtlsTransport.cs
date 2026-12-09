@@ -143,6 +143,13 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 		set => _connection.AlertObserved = value;
 	}
 
+	/// <inheritdoc cref="Connection.ClosingClock" />
+	internal TimeProvider ClosingClock
+	{
+		get => _connection.ClosingClock;
+		set => _connection.ClosingClock = value;
+	}
+
 	/// <summary>Observes the engine under the connection lock after record processing.</summary>
 	internal Action<DtlsEngine>? RecordRead
 	{

@@ -98,6 +98,13 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 		set => _core.AlertObserved = value;
 	}
 
+	/// <inheritdoc cref="Connection.ClosingClock" />
+	internal TimeProvider ClosingClock
+	{
+		get => _core.ClosingClock;
+		set => _core.ClosingClock = value;
+	}
+
 	/// <summary>Pool for plaintext blocks, which are cleared on return.</summary>
 	/// <summary>
 	/// The length of a block that takes <paramref name="needed" /> bytes of plaintext to write: a whole number of full records, and so at least one, which a series of small writes fills.

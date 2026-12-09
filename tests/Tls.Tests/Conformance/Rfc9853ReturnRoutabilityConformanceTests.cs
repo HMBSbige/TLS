@@ -970,7 +970,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 	[Covers("5246-7.2.2-3")]
 	[Arguments(DtlsProtocols.Dtls12)]
 	[Arguments(DtlsProtocols.Dtls13)]
-	public async Task ChallengeOfTheTransportsOwnCheckThatTheSessionFailsToSeal_EndsTheConnectionAfterItsAlertWentOut(DtlsProtocols protocol, CancellationToken cancellationToken)
+	public async Task ChallengeOfTheTransportsOwnCheckThatTheSessionFailsToSeal_EndsTheConnectionAndSendsItsAlertToThePeer(DtlsProtocols protocol, CancellationToken cancellationToken)
 	{
 		await using HeldConnection connection = await ConnectHeldAsync(protocol, cancellationToken);
 		(DtlsEngine client, IDatagramTransport clientSide, HoldingPeerTransport serverInner, DtlsTransport server) = connection;

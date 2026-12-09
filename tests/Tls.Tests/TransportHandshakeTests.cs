@@ -1664,6 +1664,8 @@ public class TransportHandshakeTests : DtlsTestBase
 		}
 
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), serverOptions, cancellationToken);
+		// The clock of the server's closing bounds stands still, so that the negotiation returns for its close_notify alone, however late a busy machine seals it.
+		transports.Server.ClosingClock = new ManualTimeProvider();
 		List<TlsAlert> sent = [];
 		transports.Server.AlertSent += (_, alert) => sent.Add(alert);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
@@ -1746,7 +1748,9 @@ public class TransportHandshakeTests : DtlsTestBase
 				{
 					sent.Enqueue(alert);
 				}
-			}
+			},
+			// The clock of the closing bounds stands still, so that only the close_notify ends the negotiation, however long the transport holds the datagram before it.
+			ClosingClock = new ManualTimeProvider()
 		};
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		await Task.WhenAll(client.HandshakeAsync(timeout.Token).AsTask(), server.HandshakeAsync(timeout.Token).AsTask());
@@ -1947,7 +1951,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		Exception? receiving = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(timeout.Token));
 		Exception? atPeer = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(timeout.Token));
 
-		// DTLS times the flight of its request, which reads the clock as it goes out: what the clock throws there fails the session, as anything does that a request of the application's meets past its checks, and the negotiation throws it as it is, once the alert of the failure went out, as for any failure of the session, which the sends and the receives throw from then on.
+		// DTLS times the flight of its request, which reads the clock as it goes out: what the clock throws there fails the session, as anything does that a request of the application's meets past its checks, and the negotiation throws it as it is, as the sends and the receives do from then on, while the alert of the failure reaches the client, as for any failure of the session.
 		await Assert.That(error).IsSameReferenceAs(thrown);
 		await Assert.That(sending).IsSameReferenceAs(thrown);
 		await Assert.That(receiving).IsSameReferenceAs(thrown);
@@ -2005,6 +2009,8 @@ public class TransportHandshakeTests : DtlsTestBase
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: false), cancellationToken);
+		// The clock of the server's closing bounds stands still, so that the negotiation returns for its close_notify alone, however late a busy machine seals it.
+		transports.Server.ClosingClock = new ManualTimeProvider();
 		ConcurrentQueue<TlsAlert> sent = new();
 		transports.Server.AlertSent += (_, alert) => sent.Enqueue(alert);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
@@ -2061,6 +2067,8 @@ public class TransportHandshakeTests : DtlsTestBase
 		// The clocks stand, so that the request goes out once, and only the end of the inner transport ends the reading on after the client's close_notify.
 		DtlsEngineOptions options = new() { TimeProvider = new ManualTimeProvider() };
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.Dtls13, ClientOptionsWithCertificate(clientCertificate, TestProtocol.Dtls13), ServerOptionsTrusting(clientCertificate, required: false), cancellationToken, options);
+		// The clock of the server's closing bounds stands too, so that a negotiation that closes the connection returns for its close_notify alone, however late a busy machine seals it.
+		transports.Server.ClosingClock = new ManualTimeProvider();
 		ConcurrentQueue<TlsAlert> sent = new();
 		transports.Server.AlertSent += (_, alert) => sent.Enqueue(alert);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);

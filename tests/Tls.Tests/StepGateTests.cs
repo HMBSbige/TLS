@@ -166,7 +166,7 @@ public class StepGateTests
 		(int pumpThread, int pumpOrder, bool gateFree) = await pump.WaitAsync(Patience);
 		(_, int completionOrder) = await completion.WaitAsync(Patience);
 
-		// The pump must send the failure alert before notifying pending operations.
+		// A pump that waits runs, as for a failure's alert, before the operations that its step completed are notified.
 		await Assert.That(pumpThread == wakingThread).IsEqualTo(!nested);
 		await Assert.That(gateFree).IsTrue();
 		if (!nested)

@@ -350,6 +350,26 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 
 	public bool IsKeyingMaterialExportComplete => Dtls?.IsKeyingMaterialExportComplete ?? Pipe?.IsKeyingMaterialExportComplete ?? GetTls().IsKeyingMaterialExportComplete;
 
+	/// <summary>The clock of this end's closing bounds (<see cref="Connections.Connection.ClosingClock" />).</summary>
+	public TimeProvider ClosingClock
+	{
+		set
+		{
+			if (Dtls is { } dtls)
+			{
+				dtls.ClosingClock = value;
+			}
+			else if (Pipe is { } pipe)
+			{
+				pipe.ClosingClock = value;
+			}
+			else
+			{
+				GetTls().ClosingClock = value;
+			}
+		}
+	}
+
 	/// <summary>Raised for each alert this end sends, under the end's lock, so a handler must not call into it.</summary>
 	public event EventHandler<TlsAlert>? AlertSent;
 

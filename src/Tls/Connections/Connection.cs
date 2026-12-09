@@ -96,6 +96,12 @@ internal abstract class Connection : IOperationOwner
 	/// <summary>Test callback invoked in a step for each alert dropped from the engine's queue, so it must not call the connection.</summary>
 	internal Action<TlsAlert>? AlertObserved { get; set; }
 
+	/// <summary>
+	/// The clock of the waits that <see cref="ClosingTimeout" /> bounds: the system's, as the application's may stand still, and its timers fire on the thread pool, never within a step.
+	/// Tests set one that they move.
+	/// </summary>
+	internal TimeProvider ClosingClock { get; set; } = TimeProvider.System;
+
 	/// <summary>Used in steps only.</summary>
 	protected abstract TlsEngineBase Engine { get; }
 
@@ -287,14 +293,14 @@ internal abstract class Connection : IOperationOwner
 	{
 		if (_drained is { } drained)
 		{
-			await drained.Task.WaitAsync(ClosingTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+			await drained.Task.WaitAsync(ClosingTimeout, ClosingClock).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 		}
 
 		// The transport's cancellation handlers run in the background, which observes what they throw, and disposing waits for them at most ClosingTimeout.
 		// Only then is the transport stopped, which would end what they wait for and unregister them; those registered without an ExecutionContext of their own run in none of the disposal's.
 		Task canceled = ExecutionFlow.Suppressed(static lifetime => lifetime.CancelAsync(), _lifetime);
 		ApplicationCall.Observe(canceled);
-		await canceled.WaitAsync(ClosingTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+		await canceled.WaitAsync(ClosingTimeout, ClosingClock).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 		ExceptionDispatchInfo? failure = await DisposingSteps.RunAsync(StopTransportAsync, null).ConfigureAwait(false);
 		bool pumpsEnded = await StopPumpsAsync().ConfigureAwait(false);
 		await _storeWrites.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -315,7 +321,7 @@ internal abstract class Connection : IOperationOwner
 		OutboundSignal.Set();
 		try
 		{
-			await Task.WhenAll(inbound, outbound).WaitAsync(ClosingTimeout).ConfigureAwait(false);
+			await Task.WhenAll(inbound, outbound).WaitAsync(ClosingTimeout, ClosingClock).ConfigureAwait(false);
 			return true;
 		}
 		catch (TimeoutException)
@@ -395,8 +401,7 @@ internal abstract class Connection : IOperationOwner
 
 		// Failing it here would let the negotiation return before a busy outbound pump sealed the close_notify.
 		_negotiationEnd = reason;
-		// The system clock, whose timer fires on the thread pool, never within a step.
-		_negotiationEndBound = Timers.Create(TimeProvider.System, NegotiationEndDueCallback, this, ClosingTimeout, Timeout.InfiniteTimeSpan);
+		_negotiationEndBound = Timers.Create(ClosingClock, NegotiationEndDueCallback, this, ClosingTimeout, Timeout.InfiniteTimeSpan);
 		AbandonPause();
 		AbandonNegotiation(step);
 	}

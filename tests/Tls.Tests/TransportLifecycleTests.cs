@@ -163,7 +163,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls12, 1, false)]
 	[Arguments(TestProtocol.TlsPipe12, 1, false)]
 	[Arguments(TestProtocol.TlsPipe12, 2, false)]
-	public async Task WriteThatRunsOutOfKeys_SendsCloseNotifyBeforeItThrows(TestProtocol protocol, int records, bool blocking, CancellationToken cancellationToken)
+	public async Task WriteThatRunsOutOfKeys_QueuesCloseNotifyBeforeItThrows(TestProtocol protocol, int records, bool blocking, CancellationToken cancellationToken)
 	{
 		// TLS grows to full records after 128 KiB of wire data and keeps that size while the clock stands still.
 		// Freezing the DTLS clock prevents a close_notify retransmission after the 100 ms interval from being counted as a second alert from the write (RFC 9147, Section 5.10).
@@ -214,7 +214,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		}
 
 		// RFC 9846, Section 5.5: the keys end the connection at their limit with close_notify in their last record.
-		// The write that meets the limit sends it before it throws, after the records that it protected before, whose numbers come first, and raises AlertSent before it returns, so that the server reads the end of the data at once rather than at the client's next read or disposing.
+		// The write that meets the limit queues it before it throws, after the records that it protected before, whose numbers come first, which raises AlertSent before the write returns; the server then reads the end of the data without the client's next read or disposing.
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(Describe(sentBeforeTheWriteReturned)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]));
 		await Assert.That(received).IsEqualTo(data.Length - 1);
@@ -341,7 +341,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		Exception? sending = await ProtocolTransports.CaptureAsync(server.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
 		Exception? atClient = await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
 
-		// RFC 9846, Section 6.2: the engine fails with internal_error for what the generator threw as it handled the request, whose alert the inbound pump sends, as for any failure of the session, before ReceiveAsync and the sends throw the generator's exception as it is.
+		// RFC 9846, Section 6.2: the engine fails with internal_error for what the generator threw as it handled the request, whose alert reaches the client, as for any failure of the session, and ReceiveAsync and the sends throw the generator's exception as it is.
 		await Assert.That(atServer).IsSameReferenceAs(failure);
 		await Assert.That(sending).IsSameReferenceAs(failure);
 		await Assert.That((atClient as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
@@ -1939,7 +1939,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	[Arguments(TestProtocol.TlsPipe13, GivingUp.DisposeAsync, false, true)]
 	[Arguments(TestProtocol.TlsPipe13, GivingUp.DisposeAsync, true, false)]
 	[Arguments(TestProtocol.TlsPipe13, GivingUp.DisposeAsync, true, true)]
-	public async Task ClientCertificateNegotiationDisposed_ThrowsObjectDisposedExceptionAfterCloseNotify(TestProtocol protocol, GivingUp givingUp, bool duringValidation, bool leaveInnerStreamsOpen, CancellationToken cancellationToken)
+	public async Task ClientCertificateNegotiationDisposed_ThrowsObjectDisposedException_AndDisposingSendsCloseNotify(TestProtocol protocol, GivingUp givingUp, bool duringValidation, bool leaveInnerStreamsOpen, CancellationToken cancellationToken)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		TestValidators.Stopping validator = new();
@@ -1987,7 +1987,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// A TLS client that reads only now answers the request, and then reads the server's close_notify.
 		int end = await (clientEnd ?? transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask()).WaitAsync(timeout.Token);
 
-		// Disposing stops the negotiation where it waits, for the client's answer, which no read of a stream left open would otherwise stop, or for the validator, whose token is canceled; it reports the disposing of the transport or the stream, rather than of a gate that an operation in progress still held, after the one close_notify that disposing sends (RFC 9846, Section 6.1), which the client reads as the end of the data.
+		// Disposing stops the negotiation where it waits, for the client's answer, which no read of a stream left open would otherwise stop, or for the validator, whose token is canceled; it reports the disposing of the transport or the stream, rather than of a gate that an operation in progress still held, and disposing sends its one close_notify (RFC 9846, Section 6.1), which the client reads as the end of the data.
 		await Assert.That(error?.GetType()).IsEqualTo(typeof(ObjectDisposedException));
 		await Assert.That((error as ObjectDisposedException)?.ObjectName).IsEqualTo((protocol.IsPipe ? typeof(TlsPipe) : protocol.IsStream ? typeof(TlsStream) : typeof(DtlsTransport)).FullName);
 		await Assert.That(Describe(sent)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]));
@@ -2792,16 +2792,24 @@ public class TransportLifecycleTests : DtlsTestBase
 		await using (server)
 		{
 			HoldingSendTransport inner = held ?? throw new InvalidOperationException("No inner transport.");
+			// The clock of the closing bounds moves only as the test moves it, so that disposing waits for the send to end, however late a busy machine ends it.
+			ManualTimeProvider closing = new();
+			client.ClosingClock = closing;
 			// An application's send, whose token is never canceled, waits for an inner transport that takes nothing, as one whose buffers stay full.
 			inner.HoldNextSend();
 			Task<Exception?> sending = ProtocolTransports.CaptureAsync(shutdown ? client.ShutdownAsync() : client.SendAsync("held"u8.ToArray()));
 			await inner.Held.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-			await client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+			Task disposing = client.DisposeAsync().AsTask();
+			// Disposing waits for its close_notify, which the held send keeps from going out, until the bound of that wait passed.
+			bool waitedForCloseNotify = await WaitForAsync(() => closing.IsArmedFor(Connection.ClosingTimeout), cancellationToken);
+			closing.Advance(Connection.ClosingTimeout);
+			await disposing.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			int inProgress = inner.InProgress;
 			int calls = inner.Calls;
 			Exception? error = await sending.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 			// The caller's own transport is not touched after DisposeAsync: disposing stops the send where it waits and returns once it let go of the inner transport, and the send throws as the operations that disposing ends do.
+			await Assert.That(waitedForCloseNotify).IsTrue();
 			await Assert.That(inProgress).IsEqualTo(0);
 			await Assert.That(inner.Calls).IsEqualTo(calls);
 			await Assert.That(error).IsTypeOf<ObjectDisposedException>();
