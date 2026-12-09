@@ -8,6 +8,7 @@ using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Text;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
@@ -1253,9 +1254,9 @@ internal sealed partial class EngineCore : IDisposable
 		// RFC 5705, Section 4: labels are ASCII, so no two map to the same bytes.
 		// 1.2 takes an empty label too; in 1.3 the label must be non-empty and fit label<7..255> after its 6-byte prefix.
 		int minimum = _protocol is Versions.V13 ? 1 : 0;
-		if (label.Length < minimum || label.Length > MaxExporterLabelLength || label.ContainsAnyExceptInRange((byte)0x20, (byte)0x7e))
+		if (label.Length < minimum || label.Length > MaxExporterLabelLength || !Ascii.IsValid(label))
 		{
-			throw new ArgumentException($"The label must be {minimum} to {MaxExporterLabelLength} printable ASCII characters.", nameof(label));
+			throw new ArgumentException($"The label must be {minimum} to {MaxExporterLabelLength} ASCII bytes.", nameof(label));
 		}
 
 		if (IsReservedExporterLabel(label))

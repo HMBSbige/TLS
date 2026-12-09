@@ -54,7 +54,7 @@
 			"quote": "Label values beginning with \"EXPERIMENTAL\" MAY be used for private use without registration.",
 			"level": "MAY",
 			"applies": "both",
-			"note": "Only the length and characters of a label are checked, so labels that begin with EXPERIMENTAL work."
+			"note": "Only the length of a label, that it is ASCII, and that it is none of TLS's own PRF labels are checked, so labels that begin with EXPERIMENTAL work."
 		},
 		{
 			"id": "5705-4-2",

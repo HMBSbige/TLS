@@ -13,15 +13,16 @@ public class Rfc9846TlsKeyScheduleTests : DtlsTestBase
 {
 	[Test]
 	[Covers("9846-7.1-C1")]
-	[Arguments(TestProtocol.Tls13)]
-	public async Task TrafficSecretsAndExporter_AreExpandedWithLabelsThatStartWithTls13(TestProtocol protocol)
+	[Arguments(TestProtocol.Tls13, "EXPORTER-Test-Label")]
+	[Arguments(TestProtocol.Tls13, "EXPORTER-Test-Label\0")]
+	public async Task TrafficSecretsAndExporter_AreExpandedWithLabelsThatStartWithTls13(TestProtocol protocol, string label)
 	{
 		using TlsPskOnlyConnection connection = new();
 		ProtocolPeers peers = connection.Peers;
 		peers.Handshake();
 		byte[] applicationData = peers.Write(peers.Server, "data"u8);
 		byte[] exported = new byte[32];
-		peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, "context"u8, exported);
+		peers.Client.ExportKeyingMaterial(Encoding.ASCII.GetBytes(label), "context"u8, exported);
 		WireMessage clientHello = PlaintextMessages(protocol, peers.ClientSent).First(static message => message.Type is HandshakeType.ClientHello);
 		WireMessage serverHello = PlaintextMessages(protocol, peers.ServerSent).Single(static message => message.Type is HandshakeType.ServerHello);
 		List<TlsRecord> serverRecords = [.. TlsRecords(peers.ServerSent).Where(static record => record.Type is ContentType.ApplicationData)];
@@ -51,7 +52,7 @@ public class Rfc9846TlsKeyScheduleTests : DtlsTestBase
 		// The server's NewSessionTickets consume application sequence numbers before the first data record.
 		(ContentType Type, byte[] Content)? data = new TlsTrafficKeys(serverApplication).TryOpen(TlsRecords([applicationData]).Single(), (ulong)(serverRecords.Count - opened));
 		byte[] exporter = DeriveSecret(main, "exp master", Hash(transcript));
-		byte[] expectedExport = TlsPskOnlyConnection.ExpandLabel(DeriveSecret(exporter, "EXPORTER-Test-Label", []), "exporter", SHA256.HashData("context"u8), 32);
+		byte[] expectedExport = TlsPskOnlyConnection.ExpandLabel(DeriveSecret(exporter, label, []), "exporter", SHA256.HashData("context"u8), 32);
 
 		// 9846-7.1-C1: HkdfLabel carries "tls13 " + Label: the server's records open, and its Finished verifies, under the keys and the finished_key that the labels with that prefix give, and the exporter of RFC 9846, Section 7.5 gives the same bytes as the library.
 		await Assert.That(string.Join(",", encrypted.Select(static message => message.Type))).IsEqualTo("EncryptedExtensions,Finished");

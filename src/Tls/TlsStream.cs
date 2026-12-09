@@ -184,12 +184,12 @@ public sealed class TlsStream : Stream
 
 	/// <summary>RFC 5705 / RFC 9846 exporter with a context of at most 65535 bytes.</summary>
 	/// <param name="label">
-	/// Up to 249 printable ASCII characters, and in TLS 1.3 at least one.
+	/// Up to 249 ASCII bytes, and in TLS 1.3 at least one.
 	/// The labels TLS gives its own PRF are refused: "client finished", "server finished", "master secret", "key expansion" (RFC 5705, Section 6) and "extended master secret" (RFC 7627).
 	/// </param>
 	/// <param name="context">The context, which may be empty; in TLS 1.2 an empty one differs from none (RFC 5705, Section 4).</param>
 	/// <param name="destination">The buffer that the keying material fills.</param>
-	/// <exception cref="ArgumentException">The label is too long, empty in TLS 1.3, contains nonprintable or non-ASCII bytes, or is reserved by TLS.</exception>
+	/// <exception cref="ArgumentException">The label is too long, empty in TLS 1.3, contains non-ASCII bytes, or is reserved by TLS.</exception>
 	/// <exception cref="ArgumentOutOfRangeException">The context exceeds 65535 bytes, or in TLS 1.3 the destination exceeds 255 times the negotiated hash length.</exception>
 	/// <exception cref="InvalidOperationException">
 	/// The handshake is not complete, the session lacks the extended master secret (<see cref="TlsClientOptionsBase.AllowLegacyMainSecret" />), <see cref="CompleteKeyingMaterialExport" /> was called, or the call comes from code that the stream runs within its own steps.

@@ -24,11 +24,13 @@ public class Rfc5705ExporterTests : DtlsTestBase
 	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPORTER-Test-Label", "context value")]
 	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_256_GCM_SHA384, "EXPORTER-Test-Label", "context value")]
 	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPERIMENTAL-private-use", null)]
+	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPORTER-Test-Label\0", null)]
 	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPORTER-Test-Label", null)]
 	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPORTER-Test-Label", "")]
 	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPORTER-Test-Label", "context value")]
 	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_256_GCM_SHA384, "EXPORTER-Test-Label", "context value")]
 	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPERIMENTAL-private-use", null)]
+	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, "EXPORTER-Test-Label\0", null)]
 	public async Task ExporterOf12_MatchesThePrfOfRfc5246(TestProtocol protocol, TlsCipherSuite suite, string label, string? context)
 	{
 		using ProtocolPeers peers = new(protocol, PskClientOptions(protocol, suite), PskServerOptions(suite));
