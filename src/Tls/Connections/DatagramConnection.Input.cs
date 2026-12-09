@@ -491,6 +491,11 @@ internal sealed partial class DatagramConnection
 			try
 			{
 				_engine.HandleTimeout();
+				if (HandshakeAwaitsDrain && now >= core.HandshakeDeadline)
+				{
+					// The path did not take the handshake's last flight in time, as when it takes none of the flights before.
+					throw core.TimeOutHandshake();
+				}
 			}
 			catch (Exception exception)
 			{
@@ -511,7 +516,7 @@ internal sealed partial class DatagramConnection
 	}
 
 	/// <summary>
-	/// Arms the timer for the next deadline of the engine, of the return routability check and of the reading after the peer's close_notify, when it changed.
+	/// Arms the timer for the next deadline of the engine, of the return routability check, of the reading after the peer's close_notify and of a handshake that waits for its last flight to go out, when it changed.
 	/// What the application's clock throws fails the session (<see cref="ClockFailure" />).
 	/// </summary>
 	//= 9147-4.2.1-2
@@ -523,6 +528,11 @@ internal sealed partial class DatagramConnection
 		}
 
 		long? next = Timestamps.Earliest(Timestamps.Earliest(_engine.Core.GetNextDeadline(), _pathValidation?.NextDeadline), _readOnUntil);
+		if (HandshakeAwaitsDrain)
+		{
+			next = Timestamps.Earliest(next, _engine.Core.HandshakeDeadline);
+		}
+
 		if (next == _armedFor)
 		{
 			return;

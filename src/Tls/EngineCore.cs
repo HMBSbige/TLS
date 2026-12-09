@@ -648,6 +648,12 @@ internal sealed partial class EngineCore : IDisposable
 		return since + Timestamps.TimeoutTicks(TimeProvider, _options.HandshakeTimeout);
 	}
 
+	/// <summary>
+	/// When the handshake runs out of HandshakeTimeout, as <see cref="HandshakeTimeoutAt" /> gives it; null before it started.
+	/// A transport holds its wait for the handshake's last flight to go out to it, which the engine, done with the handshake, no longer times.
+	/// </summary>
+	internal long? HandshakeDeadline => _started ? HandshakeTimeoutAt(_startedAt) : null;
+
 	//= 6347-4.2.7-2 9147-4.2.1-2 9147-5.8.1-2 9147-5.10-3 9147-7-3 9147-7.1-3 9147-7.1-7 9846-4.7.2-7
 	public void HandleTimeout()
 	{

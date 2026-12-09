@@ -925,6 +925,51 @@ public class TransportHandshakeTests : DtlsTestBase
 	}
 
 	[Test]
+	public async Task LastFlightThatTheInnerTransportHoldsUp_EndsTheHandshakeAtItsDeadline(CancellationToken cancellationToken)
+	{
+		ManualTimeProvider time = new();
+		TimeSpan handshakeTimeout = TimeSpan.FromSeconds(10);
+		using DtlsConfiguration clientContext = ClientContext(DtlsProtocols.Dtls12);
+		using DtlsConfiguration serverContext = ServerContext(DtlsProtocols.Dtls12);
+		(IDatagramTransport clientTransport, IDatagramTransport serverTransport) = ChannelDatagramTransport.CreatePair();
+		HoldingSendTransport held = new(serverTransport);
+		// The last flight of a DTLS 1.2 server, its ChangeCipherSpec and Finished, which nothing acknowledges: the engine is done with the handshake as it queues it.
+		held.HoldMatchingSends(HoldsChangeCipherSpec);
+		await using DtlsTransport client = new(clientTransport, clientContext, new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() });
+		await using DtlsTransport server = new(held, serverContext, new DtlsEngineOptions { HandshakeTimeout = handshakeTimeout, TimeProvider = time });
+		Task<Exception?> clientHandshake = ProtocolTransports.CaptureAsync(client.HandshakeAsync(cancellationToken));
+		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(server.HandshakeAsync(cancellationToken));
+		await held.Held.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+		bool completedInTheEngine = server.ConnectionInfo is not null;
+		bool waited = !handshake.IsCompleted;
+		time.Advance(handshakeTimeout);
+		Exception? error = await handshake.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+		await client.DisposeAsync();
+		await clientHandshake;
+
+		// HandshakeTimeout counts the time that the last flight waits for the inner transport too, though the engine no longer times the handshake: the call that waits for the flight to go out fails at the deadline, rather than wait without end.
+		await Assert.That(completedInTheEngine).IsTrue();
+		await Assert.That(waited).IsTrue();
+		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.HandshakeTimeout);
+	}
+
+	private static bool HoldsChangeCipherSpec(ReadOnlyMemory<byte> datagram)
+	{
+		ReadOnlySpan<byte> rest = datagram.Span;
+		while (RecordFramer.TryRead(rest, 0, out RawRecord record))
+		{
+			if (record.Type is ContentType.ChangeCipherSpec)
+			{
+				return true;
+			}
+
+			rest = rest.Slice(record.Length);
+		}
+
+		return false;
+	}
+
+	[Test]
 	[Arguments(DtlsProtocols.Dtls12)]
 	[Arguments(DtlsProtocols.Dtls13)]
 	public async Task HandshakeSendThatTheInnerTransportHoldsUp_FailsAtTheDeadline_AndDisposingCompletesWhileACancellationHandlerOfTheInnerTransportBlocks(DtlsProtocols protocol, CancellationToken cancellationToken)

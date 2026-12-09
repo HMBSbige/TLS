@@ -63,7 +63,6 @@ internal abstract class Connection : IOperationOwner
 	private Task? _inboundPump;
 	private Task? _outboundPump;
 	private bool _handshakeStarted;
-	private bool _handshakeAwaitsDrain;
 	private TaskCompletionSource? _drained;
 	private TaskCompletionSource? _disposed;
 
@@ -106,6 +105,9 @@ internal abstract class Connection : IOperationOwner
 	protected Exception? Terminal => _terminal?.SourceException;
 
 	protected bool IsPaused => _pause is not null;
+
+	/// <summary>Whether the engine completed the handshake, whose call still waits for what the engine queued to go out.</summary>
+	protected bool HandshakeAwaitsDrain { get; private set; }
 
 	/// <summary>Whether a negotiation waits for the client's answer.
 	/// An ended negotiation waits only for its close_notify.</summary>
@@ -271,7 +273,7 @@ internal abstract class Connection : IOperationOwner
 		AbandonPause();
 		_handshake.Fail(step, disposed);
 		_negotiation.Fail(step, TakeNegotiationEnd() ?? disposed);
-		_handshakeAwaitsDrain = false;
+		HandshakeAwaitsDrain = false;
 		if (_inboundPump is not null)
 		{
 			_drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -355,7 +357,7 @@ internal abstract class Connection : IOperationOwner
 		if (operation == _handshake && _state is ConnectionState.Open)
 		{
 			// The engine completed the handshake, whose last flight is on its way.
-			_handshakeAwaitsDrain = false;
+			HandshakeAwaitsDrain = false;
 			_handshake.Complete(step, true);
 		}
 		else if (operation == _handshake)
@@ -363,7 +365,7 @@ internal abstract class Connection : IOperationOwner
 			// An abandoned handshake tells the peer with user_canceled and close_notify rather than leave it waiting (RFC 9846, Section 6.1).
 			_handshake.Fail(step, new OperationCanceledException(operation.Token));
 			AbandonPause();
-			_handshakeAwaitsDrain = false;
+			HandshakeAwaitsDrain = false;
 			if (_state is ConnectionState.Handshaking)
 			{
 				_state = ConnectionState.Abandoned;
@@ -438,7 +440,7 @@ internal abstract class Connection : IOperationOwner
 		Engine.Core.FailOutsideSession(failure);
 
 		AbandonPause();
-		_handshakeAwaitsDrain = false;
+		HandshakeAwaitsDrain = false;
 		_handshake.Fail(step, failure);
 		_negotiation.Fail(step, TakeNegotiationEnd() ?? failure);
 		Failed(step, failure);
@@ -474,7 +476,7 @@ internal abstract class Connection : IOperationOwner
 	{
 		_state = ConnectionState.Open;
 		Settle(step);
-		_handshakeAwaitsDrain = true;
+		HandshakeAwaitsDrain = true;
 		WakeOutbound(step);
 	}
 
@@ -507,9 +509,9 @@ internal abstract class Connection : IOperationOwner
 	/// <summary>The outbound side has nothing more to send, which the handshake and disposing wait for.</summary>
 	protected void OutboundIdle(in Step step)
 	{
-		if (_handshakeAwaitsDrain)
+		if (HandshakeAwaitsDrain)
 		{
-			_handshakeAwaitsDrain = false;
+			HandshakeAwaitsDrain = false;
 			_handshake.Complete(step, true);
 		}
 

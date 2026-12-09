@@ -554,6 +554,7 @@ internal sealed class HoldingSendTransport(IDatagramTransport inner) : IDatagram
 	private readonly TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private volatile bool _holdAll;
+	private volatile Func<ReadOnlyMemory<byte>, bool>? _holdMatching;
 	private int _holdNext;
 	private int _inProgress;
 	private int _calls;
@@ -572,6 +573,12 @@ internal sealed class HoldingSendTransport(IDatagramTransport inner) : IDatagram
 	public void HoldSends()
 	{
 		_holdAll = true;
+	}
+
+	/// <summary>Holds the sends of the datagrams that <paramref name="matching" /> tells.</summary>
+	public void HoldMatchingSends(Func<ReadOnlyMemory<byte>, bool> matching)
+	{
+		_holdMatching = matching;
 	}
 
 	public void HoldNextSend()
@@ -599,7 +606,7 @@ internal sealed class HoldingSendTransport(IDatagramTransport inner) : IDatagram
 		Interlocked.Increment(ref _inProgress);
 		try
 		{
-			if (_holdAll || Interlocked.Exchange(ref _holdNext, 0) is 1)
+			if (_holdAll || Interlocked.Exchange(ref _holdNext, 0) is 1 || _holdMatching?.Invoke(datagram) is true)
 			{
 				_held.TrySetResult();
 				await _released.Task.WaitAsync(cancellationToken);

@@ -231,7 +231,7 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 	/// <summary>Completes the handshake, once.
 	/// Canceling or disposing during the handshake sends user_canceled and close_notify as best effort, if the peer has heard from this endpoint.</summary>
 	/// <remarks>
-	/// <see cref="DtlsEngineOptions.HandshakeTimeout" /> counts the whole handshake, including the time the configuration's callbacks take.
+	/// <see cref="DtlsEngineOptions.HandshakeTimeout" /> counts the whole handshake, including the time the configuration's callbacks take and the time the inner transport takes to send, the last flight included.
 	/// Server: a client that lost its state and starts over with a new ClientHello gets the stateless cookie exchange, whatever <see cref="DtlsServerOptions.CookieRequired" /> says, as a ClientHello can be injected on a verified path.
 	/// Once the cookie shows it reachable, the connection ends with <see cref="TlsError.AssociationReplaced" /> (RFC 9147, Section 5.11).
 	/// It runs no second handshake: operations under way belong to the original association, and the inner transport has a single reader.

@@ -171,8 +171,15 @@ internal sealed partial class DatagramConnection
 			return true;
 		}
 
+		bool handshakeWaited = HandshakeAwaitsDrain;
 		OutboundIdle(step);
 		_outboundIdle = true;
+		if (handshakeWaited)
+		{
+			// The timer no longer holds the handshake's last flight to the handshake's deadline.
+			Rearm(step);
+		}
+
 		return false;
 	}
 
