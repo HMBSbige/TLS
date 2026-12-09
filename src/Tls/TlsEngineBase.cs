@@ -9,7 +9,7 @@ namespace Tls;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The caller serializes engine calls and supplies all I/O and timers.
+/// The caller serializes engine calls and supplies all I/O and the session's timers; only the caches of sessions to resume that a configuration keeps run a timer of their own, on an engine's clock, to erase what expired.
 /// After any call, drain output while <see cref="HasPendingOutput" /> is true and send it in order.
 /// Resolve a Needs* status with the matching method, then repeat the suspended call with any remaining input or an empty source.
 /// The engine keeps the configuration's settings until it is disposed, and copies whatever it keeps from the spans passed to it.

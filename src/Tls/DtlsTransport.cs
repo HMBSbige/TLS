@@ -26,12 +26,12 @@ namespace Tls;
 /// A pre-canceled token cancels an otherwise valid call without changing connection state.
 /// Canceling a receive consumes no message, and canceling a send leaves delivery uncertain.
 /// Both leave the connection usable.
-/// Canceling an active <see cref="HandshakeAsync" /> abandons the handshake and attempts to send user_canceled and close_notify (RFC 9846, Section 6.1).
+/// Canceling an active <see cref="HandshakeAsync" /> abandons the handshake and attempts to send user_canceled and close_notify (RFC 9846, Section 6.1); once the handshake is complete but for the sending of its last flight, canceling completes the call, and the connection is open.
 /// Canceling <see cref="NegotiateClientCertificateAsync" /> closes the connection.
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Every pending and later call throws it, except that receives first return the messages that came before.
+/// Pending calls and later receives, sends, shutdowns and negotiations throw it, except that receives first return the messages that came before, and -1 once the peer's close_notify arrived.
 /// The failure is one of these:
 /// </para>
 /// <list type="bullet">
@@ -48,7 +48,7 @@ namespace Tls;
 /// Disposing sends close_notify, or user_canceled and close_notify during the handshake, as best effort within a second.
 /// It fails what is pending with an <see cref="ObjectDisposedException" />.
 /// The caller retains ownership of its inner transport after disposal.
-/// An I/O operation that ignores cancellation can remain in flight after disposal returns.
+/// An I/O operation that does not end within a second of its cancellation can remain in flight after disposal returns.
 /// </para>
 /// <para>
 /// Code that the transport runs within its own steps, such as its engine's logger, clock and connection ID generator and the memory of a buffer given to it, must not call it to change anything.
@@ -121,7 +121,7 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 	/// A datagram too big for the path is not among them: SendAsync throws for one, and the handshake fragments again.
 	/// </para>
 	/// <para>
-	/// The channel keeps the latest 16 errors, dropping the oldest, and completes once DisposeAsync began.
+	/// The channel keeps the latest 16 errors, dropping the oldest, and takes no more once DisposeAsync began, so it completes once those it holds were read.
 	/// Each error is also logged at Debug.
 	/// A handshake that times out holds the last error as its inner exception.
 	/// The shared socket of a DtlsListener reports only the errors of sends, as an ICMP report there names no connection.

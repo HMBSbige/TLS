@@ -4002,7 +4002,7 @@
 			"tls": {
 				"note": [
 					"Other messages are handled as usual during the wait, and the caller bounds it by canceling.",
-					"Up to 64 KiB of application data that arrives before the answer is kept, and beyond that the server reads only as the application reads (`StreamConnection.NegotiationReadAhead`).",
+					"While less than 64 KiB of application data that arrived before the answer waits, the server reads on, and from then on only as the application reads (`StreamConnection.NegotiationReadAhead`).",
 					"This keeps the transport's flow control in force (`TransportHandshakeTests.ClientCertificateNegotiation_ThatTheClientSendsMoreThan64KiBBeforeItAnswers_ReadsNoFurtherAhead_UntilTheApplicationReads`)."
 				]
 			}

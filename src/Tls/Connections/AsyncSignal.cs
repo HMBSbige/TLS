@@ -4,7 +4,7 @@ namespace Tls.Connections;
 
 /// <summary>
 /// An auto-reset signal for one pump with a single waiter.
-/// <see cref="Set" /> runs the waiting pump's continuation on the setting thread, so a call that finds its pump idle does the pump's I/O itself, in the pump's context (<see cref="Connection.StartPumps" />) rather than the caller's.
+/// <see cref="Set" /> runs the continuation of a pump that awaits the signal on the setting thread, so a call that finds its pump waiting does the pump's I/O itself, in the pump's context (<see cref="Connection.StartPumps" />) rather than the caller's; a pump that is yet to await finds the signal set and goes on in its own thread.
 /// </summary>
 internal sealed class AsyncSignal : IValueTaskSource
 {

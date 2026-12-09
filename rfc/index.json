@@ -73,7 +73,7 @@
 				"",
 				"### C. DtlsTransport and DtlsListener",
 				"",
-				"- After a session fails with a fatal alert it sent, it keeps reading for 3 RTOs (at most 60 seconds) and resends the alert to repeated offending records (9147-5.10-1, 6347-4.2.7-1). The library's own socket lingers that long after disposal, like TCP's TIME_WAIT; a caller's transport stops at once.",
+				"- After a session fails with a fatal alert it sent, it keeps reading for 3 RTOs (at most 60 seconds) and resends the alert to repeated offending records (9147-5.10-1, 6347-4.2.7-1). The library's own socket lingers after disposal for the rest of that time, like TCP's TIME_WAIT; a caller's transport stops at once.",
 				"- `DtlsEngineOptions.DontFragment`, `DtlsTransport.TryGetPathMtu` and the `NetworkErrors` channel serve path MTU discovery (9147-4.4-2, 9147-4.4-10, 6347-4.1.1.1-2, 6347-4.1.1.1-6, 6347-4.1.1.1-8). The DF bit is off by default. The shared socket of `DtlsListener` cannot tell which connection an ICMP error belongs to, so it reports only send failures.",
 				"",
 				"### D. Handshake and negotiation",

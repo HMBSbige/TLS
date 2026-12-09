@@ -123,7 +123,7 @@ internal abstract class Connection : IOperationOwner
 	protected abstract ILogger Logger { get; }
 
 	/// <summary>Runs the handshake, once.
-	/// Canceling it gives it up and tells the peer (<see cref="Abandon" />).</summary>
+	/// Canceling it gives it up and tells the peer (<see cref="Abandon" />), or completes it once the engine completed the handshake (<see cref="Cancel" />).</summary>
 	//= 9846-6.1-3 9846-6.1-7 9846-E.1-4
 	public ValueTask HandshakeAsync(CancellationToken cancellationToken)
 	{
@@ -291,7 +291,7 @@ internal abstract class Connection : IOperationOwner
 		}
 
 		// The transport's cancellation handlers run in the background, which observes what they throw, and disposing waits for them at most ClosingTimeout.
-		// They run before the transport is stopped, which would end what they wait for and unregister them, and those registered without an ExecutionContext of their own in none of the disposal's.
+		// Only then is the transport stopped, which would end what they wait for and unregister them; those registered without an ExecutionContext of their own run in none of the disposal's.
 		Task canceled = ExecutionFlow.Suppressed(static lifetime => lifetime.CancelAsync(), _lifetime);
 		ApplicationCall.Observe(canceled);
 		await canceled.WaitAsync(ClosingTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

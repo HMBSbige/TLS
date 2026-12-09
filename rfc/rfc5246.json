@@ -559,7 +559,7 @@
 			"applies": "both",
 			"note": [
 				"After a fatal alert of the peer, no alert is sent back; invalid records silently discarded as RFC 6347 says do not count.",
-				"`DtlsTransport` sends the alert of a failed session before the failure ends the connection (`Rfc9853ReturnRoutabilityConformanceTests.ChallengeOfTheTransportsOwnCheckThatTheSessionFailsToSeal_EndsTheConnectionAfterItsAlertWentOut`)."
+				"`DtlsTransport` sends the alert of a failed session without another call of the application, though the failure may reach the caller first (`TransportHandshakeTests.ServerFailure_ReachesTheClientAsAnAlert`)."
 			],
 			"tls": {
 				"note": [

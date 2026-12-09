@@ -40,9 +40,9 @@ public sealed class DtlsListenerOptions
 	/// </para>
 	/// <para>
 	/// It also bounds the failed connections that answer their client with their alert.
-	/// Once a connection whose session failed with an alert ends, by its handshake failing or the application disposing it, the listener answers the client's repeated records with that alert for three retransmission timeouts and at most a minute (RFC 9147, Section 5.10).
+	/// Once a connection whose session failed with an alert ends, by its handshake failing or the application disposing it, the listener answers the client's repeated records with that alert until three retransmission timeouts, at most a minute, passed since the failure (RFC 9147, Section 5.10).
 	/// It releases the transport at once and keeps only the alert, the connection's addresses and connection IDs, and a timer.
-	/// One that fails beyond this many is released without answering again, as its alert went out once already.
+	/// One that fails beyond this many is released without answering again.
 	/// </para>
 	/// </remarks>
 	public int MaxPendingHandshakes { get; set; } = 1024;

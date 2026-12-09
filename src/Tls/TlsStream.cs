@@ -32,12 +32,12 @@ namespace Tls;
 /// Canceling a read leaves the connection usable.
 /// Canceling a partially sealed write ends the write side without close_notify, so the peer can detect truncation.
 /// Later writes throw <see cref="IOException" /> with the cancellation as its inner exception.
-/// Canceling an active <see cref="HandshakeAsync" /> abandons the handshake and attempts to send user_canceled and close_notify (RFC 9846, Section 6.1).
+/// Canceling an active <see cref="HandshakeAsync" /> abandons the handshake and attempts to send user_canceled and close_notify (RFC 9846, Section 6.1); once the handshake is complete but for the sending of its last messages, canceling completes the call, and the connection is open.
 /// Canceling <see cref="NegotiateClientCertificateAsync" /> closes the connection.
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Every pending and later call throws it, except that reads first return the data that came before.
+/// Pending calls and later reads, writes, shutdowns and negotiations throw it, except that reads first return the data that came before.
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
 /// The engine logs each alert that it queues or receives.
 /// </para>

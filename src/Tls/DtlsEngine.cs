@@ -1,6 +1,6 @@
 namespace Tls;
 
-/// <summary>Caller-driven DTLS state machine that performs no I/O and starts no timers.</summary>
+/// <summary>Caller-driven DTLS state machine that performs no I/O and starts no timers for the session.</summary>
 /// <remarks>
 /// <para>
 /// The call order, failure and reentrancy rules of <see cref="TlsEngineBase" /> apply.

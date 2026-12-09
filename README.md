@@ -10,7 +10,7 @@ A fully managed TLS and DTLS library for .NET.
 | --- | --- |
 | Protocols | TLS 1.2, TLS 1.3, DTLS 1.2, DTLS 1.3 |
 | Transports | `TlsStream` (over a `Stream`), `TlsPipe` (over an `IDuplexPipe`), `DtlsTransport` (over UDP or any `IDatagramTransport`), `DtlsListener` (many DTLS clients on one socket) |
-| Sans-IO | `TlsEngine` and `DtlsEngine`: state machines that do no I/O and start no timers |
+| Sans-IO | `TlsEngine` and `DtlsEngine`: state machines that do no I/O and start no timers for the session |
 | Authentication | X.509 certificates, raw public keys (RFC 7250), external PSKs (with the RFC 9258 importer), client certificates, post-handshake client authentication in 1.3 |
 | Key exchange | X25519, X448, P-256, P-384, P-521, and the post-quantum hybrids X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 |
 | Resumption | Tickets, 1.2 session IDs, ticket keys shared across servers, a pluggable session store |
@@ -76,7 +76,7 @@ finally
 }
 ```
 
-The pipe reads from the transport only when the application reads, so keep a read pending. Completing `Output` sends close_notify.
+After the handshake, the pipe reads from the transport only while the application reads or a client certificate negotiation runs, so keep a read pending. Completing `Output` sends close_notify.
 
 ### DTLS client
 
@@ -243,14 +243,14 @@ TlsClientOptions options = new()
 ### Other options
 
 - **Keying material**: `ExportKeyingMaterial` derives exporter output (RFC 5705, RFC 9846).
-- **Logging**: set `LoggerFactory` in the options. The library never logs keys, PSK identities, certificates or server names.
+- **Logging**: set `LoggerFactory` in the options. The library's own events and exception messages carry no keys, PSK identities, certificates or server names; what an application callback throws is logged as it is.
 - **Timeouts**: a DTLS handshake fails after `DtlsEngineOptions.HandshakeTimeout`. TLS has no handshake timeout: use the cancellation token.
 - **Load balancers**: a connection stays on the server that created it. `DtlsListenerOptions.ConnectionIdGenerator` encodes routing data into connection IDs.
 
 ## Behavior
 
-- **Closing**: `ShutdownAsync` sends close_notify. Disposing sends it too if it was not sent.
-- **Failures**: a failure ends the connection, and every pending and later call throws it. A transport failure surfaces as an `IOException` with the transport's exception inside.
+- **Closing**: `ShutdownAsync` sends close_notify. Disposing sends it too if it was not sent, unless the write side ended without it: after a failure, a TLS write canceled partway, or a pipe's `Output` completed with an exception.
+- **Failures**: a failure ends the connection. Pending calls and later reads, writes and shutdowns throw it, except that reads first return what arrived before it. A transport failure surfaces as an `IOException` with the transport's exception inside.
 - **Cancellation**: canceling a TLS read leaves the connection as it is. Canceling a TLS write once part of it was sealed ends the write side.
 - **Callbacks**: the transports run the validator, with `RawPublicKeyValidationCallback` and `SignedCertificateTimestampValidationCallback`, the selector, the PSK resolver and the session store on the thread pool. An exception from the validator, those callbacks, the selector or the PSK resolver fails the handshake and is rethrown, a `CryptographicException` of the validator or those callbacks as a `TlsException`. A session store that fails or times out is logged instead: a lookup falls back to a full handshake, and a write is given up, an invalidation after two retries, though a write that timed out may still take effect in the store.
 - **Reentrancy**: code that the library runs inside a call (clock, logger, transport) must not call methods of the same object that change state, or make a blocking call on any connection.

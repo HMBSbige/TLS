@@ -44,12 +44,12 @@ namespace Tls;
 /// </para>
 /// <para>
 /// A token canceled before a call cancels it with no effect.
-/// Canceling an active <see cref="HandshakeAsync" /> abandons the handshake and attempts to send user_canceled and close_notify (RFC 9846, Section 6.1).
+/// Canceling an active <see cref="HandshakeAsync" /> abandons the handshake and attempts to send user_canceled and close_notify (RFC 9846, Section 6.1); once the handshake is complete but for the sending of its last messages, canceling completes the call, and the connection is open.
 /// Canceling <see cref="NegotiateClientCertificateAsync" /> closes the connection.
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Every pending and later call throws it, except that reads first return the data that came before.
+/// Pending calls and later reads, flushes and negotiations throw it, except that reads first return the data that came before, and the end of the data once the peer's close_notify arrived.
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
 /// </para>
 /// <para>

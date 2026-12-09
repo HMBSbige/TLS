@@ -24,7 +24,7 @@ namespace Tls;
 /// </para>
 /// <para>
 /// The listener creates no engine or handshake for a client until a cookie verifies its address (RFC 9147, Sections 5.1 and 11), so spoofed ClientHellos make it hold no session.
-/// Before verification, <see cref="DtlsClientHelloAssembler" /> buffers at most one fragmented ClientHello per address for 3 seconds, up to 256 addresses and about 5 MB in total.
+/// Before verification, <see cref="DtlsClientHelloAssembler" /> buffers at most one fragmented ClientHello per address, which its fragments complete within 3 seconds of the first, up to 256 addresses and about 5 MB in total.
 /// </para>
 /// <para>
 /// With Encrypted Client Hello, the HelloRetryRequest cookie belongs to the second ClientHelloInner, and RFC 9849, Section 6.1.5 lets a client omit it from the second ClientHelloOuter.

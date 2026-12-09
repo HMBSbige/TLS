@@ -4,7 +4,7 @@ This document gives the decisions that span the library: its shape, and what it 
 
 ## Principles
 
-1. **Sans-IO core.** An engine (`TlsEngine`, `DtlsEngine`) is a state machine that the caller drives: it does no I/O and starts no timers. Where the application must decide something, the engine returns a pause status and waits, rather than call back. The transports (`TlsStream`, `TlsPipe`, `DtlsTransport`, `DtlsListener`) drive it.
+1. **Sans-IO core.** An engine (`TlsEngine`, `DtlsEngine`) is a state machine that the caller drives: it does no I/O and starts no timers for the session. Where the application must decide something, the engine returns a pause status and waits, rather than call back. The transports (`TlsStream`, `TlsPipe`, `DtlsTransport`, `DtlsListener`) drive it.
 2. **Datagrams are first-class, not adapted from TLS.** Input is consumed at record boundaries, application data is encrypted and decrypted in the caller's buffers, and only handshake flights are kept, for retransmission.
 3. **Secure by default; weaker choices are explicit.** CCM_8, PSK without forward secrecy, short PSKs, the ShangMi suites and legacy RSA client signatures each need an option, and raw public keys need a validation callback.
 4. **Advertise only what is implemented.** RFC 9846, Section 9.3 requires a client to support everything it advertises, so lists take enums of what the library implements, and a ClientHello carries no raw extension and cannot imitate a browser's.
@@ -40,7 +40,7 @@ Tls.Crypto             key schedule, key shares, record ciphers, HPKE
 draft-ietf-tls-rfc9147bis adopts the errata of RFC 9147, and the library follows it where it changes behavior; `rfc/rfc9147.json` lists each case.
 
 - **Why**: the working group adopted the errata. All but erratum 8067 are stricter for senders, so what the library sends meets RFC 9147 except the session ID of a ClientHello that resumes a DTLS 1.2 ticket session (9147-5.3-3).
-- **The cost**: a post-handshake message that arises during a KeyUpdate waits until the KeyUpdate takes effect, one round trip later. A peer that sends a post-handshake message after its own KeyUpdate in the same epoch loses the connection with unexpected_message, which can happen only in the round trip in which its KeyUpdate is unacknowledged.
+- **The cost**: a post-handshake message that arises during a KeyUpdate waits until the KeyUpdate takes effect, once it is acknowledged. A peer that sends a post-handshake message after its own KeyUpdate in the same epoch loses the connection with unexpected_message, which can happen only while its KeyUpdate is unacknowledged.
 
 ## Algorithms
 

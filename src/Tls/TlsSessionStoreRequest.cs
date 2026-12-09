@@ -12,7 +12,7 @@ public enum TlsSessionStoreOperation
 
 /// <summary>
 /// A write that a server engine asks of its session store.
-/// TlsStream, TlsPipe, DtlsTransport and DtlsListener execute these requests in order.
+/// TlsStream, TlsPipe, DtlsTransport and DtlsListener start these requests in order, each once the one before it ended or timed out (<see cref="ITlsSessionStore" />).
 /// Direct engine callers drain and execute requests in order with <see cref="TlsEngineBase.TryTakeSessionStoreRequest" />, including after failure or disposal.
 /// </summary>
 public sealed class TlsSessionStoreRequest
