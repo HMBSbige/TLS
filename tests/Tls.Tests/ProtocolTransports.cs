@@ -570,7 +570,24 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 		}
 	}
 
-	/// <summary>Simulates a stalled reader by blocking subsequent sends until cancellation.</summary>
+	/// <summary>Lets the sends that <see cref="HangSends" /> holds go, and those after them.</summary>
+	public void ReleaseSends()
+	{
+		if (_endable is { } endable)
+		{
+			endable.ReleaseSends();
+		}
+		else if (_pipe is { } pipe)
+		{
+			pipe.ReleaseWrites();
+		}
+		else
+		{
+			(InnerStream ?? throw new InvalidOperationException("No inner stream.")).ReleaseWrites();
+		}
+	}
+
+	/// <summary>Simulates a stalled reader by blocking subsequent sends until cancellation or <see cref="ReleaseSends" />.</summary>
 	public void HangSends()
 	{
 		if (_endable is { } endable)

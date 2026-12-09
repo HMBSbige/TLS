@@ -75,10 +75,17 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 		_output.Fails = true;
 	}
 
-	/// <summary>Blocks subsequent flushes until cancellation or disposal to simulate a stalled reader.</summary>
+	/// <summary>Blocks subsequent flushes until cancellation, disposal or <see cref="ReleaseWrites" /> to simulate a stalled reader.</summary>
 	public void HangWrites()
 	{
 		_output.Hangs = true;
+	}
+
+	/// <summary>Lets the flushes that <see cref="HangWrites" /> holds go, and those after them.</summary>
+	public void ReleaseWrites()
+	{
+		_output.Hangs = false;
+		_output.Released.TrySetResult();
 	}
 
 	/// <summary>
@@ -196,6 +203,8 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 		public volatile bool Fails;
 		public volatile bool Hangs;
 
+		public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
 		public Func<CancellationToken, Exception>? CutNext;
 
 		public MemoryDuplexPipe? Peer { get; set; }
@@ -264,7 +273,7 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 						return new FlushResult(isCanceled: true, isCompleted: false);
 					}
 
-					await Task.Delay(Timeout.Infinite, either.Token);
+					await Released.Task.WaitAsync(either.Token);
 				}
 				catch (OperationCanceledException) when (Interlocked.Exchange(ref _flushCanceled, 0) is 1 && !cancellationToken.IsCancellationRequested)
 				{

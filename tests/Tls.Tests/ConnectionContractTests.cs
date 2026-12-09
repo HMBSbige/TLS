@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Security.Cryptography;
 using TUnit.Assertions.Enums;
 
@@ -168,6 +169,141 @@ public partial class ConnectionContractTests : DtlsTestBase
 		await Assert.That(firstWaits).IsTrue();
 		await Assert.That(second?.GetType()).IsEqualTo(protocol.IsPipe ? typeof(InvalidOperationException) : typeof(NotSupportedException));
 		await Assert.That(held).IsAssignableTo<ObjectDisposedException>();
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task SecondShutdownWhileOneWaitsForTheTransport_IsRefused(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		// DTLS 1.2, whose client has nothing else to send once its handshake is done, on a clock that stands still: the datagram that the transport holds is the close_notify.
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, ProtocolTransports.StillClock(protocol));
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		Task closeNotifySealed = CloseNotifySealedAsync(transports.Client);
+		transports.Client.HangSends();
+
+		Task first = transports.Client.ShutdownAsync(timeout.Token);
+		await closeNotifySealed.WaitAsync(timeout.Token);
+		Exception? second = await ProtocolTransports.CaptureAsync(transports.Client.ShutdownAsync(timeout.Token));
+		bool firstWaits = !first.IsCompleted;
+		transports.Client.ReleaseSends();
+		await first.WaitAsync(timeout.Token);
+		int end = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
+
+		// One shutdown at a time, also once close_notify is sealed and only the transport is waited for: the first waits on, until the transport took it.
+		await Assert.That(second).IsTypeOf<NotSupportedException>();
+		await Assert.That(firstWaits).IsTrue();
+		await Assert.That(end).IsEqualTo(-1);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task ShutdownAfterOneCanceledWithItsCloseNotifySealed_WaitsForTheTransportToTakeIt(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		// As above, the datagram that the transport holds is the close_notify.
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, ProtocolTransports.StillClock(protocol));
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		using CancellationTokenSource giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		Task closeNotifySealed = CloseNotifySealedAsync(transports.Client);
+		transports.Client.HangSends();
+
+		Task<Exception?> first = ProtocolTransports.CaptureAsync(transports.Client.ShutdownAsync(giveUp.Token));
+		await closeNotifySealed.WaitAsync(timeout.Token);
+		await giveUp.CancelAsync();
+		Exception? canceled = await first.WaitAsync(timeout.Token);
+		Task second = transports.Client.ShutdownAsync(timeout.Token);
+		bool secondWaits = !second.IsCompleted;
+		transports.Client.ReleaseSends();
+		await second.WaitAsync(timeout.Token);
+		int end = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
+
+		// The cancellation came too late to withdraw the close_notify, which is on its way: the next shutdown completes once the transport took it, not while the transport still holds it.
+		await Assert.That(canceled is OperationCanceledException).IsTrue();
+		await Assert.That(secondWaits).IsTrue();
+		await Assert.That(end).IsEqualTo(-1);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.TlsPipe12, false)]
+	[Arguments(TestProtocol.TlsPipe12, true)]
+	[Arguments(TestProtocol.TlsPipe13, false)]
+	[Arguments(TestProtocol.TlsPipe13, true)]
+	public async Task CompleteAsyncOfAPipesOutputThatAnEarlierCompletionClosed_WaitsForTheTransportToTakeCloseNotify(TestProtocol protocol, bool firstWaits, CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		PipeWriter output = (transports.Client.Pipe ?? throw new InvalidOperationException("No TlsPipe.")).Output;
+		Task closeNotifySealed = CloseNotifySealedAsync(transports.Client);
+		transports.Client.HangSends();
+
+		Task? first = null;
+		if (firstWaits)
+		{
+			first = output.CompleteAsync().AsTask();
+		}
+		else
+		{
+			// The test is of the synchronous Complete too, which does not wait.
+#pragma warning disable CA1849
+			output.Complete();
+#pragma warning restore CA1849
+		}
+
+		await closeNotifySealed.WaitAsync(timeout.Token);
+		Task again = output.CompleteAsync().AsTask();
+		bool waits = !again.IsCompleted && first is not { IsCompleted: true };
+		transports.Client.ReleaseSends();
+		await again.WaitAsync(timeout.Token);
+		await (first ?? Task.CompletedTask).WaitAsync(timeout.Token);
+		int end = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
+
+		// Completing a PipeWriter again is no error, so each CompleteAsync waits for the one close_notify, whichever completion asked for it, until the transport took it.
+		await Assert.That(waits).IsTrue();
+		await Assert.That(end).IsEqualTo(-1);
+	}
+
+	[Test]
+	[NotInParallel]
+	public async Task CompleteAsyncOfAPipesOutputLeftUnawaited_LeavesNoExceptionUnobserved_WhenDisposingEndsIt(CancellationToken cancellationToken)
+	{
+		(Exception? error, Exception[] unobserved) = await TransportLifecycleTests.UnobservedAsync(async () =>
+		{
+			(WeakReference<TlsPipe> pipe, Exception? thrown) = await CompleteAndDisposeAsync(cancellationToken);
+			// The pipe goes, and with it the wait that its completions share.
+			await CollectAsync(() => pipe.TryGetTarget(out _), cancellationToken);
+			return thrown;
+		}, static exception => exception is ObjectDisposedException disposed && disposed.ObjectName == typeof(TlsPipe).FullName);
+
+		// The wait that the completions share is a task of the pipe's own, whose failure the pipe observes, as nobody need await a completion.
+		await Assert.That(error).IsNull();
+		await Assert.That(unobserved).IsEmpty();
+	}
+
+	/// <summary>Disposes a pipe whose output was completed without awaiting the completion, which waits for a transport that takes nothing, and returns what disposing throws.</summary>
+	private async Task<(WeakReference<TlsPipe> Pipe, Exception? Thrown)> CompleteAndDisposeAsync(CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.TlsPipe13, ClientOptions(TestProtocol.TlsPipe13), ServerOptions(), cancellationToken);
+		TlsPipe pipe = transports.Client.Pipe ?? throw new InvalidOperationException("No TlsPipe.");
+		transports.Client.HangSends();
+		_ = pipe.Output.CompleteAsync();
+		return (new WeakReference<TlsPipe>(pipe), await ProtocolTransports.CaptureAsync(pipe.DisposeAsync().AsTask()));
+	}
+
+	/// <summary>Completes once <paramref name="end" /> sealed its close_notify, after which only its transport is waited for.</summary>
+	private static Task CloseNotifySealedAsync(ProtocolTransport end)
+	{
+		TaskCompletionSource closeNotifySealed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		end.AlertSent += (_, alert) =>
+		{
+			if (alert.Description is TlsAlertDescription.CloseNotify)
+			{
+				closeNotifySealed.TrySetResult();
+			}
+		};
+		return closeNotifySealed.Task;
 	}
 
 	/// <summary>Sends <paramref name="data" />: in one write over TLS, and over DTLS in messages as long as one send takes.</summary>

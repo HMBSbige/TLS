@@ -439,6 +439,7 @@ internal sealed class EndableTransport(IDatagramTransport inner) : IDatagramTran
 	private readonly CancellationTokenSource _ended = new();
 	private Exception? _failure;
 	private volatile Exception? _sendFailure;
+	private readonly TaskCompletionSource _sendsReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private volatile bool _sendsHang;
 	private volatile bool _sendsDropped;
 	private Func<CancellationToken, Exception>? _nextSendFailure;
@@ -468,10 +469,17 @@ internal sealed class EndableTransport(IDatagramTransport inner) : IDatagramTran
 		Volatile.Write(ref _nextSendFailure, failure);
 	}
 
-	/// <summary>Holds the sends from now on until they are canceled, as those of a transport whose buffers are full.</summary>
+	/// <summary>Holds the sends from now on until they are canceled or <see cref="ReleaseSends" /> lets them go, as those of a transport whose buffers are full.</summary>
 	public void HangSends()
 	{
 		_sendsHang = true;
+	}
+
+	/// <summary>Lets the sends that <see cref="HangSends" /> holds go, and those after them.</summary>
+	public void ReleaseSends()
+	{
+		_sendsHang = false;
+		_sendsReleased.TrySetResult();
 	}
 
 	/// <summary>
@@ -508,10 +516,16 @@ internal sealed class EndableTransport(IDatagramTransport inner) : IDatagramTran
 	{
 		return Interlocked.Exchange(ref _nextSendHang, null) is { } hang ? HangOnceAsync(hang, cancellationToken)
 			: Interlocked.Exchange(ref _nextSendFailure, null) is { } next ? ValueTask.FromException(next(cancellationToken))
-			: _sendsHang ? new ValueTask(Task.Delay(Timeout.Infinite, cancellationToken))
+			: _sendsHang ? HangAsync(datagram, cancellationToken)
 			: _sendFailure is { } failure ? ValueTask.FromException(failure)
 			: _sendsDropped ? ValueTask.CompletedTask
 			: inner.SendAsync(datagram, cancellationToken);
+	}
+
+	private async ValueTask HangAsync(ReadOnlyMemory<byte> datagram, CancellationToken cancellationToken)
+	{
+		await _sendsReleased.Task.WaitAsync(cancellationToken);
+		await inner.SendAsync(datagram, cancellationToken);
 	}
 
 	private static async ValueTask HangOnceAsync(SendHang hang, CancellationToken cancellationToken)

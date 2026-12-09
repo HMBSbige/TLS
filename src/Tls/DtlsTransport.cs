@@ -285,7 +285,8 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 	/// <summary>
 	/// Sends close_notify after the messages sent before it, and completes once the inner transport took it.
 	/// Receiving goes on until the peer's close_notify.
-	/// Canceling before close_notify is sealed leaves the write side open.
+	/// Canceling before close_notify is sealed leaves the write side open; a call after a later cancellation waits for the close_notify that is on its way.
+	/// Once the write side closed, a call completes at once.
 	/// </summary>
 	/// <exception cref="SocketException">The path refused the datagram as too big (<see cref="SocketError.MessageSize" />), which loses close_notify; the write side stays closed.</exception>
 	/// <exception cref="NotSupportedException">A shutdown is already in progress.</exception>

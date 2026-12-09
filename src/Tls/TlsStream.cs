@@ -167,7 +167,8 @@ public sealed class TlsStream : Stream
 	/// <summary>
 	/// Sends close_notify after what was written, and completes once the inner stream took it.
 	/// Reading goes on until the peer's close_notify.
-	/// Canceling before close_notify was sealed leaves the write side open.
+	/// Canceling before close_notify was sealed leaves the write side open; a call after a later cancellation waits for the close_notify that is on its way.
+	/// Once the write side closed, a call completes at once.
 	/// </summary>
 	/// <exception cref="NotSupportedException">A write or shutdown is already in progress.</exception>
 	public ValueTask ShutdownAsync(CancellationToken cancellationToken = default)

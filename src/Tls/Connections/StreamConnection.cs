@@ -66,7 +66,7 @@ internal abstract class StreamConnection : Connection
 
 	private Closure _closure;
 
-	/// <summary>Whether the last fill sealed close_notify, which the shutdown waits to be flushed.</summary>
+	/// <summary>Whether close_notify was sealed into a flush that has not ended, which the shutdown waits for.</summary>
 	private bool _closureSealed;
 
 	/// <summary>This end's close_notify was sealed, after which nothing more is written.</summary>
@@ -149,11 +149,16 @@ internal abstract class StreamConnection : Connection
 		action(_engine.Core);
 	}
 
+	/// <summary>Whether this end's close_notify is on its way: asked for, or sealed into a flush that has not ended.</summary>
+	protected bool IsClosing => State is ConnectionState.Open && (_closure is Closure.CloseNotify || _closureSealed);
+
 	/// <summary>
 	/// Sends close_notify after what was written, and completes once the transport took it.
+	/// A close_notify on its way that no call waits for, as after a call that was canceled once it was sealed, is waited for too; once the write side closed, a call completes at once.
 	/// Reading goes on until the peer's close_notify.
 	/// Canceling before close_notify was sealed leaves the write side open.
 	/// </summary>
+	/// <exception cref="NotSupportedException">Another call waits for the close_notify.</exception>
 	//= 5246-7.2.1-2 9846-6.1-7
 	public ValueTask CloseAsync(CancellationToken cancellationToken)
 	{
@@ -170,14 +175,23 @@ internal abstract class StreamConnection : Connection
 			return ValueTask.FromCanceled(cancellationToken);
 		}
 
-		if (Terminal is null && (_writeClosed || PeerReadsNoMore))
+		if (Terminal is { } terminal)
 		{
-			return default;
+			return ValueTask.FromException(terminal);
 		}
 
-		if (WriteFailure() is { } failure)
+		bool sealedBefore = _closureSealed;
+		if (!sealedBefore)
 		{
-			return ValueTask.FromException(failure);
+			if (_writeClosed || PeerReadsNoMore)
+			{
+				return default;
+			}
+
+			if (WriteFailure() is { } failure)
+			{
+				return ValueTask.FromException(failure);
+			}
 		}
 
 		if (!_shutdown.TryRent())
@@ -187,8 +201,12 @@ internal abstract class StreamConnection : Connection
 
 		_shutdown.Park(cancellationToken);
 		_shutdown.RegisterCancellation();
-		RequestClose();
-		WakeOutbound(step);
+		if (!sealedBefore)
+		{
+			RequestClose();
+			WakeOutbound(step);
+		}
+
 		return _shutdown.AsValueTask;
 	}
 
@@ -203,7 +221,7 @@ internal abstract class StreamConnection : Connection
 	}
 
 	/// <summary>
-	/// Ends the write side with <paramref name="reason" />: nothing more of the application's goes out, not even close_notify, so the peer sees a truncation.
+	/// Ends the write side with <paramref name="reason" />: nothing more of the application's goes out, nor close_notify once the handshake completed, so the peer sees a truncation.
 	/// A shutdown whose close_notify is not sealed yet throws; reads go on.
 	/// </summary>
 	public void AbortWrites(in Step step, Exception reason)

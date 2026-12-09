@@ -21,6 +21,7 @@ internal sealed class MemoryDuplexStream : Stream
 	private byte[] _current = [];
 	private int _offset;
 	private bool _disposed;
+	private readonly TaskCompletionSource _writesReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private volatile bool _writesFail;
 	private volatile bool _writesHang;
 	private Func<CancellationToken, Exception>? _cutNextWrite;
@@ -54,10 +55,17 @@ internal sealed class MemoryDuplexStream : Stream
 		_writesFail = true;
 	}
 
-	/// <summary>Blocks subsequent writes until cancellation or disposal to simulate a stalled reader.</summary>
+	/// <summary>Blocks subsequent writes until cancellation, disposal or <see cref="ReleaseWrites" /> to simulate a stalled reader.</summary>
 	public void HangWrites()
 	{
 		_writesHang = true;
+	}
+
+	/// <summary>Lets the asynchronous writes that <see cref="HangWrites" /> holds go, and the writes after them.</summary>
+	public void ReleaseWrites()
+	{
+		_writesHang = false;
+		_writesReleased.TrySetResult();
 	}
 
 	/// <summary>
@@ -242,19 +250,20 @@ internal sealed class MemoryDuplexStream : Stream
 
 		if (_writesHang)
 		{
-			return HangAsync(cancellationToken);
+			return HangAsync(buffer, cancellationToken);
 		}
 
 		Write(buffer.Span, cancellationToken);
 		return ValueTask.CompletedTask;
 	}
 
-	private async ValueTask HangAsync(CancellationToken cancellationToken)
+	private async ValueTask HangAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
 	{
 		using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closed.Token);
 		try
 		{
-			await Task.Delay(Timeout.Infinite, either.Token);
+			await _writesReleased.Task.WaitAsync(either.Token);
+			Write(buffer.Span, cancellationToken);
 		}
 		catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
 		{

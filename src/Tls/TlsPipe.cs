@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipelines;
 using System.Security.Cryptography;
 using Tls.Connections;
+using Tls.Engine;
 using Tls.Records;
 
 namespace Tls;
@@ -30,9 +31,9 @@ namespace Tls;
 /// </para>
 /// <para>
 /// Completing <see cref="Output" /> flushes what was written and then sends close_notify.
-/// <see cref="PipeWriter.CompleteAsync" /> completes once the transport took it.
-/// <see cref="PipeWriter.Complete" /> sends it in the background, and disposing waits for it at most a second.
-/// Completing with an exception ends the write side instead: nothing more goes out, not even close_notify, so the peer sees a truncation rather than the end of a failed response.
+/// <see cref="PipeWriter.CompleteAsync" /> completes once the transport took it, also when an earlier completion asked for it.
+/// <see cref="PipeWriter.Complete" /> does not wait for the transport, and disposing waits for it at most a second.
+/// Completing with an exception ends the write side instead: nothing more of the application's goes out, nor close_notify once the handshake completed, so the peer sees a truncation rather than the end of a failed response.
 /// </para>
 /// <para>
 /// Cancellation of a pending flush stops the wait and leaves committed bytes queued for transmission.
@@ -731,6 +732,9 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 			private bool _completed;
 			private bool _cancelRequested;
 
+			/// <summary>The wait of CompleteAsync for the transport to take close_notify, which every CompleteAsync during it shares.</summary>
+			private Task? _closing;
+
 			public int BlocksHeld
 			{
 				get
@@ -863,8 +867,8 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 			}
 
 			/// <summary>
-			/// Without an exception, flushes what was written and sends close_notify in the background.
-			/// With one, ends the write side: nothing more goes out, not even close_notify, so the peer sees a truncation.
+			/// Without an exception, flushes what was written and sends close_notify, without waiting for the transport to take it.
+			/// With one, ends the write side: nothing more of the application's goes out, nor close_notify once the handshake completed, so the peer sees a truncation.
 			/// </summary>
 			public override void Complete(Exception? exception = null)
 			{
@@ -877,17 +881,37 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 
 			/// <summary>
 			/// Uses the same completion rules as <see cref="Complete" />.
-			/// Normal completion waits for the transport to accept close_notify and propagates any send failure.
+			/// Without an exception, it waits for the transport to take close_notify and throws the failure of the send, also when an earlier completion asked for the close_notify that is still on its way.
 			/// </summary>
 			public override ValueTask CompleteAsync(Exception? exception = null)
 			{
 				using Step step = core.Gate.Enter();
-				if (BeginComplete(step, exception))
+				bool closes = BeginComplete(step, exception);
+				if (exception is not null)
 				{
-					return core.Close(step, CancellationToken.None);
+					return default;
 				}
 
-				return exception is null && core.Terminal is { } terminal ? ValueTask.FromException(terminal) : default;
+				if (_closing is { IsCompleted: false } closing)
+				{
+					return new ValueTask(closing);
+				}
+
+				if (!closes && !core.IsClosing)
+				{
+					return core.Terminal is { } terminal ? ValueTask.FromException(terminal) : default;
+				}
+
+				ValueTask close = core.Close(step, CancellationToken.None);
+				if (close.IsCompleted)
+				{
+					return close;
+				}
+
+				// A task, as the calls that come while it waits await it too; observed, as a caller may leave a completion unawaited.
+				_closing = close.AsTask();
+				ApplicationCall.Observe(_closing);
+				return new ValueTask(_closing);
 			}
 
 			public bool Cancel(in Step step, Operation operation)

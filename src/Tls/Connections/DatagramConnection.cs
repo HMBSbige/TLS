@@ -74,6 +74,9 @@ internal sealed partial class DatagramConnection : Connection
 	private SocketAddress? _currentDestination;
 	private Outgoing _currentKind;
 
+	/// <summary>Whether the path has yet to take the datagram of the closure that was sealed.</summary>
+	private bool IsClosureWithPath => _currentKind is Outgoing.Closure && !_currentData.IsEmpty;
+
 	/// <summary>The send currently owned by the outbound pump, or null after caller cancellation.</summary>
 	private Call<bool, ReadOnlyMemory<byte>>? _inFlight;
 
@@ -259,7 +262,8 @@ internal sealed partial class DatagramConnection : Connection
 	}
 
 	/// <summary>Queues close_notify after pending messages, and completes once the path took it, or throws the error of a path that refused it as too big (<see cref="SocketError.MessageSize" />).
-	/// Cancellation can withdraw the closure only before it is sealed.</summary>
+	/// Cancellation can withdraw the closure only before it is sealed; a call that finds the sealed close_notify still with the path, and no call waiting for it, waits for it too.</summary>
+	/// <exception cref="NotSupportedException">Another call waits for the close_notify.</exception>
 	//= 9147-4.4-8 9846-6.1-6
 	public ValueTask ShutdownAsync(CancellationToken cancellationToken)
 	{
@@ -275,7 +279,7 @@ internal sealed partial class DatagramConnection : Connection
 			return ValueTask.FromException(terminal);
 		}
 
-		if (_writeClosed)
+		if (_writeClosed && !IsClosureWithPath)
 		{
 			return default;
 		}
@@ -286,13 +290,17 @@ internal sealed partial class DatagramConnection : Connection
 		}
 
 		_shutdown.Park(cancellationToken);
-		if (_closure is not Closure.AbandonNegotiation)
+		if (!_writeClosed)
 		{
-			// The closure of a negotiation that was ended seals the same close_notify, and the failure after it ends the shutdown.
-			_closure = Closure.CloseNotify;
+			if (_closure is not Closure.AbandonNegotiation)
+			{
+				// The closure of a negotiation that was ended seals the same close_notify, and the failure after it ends the shutdown.
+				_closure = Closure.CloseNotify;
+			}
+
+			Send(step);
 		}
 
-		Send(step);
 		_shutdown.RegisterCancellation();
 		return _shutdown.AsValueTask;
 	}
