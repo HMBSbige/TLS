@@ -30,8 +30,8 @@ namespace Tls;
 /// A read throws an <see cref="IOException" /> when the transport ends without one, so a truncation never passes for the end of the data (RFC 9846, Section 6.1).
 /// </para>
 /// <para>
-/// Completing <see cref="Output" /> flushes what was written and then sends close_notify.
-/// <see cref="PipeWriter.CompleteAsync" /> completes once the transport took it, also when an earlier completion asked for it.
+/// Completing <see cref="Output" /> flushes what was written and then sends close_notify; a completion before the handshake completes sends it after the handshake's last messages.
+/// <see cref="PipeWriter.CompleteAsync" /> completes once the transport took it, also when an earlier completion asked for it, but before the handshake completes it returns at once.
 /// <see cref="PipeWriter.Complete" /> does not wait for the transport, and disposing waits for it at most a second.
 /// Completing with an exception ends the write side instead: nothing more of the application's goes out, nor close_notify once the handshake completed, so the peer sees a truncation rather than the end of a failed response.
 /// </para>
@@ -874,7 +874,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 			}
 
 			/// <summary>
-			/// Without an exception, flushes what was written and sends close_notify, without waiting for the transport to take it.
+			/// Without an exception, flushes what was written and sends close_notify, without waiting for the transport to take it; before the handshake completed, close_notify follows the handshake's last messages.
 			/// With one, ends the write side: nothing more of the application's goes out, nor close_notify once the handshake completed, so the peer sees a truncation.
 			/// </summary>
 			public override void Complete(Exception? exception = null)
@@ -889,6 +889,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 			/// <summary>
 			/// Uses the same completion rules as <see cref="Complete" />.
 			/// Without an exception, it waits for the transport to take close_notify and throws the failure of the send, also when an earlier completion asked for the close_notify that is still on its way.
+			/// Before the handshake completed, it waits for neither the handshake nor its close_notify.
 			/// </summary>
 			public override ValueTask CompleteAsync(Exception? exception = null)
 			{
@@ -1161,7 +1162,10 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 				}
 			}
 
-			/// <summary>Completes the writer and returns whether pending data and close_notify must be sent.</summary>
+			/// <summary>
+			/// Completes the writer and returns whether pending data and close_notify must be sent.
+			/// Before the handshake completed, it asks for the close_notify itself and returns false.
+			/// </summary>
 			private bool BeginComplete(in Step step, Exception? exception)
 			{
 				if (_completed)
@@ -1182,6 +1186,12 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 				if (core.State is not ConnectionState.Open || core.Terminal is not null || core.PeerReadsNoMore)
 				{
 					DropWritten();
+					if (core.State is ConnectionState.New or ConnectionState.Handshaking)
+					{
+						// Nothing can be written before the handshake completes, so close_notify alone follows it.
+						core.Close(step);
+					}
+
 					return false;
 				}
 

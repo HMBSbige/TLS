@@ -546,9 +546,11 @@ public class TlsPipeTests : ProtocolTestBase
 	}
 
 	[Test]
-	[Arguments(TestProtocol.TlsPipe12)]
-	[Arguments(TestProtocol.TlsPipe13)]
-	public async Task HandshakeGivenUpAfterTheOutputCompletedWithAnError_StillSendsUserCanceledAndCloseNotify(TestProtocol protocol, CancellationToken cancellationToken)
+	[Arguments(TestProtocol.TlsPipe12, false)]
+	[Arguments(TestProtocol.TlsPipe12, true)]
+	[Arguments(TestProtocol.TlsPipe13, false)]
+	[Arguments(TestProtocol.TlsPipe13, true)]
+	public async Task HandshakeGivenUpAfterTheOutputCompleted_SendsUserCanceledAndCloseNotifyOnce(TestProtocol protocol, bool withError, CancellationToken cancellationToken)
 	{
 		using TlsConfigurationBase configuration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
 		(MemoryDuplexPipe clientTransport, MemoryDuplexPipe serverTransport) = MemoryDuplexPipe.CreatePair();
@@ -561,8 +563,8 @@ public class TlsPipeTests : ProtocolTestBase
 			ReadResult hello = await serverTransport.Input.ReadAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 			serverTransport.Input.AdvanceTo(hello.Buffer.End);
 
-			// The output ends with an error before any data went out, so nothing is truncated and the handshake given up still tells the peer.
-			await pipe.Output.CompleteAsync(new IOException("The application gave up its output."));
+			// The output ends before any data went out, so nothing is truncated and the handshake given up still tells the peer; the close_notify that a completion without an error asked for is the one after user_canceled.
+			await pipe.Output.CompleteAsync(withError ? new IOException("The application gave up its output.") : null);
 			await giveUp.CancelAsync();
 			await Assert.That(async () => await handshake.WaitAsync(Patience, cancellationToken)).Throws<OperationCanceledException>();
 			await pipe.DisposeAsync();
@@ -572,6 +574,89 @@ public class TlsPipeTests : ProtocolTestBase
 				.Select(static record => (TlsAlertDescription)record.Payload[1]);
 			await Assert.That(string.Join(", ", alerts)).IsEqualTo("UserCanceled, CloseNotify");
 		}
+	}
+
+	[Test]
+	[Covers("9846-6.1-7")]
+	[Arguments(TestProtocol.TlsPipe12, false)]
+	[Arguments(TestProtocol.TlsPipe12, true)]
+	[Arguments(TestProtocol.TlsPipe13, false)]
+	[Arguments(TestProtocol.TlsPipe13, true)]
+	public async Task OutputCompletedBeforeOrDuringTheHandshake_SendsCloseNotifyAsTheHandshakeCompletes_WithoutCompleteAsyncWaitingForEither(TestProtocol protocol, bool during, CancellationToken cancellationToken)
+	{
+		await using Connection connection = new(protocol, ClientOptions(protocol), ServerOptions(), MemoryDuplexPipe.DefaultSegmentLength, null, null, null, null);
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		// During the handshake, the client waits for the server's answer to its ClientHello.
+		Task? clientHandshake = during ? connection.Client.HandshakeAsync(timeout.Token).AsTask() : null;
+		ValueTask completion = connection.Client.Output.CompleteAsync();
+		bool atOnce = completion.IsCompleted;
+		await completion;
+		await Task.WhenAll(clientHandshake ?? connection.Client.HandshakeAsync(timeout.Token).AsTask(), connection.Server.HandshakeAsync(timeout.Token).AsTask());
+		ReadResult end = await connection.Server.Input.ReadAsync(timeout.Token);
+		connection.Server.Input.AdvanceTo(end.Buffer.End);
+		await WriteAsync(connection.Server.Output, "late"u8.ToArray());
+		await connection.Server.Output.CompleteAsync();
+		(byte[] late, Exception? error) = await ReadToEndAsync(connection.Client.Input, timeout.Token);
+
+		// The close_notify goes out with the handshake's last messages, not once the client is disposed.
+		// In TLS 1.3 the client reads on what the server sends; in TLS 1.2 the server answered with a close_notify of its own (RFC 5246, Section 7.2.1).
+		await Assert.That(atOnce).IsTrue();
+		await Assert.That(end.IsCompleted).IsTrue();
+		await Assert.That(error).IsNull();
+		await Assert.That(Text(new ReadOnlySequence<byte>(late))).IsEqualTo(protocol is TestProtocol.TlsPipe13 ? "late" : "");
+	}
+
+	[Test]
+	[Arguments(TestProtocol.TlsPipe12)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	public async Task CompleteAsyncOnceTheHandshakeCompleted_WaitsForTheTransportToTakeTheCloseNotifyThatACompletionBeforeItAskedFor(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		await using Connection connection = new(protocol, ClientOptions(protocol), ServerOptions(), MemoryDuplexPipe.DefaultSegmentLength, null, null, null, null);
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		TaskCompletionSource closeNotifySealed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		connection.Client.OnAlertSent(alert =>
+		{
+			if (alert.Description is TlsAlertDescription.CloseNotify)
+			{
+				// The transport holds the flush that takes it.
+				connection.ClientTransport.HangWrites();
+				closeNotifySealed.TrySetResult();
+			}
+		});
+		await connection.Client.Output.CompleteAsync();
+
+		Task handshakes = Task.WhenAll(connection.Client.HandshakeAsync(timeout.Token).AsTask(), connection.Server.HandshakeAsync(timeout.Token).AsTask());
+		await closeNotifySealed.Task.WaitAsync(timeout.Token);
+		Task again = connection.Client.Output.CompleteAsync().AsTask();
+		bool waits = !again.IsCompleted;
+		connection.ClientTransport.ReleaseWrites();
+		await again.WaitAsync(timeout.Token);
+		await handshakes.WaitAsync(timeout.Token);
+		ReadResult end = await connection.Server.Input.ReadAsync(timeout.Token);
+
+		// Once the handshake completed, the close_notify is on its way, as after a completion that came then.
+		await Assert.That(waits).IsTrue();
+		await Assert.That(end.IsCompleted).IsTrue();
+	}
+
+	[Test]
+	[Covers("9846-6.1-9")]
+	[Arguments(TestProtocol.TlsPipe12)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	public async Task OutputCompletedWithAnExceptionBeforeTheHandshake_SendsNoCloseNotify_SoThatThePeerSeesATruncation(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		await using Connection connection = new(protocol, ClientOptions(protocol), ServerOptions(), MemoryDuplexPipe.DefaultSegmentLength, null, null, null, null);
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		List<TlsAlert> sent = [];
+		connection.Client.OnAlertSent(alert => sent.Add(alert));
+
+		await connection.Client.Output.CompleteAsync(new InvalidOperationException("The request failed."));
+		await Task.WhenAll(connection.Client.HandshakeAsync(timeout.Token).AsTask(), connection.Server.HandshakeAsync(timeout.Token).AsTask());
+		await connection.Client.DisposeAsync();
+		Exception? end = await ProtocolTransports.CaptureAsync(connection.Server.Input.ReadAsync(timeout.Token).AsTask());
+
+		await Assert.That(sent).IsEmpty();
+		await Assert.That(end).IsTypeOf<IOException>();
 	}
 
 	[Test]

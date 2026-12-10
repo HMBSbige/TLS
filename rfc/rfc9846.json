@@ -5110,6 +5110,7 @@
 			"tls": {
 				"note": [
 					"`TlsStream.ShutdownAsync`, `TlsEngine.Shutdown`, disposing a `TlsStream` and completing `TlsPipe` `Output` send close_notify, during the handshake after user_canceled (`StreamConnection.SealClosure`).",
+					"`Output` completed before the handshake completes sends close_notify after the handshake's last messages (`StreamConnection.Close`).",
 					"Completing `Output` with an exception sends no close_notify, so the peer sees a truncation rather than a clean end (`StreamConnection.AbortWrites`).",
 					"After a send to the transport failed, nothing more goes out, because the peer could not parse a record after part of one (`TransportLifecycleTests.ShutdownAsync_AfterASendThatFailed_SendsNothing_AndThrowsTheFailureOfTheConnection`).",
 					"A canceled `NegotiateClientCertificateAsync` closes the connection with close_notify (`EngineCore.AbandonClientAuthentication`)."

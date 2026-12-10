@@ -76,7 +76,7 @@ finally
 }
 ```
 
-After the handshake, the pipe reads from the transport only while the application reads or a client certificate negotiation runs, so keep a read pending. Completing `Output` sends close_notify.
+After the handshake, the pipe reads from the transport only while the application reads or a client certificate negotiation runs, so keep a read pending. Completing `Output` sends close_notify; a completion before the handshake completes sends it once the handshake completes, and its `CompleteAsync` does not wait for it.
 
 ### DTLS client
 

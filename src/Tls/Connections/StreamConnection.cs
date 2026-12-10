@@ -210,13 +210,27 @@ internal abstract class StreamConnection : Connection
 		return _shutdown.AsValueTask;
 	}
 
-	/// <summary>Sends close_notify after what was written, without waiting for it, as a pipe's completion does.</summary>
+	/// <summary>
+	/// Sends close_notify after what was written, without waiting for it, as a pipe's completion does.
+	/// Asked for before the handshake completed, it follows the handshake's last messages (<see cref="Fill" />).
+	/// </summary>
 	protected void Close(in Step step)
 	{
-		if (!_writeClosed && _writeAbort is null && Terminal is null && State is ConnectionState.Open)
+		if (_writeClosed || _writeAbort is not null || Terminal is not null)
 		{
-			RequestClose();
-			WakeOutbound(step);
+			return;
+		}
+
+		switch (State)
+		{
+			case ConnectionState.New or ConnectionState.Handshaking:
+				// No wake-up: the pumps may not have started, and completing the handshake wakes the outbound pump.
+				RequestClose();
+				break;
+			case ConnectionState.Open:
+				RequestClose();
+				WakeOutbound(step);
+				break;
 		}
 	}
 
@@ -678,7 +692,8 @@ internal abstract class StreamConnection : Connection
 			}
 
 			// The closure waits until the plaintext before it went out, so a transport that refused that plaintext gets no close_notify either.
-			if (_closure is not Closure.None && !sealedPlaintext && !HasPlaintext)
+			// A close_notify asked for during the handshake waits for the handshake to complete, to follow its last messages.
+			if (_closure is not Closure.None && State is not ConnectionState.Handshaking && !sealedPlaintext && !HasPlaintext)
 			{
 				SealClosure(step);
 			}
