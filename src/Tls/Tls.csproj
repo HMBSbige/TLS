@@ -5,9 +5,9 @@
     <TargetFrameworks>$(PackageTargetFrameworks)</TargetFrameworks>
     <IsPackable>true</IsPackable>
     <PackageId>TLS</PackageId>
-    <Description>Fully managed TLS and DTLS for .NET</Description>
+    <Description>A modern, fully managed TLS and DTLS stack for .NET</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageTags>tls;dtls</PackageTags>
+    <PackageTags>tls;ssl;dtls;tls13;dtls13;post-quantum;ml-kem;encrypted-client-hello;sans-io;x509;dtls-srtp</PackageTags>
     <Copyright>Copyright @ HMBSbige</Copyright>
     <PackageProjectUrl>https://github.com/HMBSbige/TLS</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HMBSbige/TLS</RepositoryUrl>

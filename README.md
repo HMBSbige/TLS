@@ -2,7 +2,7 @@
 
 [![NuGet](https://img.shields.io/nuget/v/TLS.svg?logo=nuget)](https://www.nuget.org/packages/TLS)
 
-A fully managed TLS and DTLS library for .NET.
+A modern, fully managed TLS and DTLS stack for .NET.
 
 ## Features
 
