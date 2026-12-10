@@ -84,6 +84,35 @@ public partial class ConnectionContractTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-6-1")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	[Arguments(TestProtocol.TlsPipe12)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	public async Task EndOfTheData_StaysTheEnd_WhenTheConnectionFailsAfterIt(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		// DTLS on a clock that stands still, so that no retransmission meets the failing sends before close_notify arrives.
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, ProtocolTransports.StillClock(protocol));
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		transports.Server.FailSends();
+
+		await transports.Client.SendAsync("last"u8.ToArray(), timeout.Token);
+		await transports.Client.ShutdownAsync(timeout.Token);
+		byte[] last = await transports.Server.ReceiveAsync(timeout.Token);
+		int end = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
+		Exception failure = await FailureAsync(transports.Server, timeout.Token);
+		int again = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
+
+		// A peer may close its transport once it sent close_notify (RFC 5246, Section 7.2.1), so a send after it, the answer to close_notify in 1.2 or this end's own close_notify in 1.3, often fails: the failure ends the connection, and the data, which ended before it, stays ended.
+		await Assert.That(last).IsEquivalentTo("last"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(end).IsEqualTo(-1);
+		await Assert.That(failure).IsAssignableTo<IOException>();
+		await Assert.That(again).IsEqualTo(-1);
+	}
+
+	[Test]
 	[Covers("9846-6.1-9")]
 	[Arguments(TestProtocol.Tls12, false)]
 	[Arguments(TestProtocol.Tls13, false)]
@@ -304,6 +333,20 @@ public partial class ConnectionContractTests : DtlsTestBase
 			}
 		};
 		return closeNotifySealed.Task;
+	}
+
+	/// <summary>Shuts <paramref name="end" /> down until a shutdown throws, as it does once the connection failed, and returns what it threw.</summary>
+	private static async Task<Exception> FailureAsync(ProtocolTransport end, CancellationToken cancellationToken)
+	{
+		while (true)
+		{
+			if (await ProtocolTransports.CaptureAsync(end.ShutdownAsync(cancellationToken)) is { } failure)
+			{
+				return failure;
+			}
+
+			await Task.Delay(10, cancellationToken);
+		}
 	}
 
 	/// <summary>Sends <paramref name="data" />: in one write over TLS, and over DTLS in messages as long as one send takes.</summary>

@@ -463,6 +463,37 @@ public class TlsStreamTests : IDisposable
 		}
 	}
 
+	[Test]
+	[Covers("9846-6-1")]
+	[Arguments(TlsProtocols.Tls12)]
+	[Arguments(TlsProtocols.Tls13)]
+	public async Task ZeroByteReadThatCloseNotifyEnded_LeavesTheEndToTheNextRead_ThoughTheConnectionFailedSince(TlsProtocols protocol, CancellationToken cancellationToken)
+	{
+		using Configurations configurations = Configure(protocol);
+		await using InMemory connection = await ConnectInMemoryAsync(configurations, zeroByteReadsWait: true, cancellationToken);
+		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		timeout.CancelAfter(Patience);
+		connection.ServerInner.FailWrites();
+
+		Task<int> read = ReadNothingAsync(connection.Server, blocking: false, timeout.Token);
+		await WaitUntilReadWaitsAsync(connection.ServerInner, read);
+		await connection.Client.ShutdownAsync(timeout.Token);
+		int waited = await read.WaitAsync(timeout.Token);
+		// The inner stream refuses the answer to close_notify in TLS 1.2, and in TLS 1.3 the server's own close_notify, which the shutdown sends.
+		Exception? failure;
+		while ((failure = await ProtocolTransports.CaptureAsync(connection.Server.ShutdownAsync(timeout.Token))) is null)
+		{
+			await Task.Delay(10, timeout.Token);
+		}
+
+		int next = await connection.Server.ReadAsync(new byte[16], timeout.Token);
+
+		// A read of no bytes returns 0 for data too, so the first read of bytes is what tells the application that the data ended.
+		await Assert.That(waited).IsEqualTo(0);
+		await Assert.That(failure).IsTypeOf<IOException>();
+		await Assert.That(next).IsEqualTo(0);
+	}
+
 	/// <summary>The lengths of the records of application data that the client wrote since it had made <paramref name="before" /> writes, without their headers.</summary>
 	private static List<int> RecordsSince(InMemory connection, int before)
 	{

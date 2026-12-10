@@ -37,7 +37,7 @@ namespace Tls;
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Pending calls and later reads, writes, shutdowns and negotiations throw it, except that reads first return the data that came before.
+/// Pending calls and later reads, writes, shutdowns and negotiations throw it, except that reads first return the data that came before, and the end of the data once the peer's close_notify arrived.
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
 /// The engine logs each alert that it queues or receives.
 /// </para>
@@ -275,7 +275,7 @@ public sealed class TlsStream : Stream
 	/// <exception cref="ObjectDisposedException">The stream was disposed.</exception>
 	/// <exception cref="IOException">
 	/// The connection failed, for example with a <see cref="TlsException" />, or the inner stream ended without close_notify.
-	/// Thrown once the data that came before was read.
+	/// Thrown once the data that came before was read, and not once the peer's close_notify arrived.
 	/// </exception>
 	/// <exception cref="OperationCanceledException">The token was canceled; the connection goes on.</exception>
 	public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
@@ -536,7 +536,7 @@ public sealed class TlsStream : Stream
 				if (ReadEnded || Terminal is not null)
 				{
 					_read.Return();
-					return Terminal is { } terminal ? ValueTask.FromException<int>(terminal) : new ValueTask<int>(0);
+					return !ReadEnded && Terminal is { } terminal ? ValueTask.FromException<int>(terminal) : new ValueTask<int>(0);
 				}
 
 				_readBuffer = buffer;
@@ -707,7 +707,7 @@ public sealed class TlsStream : Stream
 			if (_read.IsPending && _waiting is 0)
 			{
 				_readBuffer = default;
-				if (Terminal is { } terminal)
+				if (!ReadEnded && Terminal is { } terminal)
 				{
 					_read.Fail(step, terminal);
 				}
