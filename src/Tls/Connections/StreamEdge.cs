@@ -7,6 +7,7 @@ namespace Tls.Connections;
 /// <summary>
 /// The transport of a <see cref="StreamConnection" />: what was received, viewed from the start of a record, and room for the records to send.
 /// Only the inbound pump receives (<see cref="ReceiveAsync" />, <see cref="ReleaseReceived" />), and only the outbound pump flushes (<see cref="FlushAsync" />), both outside steps.
+/// A call of the transport's may end within a step all the same, so an edge leaves it before it calls the transport again (<see cref="StepGate.YieldIfInAnyStep" />).
 /// Everything else but disposal (<see cref="StopAsync" />, <see cref="ReleaseAsync" />) runs in steps, the pump's or a call's while the pump is idle, including <see cref="PrepareReceive" />, <see cref="GetSpan" /> and <see cref="Advance" />.
 /// </summary>
 internal abstract partial class StreamEdge
@@ -237,6 +238,7 @@ internal abstract partial class StreamEdge
 				if (_unsent is { } unsent && _unsentLength is not 0)
 				{
 					await inner.WriteAsync(unsent.AsMemory(0, _unsentLength), cancellationToken).ConfigureAwait(false);
+					await StepGate.YieldIfInAnyStep();
 				}
 
 				await inner.FlushAsync(cancellationToken).ConfigureAwait(false);

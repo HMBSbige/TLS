@@ -137,6 +137,12 @@ public sealed class TlsStream : Stream
 		_core.WithCore(action);
 	}
 
+	/// <inheritdoc cref="Connection.WakePump" />
+	internal void WakePump(bool outbound)
+	{
+		_core.WakePump(outbound);
+	}
+
 	/// <summary>
 	/// Runs the handshake once, without a TLS handshake timeout.
 	/// Cancellation or disposal abandons an active handshake.

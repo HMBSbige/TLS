@@ -36,6 +36,7 @@ internal sealed partial class DatagramConnection
 			while (true)
 			{
 				await InboundSignal.WaitAsync().ConfigureAwait(false);
+				await StepGate.YieldIfInAnyStep();
 				Reading reading = Reading.On;
 				while (reading is Reading.On)
 				{
@@ -46,10 +47,12 @@ internal sealed partial class DatagramConnection
 					}
 					catch (Exception exception)
 					{
+						await StepGate.YieldIfInAnyStep();
 						ReceiveFailed(exception);
 						return;
 					}
 
+					await StepGate.YieldIfInAnyStep();
 					reading = Received(received);
 				}
 

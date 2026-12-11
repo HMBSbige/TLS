@@ -224,7 +224,7 @@ internal abstract class StreamConnection : Connection
 		switch (State)
 		{
 			case ConnectionState.New or ConnectionState.Handshaking:
-				// No wake-up: the pumps may not have started, and completing the handshake wakes the outbound pump.
+				// No wake-up: the close_notify waits for the handshake, whose completion wakes the outbound pump.
 				RequestClose();
 				break;
 			case ConnectionState.Open:
@@ -903,6 +903,7 @@ internal abstract class StreamConnection : Connection
 			while (true)
 			{
 				await InboundSignal.WaitAsync().ConfigureAwait(false);
+				await StepGate.YieldIfInAnyStep();
 				bool more = TakePrepared(out Memory<byte> into) || PrepareReceive(out into);
 				while (more)
 				{
@@ -913,10 +914,12 @@ internal abstract class StreamConnection : Connection
 					}
 					catch (Exception exception)
 					{
+						await StepGate.YieldIfInAnyStep();
 						ReceiveFailed(exception);
 						return;
 					}
 
+					await StepGate.YieldIfInAnyStep();
 					bool alive = Received(received, out more, out into, out Operation? completed);
 					Exception? releaseFailure = null;
 					try
@@ -1083,6 +1086,7 @@ internal abstract class StreamConnection : Connection
 			while (true)
 			{
 				await OutboundSignal.WaitAsync().ConfigureAwait(false);
+				await StepGate.YieldIfInAnyStep();
 				bool more = TakeFilled() || PrepareFlush();
 				while (more)
 				{
@@ -1093,11 +1097,13 @@ internal abstract class StreamConnection : Connection
 					}
 					catch (Exception exception)
 					{
+						await StepGate.YieldIfInAnyStep();
 						SendFailed(exception);
 						more = PrepareFlush();
 						continue;
 					}
 
+					await StepGate.YieldIfInAnyStep();
 					more = FlushEnded(taken);
 				}
 

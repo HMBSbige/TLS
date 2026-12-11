@@ -12,6 +12,7 @@ internal sealed partial class DatagramConnection
 			while (true)
 			{
 				await OutboundSignal.WaitAsync().ConfigureAwait(false);
+				await StepGate.YieldIfInAnyStep();
 				bool more = TakeFilled() || PrepareSend();
 				while (more)
 				{
@@ -25,6 +26,7 @@ internal sealed partial class DatagramConnection
 						error = exception;
 					}
 
+					await StepGate.YieldIfInAnyStep();
 					more = SendEnded(error);
 				}
 

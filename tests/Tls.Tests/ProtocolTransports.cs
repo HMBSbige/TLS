@@ -309,6 +309,9 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 	/// <summary>What this end sent, in order: datagrams, or the bytes of each write to the inner stream or each flush of the pipe's transport.</summary>
 	public byte[][] Sent => _datagrams?.Sent ?? _bytes?.Written ?? _pipe?.Written ?? [];
 
+	/// <summary>How often the output of the transport under <see cref="Pipe" /> was completed, as releasing the transport completes it; 0 for an end of another kind.</summary>
+	public int TransportCompletions => _pipe?.OutputCompletions ?? 0;
+
 	/// <summary>What the handshake negotiated; null before it completes.</summary>
 	public TlsConnectionInfoBase? ConnectionInfo => Dtls is { } dtls ? dtls.ConnectionInfo : Pipe is { } pipe ? pipe.ConnectionInfo : GetTls().ConnectionInfo;
 
@@ -367,6 +370,23 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 			{
 				GetTls().ClosingClock = value;
 			}
+		}
+	}
+
+	/// <summary>Wakes this end's inbound or outbound pump from a step of its connection, as a call does, whether or not the handshake started the pumps.</summary>
+	public void WakePump(bool outbound)
+	{
+		if (Dtls is { } dtls)
+		{
+			dtls.WakePump(outbound);
+		}
+		else if (Pipe is { } pipe)
+		{
+			pipe.WakePump(outbound);
+		}
+		else
+		{
+			GetTls().WakePump(outbound);
 		}
 	}
 
@@ -710,7 +730,8 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 		}
 	}
 
-	private static async ValueTask<int> ReceiveAsync(PipeReader input, Memory<byte> buffer, CancellationToken cancellationToken)
+	/// <summary>Receives application data from the input of a <see cref="TlsPipe" />, as <see cref="ReceiveAsync(Memory{byte}, CancellationToken)" /> does.</summary>
+	public static async ValueTask<int> ReceiveAsync(PipeReader input, Memory<byte> buffer, CancellationToken cancellationToken)
 	{
 		while (true)
 		{

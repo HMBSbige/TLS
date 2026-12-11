@@ -35,6 +35,27 @@ public partial class ConnectionContractTests : DtlsTestBase
 	}
 
 	[Test]
+	[MatrixDataSource]
+	public async Task Messages_GoBothWaysIntact_ThoughAPumpWasWokenBeforeTheHandshakeStartedIt(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13, TestProtocol.TlsPipe12, TestProtocol.TlsPipe13)] TestProtocol protocol,
+		[Matrix] bool outbound,
+		CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = new(protocol, ClientOptions(protocol), ServerOptions());
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		byte[] message = "message"u8.ToArray();
+
+		transports.Client.WakePump(outbound);
+		transports.Server.WakePump(outbound);
+		await transports.HandshakeAsync(timeout.Token);
+		(byte[] atServer, byte[] atClient) = await transports.ExchangeAsync(message, timeout.Token);
+
+		// The pump finds its signal set as the step of the handshake starts it, and leaves that step rather than go on within it, where it can enter none of its own.
+		await Assert.That(atServer).IsEquivalentTo(message, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atClient).IsEquivalentTo(message, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls12)]

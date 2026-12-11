@@ -128,6 +128,13 @@ internal abstract class Connection : IOperationOwner
 
 	protected abstract ILogger Logger { get; }
 
+	/// <summary>Tests: wakes a pump from a step, as a call does, whether or not the pumps started.</summary>
+	internal void WakePump(bool outbound)
+	{
+		using Step step = Gate.Enter();
+		step.Wake(outbound ? OutboundSignal : InboundSignal);
+	}
+
 	/// <summary>Runs the handshake, once.
 	/// Canceling it gives it up and tells the peer (<see cref="Abandon" />), or completes it once the engine completed the handshake (<see cref="Cancel" />).</summary>
 	//= 9846-6.1-3 9846-6.1-7 9846-E.1-4
@@ -242,7 +249,7 @@ internal abstract class Connection : IOperationOwner
 	/// Disposes once, however often it is called: fails pending operations with an <see cref="ObjectDisposedException" />, sends close_notify or user_canceled, cancels <see cref="Lifetime" />, stops the transport, waits for the pumps and the session store, releases the transport and disposes the engine.
 	/// The waits for the alerts, for the cancellation handlers and for the pumps are each bounded by <see cref="ClosingTimeout" />.
 	/// </summary>
-	/// <exception cref="Exception">What disposing an owned transport threw.
+	/// <exception cref="Exception">What disposing an owned transport threw, or what a pump threw rather than end, whichever came first, thrown once every step of disposing ran.
 	/// A later or concurrent call throws nothing.</exception>
 	public async ValueTask DisposeAsync()
 	{
@@ -301,33 +308,39 @@ internal abstract class Connection : IOperationOwner
 		Task canceled = ExecutionFlow.Suppressed(static lifetime => lifetime.CancelAsync(), _lifetime);
 		ApplicationCall.Observe(canceled);
 		await canceled.WaitAsync(ClosingTimeout, ClosingClock).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+		// Disposing holds no step as it calls the transport and as it enters the step that disposes the engine (StepGate.YieldIfInAnyStep).
+		// It may have been called within a step of another connection, and code that a step of this one runs may end a call of the transport's that it waits for.
+		await StepGate.YieldIfInAnyStep();
 		ExceptionDispatchInfo? failure = await DisposingSteps.RunAsync(StopTransportAsync, null).ConfigureAwait(false);
-		bool pumpsEnded = await StopPumpsAsync().ConfigureAwait(false);
+		Task pumps = StopPumps();
+		await pumps.WaitAsync(ClosingTimeout, ClosingClock).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+		// A pump that threw rather than end has ended all the same, so the transport is released as after one that returned, and what it threw waits for the steps that are left.
+		bool pumpsEnded = pumps.IsCompleted;
+		if (pumps.Exception is { } thrown)
+		{
+			failure ??= ExceptionDispatchInfo.Capture(thrown.InnerExceptions[0]);
+		}
+
 		await _storeWrites.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+		await StepGate.YieldIfInAnyStep();
 		failure = await DisposingSteps.RunAsync(() => ReleaseTransportAsync(pumpsEnded), failure).ConfigureAwait(false);
+		await StepGate.YieldIfInAnyStep();
 		DisposeEngine();
 		failure?.Throw();
 	}
 
-	/// <returns>False when a pump did not end within <see cref="ClosingTimeout" />.</returns>
-	private async ValueTask<bool> StopPumpsAsync()
+	/// <summary>Wakes the pumps, which end as they find <see cref="Lifetime" /> canceled.</summary>
+	/// <returns>What completes once both ended, with what a pump threw rather than end.</returns>
+	private Task StopPumps()
 	{
 		if (_inboundPump is not { } inbound || _outboundPump is not { } outbound)
 		{
-			return true;
+			return Task.CompletedTask;
 		}
 
 		InboundSignal.Set();
 		OutboundSignal.Set();
-		try
-		{
-			await Task.WhenAll(inbound, outbound).WaitAsync(ClosingTimeout, ClosingClock).ConfigureAwait(false);
-			return true;
-		}
-		catch (TimeoutException)
-		{
-			return false;
-		}
+		return Task.WhenAll(inbound, outbound);
 	}
 
 	private void DisposeEngine()
@@ -352,7 +365,7 @@ internal abstract class Connection : IOperationOwner
 		}
 		catch (Exception)
 		{
-			// Disposing throws only the transport's failures.
+			// Disposing throws only the failures of the transport and of the pumps.
 			// The engine erases its secrets before it throws, as when the application's clock throws as a cache of the configuration stops its timer.
 		}
 	}

@@ -415,6 +415,12 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 		_connection.WithSession(action);
 	}
 
+	/// <inheritdoc cref="Connection.WakePump" />
+	internal void WakePump(bool outbound)
+	{
+		_connection.WakePump(outbound);
+	}
+
 	private static bool RandomConnectionId(Span<byte> connectionId)
 	{
 		RandomNumberGenerator.Fill(connectionId);

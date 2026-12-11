@@ -314,13 +314,14 @@ internal static class CertificateValidation
 
 		/// <summary>Applies the rules to a validation that ends later, on the thread pool.</summary>
 		/// <remarks>
-		/// What awaits the validator's task may run on the thread that ends it, which may hold a lock that the timestamp callback takes, so the rules run on the thread pool; ForceYielding would not move a continuation that the task's end runs.
+		/// What awaits the validator's task may run on the thread that ends it, which may hold a lock that the timestamp callback takes, so the rules leave that thread first.
 		/// A transport that gives the validation up stops the wait, so that a validator that never ends keeps none of the request; its late exception is observed.
 		/// </remarks>
 		private async ValueTask<Verdict> ApplyAsync(Task<CertificateValidationResult> validation, CancellationToken cancellationToken)
 		{
 			CertificateValidationResult result = await ApplicationCall.WaitAsync(validation, cancellationToken).ConfigureAwait(false);
-			return await Task.Run(() => _rules.Apply(result, cancellationToken), cancellationToken).ConfigureAwait(false);
+			await ApplicationCall.LeaveEndingThread();
+			return _rules.Apply(result, cancellationToken);
 		}
 	}
 }

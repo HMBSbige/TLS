@@ -141,6 +141,49 @@ public partial class ConnectionContractTests
 	}
 
 	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.TlsPipe12)]
+	public async Task DisposeAsync_OfAConnectionWhosePumpThrew_LeavesOutNoneOfItsSteps_AndThrowsWhatThePumpThrew(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		InvalidOperationException thrown = new("The handler of the server's alerts threw.");
+		TaskCompletionSource thrownTwice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		int alerts = 0;
+		// The client's close_notify and the server's answer to it are observed apart: the first in the step of the inbound pump that read the one, the second in the step in which the pump fails the connection for what the first threw.
+		// The handler throws in that one too, so the pump ends with what it threw.
+		void Throw(object? sender, TlsAlert alert)
+		{
+			if (Interlocked.Increment(ref alerts) is 2)
+			{
+				thrownTwice.SetResult();
+			}
+
+			throw thrown;
+		}
+
+		transports.Server.AlertReceived += Throw;
+		transports.Server.AlertSent += Throw;
+		Task<Exception?> reading = ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		await transports.Client.ShutdownAsync(timeout.Token);
+		await thrownTwice.Task.WaitAsync(timeout.Token);
+		_ = await reading;
+		bool heldSecrets = false;
+		transports.Server.WithCore(core => heldSecrets = core.HoldsExporterSecret);
+
+		Exception? error = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Server).AsTask().WaitAsync(Patience, cancellationToken));
+		bool holdsSecrets = true;
+		transports.Server.WithCore(core => holdsSecrets = core.HoldsExporterSecret);
+
+		// The transport is released and the engine disposed before what the pump threw comes out.
+		await Assert.That(heldSecrets).IsTrue();
+		await Assert.That(error).IsSameReferenceAs(thrown);
+		await Assert.That(holdsSecrets).IsFalse();
+		await Assert.That(transports.Server.TransportCompletions).IsEqualTo(transports.Server.Pipe is null ? 0 : 1);
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
 	[Arguments(TestProtocol.TlsPipe)]

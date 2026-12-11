@@ -139,6 +139,12 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 		_core.WithCore(action);
 	}
 
+	/// <inheritdoc cref="Connection.WakePump" />
+	internal void WakePump(bool outbound)
+	{
+		_core.WakePump(outbound);
+	}
+
 	/// <inheritdoc cref="TlsStream.HandshakeAsync" />
 	public ValueTask HandshakeAsync(CancellationToken cancellationToken = default)
 	{

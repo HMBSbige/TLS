@@ -11,6 +11,10 @@ namespace Tls.Engine;
 /// A call that times out is abandoned: its token is canceled in the background, its exceptions are observed, and its result is dropped.
 /// </para>
 /// <para>
+/// The store ends a call that it does not end at once on a thread of its choosing, which may hold a lock of the store's or run a step of a connection, as when the connection's clock or logger ends the call.
+/// What follows the call goes on from the thread pool (<see cref="ApplicationCall.LeaveEndingThread" />), so the store's memory is read, the timer stopped, the outcome logged and a connection that waits for its writes disposed under neither.
+/// </para>
+/// <para>
 /// <see cref="WaitAsync" /> makes and stops its timer in its own flow.
 /// Task.WaitAsync would stop it in a timer callback or on the store's completing thread, where an exception from the application's clock would crash the process or surface in store code.
 /// A timeout is reported as a result, not an exception, so a TimeoutException from the clock is not mistaken for the store being slow.
@@ -67,7 +71,23 @@ internal static class SessionStoreCalls
 	internal static async ValueTask<byte[]?> GetCopyAsync(ITlsSessionStore store, ReadOnlyMemory<byte> key, CancellationToken cancellationToken)
 	{
 		ValueTask<ReadOnlyMemory<byte>?> lookup = store.GetAsync(key, cancellationToken);
-		ReadOnlyMemory<byte>? record = lookup.IsCompleted ? lookup.GetAwaiter().GetResult() : await ApplicationCall.WaitAsync(lookup.AsTask(), cancellationToken).ConfigureAwait(false);
+		ReadOnlyMemory<byte>? record;
+		if (lookup.IsCompleted)
+		{
+			record = lookup.GetAwaiter().GetResult();
+		}
+		else
+		{
+			try
+			{
+				record = await ApplicationCall.WaitAsync(lookup.AsTask(), cancellationToken).ConfigureAwait(false);
+			}
+			finally
+			{
+				await ApplicationCall.LeaveEndingThread();
+			}
+		}
+
 		cancellationToken.ThrowIfCancellationRequested();
 		return record is { IsEmpty: false } copied ? copied.ToArray() : null;
 	}
@@ -114,7 +134,7 @@ internal static class SessionStoreCalls
 			int attempts = request.Operation is TlsSessionStoreOperation.Invalidate ? 3 : 1;
 			for (int attempt = 1; ; ++attempt)
 			{
-				ApplicationCall call = ApplicationCall.Start(token => request.ExecuteAsync(store, token), out Task write);
+				ApplicationCall call = ApplicationCall.Start(token => ExecuteAsync(store, request, token), out Task write);
 				Exception failure;
 				try
 				{
@@ -139,6 +159,29 @@ internal static class SessionStoreCalls
 
 				logger.SessionStoreWriteFailed(request.Operation is TlsSessionStoreOperation.Invalidate ? LogLevel.Error : LogLevel.Warning, failure, request.Operation, peer);
 				break;
+			}
+		}
+	}
+
+	/// <summary>Carries <paramref name="request" /> out inside the call.</summary>
+	/// <remarks>
+	/// What waits for a write that the store ends later holds the store's task alone, so a write that never ends keeps neither the store nor the request.
+	/// Internal for tests.
+	/// </remarks>
+	internal static ValueTask ExecuteAsync(ITlsSessionStore store, TlsSessionStoreRequest request, CancellationToken cancellationToken)
+	{
+		ValueTask write = request.ExecuteAsync(store, cancellationToken);
+		return write.IsCompleted ? write : new ValueTask(EndAsync(write.AsTask()));
+
+		static async Task EndAsync(Task write)
+		{
+			try
+			{
+				await write.ConfigureAwait(false);
+			}
+			finally
+			{
+				await ApplicationCall.LeaveEndingThread();
 			}
 		}
 	}

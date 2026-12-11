@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using Tls.Connections;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
@@ -706,6 +707,84 @@ public class SessionStoreTests : DtlsTestBase
 		await Assert.That(late.Reads).IsEqualTo(0);
 	}
 
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task LookupThatTheStoreEndsWithinAStepOfAConnection_ReadsTheRecordAndEndsOutsideTheStep(bool failing, CancellationToken cancellationToken)
+	{
+		PendingStore store = new();
+		bool? readWithinAStep = null;
+		InvalidOperationException failure = new(failing ? "The store is down." : "The store's memory failed.");
+		ThrowingMemory record = new(failure, () => readWithinAStep = StepGate.InAnyStep);
+		// On the test's thread, so that the copy waits for the store by the time the store answers.
+		Task<byte[]?> copy = SessionStoreCalls.GetCopyAsync(store, new byte[16], CancellationToken.None).AsTask();
+		Task<bool> endedWithinAStep = WithinAStepAtTheEndOf(copy);
+
+		// The store ends its call from code that a step runs, such as the clock or the logger of a connection, and what awaits the call goes on where it ends.
+		WithinAStep(() =>
+		{
+			if (failing)
+			{
+				store.Answer.SetException(failure);
+			}
+			else
+			{
+				store.Answer.SetResult(record.Of(32));
+			}
+		});
+		Exception? thrown = await ProtocolTransports.CaptureAsync(copy.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+
+		// The store's memory is read, and the call ends for the lookup that waits for it, once it left the step: the store's code runs under no connection's lock.
+		await Assert.That(thrown).IsSameReferenceAs(failure);
+		await Assert.That(readWithinAStep).IsEqualTo(failing ? null : false);
+		await Assert.That(await endedWithinAStep).IsFalse();
+	}
+
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task WriteThatTheStoreEndsWithinAStepOfAConnection_EndsOutsideTheStep(bool failing, CancellationToken cancellationToken)
+	{
+		// Without RunContinuationsAsynchronously, so that what awaits the store's call goes on where the test ends it.
+		TaskCompletionSource creation = new();
+		CallbackStore store = new(static (_, _) => default, () => new ValueTask(creation.Task));
+		TlsSessionStoreRequest request = new(TlsSessionStoreOperation.Create, new byte[16], new byte[32], DateTimeOffset.UtcNow + TimeSpan.FromHours(1));
+		InvalidOperationException failure = new("The store is down.");
+		// On the test's thread, so that the write waits for the store by the time the store ends its call.
+		Task write = SessionStoreCalls.ExecuteAsync(store, request, CancellationToken.None).AsTask();
+		Task<bool> endedWithinAStep = WithinAStepAtTheEndOf(write);
+
+		WithinAStep(() =>
+		{
+			if (failing)
+			{
+				creation.SetException(failure);
+			}
+			else
+			{
+				creation.SetResult();
+			}
+		});
+		Exception? thrown = await ProtocolTransports.CaptureAsync(write.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+
+		// A connection that is disposed waits for its writes, and goes on where the last one ends, to enter a step of its own.
+		await Assert.That(thrown).IsSameReferenceAs(failing ? failure : null);
+		await Assert.That(await endedWithinAStep).IsFalse();
+	}
+
+	/// <summary>Runs <paramref name="action" /> within a step, as the code that a connection's step runs.</summary>
+	private static void WithinAStep(Action action)
+	{
+		using Step step = new StepGate().Enter();
+		action();
+	}
+
+	/// <summary>Tells whether the thread that ends <paramref name="task" /> runs a step as it does, where what awaits the task goes on.</summary>
+	private static Task<bool> WithinAStepAtTheEndOf(Task task)
+	{
+		return task.ContinueWith(static _ => StepGate.InAnyStep, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+	}
+
 	[MethodImpl(MethodImplOptions.NoInlining)]
 	private static (Task<ReadOnlyMemory<byte>?> Lookup, WeakReference Store, WeakReference Key) StartLookup(Task<ReadOnlyMemory<byte>?> answer, TaskCompletionSource entered, TimeSpan timeout, TimeProvider time)
 	{
@@ -1237,8 +1316,8 @@ public class SessionStoreTests : DtlsTestBase
 		}
 	}
 
-	/// <summary>Answers each lookup with what <paramref name="get" /> returns, and takes every write at once.</summary>
-	private sealed class CallbackStore(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<ReadOnlyMemory<byte>?>> get) : ITlsSessionStore
+	/// <summary>Answers each lookup with what <paramref name="get" /> returns and each creation with what <paramref name="create" /> does, and takes every other write at once.</summary>
+	private sealed class CallbackStore(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<ReadOnlyMemory<byte>?>> get, Func<ValueTask>? create = null) : ITlsSessionStore
 	{
 		public ValueTask<ReadOnlyMemory<byte>?> GetAsync(ReadOnlyMemory<byte> key, CancellationToken cancellationToken)
 		{
@@ -1247,7 +1326,7 @@ public class SessionStoreTests : DtlsTestBase
 
 		public ValueTask CreateAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> record, DateTimeOffset expiresAt, CancellationToken cancellationToken)
 		{
-			return ValueTask.CompletedTask;
+			return create?.Invoke() ?? ValueTask.CompletedTask;
 		}
 
 		public ValueTask InvalidateAsync(ReadOnlyMemory<byte> key, DateTimeOffset expiresAt, CancellationToken cancellationToken)

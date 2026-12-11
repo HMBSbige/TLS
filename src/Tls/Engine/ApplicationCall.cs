@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Tls.Engine;
 
@@ -86,6 +87,17 @@ internal sealed class ApplicationCall
 			Observe(task);
 			throw;
 		}
+	}
+
+	/// <summary>For what follows an application's task that ended later to await first: it goes on from the thread pool.</summary>
+	/// <remarks>
+	/// The application ends its task on a thread of its choosing, which may hold a lock of the application's or run a step of a connection, where code of the application's, such as a store's memory or the timestamp callback, is not to run next.
+	/// Unconditional, as this layer knows no steps, and one more turn of the thread pool is nothing next to a call that ends later.
+	/// ForceYielding on the application's own task would not move a continuation that the task's end runs, and Task.Run would take a task and a closure for what the awaiting method does itself.
+	/// </remarks>
+	public static ConfiguredTaskAwaitable LeaveEndingThread()
+	{
+		return Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 	}
 
 	/// <summary>Ends the call after the library took its result, disposing the source without canceling it.</summary>

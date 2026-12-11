@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Tls.Connections;
 
 /// <summary>
@@ -11,6 +13,12 @@ namespace Tls.Connections;
 /// <para>
 /// A cancellation callback that fires inside a step of its own connection is deferred to the end of that step (<see cref="Defer" />).
 /// Cancellation from another connection's step and wake-ups from nested steps run on the thread pool to avoid holding the outer lock during dispatch.
+/// </para>
+/// <para>
+/// What the library awaits outside steps may end within one, as code that the step runs sets a signal or ends a call of the transport's, of the session store or of the certificate validator.
+/// What follows the await holds no step, of any connection, as it enters a step or calls the application's code that is to run outside the lock, the transport above all.
+/// A pump's turn, the next call of an edge and the rest of disposing go on from the thread pool first (<see cref="YieldIfInAnyStep" />), and what follows a call of the session store or of the validator, in a layer that knows no steps, leaves the thread that ended the call whatever it runs (<see cref="Engine.ApplicationCall.LeaveEndingThread" />).
+/// A call that the application makes within a step is not moved: <see cref="Enter" /> refuses at once one of the step's own connection.
 /// </para>
 /// </remarks>
 internal sealed class StepGate(string reentered = StepGate.ReenteredOverTls)
@@ -64,6 +72,16 @@ internal sealed class StepGate(string reentered = StepGate.ReenteredOverTls)
 		{
 			throw new InvalidOperationException("A blocking call of a TLS connection was made from code that runs within a step of a connection, such as its logger or clock, where nothing may block.");
 		}
+	}
+
+	/// <summary>
+	/// For what follows an await to await in turn, before it enters a step or calls the transport: within a step, of any connection, it goes on from the thread pool, as it can enter no step of its own there and does its transport I/O outside them all.
+	/// A signal set before the pumps started ends their first wait within the step that starts them, and code that a step runs may end a call of the transport's, as the application's clock does once it fires a timer that the transport waits for.
+	/// </summary>
+	public static ConfiguredTaskAwaitable YieldIfInAnyStep()
+	{
+		// Forced, the continuation goes to the thread pool whatever SynchronizationContext the thread has, as none is asked for.
+		return Task.CompletedTask.ConfigureAwait(InAnyStep ? ConfigureAwaitOptions.ForceYielding : ConfigureAwaitOptions.None);
 	}
 
 	/// <summary>Defers cancellation until the current step exits.</summary>

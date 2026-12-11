@@ -113,12 +113,17 @@ internal abstract partial class StreamEdge
 		[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
 		private async ValueTask<int> ReceiveAsyncCore(ValueTask<ReadResult> pending, CancellationToken cancellationToken)
 		{
-			while (!TookRead(await pending.ConfigureAwait(false)))
+			while (true)
 			{
+				ReadResult read = await pending.ConfigureAwait(false);
+				await StepGate.YieldIfInAnyStep();
+				if (TookRead(read))
+				{
+					return 0;
+				}
+
 				pending = _input.ReadAsync(cancellationToken);
 			}
-
-			return 0;
 		}
 
 		/// <summary>Keeps <paramref name="read" /> for the step; false when it is to be read past.</summary>
@@ -219,6 +224,7 @@ internal abstract partial class StreamEdge
 		[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
 		private async ValueTask<bool> FlushAgainAsync(CancellationToken cancellationToken)
 		{
+			await StepGate.YieldIfInAnyStep();
 			FlushResult result = await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
 			if (result is { IsCanceled: true, IsCompleted: false })
 			{
@@ -270,6 +276,7 @@ internal abstract partial class StreamEdge
 			}
 			finally
 			{
+				await StepGate.YieldIfInAnyStep();
 				await _output.CompleteAsync(completion).ConfigureAwait(false);
 			}
 		}
