@@ -35,7 +35,8 @@
 						"| 9042 | Reported (Technical) | RFC 9846, Section 4.2.3 | Proposes to drop TLS 1.1 from \"if negotiating TLS 1.2 or TLS 1.1\". Mentioned in the note of 9846-4.2.3-3 |",
 						"| 9043 | Reported (Technical) | RFC 9846, Section 4.2.3 | The same as 9042 |",
 						"| 9161 | Reported (Technical) | RFC 9846, Section 1.2 | Clarifies a change note and changes no protocol rule; no effect |",
-						"| 9157 | Reported (Editorial) | Appendix F.1 | Capitalization of \"main secret\"; no effect |"
+						"| 9157 | Reported (Editorial) | Appendix F.1 | Capitalization of \"main secret\"; no effect |",
+						"| 9404 | Reported (Technical) | RFC 9846, Section 4.2.2 | The client already omits `pre_shared_key` when no PSK fits the selected cipher suite (9846-4.2.2-2) |"
 					]
 				},
 				{
@@ -508,6 +509,7 @@
 			"applies": "client",
 			"note": [
 				"The second ClientHello keeps the random and session state, changes the key share, adds the cookie and recomputes the PSK binders and ticket ages.",
+				"After removing PSKs incompatible with the cipher suite selected in the HelloRetryRequest, the client omits `pre_shared_key` if none remain, as Erratum 9404 (Reported) proposes. `OfferedPsks` cannot encode an empty list. The client keeps `psk_key_exchange_modes`.",
 				"With ECH accepted, the second ClientHelloOuter reuses the same HPKE context (RFC 9849, Section 6.1.5, `EngineCore.ClientHandshake.BuildEncryptedClientHello`).",
 				"The tests cover only the PSK extensions."
 			]

@@ -11,6 +11,7 @@
 		{
 			"body": [
 				"- **How the RFC applies**: to TLS and DTLS alike, as Section 6 marks the GREASE values DTLS-OK. With `TlsClientOptionsBase.UseGrease`, the client sends GREASE values in ClientHello (`src/Tls/Protocol/Grease.cs`); with the server's `UseGrease`, the server sends them in CertificateRequest and NewSessionTicket. Both are off by default. Receivers have no GREASE special cases: negotiation picks only from local lists, so a GREASE value is refused like any unknown value",
+				"- **Errata**: Erratum 9406 (Reported, Technical) flags omissions in the IANA considerations of Section 6 for signature schemes, versions and PSK key exchange modes. It changes neither the GREASE values in Section 2 nor how peers use them.",
 				"- **Splitting rules**: the \"MAY behave as follows\" lead-ins of Sections 3.1 and 4.1 are requirements of their own, and each list item is one requirement"
 			]
 		}

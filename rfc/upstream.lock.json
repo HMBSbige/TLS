@@ -1032,7 +1032,14 @@
 			]
 		},
 		"8701": {
-			"sha256": "47334d907d7c269e4bcc8257a87116ecae0bf8e0a90ccbd5a8f62ae38e8921e6"
+			"sha256": "47334d907d7c269e4bcc8257a87116ecae0bf8e0a90ccbd5a8f62ae38e8921e6",
+			"errata": {
+				"9406": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "GLOBAL"
+				}
+			}
 		},
 		"8878": {
 			"sha256": "8ee6be03534113f5689cda75b9539a02e0704a2506d420814223e506420aeea4",
@@ -1399,6 +1406,11 @@
 					"status": "Reported",
 					"type": "Technical",
 					"section": "1.2"
+				},
+				"9404": {
+					"status": "Reported",
+					"type": "Technical",
+					"section": "4.2.2"
 				}
 			}
 		},
