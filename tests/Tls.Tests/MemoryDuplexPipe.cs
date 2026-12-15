@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipelines;
 
 namespace Tls.Tests;
@@ -23,10 +22,7 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 	private readonly Pipe _outgoing;
 	private readonly RecordingWriter _output;
 
-	/// <summary>Canceled once this end is disposed, which ends hanging flushes.</summary>
-	[SuppressMessage("Usage", "CA2213", Justification = "Flushes read its token while and after this end is disposed; it has no timer and no linked token, so there is nothing to release.")]
-	private readonly CancellationTokenSource _closed = new();
-
+	private int _disposed;
 	private volatile bool _inputEnded;
 	private long _delivered;
 
@@ -34,7 +30,7 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 	{
 		_incoming = new Pipe(new PipeOptions(pool: new BlockPool(segmentLength), minimumSegmentSize: segmentLength, useSynchronizationContext: false));
 		_outgoing = new Pipe(new PipeOptions(useSynchronizationContext: false));
-		_output = new RecordingWriter(this, _outgoing.Writer);
+		_output = new RecordingWriter(_outgoing.Writer);
 	}
 
 	public static (MemoryDuplexPipe Client, MemoryDuplexPipe Server) CreatePair(int segmentLength = DefaultSegmentLength)
@@ -78,14 +74,13 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 	/// <summary>Blocks subsequent flushes until cancellation, disposal or <see cref="ReleaseWrites" /> to simulate a stalled reader.</summary>
 	public void HangWrites()
 	{
-		_output.Hangs = true;
+		_output.SetBlocked(true);
 	}
 
 	/// <summary>Lets the flushes that <see cref="HangWrites" /> holds go, and those after them.</summary>
 	public void ReleaseWrites()
 	{
-		_output.Hangs = false;
-		_output.Released.TrySetResult();
+		_output.SetBlocked(false);
 	}
 
 	/// <summary>
@@ -106,12 +101,11 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 	/// <summary>Completes this end's input and output, which ends the other end's input after what came before.</summary>
 	public async ValueTask DisposeAsync()
 	{
-		if (_closed.IsCancellationRequested)
+		if (Interlocked.Exchange(ref _disposed, 1) is 1)
 		{
 			return;
 		}
 
-		await _closed.CancelAsync();
 		await _incoming.Reader.CompleteAsync();
 		await _output.CompleteAsync();
 	}
@@ -125,24 +119,8 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 		{
 			while (true)
 			{
-				ReadResult result;
-				try
-				{
-					result = await source.ReadAsync();
-				}
-				catch (Exception)
-				{
-					// Output completed with an exception drops what it held and ends the connection, as a socket transport shuts its socket down when its pipe's writer fails.
-					break;
-				}
-
+				ReadResult result = await source.ReadAsync();
 				ReadOnlySequence<byte> buffer = result.Buffer;
-				if (delivering && (from._output.Fails || from._output.Hangs))
-				{
-					// Bytes left by a failed or blocked flush never reach the peer.
-					delivering = false;
-				}
-
 				if (to._inputEnded && delivering)
 				{
 					delivering = false;
@@ -187,23 +165,19 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 	}
 
 	/// <summary>Records what each flush sends, and fails, hangs or cuts short flushes on demand.</summary>
-	private sealed class RecordingWriter(MemoryDuplexPipe owner, PipeWriter inner) : PipeWriter
+	private sealed class RecordingWriter(PipeWriter inner) : PipeWriter
 	{
 		private readonly Lock _sync = new();
 		private readonly List<byte[]> _written = [];
-		private readonly ArrayBufferWriter<byte> _unflushed = new();
-		private Memory<byte> _lent;
+		private ArrayBufferWriter<byte>? _unflushed = new();
+		private int _recorded;
 
-		/// <summary>The wait of a hanging flush, which <see cref="CancelPendingFlush" /> ends.</summary>
-		private CancellationTokenSource? _hang;
-
-		private int _flushCanceled;
+		private bool _blocked;
+		private bool _flushing;
+		private TaskCompletionSource<bool>? _held;
 		private int _completions;
 
 		public volatile bool Fails;
-		public volatile bool Hangs;
-
-		public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		public Func<CancellationToken, Exception>? CutNext;
 
@@ -222,92 +196,108 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 
 		public override bool CanGetUnflushedBytes => true;
 
-		public override long UnflushedBytes => _unflushed.WrittenCount;
+		public override long UnflushedBytes => _unflushed?.WrittenCount ?? 0;
+
+		private ArrayBufferWriter<byte> Buffer => _unflushed ?? throw new InvalidOperationException("The writer has completed.");
 
 		public override Memory<byte> GetMemory(int sizeHint = 0)
 		{
-			_lent = inner.GetMemory(sizeHint);
-			return _lent;
+			return Buffer.GetMemory(sizeHint);
 		}
 
 		public override Span<byte> GetSpan(int sizeHint = 0)
 		{
-			return GetMemory(sizeHint).Span;
+			return Buffer.GetSpan(sizeHint);
 		}
 
 		public override void Advance(int bytes)
 		{
-			_unflushed.Write(_lent.Span.Slice(0, bytes));
-			_lent = _lent.Slice(bytes);
-			inner.Advance(bytes);
+			Buffer.Advance(bytes);
 		}
+
+		public void SetBlocked(bool blocked)
+		{
+			lock (_sync)
+			{
+				_blocked = blocked;
+				if (!blocked)
+				{
+					_held?.TrySetResult(true);
+				}
+			}
+		}
+
+		private TaskCompletionSource<bool> Held => _held ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		public override async ValueTask<FlushResult> FlushAsync(CancellationToken cancellationToken = default)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			// Each flush is recorded before it is delivered, fails or hangs, so failed and held flushes are observable too.
+			Func<CancellationToken, Exception>? cut = Interlocked.Exchange(ref CutNext, null);
+			Task<bool>? wait;
 			lock (_sync)
 			{
-				if (_unflushed.WrittenCount is not 0)
+				ArrayBufferWriter<byte> buffer = Buffer;
+				if (buffer.WrittenCount > _recorded)
 				{
-					_written.Add(_unflushed.WrittenSpan.ToArray());
+					_written.Add(buffer.WrittenSpan.Slice(_recorded).ToArray());
+					_recorded = buffer.WrittenCount;
 				}
+
+				_flushing = true;
+				// A cancellation requested before this flush survives ReleaseWrites.
+				wait = _held?.Task ?? (_blocked && cut is null ? Held.Task : null);
 			}
 
-			_unflushed.ResetWrittenCount();
-			if (Interlocked.Exchange(ref CutNext, null) is { } cut)
+			try
 			{
-				await inner.FlushAsync(CancellationToken.None);
-				throw cut(cancellationToken);
-			}
-
-			if (Hangs)
-			{
-				// As a Pipe flush whose reader is behind: CancelPendingFlush ends it as canceled, the token with an exception.
-				using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, owner._closed.Token);
-				Volatile.Write(ref _hang, either);
-				try
+				if (cut is not null)
 				{
-					if (Interlocked.Exchange(ref _flushCanceled, 0) is 1)
-					{
-						return new FlushResult(isCanceled: true, isCompleted: false);
-					}
-
-					await Released.Task.WaitAsync(either.Token);
+					Publish();
+					await inner.FlushAsync(CancellationToken.None);
+					throw cut(cancellationToken);
 				}
-				catch (OperationCanceledException) when (Interlocked.Exchange(ref _flushCanceled, 0) is 1 && !cancellationToken.IsCancellationRequested)
+
+				if (wait is not null && !await wait.WaitAsync(cancellationToken))
 				{
 					return new FlushResult(isCanceled: true, isCompleted: false);
 				}
-				catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-				{
-					throw new IOException("The pipe was closed during a flush.");
-				}
-				finally
-				{
-					Volatile.Write(ref _hang, null);
-				}
-			}
 
-			if (Fails)
+				if (Fails)
+				{
+					throw new IOException("The connection was reset by the peer.");
+				}
+
+				Publish();
+				return await inner.FlushAsync(cancellationToken);
+			}
+			finally
 			{
-				throw new IOException("The connection was reset by the peer.");
+				lock (_sync)
+				{
+					_flushing = false;
+					_held = null;
+				}
 			}
+		}
 
-			return await inner.FlushAsync(cancellationToken);
+		private void Publish()
+		{
+			if (Buffer is { WrittenCount: > 0 } buffer)
+			{
+				inner.Write(buffer.WrittenSpan);
+				buffer.ResetWrittenCount();
+				_recorded = 0;
+			}
 		}
 
 		public override void CancelPendingFlush()
 		{
-			if (Hangs)
+			lock (_sync)
 			{
-				Interlocked.Exchange(ref _flushCanceled, 1);
-				try
+				if (_blocked && (!_flushing || _held is not null))
 				{
-					Volatile.Read(ref _hang)?.Cancel();
-				}
-				catch (ObjectDisposedException)
-				{
+					Held.TrySetResult(false);
+					return;
 				}
 			}
 
@@ -318,14 +308,28 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 
 		public override void Complete(Exception? exception = null)
 		{
-			Interlocked.Increment(ref _completions);
-			inner.Complete(exception);
-		}
+			if (Interlocked.Increment(ref _completions) is not 1)
+			{
+				return;
+			}
 
-		public override ValueTask CompleteAsync(Exception? exception = null)
-		{
-			Interlocked.Increment(ref _completions);
-			return inner.CompleteAsync(exception);
+			lock (_sync)
+			{
+				if (_held is { Task.IsCompleted: false } held)
+				{
+					held.SetException(new IOException("The pipe was closed during a flush."));
+				}
+
+				if (exception is null && !_blocked && !Fails)
+				{
+					Publish();
+				}
+
+				_unflushed = null;
+			}
+
+			// Passing the exception here would hide already flushed bytes from the pump.
+			inner.Complete();
 		}
 	}
 
