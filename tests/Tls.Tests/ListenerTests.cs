@@ -1727,60 +1727,33 @@ public class ListenerTests : DtlsTestBase
 	[Test]
 	public async Task ExceptionThatFailedTheRoutingOfADatagram_IsNotKeptOnceTheRoutingEnded(CancellationToken cancellationToken)
 	{
-		HookingLoggerProvider log = new();
-		using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
-		using DtlsConfiguration serverContext = ServerContext(loggerFactory);
+		using DtlsConfiguration serverContext = ServerContext();
 		FailingClock time = new();
 		await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext, new DtlsListenerOptions { EngineOptions = new DtlsEngineOptions { TimeProvider = time } });
-		TaskCompletionSource failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-		TaskCompletionSource discarded = new(TaskCreationOptions.RunContinuationsAsynchronously);
-		log.Logging = (category, eventId) =>
-			// Event 202 for the next discarded datagram confirms that routing finished after event 209.
-			_ = eventId switch
-			{
-				209 => failed.TrySetResult(),
-				202 => discarded.TrySetResult(),
-				_ => false
-			};
-		// Reassembly reads a clock that throws an exception tracked only by a weak reference.
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { DatagramMtu = 256 });
 		client.Handshake([], out _);
 		byte[] fragment = SessionPump.Drain(client)[0];
-		WeakReference<Exception>? thrown = null;
-		time.Failure = () => CreateFailure(out thrown);
+
+		TaskCompletionSource<WeakReference> routed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		time.Failure = () =>
+		{
+			time.Fails = false;
+			ClockFailure failure = new();
+			WeakReference reference = new(failure);
+			// The next receive starts only after EndRouting has cleared the failure.
+			listener.Receiving = () => routed.TrySetResult(reference);
+			return failure;
+		};
+
 		using UdpClient udp = new(AnyPort);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		time.Fails = true;
-		try
-		{
-			await udp.SendAsync(fragment, listener.LocalEndPoint, timeout.Token);
-			await failed.Task.WaitAsync(timeout.Token);
-		}
-		finally
-		{
-			time.Fails = false;
-		}
+		await udp.SendAsync(fragment, listener.LocalEndPoint, timeout.Token);
+		WeakReference thrown = await routed.Task.WaitAsync(timeout.Token);
 
-		// A non-ClientHello datagram from another address marks the end of the previous routing operation.
-		using UdpClient other = new(AnyPort);
-		await other.SendAsync(new byte[] { 0 }, listener.LocalEndPoint, timeout.Token);
-		await discarded.Task.WaitAsync(timeout.Token);
-		GC.Collect();
-		GC.WaitForPendingFinalizers();
-		GC.Collect();
-
-		// The listener lets go of what the clock threw once the routing that it failed ends.
-		await Assert.That(thrown).IsNotNull();
-		await Assert.That(thrown?.TryGetTarget(out _)).IsFalse();
-	}
-
-	/// <summary>Creates an exception with a weak reference so the test can detect retention after routing finishes.</summary>
-	[MethodImpl(MethodImplOptions.NoInlining)]
-	private static ClockFailure CreateFailure(out WeakReference<Exception> reference)
-	{
-		ClockFailure failure = new();
-		reference = new WeakReference<Exception>(failure);
-		return failure;
+		// The receive loop may still have the exception on its stack.
+		await CollectAsync(() => thrown.IsAlive, cancellationToken);
+		await Assert.That(thrown.IsAlive).IsFalse();
 	}
 
 	[Test]
