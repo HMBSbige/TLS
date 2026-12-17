@@ -291,7 +291,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	[Arguments("none")]
 	public async Task RetransmittedClientHello_GetsTheSameHelloRetryRequest(string ech)
 	{
-		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptions(groups: [TlsKeyExchangeGroup.X25519]));
+		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptions(groups: [TlsKeyExchangeGroup.X25519]), new ManualTimeProvider());
+		using DtlsEngine server = new(serverContext);
 		DtlsClientOptions clientOptions = ClientOptions(ech switch
 		{
 			"accepted" => ConfigList,
@@ -299,34 +300,16 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 			_ => ReadOnlyMemory<byte>.Empty
 		});
 		clientOptions.UseEncryptedClientHelloGrease = ech is not "none";
-		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
+		(List<byte[]> hello, List<byte[]> retransmission) = ClientHelloAndRetransmission(clientOptions);
 
-		// RFC 9147, Section 3.1: the server answers the retransmission with its HelloRetryRequest again, made anew as it keeps no state, and Section 5.5 forbids changing its bytes.
-		// The cookie, and where ECH is rejected the bytes in place of the confirmation, are the same for the same ClientHello, so the HelloRetryRequest repeats whether the server accepted ECH or not (RFC 9849, Section 10.10.4).
-		// Keys that rotate between the two answers give another cookie, so a difference is tried once more.
-		(byte[] first, byte[] second) = HelloRetryRequests(clientContext, serverContext);
-		if (!first.AsSpan().SequenceEqual(second))
+		// Within one cookie key period the confirmation or its replacement must repeat even if ECH was rejected (RFC 9849, Section 10.10.4).
+		byte[] first = Answer(hello);
+		await Assert.That(Answer(retransmission)).IsSequenceEqualTo(first);
+
+		byte[] Answer(List<byte[]> datagrams)
 		{
-			(first, second) = HelloRetryRequests(clientContext, serverContext);
-		}
-
-		await Assert.That(second).IsSequenceEqualTo(first);
-
-		static (byte[] First, byte[] Second) HelloRetryRequests(DtlsConfiguration clientContext, DtlsConfiguration serverContext)
-		{
-			ManualTimeProvider time = new();
-			using DtlsEngine client = new(clientContext, new DtlsEngineOptions { TimeProvider = time });
-			using DtlsEngine server = new(serverContext);
-			client.Handshake([], out _);
-			List<byte[]> hello = SessionPump.Drain(client);
-			time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer."));
-			client.HandleTimeout();
-			List<byte[]> helloAgain = SessionPump.Drain(client);
-			Receive(server, hello);
-			ServerHello first = ReadServerHello(SessionPump.Drain(server).Single()) ?? throw new InvalidOperationException("No HelloRetryRequest.");
-			Receive(server, helloAgain);
-			ServerHello second = ReadServerHello(SessionPump.Drain(server).Single()) ?? throw new InvalidOperationException("No HelloRetryRequest.");
-			return (first.Encode(), second.Encode());
+			Receive(server, datagrams);
+			return ReadServerHello(SessionPump.Drain(server).Single())?.Encode() ?? throw new InvalidOperationException("No HelloRetryRequest.");
 		}
 	}
 

@@ -1,6 +1,6 @@
 namespace Bogo;
 
-internal sealed class BogoPaths(string root, BogoProtocol protocol)
+internal sealed class BogoPaths(string root, BogoProtocol protocol, string? stepSummary = null)
 {
 	public string Root { get; } = root;
 
@@ -44,6 +44,8 @@ internal sealed class BogoPaths(string root, BogoProtocol protocol)
 	public string RunnerLog => Path.Combine(Output, "runner.log");
 
 	public string Report => Path.Combine(Output, "report.md");
+
+	public string? StepSummary { get; } = stepSummary;
 
 	public static string ExecutableSuffix => OperatingSystem.IsWindows() ? ".exe" : "";
 

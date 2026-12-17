@@ -466,12 +466,11 @@ public class SessionStoreTests : DtlsTestBase
 		try
 		{
 			CancellationToken storeToken = await store.Entered.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-			bool armed = await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+			await time.WaitUntilArmedAsync(timeout, cancellationToken);
 			time.Advance(timeout);
 			ReadOnlyMemory<byte>? record = await lookup.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 			// SessionStoreTimeout bounds synchronous store work as well as its task, canceling the lookup and allowing a full handshake.
-			await Assert.That(armed).IsTrue();
 			await Assert.That(record).IsNull();
 			await Assert.That(storeToken.IsCancellationRequested).IsTrue();
 		}
@@ -653,7 +652,7 @@ public class SessionStoreTests : DtlsTestBase
 		TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		(Task<ReadOnlyMemory<byte>?> lookup, WeakReference store, WeakReference key) = StartLookup(shared.Task, entered, timeout, time);
 		await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-		await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+		await time.WaitUntilArmedAsync(timeout, cancellationToken);
 		time.Advance(timeout);
 		ReadOnlyMemory<byte>? record = await lookup.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 		await CollectAsync(() => store.IsAlive || key.IsAlive, cancellationToken);
@@ -800,7 +799,7 @@ public class SessionStoreTests : DtlsTestBase
 		PendingStore store = new();
 		Task<ReadOnlyMemory<byte>?> lookup = SessionStoreCalls.LookUpAsync(store, new byte[16], timeout, time, NullLogger.Instance, null, CancellationToken.None).AsTask();
 		await store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-		await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+		await time.WaitUntilArmedAsync(timeout, cancellationToken);
 		time.Advance(timeout);
 		ReadOnlyMemory<byte>? record = await lookup.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 		store.Answer.SetException(new InvalidOperationException(marker));
@@ -826,12 +825,11 @@ public class SessionStoreTests : DtlsTestBase
 			// The full handshake gave a session ID, whose creation the store takes no further than a call that blocks.
 			await store.Entered.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			Task disposing = transports.Server.DisposeAsync().AsTask();
-			bool armed = await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+			await time.WaitUntilArmedAsync(timeout, cancellationToken);
 			time.Advance(timeout);
 			Exception? disposed = await ProtocolTransports.CaptureAsync(disposing.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
 
 			// Disposing waits for the writes to the store, each at most SessionStoreTimeout, which bounds the part of the call that runs before it returns its task as well.
-			await Assert.That(armed).IsTrue();
 			await Assert.That(disposed).IsNull();
 		}
 		finally
@@ -854,14 +852,13 @@ public class SessionStoreTests : DtlsTestBase
 			// The store registers its handler once the lookup waits for it, so that the handler runs before anything that the lookup registered on the token.
 			store.AllowRegistration();
 			await store.Registered.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-			bool armed = await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+			await time.WaitUntilArmedAsync(timeout, cancellationToken);
 			// Off the test's thread, where the clock fires its timers and the store's cancellation handler would block.
 			advancing = Task.Run(() => time.Advance(timeout), CancellationToken.None);
 			await store.Canceled.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			ReadOnlyMemory<byte>? record = await lookup.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 			// A timer of its own ends the lookup at the timeout, with no record, while the handler of the store's token, which the lookup cancels in the background, still blocks.
-			await Assert.That(armed).IsTrue();
 			await Assert.That(record).IsNull();
 		}
 		finally
@@ -898,13 +895,12 @@ public class SessionStoreTests : DtlsTestBase
 		{
 			store.AllowRegistration();
 			await store.Registered.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-			bool armed = await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+			await time.WaitUntilArmedAsync(timeout, cancellationToken);
 			advancing = Task.Run(() => time.Advance(timeout), CancellationToken.None);
 			await store.Canceled.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			(Exception? clientError, Exception? serverError) = await handshakes.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 			// The timed-out lookup falls back to a full handshake while the store's cancellation handler still blocks, which no transport waits for.
-			await Assert.That(armed).IsTrue();
 			await Assert.That(clientError).IsNull();
 			await Assert.That(serverError).IsNull();
 			await Assert.That(transports.Server.IsResumed).IsFalse();
@@ -937,13 +933,12 @@ public class SessionStoreTests : DtlsTestBase
 			store.AllowRegistration();
 			await store.Registered.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			Task disposing = transports.Server.DisposeAsync().AsTask();
-			bool armed = await WaitForAsync(() => time.IsArmedFor(timeout), cancellationToken);
+			await time.WaitUntilArmedAsync(timeout, cancellationToken);
 			advancing = Task.Run(() => time.Advance(timeout), CancellationToken.None);
 			await store.Canceled.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			Exception? disposed = await ProtocolTransports.CaptureAsync(disposing.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
 
 			// Disposal waits for background writes only through SessionStoreTimeout, even when their cancellation handlers block.
-			await Assert.That(armed).IsTrue();
 			await Assert.That(disposed).IsNull();
 		}
 		finally

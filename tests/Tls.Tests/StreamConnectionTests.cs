@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Security.Cryptography.X509Certificates;
+using static Tls.Connections.Connection;
 
 namespace Tls.Tests;
 
@@ -110,23 +110,28 @@ public class StreamConnectionTests : IDisposable
 	[Arguments(TlsProtocols.Tls13)]
 	public async Task DisposeAsync_OverATransportThatTakesNothing_EndsWithinItsBounds(TlsProtocols protocol, CancellationToken cancellationToken)
 	{
-		Connection connection = await ConnectAsync(protocol, cancellationToken);
+		await using Connection connection = await ConnectAsync(protocol, cancellationToken);
+		ManualTimeProvider closing = new();
+		connection.Client.ClosingClock = closing;
+		Task held = connection.Transport.HoldWrites();
 		try
 		{
-			// The transport takes nothing more and ends no write, whatever its token says, as one whose peer stopped reading.
-			connection.Transport.TakeNothing();
-			Stopwatch elapsed = Stopwatch.StartNew();
-			Exception? error = await ProtocolTransports.CaptureAsync(connection.Client.DisposeAsync()).WaitAsync(Patience, cancellationToken);
-			elapsed.Stop();
+			Task disposing = connection.Client.DisposeAsync().AsTask();
+			await held.WaitAsync(Patience, cancellationToken);
 
-			// Disposal allows one second for close_notify and another for the pumps, and then disposes the transport.
-			await Assert.That(error).IsNull();
-			await Assert.That(elapsed.Elapsed).IsLessThan(TimeSpan.FromSeconds(4));
+			// The write ignores cancellation, so both close_notify and the outbound pump exhaust their bounds.
+			for (int wait = 0; wait < 2; ++wait)
+			{
+				await closing.WaitUntilArmedAsync(ClosingTimeout, cancellationToken);
+				closing.Advance(ClosingTimeout);
+			}
+
+			await disposing.WaitAsync(Patience, cancellationToken);
 			await Assert.That(connection.Transport.Disposals).IsEqualTo(1);
 		}
 		finally
 		{
-			await connection.DisposeAsync();
+			connection.Transport.ReleaseWrites();
 		}
 	}
 
@@ -192,14 +197,14 @@ public class StreamConnectionTests : IDisposable
 	}
 
 	/// <summary>
-	/// A stream over another that records the token and the flow of each of its reads, writes and flushes, counts its reads and the bytes it was given, and once told takes nothing more: its writes then never end, whatever their token says.
+	/// A stream over another that records the token and the flow of each of its reads, writes and flushes, counts its reads and the bytes it was given, and can hold writes through cancellation and disposal.
 	/// </summary>
 	private sealed class ScriptedStream(Stream inner) : Stream
 	{
 		private readonly ConcurrentQueue<CancellationToken> _tokens = new();
 		private readonly ConcurrentQueue<string?> _flows = new();
-		private readonly TaskCompletionSource _never = new();
-		private volatile bool _takesNothing;
+		private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		private volatile TaskCompletionSource? _held;
 		private int _reads;
 		private long _written;
 		private int _disposals;
@@ -229,9 +234,15 @@ public class StreamConnectionTests : IDisposable
 			set => throw new NotSupportedException();
 		}
 
-		public void TakeNothing()
+		public Task HoldWrites()
 		{
-			_takesNothing = true;
+			_held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+			return _held.Task;
+		}
+
+		public void ReleaseWrites()
+		{
+			_released.TrySetResult();
 		}
 
 		public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
@@ -256,9 +267,10 @@ public class StreamConnectionTests : IDisposable
 		{
 			_tokens.Enqueue(cancellationToken);
 			_flows.Enqueue(Flow.Value);
-			if (_takesNothing)
+			if (_held is { } held)
 			{
-				return new ValueTask(_never.Task);
+				held.TrySetResult();
+				return new ValueTask(_released.Task);
 			}
 
 			Interlocked.Add(ref _written, buffer.Length);
@@ -279,7 +291,7 @@ public class StreamConnectionTests : IDisposable
 		{
 			_tokens.Enqueue(cancellationToken);
 			_flows.Enqueue(Flow.Value);
-			return _takesNothing ? _never.Task : inner.FlushAsync(cancellationToken);
+			return inner.FlushAsync(cancellationToken);
 		}
 
 		public override void Flush()

@@ -430,17 +430,15 @@ public class TransportHandshakeTests : DtlsTestBase
 		await using DtlsTransport server = new(serverTransport, serverContext, new DtlsEngineOptions { HandshakeTimeout = timeout, TimeProvider = time });
 		using CancellationTokenSource limit = Within(TimeSpan.FromSeconds(20), cancellationToken);
 		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(server.HandshakeAsync(limit.Token));
-		bool armed = await WaitForAsync(() => time.IsArmedFor(longest), cancellationToken);
+		await time.WaitUntilArmedAsync(longest, cancellationToken);
 
 		time.Advance(longest);
-		bool rearmed = await WaitForAsync(() => time.IsArmedFor(timeout - longest), cancellationToken);
+		await time.WaitUntilArmedAsync(timeout - longest, cancellationToken);
 		bool ended = handshake.IsCompleted;
 		time.Advance(timeout - longest);
 		Exception? failure = await handshake.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 		// The timer fires at its longest due time, before the deadline, and is armed again for the rest, so the deadline still ends the handshake.
-		await Assert.That(armed).IsTrue();
-		await Assert.That(rearmed).IsTrue();
 		await Assert.That(ended).IsFalse();
 		await Assert.That((failure as TlsException)?.Error).IsEqualTo(TlsError.HandshakeTimeout);
 		GC.KeepAlive(clientTransport);

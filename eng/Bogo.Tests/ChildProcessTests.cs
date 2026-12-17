@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Text;
 
 namespace Bogo.Tests;
 
@@ -237,16 +236,17 @@ public class ChildProcessTests
 	public async Task ErrorTail_OfAStderrThatStaysOpenPastTheTimeout_EndsTheReadThatWaitsThere_AndDescribesWhatCameBefore(Heeds heeds, CancellationToken cancellationToken)
 	{
 		using StubbornReader stderr = new(heeds);
-		SharedConsole console = new();
+		using StringWriter console = new();
 
 		ChildProcess.ErrorTail errors = ChildProcess.ErrorTail.Relay(stderr, console);
 		await stderr.Waiting.WaitAsync(cancellationToken);
-		await errors.WaitForEndAsync("program", TimeSpan.FromMilliseconds(100));
+		await errors.WaitForEndAsync("program", TimeSpan.Zero);
 		// The stop ends the waiting read through what the reader heeds; otherwise the read would wait for good, as a process that holds the pipe makes it.
-		await stderr.Ended.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+		await errors.Completion.WaitAsync(cancellationToken);
 
+		await Assert.That(stderr.ReadCanceled).IsTrue();
 		await Assert.That(stderr.Reads).IsEqualTo(2);
-		await Assert.That(console.Text).IsEqualTo("early\n");
+		await Assert.That(console.ToString()).IsEqualTo("early\n");
 		await Assert.That(errors.Describe("It failed.")).IsEqualTo($"It failed. Its stderr:{Environment.NewLine}early");
 	}
 
@@ -254,19 +254,18 @@ public class ChildProcessTests
 	[Timeout(30_000)]
 	public async Task ErrorTail_WhoseReadHeedsNeitherItsTokenNorTheClose_RelaysNothingThatTheReadBringsAfterTheTimeout_NorKeepsItForTheMessage(CancellationToken cancellationToken)
 	{
-		StubbornReader stderr = new();
-		SharedConsole console = new();
+		using StubbornReader stderr = new();
+		using StringWriter console = new();
 
 		ChildProcess.ErrorTail errors = ChildProcess.ErrorTail.Relay(stderr, console);
 		await stderr.Waiting.WaitAsync(cancellationToken);
-		await errors.WaitForEndAsync("program", TimeSpan.FromMilliseconds(100));
-		bool closed = stderr.IsClosed;
+		await errors.WaitForEndAsync("program", TimeSpan.Zero);
+		await Assert.That(stderr.IsClosed).IsTrue();
 		// Late output, which a relay that went on would write to the console of the next run.
 		stderr.Bring("late\n");
-		await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+		await errors.Completion.WaitAsync(cancellationToken);
 
-		await Assert.That(closed).IsTrue();
-		await Assert.That(console.Text).IsEqualTo("early\n");
+		await Assert.That(console.ToString()).IsEqualTo("early\n");
 		await Assert.That(stderr.Reads).IsEqualTo(2);
 		await Assert.That(errors.Describe("It failed.")).IsEqualTo($"It failed. Its stderr:{Environment.NewLine}early");
 	}
@@ -275,10 +274,9 @@ public class ChildProcessTests
 	[Timeout(30_000)]
 	public async Task ErrorTail_OfAReadThatFails_EndsTheWaitWithoutTheFailure_AndDescribesWhatCameBefore(CancellationToken cancellationToken)
 	{
-		StubbornReader stderr = new();
-		SharedConsole console = new();
+		using StubbornReader stderr = new();
 
-		ChildProcess.ErrorTail errors = ChildProcess.ErrorTail.Relay(stderr, console);
+		ChildProcess.ErrorTail errors = ChildProcess.ErrorTail.Relay(stderr, TextWriter.Null);
 		await stderr.Waiting.WaitAsync(cancellationToken);
 		stderr.Fail(new IOException("The pipe broke."));
 		await errors.WaitForEndAsync("program", ChildProcess.OutputTimeout);
@@ -291,50 +289,15 @@ public class ChildProcessTests
 	[Timeout(30_000)]
 	public async Task ErrorTail_WhoseReadFailsOnlyAfterTheTimeout_LeavesNoExceptionUnobserved(CancellationToken cancellationToken)
 	{
-		IOException broken = new("The pipe broke once the wait gave up on it.");
-		bool reported = false;
-		void Note(object? _, UnobservedTaskExceptionEventArgs arguments)
-		{
-			reported |= arguments.Exception.InnerExceptions.Contains(broken);
-		}
-
-		TaskScheduler.UnobservedTaskException += Note;
-		try
-		{
-			StubbornReader stderr = new();
-			WeakReference<ChildProcess.ErrorTail> tail = await GiveUpOnAsync(stderr, cancellationToken);
-			// The pipe breaks after the wait gave up on it, as when a process that the program left running ends, so no wait observes the failure.
-			await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
-			stderr.Fail(broken);
-			// Once the relay, which refers to the tail, ended with the read and nothing refers to the tail, the finalizer thread reports any unobserved exception.
-			bool collected = false;
-			for (int pass = 0; pass < 100 && !collected; ++pass)
-			{
-				await Task.Delay(TimeSpan.FromMilliseconds(10), cancellationToken);
-				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				collected = !tail.TryGetTarget(out _);
-			}
-
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-
-			await Assert.That(collected).IsTrue();
-			await Assert.That(reported).IsFalse();
-		}
-		finally
-		{
-			TaskScheduler.UnobservedTaskException -= Note;
-		}
-	}
-
-	/// <summary>Relays a stderr and gives up the wait for it once its second read waits; returns the tail, which nothing refers to once this returns.</summary>
-	private static async Task<WeakReference<ChildProcess.ErrorTail>> GiveUpOnAsync(StubbornReader stderr, CancellationToken cancellationToken)
-	{
+		using StubbornReader stderr = new();
 		ChildProcess.ErrorTail errors = ChildProcess.ErrorTail.Relay(stderr, TextWriter.Null);
 		await stderr.Waiting.WaitAsync(cancellationToken);
-		await errors.WaitForEndAsync("program", TimeSpan.FromMilliseconds(100));
-		return new WeakReference<ChildProcess.ErrorTail>(errors);
+		await errors.WaitForEndAsync("program", TimeSpan.Zero);
+
+		// The relay must still own the read and finish successfully: after a timeout no caller will observe a fault.
+		await Assert.That(errors.Completion.IsCompleted).IsFalse();
+		stderr.Fail(new IOException("The pipe broke once the wait gave up on it."));
+		await errors.Completion.WaitAsync(cancellationToken);
 	}
 
 	private static (string Program, string[] Arguments) Shell(string windows, string unix)
@@ -380,20 +343,18 @@ public class ChildProcessTests
 	{
 		private readonly TaskCompletionSource<string> _late = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
-		private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		[SuppressMessage("Usage", "CA2213", Justification = "The second read may take its token as the test closes the reader; it has no timer and no linked token, so there is nothing to release.")]
 		private readonly CancellationTokenSource _closing = new();
-		private int _reads;
+		private Task<string>? _read;
 
 		/// <summary>Completes once the second read waits.</summary>
 		public Task Waiting => _waiting.Task;
 
-		/// <summary>Completes once what the reader heeds ended the second read.</summary>
-		public Task Ended => _ended.Task;
-
-		public int Reads => Volatile.Read(ref _reads);
+		public int Reads { get; private set; }
 
 		public bool IsClosed => _closing.IsCancellationRequested;
+
+		public bool ReadCanceled => _read is { IsCanceled: true };
 
 		/// <summary>Ends the second read with a line.</summary>
 		public void Bring(string line)
@@ -410,13 +371,12 @@ public class ChildProcessTests
 		public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
 		{
 			string line;
-			switch (Interlocked.Increment(ref _reads))
+			switch (++Reads)
 			{
 				case 1:
 					line = "early\n";
 					break;
 				case 2:
-					_waiting.SetResult();
 					CancellationToken heeded = heeds switch
 					{
 						Heeds.Neither => CancellationToken.None,
@@ -424,16 +384,9 @@ public class ChildProcessTests
 						Heeds.TheClose => _closing.Token,
 						_ => throw new ArgumentOutOfRangeException(nameof(heeds)),
 					};
-					try
-					{
-						line = await _late.Task.WaitAsync(heeded);
-					}
-					catch (OperationCanceledException)
-					{
-						_ended.SetResult();
-						throw;
-					}
-
+					_read = _late.Task.WaitAsync(heeded);
+					_waiting.SetResult();
+					line = await _read;
 					break;
 				default:
 					return 0;
@@ -447,42 +400,6 @@ public class ChildProcessTests
 		{
 			_closing.Cancel();
 			base.Dispose(disposing);
-		}
-	}
-
-	/// <summary>Captures console writes while the test and relay access it concurrently.</summary>
-	private sealed class SharedConsole : TextWriter
-	{
-		private readonly Lock _gate = new();
-		private readonly StringBuilder _text = new();
-
-		public override Encoding Encoding => Encoding.UTF8;
-
-		public string Text
-		{
-			get
-			{
-				lock (_gate)
-				{
-					return _text.ToString();
-				}
-			}
-		}
-
-		public override void Write(char value)
-		{
-			lock (_gate)
-			{
-				_text.Append(value);
-			}
-		}
-
-		public override void Write(char[] buffer, int index, int count)
-		{
-			lock (_gate)
-			{
-				_text.Append(buffer, index, count);
-			}
 		}
 	}
 }

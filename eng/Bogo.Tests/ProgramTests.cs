@@ -67,6 +67,22 @@ public class ProgramTests
 	}
 
 	[Test]
+	public async Task CheckFix_AppendsTheReportToTheSpecifiedStepSummary()
+	{
+		using Repository repository = new();
+		repository.WriteRun(Pinned, "Old");
+		repository.WriteConfig("Old");
+		string summary = Path.Combine(repository.Paths.Root, "summary.md");
+		await File.WriteAllTextAsync(summary, "Earlier results\n");
+		BogoPaths paths = new(repository.Paths.Root, repository.Paths.Protocol, summary);
+
+		int exit = Program.Check(paths, ["--fix"]);
+
+		await Assert.That(exit).IsEqualTo(0);
+		await Assert.That(await File.ReadAllTextAsync(summary)).IsEqualTo("Earlier results\n" + await File.ReadAllTextAsync(paths.Report));
+	}
+
+	[Test]
 	public async Task CheckFix_KeepsTheIntermittentEntriesThatPass()
 	{
 		using Repository repository = new();

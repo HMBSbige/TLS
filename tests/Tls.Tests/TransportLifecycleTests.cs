@@ -2768,7 +2768,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			await inner.Held.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			Task disposing = client.DisposeAsync().AsTask();
 			// Disposing waits for its close_notify, which the held send keeps from going out, until the bound of that wait passed.
-			bool waitedForCloseNotify = await WaitForAsync(() => closing.IsArmedFor(Connection.ClosingTimeout), cancellationToken);
+			await closing.WaitUntilArmedAsync(Connection.ClosingTimeout, cancellationToken);
 			closing.Advance(Connection.ClosingTimeout);
 			await disposing.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 			int inProgress = inner.InProgress;
@@ -2776,7 +2776,6 @@ public class TransportLifecycleTests : DtlsTestBase
 			Exception? error = await sending.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 			// The caller's own transport is not touched after DisposeAsync: disposing stops the send where it waits and returns once it let go of the inner transport, and the send throws as the operations that disposing ends do.
-			await Assert.That(waitedForCloseNotify).IsTrue();
 			await Assert.That(inProgress).IsEqualTo(0);
 			await Assert.That(inner.Calls).IsEqualTo(calls);
 			await Assert.That(error).IsTypeOf<ObjectDisposedException>();

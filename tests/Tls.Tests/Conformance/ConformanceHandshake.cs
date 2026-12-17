@@ -530,6 +530,18 @@ internal static class ConformanceHandshake
 		return PlaintextMessages(protocol, sent).FindLast(message => message.Type == type)?.Body ?? throw new InvalidOperationException($"No {type}.");
 	}
 
+	public static (List<byte[]> First, List<byte[]> Retransmission) ClientHelloAndRetransmission(DtlsClientOptions options)
+	{
+		ManualTimeProvider time = new();
+		using DtlsConfiguration configuration = DtlsConfiguration.CreateClient(options);
+		using DtlsEngine client = new(configuration, new DtlsEngineOptions { TimeProvider = time });
+		client.Handshake([], out _);
+		List<byte[]> first = SessionPump.Drain(client);
+		time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer."));
+		client.HandleTimeout();
+		return (first, SessionPump.Drain(client));
+	}
+
 	public static ClientHello FirstClientHello(DtlsEngine client)
 	{
 		client.Handshake([], out _);

@@ -24,7 +24,6 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 
 	private int _disposed;
 	private volatile bool _inputEnded;
-	private long _delivered;
 
 	private MemoryDuplexPipe(int segmentLength)
 	{
@@ -53,8 +52,8 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 
 	public int OutputCompletions => _output.Completions;
 
-	/// <summary>The bytes delivered to this end's input so far.</summary>
-	public long Delivered => Interlocked.Read(ref _delivered);
+	/// <summary>Whether any bytes published by this end have yet to reach the peer's input.</summary>
+	public bool DeliveryPending => Interlocked.Read(ref _output.BytesInTransit) is not 0;
 
 	/// <summary>Simulates a disconnected peer by ending input and dropping subsequent peer writes.</summary>
 	public void EndInput()
@@ -138,12 +137,12 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 							int length = Math.Min(block.Length, rest.Length);
 							rest.Slice(0, length).CopyTo(block);
 							destination.Advance(length);
-							Interlocked.Add(ref to._delivered, length);
 							rest = rest.Slice(length);
 						}
 					}
 
 					FlushResult flushed = await destination.FlushAsync();
+					Interlocked.Add(ref from._output.BytesInTransit, -buffer.Length);
 					if (flushed.IsCompleted)
 					{
 						delivering = false;
@@ -178,6 +177,8 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 		private int _completions;
 
 		public volatile bool Fails;
+
+		public long BytesInTransit;
 
 		public Func<CancellationToken, Exception>? CutNext;
 
@@ -285,6 +286,7 @@ internal sealed class MemoryDuplexPipe : IDuplexPipe, IAsyncDisposable
 			if (Buffer is { WrittenCount: > 0 } buffer)
 			{
 				inner.Write(buffer.WrittenSpan);
+				Interlocked.Add(ref BytesInTransit, buffer.WrittenCount);
 				buffer.ResetWrittenCount();
 				_recorded = 0;
 			}

@@ -79,7 +79,7 @@ internal static class Program
 			cancellation.Cancel();
 		};
 
-		BogoPaths paths = new(Path.GetFullPath(root), protocol);
+		BogoPaths paths = new(Path.GetFullPath(root), protocol, Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"));
 		try
 		{
 			return command switch
@@ -192,7 +192,7 @@ internal static class Program
 	{
 		string report = MarkdownReport.Write(analysis);
 		File.WriteAllText(paths.Report, report);
-		if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summary)
+		if (paths.StepSummary is { Length: > 0 } summary)
 		{
 			File.AppendAllText(summary, report);
 		}

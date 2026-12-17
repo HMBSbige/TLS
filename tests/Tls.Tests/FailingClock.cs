@@ -107,7 +107,12 @@ internal sealed class FailingClock : TimeProvider
 	public Task<bool> WaitAtTheNextReadingFor(Action call)
 	{
 		TaskCompletionSource<bool> returned = new(TaskCreationOptions.RunContinuationsAsynchronously);
-		BeforeNextReading = () => returned.TrySetResult(Task.Run(call).Wait(TimeSpan.FromSeconds(5)));
+		BeforeNextReading = () =>
+		{
+			// Thread-pool starvation must not look like a lock held across the clock reading.
+			Task callback = Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+			returned.TrySetResult(callback.Wait(TimeSpan.FromSeconds(5)));
+		};
 		return returned.Task;
 	}
 

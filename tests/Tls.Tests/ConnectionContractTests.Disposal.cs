@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Tls.Connections;
 
 namespace Tls.Tests;
 
@@ -108,18 +108,26 @@ public partial class ConnectionContractTests
 	[Arguments(TestProtocol.TlsPipe13)]
 	public async Task DisposeAsync_WhoseCloseNotifyTheTransportHoldsUp_EndsWithinItsBound(TestProtocol protocol, CancellationToken cancellationToken)
 	{
-		// The clocks of DTLS stand still, so that no timer sends anything into the sends that hang.
-		DtlsEngineOptions? options = protocol.IsStream ? null : new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() };
-		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, options);
-		await transports.AssertRoundTripAsync(cancellationToken);
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, ProtocolTransports.StillClock(protocol));
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		await transports.AssertRoundTripAsync(timeout.Token);
+		ManualTimeProvider closing = new();
+		transports.Client.ClosingClock = closing;
+		Task closeNotifySealed = CloseNotifySealedAsync(transports.Client);
 		transports.Client.HangSends();
-
-		long started = Stopwatch.GetTimestamp();
-		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.Connection.DisposeAsync().AsTask().WaitAsync(Patience, cancellationToken));
-		TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
-
-		await Assert.That(error).IsNull();
-		await Assert.That(elapsed).IsLessThan(TimeSpan.FromSeconds(5));
+		try
+		{
+			Task disposing = transports.Client.Connection.DisposeAsync().AsTask();
+			await closeNotifySealed.WaitAsync(timeout.Token);
+			await closing.WaitUntilArmedAsync(Connection.ClosingTimeout, timeout.Token);
+			await Assert.That(disposing.IsCompleted).IsFalse();
+			closing.Advance(Connection.ClosingTimeout);
+			await disposing.WaitAsync(timeout.Token);
+		}
+		finally
+		{
+			transports.Client.ReleaseSends();
+		}
 	}
 
 	[Test]

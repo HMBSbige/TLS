@@ -185,14 +185,15 @@ public class TlsPipeTests : ProtocolTestBase
 	{
 		await using Connection connection = await ConnectAsync(cancellationToken, protocol: protocol);
 		PipeReader input = connection.Server.Input;
-		TaskCompletionSource headRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
-		Task<bool> application = Task.Run(async () =>
+		TaskCompletionSource readingBody = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		async Task<bool> ReadRequestAsync()
 		{
 			// The head of a request, which the inbound pump completes once it arrives; then a read of the body that blocks, as Request.Body.Read with AllowSynchronousIO, or Request.Form, makes of ReadAsync.
-			ReadResult head = await input.ReadAsync(cancellationToken);
+			ReadResult head = await input.ReadAsync(cancellationToken).ConfigureAwait(false);
 			input.AdvanceTo(head.Buffer.End);
-			headRead.TrySetResult();
 			Task<ReadResult> body = input.ReadAsync(cancellationToken).AsTask();
+			readingBody.SetResult();
 			// The application blocks on the read, which is what the test is of.
 #pragma warning disable CA1849
 			bool read = body.Wait(Patience, cancellationToken);
@@ -200,12 +201,12 @@ public class TlsPipeTests : ProtocolTestBase
 			// Observe the body task's disposal failure if the timeout ends the wait first.
 			_ = body.ContinueWith(static task => task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 			return read;
-		}, cancellationToken);
+		}
 
 		// The read of the head waits before anything arrives, so that the inbound pump completes it; the body comes in a record of its own.
-		await Task.Delay(Pause, cancellationToken);
+		Task<bool> application = ReadRequestAsync();
 		await WriteAsync(connection.Client.Output, "GET / HTTP/1.1\r\nContent-Length: 4\r\n\r\n"u8.ToArray());
-		await headRead.Task.WaitAsync(Patience, cancellationToken);
+		await readingBody.Task.WaitAsync(Patience, cancellationToken);
 		await WriteAsync(connection.Client.Output, "body"u8.ToArray());
 
 		// The continuation of the first read runs off the pump's stack, which then goes on to read the body.
@@ -217,9 +218,8 @@ public class TlsPipeTests : ProtocolTestBase
 	{
 		await using Connection connection = await ConnectAsync(cancellationToken);
 		PipeReader input = connection.Server.Input;
-		long mark = connection.ServerTransport.Delivered;
 		await WriteAsync(connection.Client.Output, "abc"u8.ToArray());
-		await Connection.WaitUntilDeliveredAsync(connection.ServerTransport, mark, cancellationToken);
+		await Connection.WaitUntilDeliveredAsync(connection.ClientTransport, cancellationToken);
 
 		// The record is in the transport, but TryRead decrypts nothing, as answering what it reads could take a write that it cannot wait for.
 		bool before = input.TryRead(out _);
@@ -683,21 +683,31 @@ public class TlsPipeTests : ProtocolTestBase
 			await using TlsPipe server = new(new Duplex(serverTransport.Input, transportOutput), (TlsConfiguration)serverConfiguration);
 			using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 			await Task.WhenAll(client.HandshakeAsync(timeout.Token).AsTask(), server.HandshakeAsync(timeout.Token).AsTask());
-			// The client's read answers the request.
-			Task<(byte[] Data, Exception? Error)> reading = ReadToEndAsync(client.Input, timeout.Token);
-
-			// A cancellation that the pipe did not ask for ends the flush of the request, as the next one does when the transport ends every flush so; or the transport takes nothing more.
+			int before = transportOutput.Flushes;
 			transportOutput.ReportsCompleted = completed;
 			transportOutput.CancelFlushes(canceledFlushes);
-			Exception? error = await ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(timeout.Token));
+			Task<Exception?> negotiation = ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(timeout.Token));
+
+			// The transport publishes even a canceled flush. Only let the client answer after a successful retry, never ahead of a failed flush.
+			bool retrySucceeds = canceledFlushes is 1 && !completed;
+			Task reading = Task.CompletedTask;
+			if (retrySucceeds)
+			{
+				await Assert.That(await WaitUntilAsync(() => transportOutput.Flushes >= before + 2, timeout.Token)).IsTrue();
+				reading = ReadToEndAsync(client.Input, timeout.Token);
+			}
+
+			Exception? error = await negotiation;
+			int flushes = transportOutput.Flushes - before;
 			Certificate? remote = error is null ? server.ConnectionInfo?.RemoteCertificate : null;
 			transportOutput.CancelFlushes(0);
 			transportOutput.ReportsCompleted = false;
 			await server.DisposeAsync();
-			await ProtocolTransports.CaptureAsync(reading);
+			await reading;
 
 			// The request must reach the client before the negotiation waits for its answer: flushed again once for a cancellation alone, and otherwise the negotiation fails at once.
-			if (canceledFlushes is 1 && !completed)
+			await Assert.That(flushes).IsEqualTo(completed ? 1 : 2);
+			if (retrySucceeds)
 			{
 				await Assert.That(error).IsNull();
 				await Assert.That(remote).IsNotNull();
@@ -1671,10 +1681,9 @@ public class TlsPipeTests : ProtocolTestBase
 		await using Connection connection = await ConnectAsync(cancellationToken, clientTransport: transport => new Duplex(transport.Input, hooked = new HookedWriter(transport.Output)));
 		HookedWriter transportOutput = hooked ?? throw new InvalidOperationException("The client has no transport.");
 		// The server's KeyUpdate, which asks for one in return, waits in the client's transport, with data after it.
-		long delivered = connection.ClientTransport.Delivered;
 		connection.Server.WithCore(static core => core.UpdateKeys(requestPeerUpdate: true));
 		await WriteAsync(connection.Server.Output, "pong"u8.ToArray());
-		await Connection.WaitUntilDeliveredAsync(connection.ClientTransport, delivered, cancellationToken);
+		await Connection.WaitUntilDeliveredAsync(connection.ServerTransport, cancellationToken);
 		// The client's transport gives no room for the answer, which the read sends of its own accord, as a writer that failed once.
 		IOException failure = new("The transport failed.");
 		transportOutput.BeforeGetSpan = () =>
@@ -1702,10 +1711,9 @@ public class TlsPipeTests : ProtocolTestBase
 		await using Connection connection = await ConnectAsync(cancellationToken, clientTransport: transport => new Duplex(transport.Input, hooked = new HookedWriter(transport.Output)));
 		HookedWriter transportOutput = hooked ?? throw new InvalidOperationException("The client has no transport.");
 		// The server's KeyUpdate, which asks for one in return, waits in the client's transport, with data after it.
-		long delivered = connection.ClientTransport.Delivered;
 		connection.Server.WithCore(static core => core.UpdateKeys(requestPeerUpdate: true));
 		await WriteAsync(connection.Server.Output, "pong"u8.ToArray());
-		await Connection.WaitUntilDeliveredAsync(connection.ClientTransport, delivered, cancellationToken);
+		await Connection.WaitUntilDeliveredAsync(connection.ServerTransport, cancellationToken);
 		// The transport's writer reads the client's pipe as the flush asks it for room, under the pipe's lock, between sending what the engine queued and sealing the flush's record.
 		Exception? refused = null;
 		ValueTask<ReadResult>? read = null;
@@ -1845,11 +1853,11 @@ public class TlsPipeTests : ProtocolTestBase
 
 		public MemoryDuplexPipe ServerTransport { get; }
 
-		/// <summary>Waits until more than <paramref name="mark" /> bytes reached what the transport of an end reads, without reading them.</summary>
-		public static async Task WaitUntilDeliveredAsync(MemoryDuplexPipe transport, long mark, CancellationToken cancellationToken)
+		/// <summary>Waits until all bytes flushed by <paramref name="sender" /> reached the peer's input, without reading them.</summary>
+		public static async Task WaitUntilDeliveredAsync(MemoryDuplexPipe sender, CancellationToken cancellationToken)
 		{
 			using CancellationTokenSource timeout = Within(Patience, cancellationToken);
-			while (transport.Delivered <= mark)
+			while (sender.DeliveryPending)
 			{
 				await Task.Delay(10, timeout.Token);
 			}

@@ -707,42 +707,23 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 	[Covers("9147-5.5-5")]
 	public async Task RetransmittedClientHello_GetsTheSameStatelessHelloRetryRequest()
 	{
-		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(ClientOptions(DtlsProtocols.Dtls13));
-		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptions(DtlsProtocols.Dtls13));
+		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptions(DtlsProtocols.Dtls13), new ManualTimeProvider());
+		SocketAddress address = new IPEndPoint(IPAddress.Loopback, 5684).Serialize();
+		(List<byte[]> hello, List<byte[]> retransmission) = ClientHelloAndRetransmission(ClientOptions(DtlsProtocols.Dtls13));
 
-		// RFC 9147, Section 3.1: a stateless server, as VerifyClientHello and so DtlsListener are, answers the retransmission with its HelloRetryRequest again, made anew, and Section 5.5 forbids changing its bytes: the cookie is the same for the same ClientHello within a key period.
-		// Keys that rotate between the two answers give another cookie, so a difference is tried once more.
-		(string first, string second) = HelloRetryRequests(clientContext, serverContext);
-		if (first != second)
+		// Within one cookie key period the record number changes, but the HelloRetryRequest must not.
+		byte[] first = Answer(hello.Single());
+		await Assert.That(Answer(retransmission.Single())).IsSequenceEqualTo(first);
+
+		byte[] Answer(byte[] datagram)
 		{
-			(first, second) = HelloRetryRequests(clientContext, serverContext);
-		}
-
-		await Assert.That(second).IsEqualTo(first);
-
-		static (string First, string Second) HelloRetryRequests(DtlsConfiguration clientContext, DtlsConfiguration serverContext)
-		{
-			ManualTimeProvider time = new();
-			using DtlsEngine client = new(clientContext, new DtlsEngineOptions { TimeProvider = time });
-			client.Handshake([], out _);
-			byte[] hello = SessionPump.Drain(client).Single();
-			time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer."));
-			client.HandleTimeout();
-			byte[] helloAgain = SessionPump.Drain(client).Single();
-			SocketAddress address = new IPEndPoint(IPAddress.Loopback, 5684).Serialize();
-			return (Answer(hello), Answer(helloAgain));
-
-			// The record of the answer repeats the record number of the ClientHello, which the retransmission changes; the message does not.
-			string Answer(byte[] datagram)
+			byte[] response = new byte[2048];
+			if (serverContext.VerifyClientHello(datagram, address, response, out int written) is not DtlsClientHelloStatus.CookieRequested)
 			{
-				byte[] response = new byte[2048];
-				if (serverContext.VerifyClientHello(datagram, address, response, out int written) is not DtlsClientHelloStatus.CookieRequested)
-				{
-					throw new InvalidOperationException("No HelloRetryRequest.");
-				}
-
-				return Convert.ToHexString((ReadServerHello(response.AsSpan(0, written).ToArray()) ?? throw new InvalidOperationException("No HelloRetryRequest.")).Encode());
+				throw new InvalidOperationException("No HelloRetryRequest.");
 			}
+
+			return ReadServerHello(response[..written])?.Encode() ?? throw new InvalidOperationException("No HelloRetryRequest.");
 		}
 	}
 

@@ -326,9 +326,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await victim.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(_, List<byte[]> held) = await ReceiveChallengeAsync(client, path, listener.LocalEndPoint, cancellationToken);
-		// The transport arms its timer once it has sent the challenge; the clock moves after that.
-		await WaitForAsync(() => time.IsArmedFor(TimerT(server) / 3), cancellationToken);
-		time.Advance(TimeSpan.FromSeconds(5));
+		await ExpireCheckAsync(server, time, cancellationToken);
 		byte[]? basicCheck = await ReceiveAsync(victim, listener.LocalEndPoint, cancellationToken);
 		// Then it answers the challenge of the old path, from the victim's address, which ends the check.
 		// Nothing comes over the old path after it: a newer record from there would end the check too, ahead of the answer if it arrived first.
@@ -359,9 +357,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await other.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(_, List<byte[]> held) = await ReceiveChallengeAsync(client, other, listener.LocalEndPoint, cancellationToken);
-		// The transport arms its timer once it has sent the challenge; the clock moves after that.
-		await WaitForAsync(() => time.IsArmedFor(TimerT(server) / 3), cancellationToken);
-		time.Advance(TimeSpan.FromSeconds(5));
+		await ExpireCheckAsync(server, time, cancellationToken);
 		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
 		// A record forged as if from a victim's address starts another check, which the answer to the first one, also forged, must not pass.
 		// A record after the answer in the same datagram shows that the server has taken the answer while the check runs; a record over the old path would end the check, ahead of the answer if it arrived first.
@@ -389,13 +385,13 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		using UdpClient path = new(new IPEndPoint(IPAddress.Loopback, 0));
 		using UdpClient other = new(new IPEndPoint(IPAddress.Loopback, 0));
 		await using DtlsTransport server = await ConnectAsync(listener, client, path, cancellationToken);
+		await Assert.That(await WaitForAsync(() => SpareCount(server) > 0, cancellationToken)).IsTrue();
 
 		// The client moves to another address of its own and holds back its answer until timer T ends the check.
 		await other.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(string first, _) = await ReceiveChallengeAsync(client, other, listener.LocalEndPoint, cancellationToken);
-		await WaitForAsync(() => time.IsArmedFor(TimerT(server) / 3), cancellationToken);
-		time.Advance(TimeSpan.FromSeconds(5));
+		await ExpireCheckAsync(server, time, cancellationToken);
 		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
 		// Its next record from there starts another check of that address, whose challenge it answers.
 		await other.SendAsync(client.WriteRecord("again"u8), listener.LocalEndPoint, cancellationToken);
@@ -429,7 +425,8 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		using UdpClient oldPath = new(new IPEndPoint(IPAddress.Loopback, 0));
 		using UdpClient newPath = new(new IPEndPoint(IPAddress.Loopback, 0));
 		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
-		TimeSpan pace = TimerT(server) / 3;
+		TimeSpan timer = TimerT(server);
+		TimeSpan pace = timer / 3;
 
 		// The client's next record comes from a new address, and every answer it gives is lost.
 		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
@@ -445,15 +442,15 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 			challenges.Add(await TryReceiveChallengeAsync(client, probed, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300)) ? "unpaced" : "-");
 			for (int repeat = 0; repeat < 2; ++repeat)
 			{
-				// The transport arms its timer once it has sent a challenge; the clock moves after that, or the timer would fall behind the pace.
-				await WaitForAsync(() => time.IsArmedFor(pace), cancellationToken);
+				await WaitForPathTimerAsync(server, time, pace, cancellationToken);
 				time.Advance(pace);
 				challenges.Add(await TryReceiveChallengeAsync(client, probed, listener.LocalEndPoint, cancellationToken) ? name : "missing");
 			}
 
-			// Timer T runs out before a fourth challenge is due.
-			await WaitForAsync(() => time.IsArmedFor(pace), cancellationToken);
-			time.Advance(pace + pace);
+			// T need not be divisible by three ticks.
+			TimeSpan remaining = timer - pace - pace;
+			await WaitForPathTimerAsync(server, time, remaining, cancellationToken);
+			time.Advance(remaining);
 		}
 
 		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
@@ -487,7 +484,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		bool first = await TryReceiveChallengeAsync(client, newPath, listener.LocalEndPoint, cancellationToken);
-		await WaitForAsync(() => time.IsArmedFor(pace), cancellationToken);
+		await WaitForPathTimerAsync(server, time, pace, cancellationToken);
 		time.Advance(pace);
 		(_, List<byte[]> answer) = await ReceiveChallengeAsync(client, newPath, listener.LocalEndPoint, cancellationToken);
 		await SendAsync(newPath, answer, listener.LocalEndPoint, cancellationToken);
@@ -526,8 +523,9 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		// The server closes its write side while the check runs, and goes on receiving; then the second challenge comes due.
 		await server.ShutdownAsync(cancellationToken);
 		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
+		await WaitForPathTimerAsync(server, time, pace, cancellationToken);
 		time.Advance(pace);
-		bool awaitsTimerT = await WaitForAsync(() => time.IsArmedFor(timer - pace), cancellationToken);
+		await time.WaitUntilArmedAsync(timer - pace, cancellationToken);
 		bool paced = time.IsArmedFor(pace);
 		bool checking = server.IsCheckingPeerAddress;
 		time.Advance(timer - pace);
@@ -541,7 +539,6 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await Assert.That(first).IsTrue();
 		await Assert.That(closeNotify).IsTrue();
 		await Assert.That(later).IsNull();
-		await Assert.That(awaitsTimerT).IsTrue();
 		await Assert.That(paced).IsFalse();
 		await Assert.That(checking).IsTrue();
 		await Assert.That(ended).IsTrue();
@@ -599,6 +596,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		int challenges = await TryReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken) ? 1 : 0;
 		for (int repeat = 0; repeat < 2; ++repeat)
 		{
+			await WaitForPathTimerAsync(server, time, pace, cancellationToken);
 			time.Advance(pace);
 			challenges += await TryReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken) ? 1 : 0;
 		}
@@ -607,7 +605,9 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await server.ShutdownAsync(cancellationToken);
 		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
 		bool checking = server.IsCheckingPeerAddress;
-		time.Advance(timer - pace - pace);
+		TimeSpan remaining = timer - pace - pace;
+		await time.WaitUntilArmedAsync(remaining, cancellationToken);
+		time.Advance(remaining);
 		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
 		byte[]? basicCheck = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300));
 
@@ -672,15 +672,17 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		using UdpClient oldPath = new(new IPEndPoint(IPAddress.Loopback, 0));
 		using UdpClient newPath = new(new IPEndPoint(IPAddress.Loopback, 0));
 		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
-		TimeSpan pace = TimerT(server) / 3;
+		TimeSpan timer = TimerT(server);
+		TimeSpan pace = timer / 3;
 
 		byte[] moved = client.WriteRecord(""u8);
 		await newPath.SendAsync(moved, listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		byte[] first = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken) ?? throw new InvalidOperationException("No challenge.");
 		// The second challenge comes due, but would take what went to the new address past three times what came from there.
-		await WaitForAsync(() => time.IsArmedFor(pace), cancellationToken);
+		await WaitForPathTimerAsync(server, time, pace, cancellationToken);
 		time.Advance(pace);
+		await time.WaitUntilArmedAsync(timer - pace, cancellationToken);
 		byte[]? beyondTheLimit = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300));
 		// Another record from the new address raises the limit.
 		byte[] more = client.WriteRecord(""u8);
@@ -700,6 +702,22 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		TimeSpan timer = TimeSpan.Zero;
 		connection.WithSession(session => timer = session.Core.PathValidationTimeout);
 		return timer;
+	}
+
+	/// <summary>The check and engine share a timer. A delayed ACK can be due before the next challenge.</summary>
+	private static Task WaitForPathTimerAsync(DtlsTransport server, ManualTimeProvider time, TimeSpan delay, CancellationToken cancellationToken)
+	{
+		TimeSpan? engine = null;
+		server.WithSession(session => engine = session.GetNextTimeout());
+		return time.WaitUntilArmedAsync(engine is { } earlier && earlier < delay ? earlier : delay, cancellationToken);
+	}
+
+	/// <summary>Skips the repeats by moving straight from the first challenge to the expiry of T.</summary>
+	private static async Task ExpireCheckAsync(DtlsTransport server, ManualTimeProvider time, CancellationToken cancellationToken)
+	{
+		TimeSpan timer = TimerT(server);
+		await WaitForPathTimerAsync(server, time, timer / 3, cancellationToken);
+		time.Advance(timer);
 	}
 
 	/// <summary>Hands the client what the server sends to a socket until the server's close_notify; false when none comes within three seconds.</summary>
@@ -1188,32 +1206,22 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		});
 	}
 
-	/// <summary>
-	/// Completes the handshake of a client session with a listener over a socket, and then the exchanges that follow it, such as the NewSessionTicket and the connection IDs, until the server falls silent; returns the server's connection.
-	/// </summary>
+	/// <summary>Completes the handshake and, in DTLS 1.3, receives the listener's spare connection IDs before the client moves to another address.</summary>
 	private static async Task<DtlsTransport> ConnectAsync(DtlsListener listener, DtlsEngine client, UdpClient path, CancellationToken cancellationToken)
 	{
 		client.Handshake([], out _);
 		while (true)
 		{
 			await SendAsync(path, SessionPump.Drain(client), listener.LocalEndPoint, cancellationToken);
-			if (client.IsHandshakeComplete)
+			// The DTLS 1.3 client requests spares only after the server acknowledges its Finished.
+			if (client.IsHandshakeComplete && (client.NegotiatedProtocol is DtlsProtocols.Dtls12 || client.Core.SparePeerConnectionIdCount > 0))
 			{
-				break;
+				return await listener.AcceptAsync(cancellationToken);
 			}
 
-			SessionPump.Receive(client, [await ReceiveAsync(path, listener.LocalEndPoint, cancellationToken) ?? throw new InvalidOperationException("The handshake stalled.")]);
-		}
-
-		// Accepted only now, so that a handshake that stalls leaves no accept to fail unobserved as the listener is disposed.
-		DtlsTransport server = await listener.AcceptAsync(cancellationToken);
-		while (await ReceiveAsync(path, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300)) is { } datagram)
-		{
+			byte[] datagram = await ReceiveAsync(path, listener.LocalEndPoint, cancellationToken) ?? throw new InvalidOperationException("The handshake or connection ID exchange stalled.");
 			SessionPump.Receive(client, [datagram]);
-			await SendAsync(path, SessionPump.Drain(client), listener.LocalEndPoint, cancellationToken);
 		}
-
-		return server;
 	}
 
 	/// <summary>The connection ID that the client asks the server to write into the records it sends.</summary>

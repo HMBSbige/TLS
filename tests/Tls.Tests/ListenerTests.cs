@@ -1102,29 +1102,35 @@ public class ListenerTests : DtlsTestBase
 
 			await selecting.Task.WaitAsync(cancellationToken);
 			long heldBefore = pool.HeldBytes;
+			// Measure on the receive loop after it returned the rejected buffer, before it can rent the next.
+			TaskCompletionSource<long> dropped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+			log.Logged = entry =>
+			{
+				if (entry.EventId is 219)
+				{
+					dropped.TrySetResult(pool.HeldBytes - heldBefore);
+				}
+			};
+
 			// macOS refuses a datagram larger than the socket's send buffer, 9216 bytes by default.
 			udp.Client.SendBufferSize = 64 * 1024;
 
 			// Datagrams of 60,000 bytes from the client's address, as anyone may send from there, reach the byte limit far below the 256-datagram limit.
 			// A bounded wait after each send allows for UDP loss.
-			int sent = 0;
-			while (sent < 64 && log.WithId(219).Count is 0)
+			byte[] datagram = new byte[60_000];
+			datagram[0] = 23;
+			datagram[1] = 0xFE;
+			datagram[2] = 0xFD;
+			for (byte sent = 0; sent < 64 && !dropped.Task.IsCompleted; ++sent)
 			{
-				byte[] datagram = new byte[60_000];
-				datagram[0] = 23;
-				datagram[1] = 0xFE;
-				datagram[2] = 0xFD;
-				datagram[10] = (byte)sent++;
+				datagram[10] = sent;
 				int rented = pool.Rented;
 				await path.SendAsync(datagram, cancellationToken);
 				await WaitForAsync(() => pool.Rented > rented, cancellationToken, attempts: 25);
 			}
 
-			bool dropped = await WaitForAsync(() => log.WithId(219).Count is not 0, cancellationToken);
-			long held = pool.HeldBytes - heldBefore;
-
 			// The queue holds up to a mebibyte of them, and drops the rest, as the network may, each logged at Debug.
-			await Assert.That(dropped).IsTrue().Because($"{sent} sent, {held} bytes held");
+			long held = await dropped.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
 			await Assert.That(held).IsLessThanOrEqualTo(1 << 20);
 			await Assert.That(log.WithId(219)[0].Level).IsEqualTo(LogLevel.Debug);
 		}

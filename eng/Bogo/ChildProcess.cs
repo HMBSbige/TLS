@@ -238,8 +238,6 @@ internal static class ChildProcess
 
 		private readonly TextReader _errors;
 
-		private readonly Task _relayed;
-
 		/// <summary>Whether characters that came before <see cref="_end" /> were let go.</summary>
 		private bool _cut;
 
@@ -253,8 +251,11 @@ internal static class ChildProcess
 		private ErrorTail(TextReader errors, TextWriter console)
 		{
 			this._errors = errors;
-			_relayed = RelayAsync(console);
+			Completion = RelayAsync(console);
 		}
+
+		/// <summary>Completes successfully once the relay ends, even if the last read fails after the wait timed out.</summary>
+		internal Task Completion { get; }
 
 		/// <summary>Relays what <paramref name="errors" /> reads to <paramref name="console" /> until it ends, and disposes it then.</summary>
 		public static ErrorTail Relay(TextReader errors, TextWriter console)
@@ -270,7 +271,7 @@ internal static class ChildProcess
 		{
 			try
 			{
-				await _relayed.WaitAsync(timeout);
+				await Completion.WaitAsync(timeout);
 			}
 			catch (TimeoutException)
 			{

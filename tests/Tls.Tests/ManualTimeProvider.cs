@@ -57,6 +57,30 @@ internal sealed class ManualTimeProvider : TimeProvider
 		}
 	}
 
+	/// <summary>Waits up to ten seconds for a timer to be armed for exactly <paramref name="delay" />.</summary>
+	public async Task WaitUntilArmedAsync(TimeSpan delay, CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		timeout.CancelAfter(TimeSpan.FromSeconds(10));
+		try
+		{
+			while (true)
+			{
+				Task changed = TimersChanged;
+				if (IsArmedFor(delay))
+				{
+					return;
+				}
+
+				await changed.WaitAsync(timeout.Token);
+			}
+		}
+		catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+		{
+			throw new TimeoutException($"No timer was armed for {delay}.");
+		}
+	}
+
 	/// <summary>Moves the clock, firing the timers that come due on the way in the order of their due times.</summary>
 	public void Advance(TimeSpan delta)
 	{

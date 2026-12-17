@@ -1,7 +1,7 @@
-using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using Tls.Engine;
 using Tls.Protocol;
 
 namespace Tls.Tests;
@@ -196,36 +196,25 @@ public partial class ConnectionContractTests
 
 	[Test]
 	[Covers("6347-4.1.1.1-6")]
-	[Arguments(TestProtocol.Dtls)]
-	[Timeout(30_000)]
-	public async Task PortUnreachable_IsTheInnerExceptionOfAHandshakeThatTimesOut(TestProtocol protocol, CancellationToken cancellationToken)
+	public async Task LastNetworkError_IsTheInnerExceptionOfAHandshakeThatTimesOut(CancellationToken cancellationToken)
 	{
-		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(ClientOptions(protocol));
-		IPEndPoint closed = ClosedLoopbackPort();
-		DtlsEngineOptions options = new() { HandshakeTimeout = TimeSpan.FromSeconds(3), InitialRetransmissionTimeout = TimeSpan.FromMilliseconds(200) };
+		using DtlsConfiguration clientContext = ClientContext();
+		(IDatagramTransport inner, _) = ChannelDatagramTransport.CreatePair();
+		TestPath path = new(inner);
+		path.FailNextReceives(SocketError.HostUnreachable, SocketError.ConnectionRefused);
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		await using DtlsTransport client = new(path, clientContext, options);
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 
-		Exception? error = await ProtocolTransports.CaptureAsync(DtlsTransport.ConnectAsync(closed, clientContext, options, cancellationToken));
+		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(client.HandshakeAsync(timeout.Token));
+		_ = await ChannelCalls.ReadAsync(client.NetworkErrors, timeout.Token);
+		SocketException last = await ChannelCalls.ReadAsync(client.NetworkErrors, timeout.Token);
+		time.Advance(options.HandshakeTimeout);
+		Exception? error = await handshake.WaitAsync(timeout.Token);
 
+		await Assert.That(last.SocketErrorCode).IsEqualTo(SocketError.ConnectionRefused);
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.HandshakeTimeout);
-		await Assert.That((error?.InnerException as SocketException)?.SocketErrorCode).IsEqualTo(OperatingSystem.IsWindows() ? SocketError.ConnectionReset : SocketError.ConnectionRefused);
-	}
-
-	/// <summary>A loopback UDP port that no socket is bound to, so ICMP answers datagrams sent to it.</summary>
-	/// <remarks>The port is drawn from 10000 through 19999, below the default ephemeral ports, so that no other test takes it meanwhile.</remarks>
-	private static IPEndPoint ClosedLoopbackPort()
-	{
-		for (int attempt = 0; ; ++attempt)
-		{
-			try
-			{
-				using Socket placeholder = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-				placeholder.Bind(new IPEndPoint(IPAddress.Loopback, Random.Shared.Next(10000, 20000)));
-				return (IPEndPoint)(placeholder.LocalEndPoint ?? throw new InvalidOperationException("Not bound."));
-			}
-			catch (SocketException) when (attempt < 32)
-			{
-				// Taken or reserved; another will do.
-			}
-		}
+		await Assert.That(error?.InnerException).IsSameReferenceAs(last);
 	}
 }

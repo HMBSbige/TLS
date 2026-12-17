@@ -192,7 +192,8 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		{
 			case Feature.BulkData:
 				int bulk = @case.IsDatagram ? 64 * 1024 : 1024 * 1024;
-				await ConverseAsync(library, process, echo, bulk, Math.Min(bulk, peer.MaxStdinBulk), @case.IsDatagram, log, cancellationToken);
+				// A DTLS peer sends each stdin read as one record. On Windows OpenSSL waits a second per read and batches the input itself.
+				await ConverseAsync(library, process, echo, bulk, Math.Min(bulk, peer.MaxStdinBulk), @case.IsDatagram, log, cancellationToken, @case.IsDatagram && !peer.WaitsOnStdin ? 512 : null);
 				break;
 			case Feature.RecordSizeLimit or Feature.MaxFragmentLength:
 				// 16 KiB each way makes records that the limit splits.
@@ -264,7 +265,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 
 	/// <summary>
 	/// Sends <paramref name="toPeer" /> bytes to the peer and, unless its server echoes them, <paramref name="fromPeer" /> bytes back through its stdin, reading as it writes so that neither side's buffers fill.
-	/// <paramref name="inputPiece" /> is the most bytes of each write to the peer's stdin; by default 512 for DTLS and unlimited for TLS.
+	/// If <paramref name="inputPiece" /> is set, each piece must arrive before the next is written so that a single stdin read cannot combine them.
 	/// </summary>
 	private async Task ConverseAsync(LibraryConnection library, PeerProcess process, Func<string, string>? echo, int toPeer, int fromPeer, bool datagram, CaseLog log, CancellationToken cancellationToken, int? inputPiece = null)
 	{
@@ -322,7 +323,15 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		{
 			try
 			{
-				await Task.WhenAll(WriteInputAsync(process, incoming, inputPiece ?? (datagram ? 512 : null), wait, cancellationToken), ReceiveUntilAsync(library, received, incoming, datagram, wait, cancellationToken));
+				if (inputPiece is { } size)
+				{
+					await ReceiveUntilAsync(library, received, incoming, datagram, wait, cancellationToken, (process, size));
+				}
+				else
+				{
+					await Task.WhenAll(process.WriteAsync(incoming, wait, cancellationToken), ReceiveUntilAsync(library, received, incoming, datagram, wait, cancellationToken));
+				}
+
 				break;
 			}
 			catch (InteropException) when (attempt < attempts)
@@ -350,32 +359,23 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		await arrived;
 	}
 
-	/// <summary>
-	/// Writes to the peer's stdin, in pieces with pauses when <paramref name="piece" /> is set: the tools send each read of their stdin as one record, which in DTLS must fit a datagram, and gnutls-cli drops what a record that the peer's record_size_limit shortens leaves out.
-	/// </summary>
-	private static async Task WriteInputAsync(PeerProcess process, string text, int? piece, TimeSpan timeout, CancellationToken cancellationToken)
-	{
-		if (piece is not { } size)
-		{
-			await process.WriteAsync(text, timeout, cancellationToken);
-			return;
-		}
-
-		for (int offset = 0; offset < text.Length; offset += size)
-		{
-			await process.WriteAsync(text.Substring(offset, Math.Min(size, text.Length - offset)), timeout, cancellationToken);
-			await Task.Delay(20, cancellationToken);
-		}
-	}
-
-	private static async Task ReceiveUntilAsync(LibraryConnection library, StringBuilder received, string expected, bool datagram, TimeSpan timeout, CancellationToken cancellationToken)
+	private static async Task ReceiveUntilAsync(LibraryConnection library, StringBuilder received, string expected, bool datagram, TimeSpan timeout, CancellationToken cancellationToken, (PeerProcess Process, int Size)? input = null)
 	{
 		using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		deadline.CancelAfter(timeout);
 		try
 		{
+			int written = 0;
 			while (received.Length < expected.Length || !Holds(received.ToString(), expected, datagram))
 			{
+				// gnutls-cli drops the tail of a stdin read that exceeds the negotiated record_size_limit.
+				if (input is { } stdin && received.Length >= written && written < expected.Length)
+				{
+					int size = Math.Min(stdin.Size, expected.Length - written);
+					await stdin.Process.WriteAsync(expected.Substring(written, size), timeout, deadline.Token);
+					written += size;
+				}
+
 				string text = await library.ReceiveAsync(deadline.Token) ?? throw new InteropException($"The peer closed the connection after {received.Length} of {expected.Length} bytes.");
 				received.Append(text);
 			}
