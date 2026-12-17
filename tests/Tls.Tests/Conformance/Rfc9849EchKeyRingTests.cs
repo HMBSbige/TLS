@@ -56,8 +56,9 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 		(Exception? failure, _) = RunToFailure(client, server);
 
 		// The retired key still decrypts, but the retry configs advertise only its successor.
-		await Assert.That(AsDtlsException(failure)?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
-		await Assert.That(Convert.ToHexString(AsDtlsException(failure)?.EncryptedClientHelloRetryConfigList.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(TlsEncryptedClientHelloKey.CreateConfigList([NextKey])));
+		TlsException? rejection = AsDtlsException(failure);
+		await Assert.That(rejection?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
+		await Assert.That(rejection?.EncryptedClientHelloRetryConfigList ?? default).IsSequenceEqualTo(TlsEncryptedClientHelloKey.CreateConfigList([NextKey]));
 	}
 
 	[Test]
@@ -83,9 +84,9 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 
 		// Within the period the client gets the retry configs that new handshakes decrypt, the old key alone, and connects again with it; from the next period on, the set as the update ordered it.
 		await Assert.That(first).IsTrue();
-		await Assert.That(Convert.ToHexString(inThePeriod)).IsEqualTo(Convert.ToHexString(TlsEncryptedClientHelloKey.CreateConfigList([Key])));
+		await Assert.That(inThePeriod).IsSequenceEqualTo(TlsEncryptedClientHelloKey.CreateConfigList([Key]));
 		await Assert.That(retryInThePeriod).IsTrue();
-		await Assert.That(Convert.ToHexString(afterThePeriod)).IsEqualTo(Convert.ToHexString(TlsEncryptedClientHelloKey.CreateConfigList([NextKey, Key])));
+		await Assert.That(afterThePeriod).IsSequenceEqualTo(TlsEncryptedClientHelloKey.CreateConfigList([NextKey, Key]));
 	}
 
 	[Test]
@@ -104,7 +105,7 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 		byte[] inThePeriod = RetryConfigsFor(stale, serverContext);
 
 		await Assert.That(first).IsTrue();
-		await Assert.That(Convert.ToHexString(inThePeriod)).IsEqualTo(Convert.ToHexString(TlsEncryptedClientHelloKey.CreateConfigList([NextKey])));
+		await Assert.That(inThePeriod).IsSequenceEqualTo(TlsEncryptedClientHelloKey.CreateConfigList([NextKey]));
 	}
 
 	[Test]
@@ -148,8 +149,8 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 		cookieTime.Advance(TimeSpan.FromSeconds(30));
 		byte[] later = Answer(serverContext, clientHello);
 
-		await Assert.That(Convert.ToHexString(again)).IsEqualTo(Convert.ToHexString(first));
-		await Assert.That(Convert.ToHexString(later)).IsNotEqualTo(Convert.ToHexString(first));
+		await Assert.That(again).IsSequenceEqualTo(first);
+		await Assert.That(later.AsSpan().SequenceEqual(first)).IsFalse();
 	}
 
 	[Test]
@@ -185,16 +186,15 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 
 		// RFC 9147, Section 5.5: the call that waited takes the set of the period in which it takes the lock, and leaves the next period the set that its first call took, so that the HelloRetryRequest of the ClientHello stays the same within it.
 		// Had the call put back the set of the period before, the next call would have taken the update, which rejects the ECH.
-		await Assert.That(Convert.ToHexString(waited)).IsEqualTo(Convert.ToHexString(inTheNextPeriod));
-		await Assert.That(Convert.ToHexString(again)).IsEqualTo(Convert.ToHexString(inTheNextPeriod));
+		await Assert.That(waited).IsSequenceEqualTo(inTheNextPeriod);
+		await Assert.That(again).IsSequenceEqualTo(inTheNextPeriod);
 	}
 
 	[Test]
 	[Covers("9147-5.5-5")]
 	[Covers("9849-7.1-7")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task StatelessHelloRetryRequest_ThatThePeriodEndsDuring_TakesItsCookieInThePeriodOfItsKeys(bool accepted)
+	[MatrixDataSource]
+	public async Task StatelessHelloRetryRequest_ThatThePeriodEndsDuring_TakesItsCookieInThePeriodOfItsKeys([Matrix] bool accepted)
 	{
 		ManualTimeProvider cookieTime = new();
 		using TlsEncryptedClientHelloKeyRing ring = new([Key]);
@@ -289,7 +289,7 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 
 		await Assert.That(ring.HeldCount).IsEqualTo(2);
 		await Assert.That(rotated.Keys[1]).IsSameReferenceAs(loaded);
-		await Assert.That(Convert.ToHexString(rotated.RetryConfigsWithin(ushort.MaxValue, rotated) ?? [])).IsEqualTo(Convert.ToHexString(TlsEncryptedClientHelloKey.CreateConfigList([NextKey])));
+		await Assert.That(rotated.RetryConfigsWithin(ushort.MaxValue, rotated) ?? []).IsSequenceEqualTo(TlsEncryptedClientHelloKey.CreateConfigList([NextKey]));
 	}
 
 	[Test]
@@ -423,9 +423,8 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task ClockThatWaitsForAThreadThatUsesTheRing_AsAnUpdateOrItsTimerReadsIt_HoldsThatThreadNotUp(bool timer)
+	[MatrixDataSource]
+	public async Task ClockThatWaitsForAThreadThatUsesTheRing_AsAnUpdateOrItsTimerReadsIt_HoldsThatThreadNotUp([Matrix] bool timer)
 	{
 		FailingClock time = new();
 		using TlsEncryptedClientHelloKeyRing ring = new([Key], time);
@@ -545,11 +544,10 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9849-7.1.1-4")]
-	[Arguments(TestProtocol.Tls13, "accepted")]
-	[Arguments(TestProtocol.Tls13, "rejected")]
-	[Arguments(TestProtocol.Dtls13, "accepted")]
-	[Arguments(TestProtocol.Dtls13, "rejected")]
-	public async Task RingDisposedAfterTheSessionsHelloRetryRequest_FailsTheSecondClientHelloOuter(TestProtocol protocol, string ech)
+	[MatrixDataSource]
+	public async Task RingDisposedAfterTheSessionsHelloRetryRequest_FailsTheSecondClientHelloOuter(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("accepted", "rejected")] string ech)
 	{
 		DtlsServerOptions serverOptions = RetryingServerOptions(protocol);
 		using TlsEncryptedClientHelloKeyRing ring = serverOptions.EncryptedClientHelloKeys ?? throw new InvalidOperationException("No ring.");
@@ -593,11 +591,10 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9849-7.1-8")]
 	[Covers("9849-7.1.1-4")]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task RingDisposedWhileTheSessionWaitsForTheConfigurationOfARejectedEch_FailsTheHandshake(TestProtocol protocol, bool helloRetryRequest)
+	[MatrixDataSource]
+	public async Task RingDisposedWhileTheSessionWaitsForTheConfigurationOfARejectedEch_FailsTheHandshake(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix] bool helloRetryRequest)
 	{
 		// The session took the keys for its first ClientHello, and answers it with a HelloRetryRequest of its own, or, with the group of the client's key share and no cookie exchange, with a ServerHello; either way it rejects the stale config while the ring holds keys.
 		DtlsServerOptions serverOptions = helloRetryRequest ? RetryingServerOptions(protocol) : ServerOptions(protocol, cookieRequired: false, groups: [TlsKeyExchangeGroup.X25519]);
@@ -630,7 +627,7 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 	[MatrixDataSource]
 	public async Task RingUpdatedWhileTheSessionWaitsForTheConfigurationOfARejectedEch_SendsTheRetryConfigsOfTheCurrentSet(
 		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(false, true)] bool helloRetryRequest,
+		[Matrix] bool helloRetryRequest,
 		[Matrix("replaced", "emptied", "destroyed")] string update)
 	{
 		// The session took the keys for its first ClientHello, and answers it with a HelloRetryRequest of its own, or, with the group of the client's key share and no cookie exchange, with a ServerHello; either way it rejects the stale config while the ring holds the key.
@@ -663,8 +660,9 @@ public class Rfc9849EchKeyRingTests : EncryptedClientHelloTestBase
 		byte[] expected = update is "emptied" ? [] : TlsEncryptedClientHelloKey.CreateConfigList([NextKey]);
 		// Replaced, the ring holds the next key and the retired one; emptied, the retired one; and once that is destroyed, the next key alone.
 		await Assert.That(held).IsEqualTo(update is "replaced" ? 2 : 1);
-		await Assert.That(AsDtlsException(client)?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
-		await Assert.That(Convert.ToHexString(AsDtlsException(client)?.EncryptedClientHelloRetryConfigList.ToArray() ?? [0])).IsEqualTo(Convert.ToHexString(expected));
+		TlsException? rejection = AsDtlsException(client);
+		await Assert.That(rejection?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
+		await Assert.That(rejection?.EncryptedClientHelloRetryConfigList ?? default).IsSequenceEqualTo(expected);
 	}
 
 	[Test]

@@ -33,8 +33,8 @@ internal sealed class TestHpkeContext : IDisposable
 	/// <returns>Null when <paramref name="enc" /> is not 32 bytes or gives the all-zero shared secret.</returns>
 	public static TestHpkeContext? Create(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> enc, EchCipherSuite suite, ReadOnlySpan<byte> info)
 	{
-		byte[] dh = new byte[32];
-		byte[] recipientPublicKey = new byte[32];
+		Span<byte> dh = stackalloc byte[32];
+		Span<byte> recipientPublicKey = stackalloc byte[32];
 		using (X25519 recipient = X25519.ImportPrivateKey(privateKey))
 		{
 			recipient.ExportPublicKey(recipientPublicKey);
@@ -45,7 +45,7 @@ internal sealed class TestHpkeContext : IDisposable
 		}
 
 		// ExtractAndExpand of DHKEM(X25519, HKDF-SHA256) over kem_context = enc || pkRm (Section 4.1).
-		byte[] kemSuiteId = [.. "KEM"u8, 0x00, 0x20];
+		ReadOnlySpan<byte> kemSuiteId = [.. "KEM"u8, 0x00, 0x20];
 		byte[] eaePrk = LabeledExtract(HashAlgorithmName.SHA256, kemSuiteId, [], "eae_prk"u8, dh);
 		byte[] sharedSecret = LabeledExpand(HashAlgorithmName.SHA256, kemSuiteId, eaePrk, "shared_secret"u8, [.. enc, .. recipientPublicKey], 32);
 
@@ -64,7 +64,7 @@ internal sealed class TestHpkeContext : IDisposable
 			Hpke.ChaCha20Poly1305 => AeadKind.ChaCha20Poly1305,
 			_ => throw new ArgumentOutOfRangeException(nameof(suite))
 		};
-		byte[] suiteId = [.. "HPKE"u8, 0x00, 0x20, (byte)(suite.Kdf >> 8), (byte)suite.Kdf, (byte)(suite.Aead >> 8), (byte)suite.Aead];
+		ReadOnlySpan<byte> suiteId = [.. "HPKE"u8, 0x00, 0x20, (byte)(suite.Kdf >> 8), (byte)suite.Kdf, (byte)(suite.Aead >> 8), (byte)suite.Aead];
 		byte[] context = [0x00, .. LabeledExtract(hash, suiteId, [], "psk_id_hash"u8, []), .. LabeledExtract(hash, suiteId, [], "info_hash"u8, info)];
 		byte[] secret = LabeledExtract(hash, suiteId, sharedSecret, "secret"u8, []);
 		byte[] key = LabeledExpand(hash, suiteId, secret, "key"u8, context, RecordCipher.GetKeySize(aead));
@@ -119,9 +119,9 @@ internal sealed class TestHpkeContext : IDisposable
 	}
 
 	/// <summary>LabeledExtract (Section 4): Extract(salt, "HPKE-v1" || suite_id || label || ikm).</summary>
-	private static byte[] LabeledExtract(HashAlgorithmName hash, ReadOnlySpan<byte> suiteId, ReadOnlySpan<byte> salt, ReadOnlySpan<byte> label, ReadOnlySpan<byte> inputKeyMaterial)
+	private static byte[] LabeledExtract(HashAlgorithmName hash, ReadOnlySpan<byte> suiteId, byte[] salt, ReadOnlySpan<byte> label, ReadOnlySpan<byte> inputKeyMaterial)
 	{
-		return HKDF.Extract(hash, [.. "HPKE-v1"u8, .. suiteId, .. label, .. inputKeyMaterial], salt.ToArray());
+		return HKDF.Extract(hash, [.. "HPKE-v1"u8, .. suiteId, .. label, .. inputKeyMaterial], salt);
 	}
 
 	/// <summary>LabeledExpand (Section 4): Expand(prk, I2OSP(L, 2) || "HPKE-v1" || suite_id || label || info, L).</summary>

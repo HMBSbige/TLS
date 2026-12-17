@@ -18,7 +18,7 @@ public class BogoRunTests
 
 			List<string> changes = await BogoRun.ReadLocalChangesAsync(checkout, cancellationToken);
 
-			await Assert.That(string.Join("|", changes)).IsEqualTo(" M runner.go|?? extra/more.go");
+			await Assert.That(changes).IsSequenceEqualTo([" M runner.go", "?? extra/more.go"]);
 		}
 		finally
 		{
@@ -145,7 +145,7 @@ public class BogoRunTests
 
 		BogoRun.SetRunnerEnvironment(environment, "tmp");
 
-		await Assert.That(string.Join(";", environment.OrderBy(static pair => pair.Key, StringComparer.Ordinal).Select(static pair => $"{pair.Key}={pair.Value}"))).IsEqualTo("PATH=bin;TEMP=tmp;TMP=tmp;TMPDIR=tmp");
+		await Assert.That(environment.Select(static pair => (pair.Key, pair.Value))).IsEquivalentTo([("PATH", "bin"), ("TEMP", "tmp"), ("TMP", "tmp"), ("TMPDIR", "tmp")], EqualityComparer<(string, string?)>.Default);
 	}
 
 	/// <summary>

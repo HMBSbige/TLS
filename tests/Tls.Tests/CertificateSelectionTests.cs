@@ -7,14 +7,13 @@ using System.Security.Cryptography.X509Certificates;
 using Tls.Crypto;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
 /// <summary>
 /// The first compatible credential in context order wins for TLS and DTLS (RFC 9846, Section 4.5.1.2 and RFC 5246, Sections 7.4.2 and 7.4.6).
 /// </summary>
-public class CertificateSelectionTests : DtlsTestBase
+public class CertificateSelectionTests : RsaTestBase
 {
 	private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
 
@@ -25,14 +24,6 @@ public class CertificateSelectionTests : DtlsTestBase
 
 	private static readonly ushort[] RsaOnly = [(ushort)SignatureScheme.RsaPssRsaeSha256, (ushort)SignatureScheme.RsaPssRsaeSha384, (ushort)SignatureScheme.RsaPssRsaeSha512, (ushort)SignatureScheme.RsaPkcs1Sha256];
 
-	private readonly X509Certificate2 _rsaCertificate = TestCertificateFactory.CreateRsaSelfSigned();
-
-	[After(Test)]
-	public void DisposeCertificates()
-	{
-		_rsaCertificate.Dispose();
-	}
-
 	[Test]
 	[Covers("5246-7.4.2-2")]
 	[Covers("5246-7.4.2-8")]
@@ -41,8 +32,8 @@ public class CertificateSelectionTests : DtlsTestBase
 	public async Task Server_TakesTheFirstCertificateThatTheClientsSchemesAllow([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("default", "ECDSA", "RSA")] string listed)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.CertificateValidator = TestValidators.Trusting(_rsaCertificate, Cert);
-		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(_rsaCertificate), TestCredentials.Context(Cert)] });
+		clientOptions.CertificateValidator = TestValidators.Trusting(RsaCertificate, Cert);
+		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(RsaCertificate), TestCredentials.Context(Cert)] });
 		if (listed is not "default")
 		{
 			EditClientHello(peers.Client, schemes: listed is "ECDSA" ? EcdsaP256Only : RsaOnly);
@@ -52,7 +43,7 @@ public class CertificateSelectionTests : DtlsTestBase
 
 		// The RSA certificate goes first in the list, and the client takes either by default.
 		// In 1.2 the certificate decides the suite, so the RSA one gets ECDHE_RSA although the context's order puts ECDHE_ECDSA first.
-		X509Certificate2 expected = listed is "ECDSA" ? Cert : _rsaCertificate;
+		X509Certificate2 expected = listed is "ECDSA" ? Cert : RsaCertificate;
 		await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(expected.Thumbprint);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(expected.Thumbprint);
 		if (protocol.Versions is DtlsProtocols.Dtls12)
@@ -97,7 +88,7 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Covers("6066-3-4")]
 	[Covers("9325-3.7-2")]
 	[MatrixDataSource]
-	public async Task Server_TakesTheCertificateThatNamesTheServerName([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("b.example", "c.example")] string serverName, [Matrix(false, true)] bool allowUnrecognized)
+	public async Task Server_TakesTheCertificateThatNamesTheServerName([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("b.example", "c.example")] string serverName, [Matrix] bool allowUnrecognized)
 	{
 		string? expected = serverName is "b.example" ? serverName : allowUnrecognized ? "a.example" : null;
 		using X509Certificate2 a = TestCertificateFactory.CreateEcdsaSelfSigned("CN=a.example", static names => names.AddDnsName("a.example"));
@@ -121,7 +112,7 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Covers("9846-4.3.4-1")]
 	[Covers("9846-4.5.1.2-5")]
 	[MatrixDataSource]
-	public async Task Server_PrefersACertificateThatACaTheClientNamesIssued([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool namesCa)
+	public async Task Server_PrefersACertificateThatACaTheClientNamesIssued([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool namesCa)
 	{
 		using X509Certificate2 rootA = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 rootB = TestCertificateFactory.CreateEcdsaRoot();
@@ -175,7 +166,7 @@ public class CertificateSelectionTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task Server_FailsWhenNoCertificateMayGoToTheClient([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool namesOtherCa)
+	public async Task Server_FailsWhenNoCertificateMayGoToTheClient([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool namesOtherCa)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 other = TestCertificateFactory.CreateEcdsaRoot();
@@ -239,7 +230,7 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Covers("9846-4.3.3-1")]
 	[Covers("9846-4.5.1.2-9")]
 	[MatrixDataSource]
-	public async Task Server_PrefersAChainWhoseEcdsaIssuersAreOnTheCurvesOfTheSchemesTheClientLists([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool rootsSent)
+	public async Task Server_PrefersAChainWhoseEcdsaIssuersAreOnTheCurvesOfTheSchemesTheClientLists([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool rootsSent)
 	{
 		// Both CAs sign with SHA-256, the first with a key on P-384, which no 1.3 scheme pairs with SHA-256.
 		using CurveChains chains = new(rootsSent);
@@ -261,15 +252,15 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Covers("9846-4.3.3-10")]
 	[Covers("9846-4.5.2-4")]
 	[MatrixDataSource]
-	public async Task Server_FallsBackFromAnRsaPssCertificateToAnRsaEncryptionOne([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool listsRsaPssPss)
+	public async Task Server_FallsBackFromAnRsaPssCertificateToAnRsaEncryptionOne([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool listsRsaPssPss)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using RSA rsa = RSA.Create(2048);
 		byte[] parameters = TestCertificateFactory.PssParameters(Sha256Oid, Sha256Oid, 32);
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(rsa, parameters, root);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.CertificateValidator = TestValidators.Trusting(root, _rsaCertificate);
-		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.PssContext(pss, rsa, parameters), TestCredentials.Context(_rsaCertificate)] });
+		clientOptions.CertificateValidator = TestValidators.Trusting(root, RsaCertificate);
+		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.PssContext(pss, rsa, parameters), TestCredentials.Context(RsaCertificate)] });
 		if (!listsRsaPssPss)
 		{
 			EditClientHello(peers.Client, schemes: SchemesWithoutRsaPssPss);
@@ -278,7 +269,7 @@ public class CertificateSelectionTests : DtlsTestBase
 		peers.Handshake();
 
 		// The id-RSASSA-PSS certificate signs with rsa_pss_pss_* alone, so a client that lists none of them gets the rsaEncryption one.
-		await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(listsRsaPssPss ? pss.Thumbprint : _rsaCertificate.Thumbprint);
+		await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(listsRsaPssPss ? pss.Thumbprint : RsaCertificate.Thumbprint);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -293,7 +284,7 @@ public class CertificateSelectionTests : DtlsTestBase
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		// 1.2 takes a P-384 key with ecdsa_secp256r1_sha256, but only when the client lists the curve.
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.Secp256r1];
-		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(_rsaCertificate), TestCredentials.Context(p384Certificate)] });
+		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(RsaCertificate), TestCredentials.Context(p384Certificate)] });
 		EditClientHello(peers.Client, schemes: EcdsaP256Only);
 
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
@@ -302,7 +293,7 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Test]
 	[Covers("7250-4.2-5")]
 	[MatrixDataSource]
-	public async Task Server_TakesTheFirstRawPublicKeyThatTheClientCanTake([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool ecdsaOnly)
+	public async Task Server_TakesTheFirstRawPublicKeyThatTheClientCanTake([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ecdsaOnly)
 	{
 		using RSA rsa = RSA.Create(2048);
 		using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -316,8 +307,8 @@ public class CertificateSelectionTests : DtlsTestBase
 		peers.Handshake();
 
 		byte[] expected = ecdsaOnly ? ecdsa.ExportSubjectPublicKeyInfo() : rsa.ExportSubjectPublicKeyInfo();
-		await Assert.That(Convert.ToHexString(peers.Server.LocalRawPublicKey?.Encoded.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(expected));
-		await Assert.That(Convert.ToHexString(peers.Client.GetRemoteRawPublicKey()?.Encoded.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(peers.Server.LocalRawPublicKey?.Encoded ?? default).IsSequenceEqualTo(expected);
+		await Assert.That(peers.Client.GetRemoteRawPublicKey()?.Encoded ?? default).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -334,13 +325,13 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Covers("5246-7.4.6-10")]
 	[Covers("9846-4.5.1.2-2")]
 	[MatrixDataSource]
-	public async Task Client_SendsTheFirstCertificateThatTheRequestTakes([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool ecdsaOnly)
+	public async Task Client_SendsTheFirstCertificateThatTheRequestTakes([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ecdsaOnly)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.ClientCertificateContexts = [TestCredentials.Context(_rsaCertificate), TestCredentials.Context(Cert)];
+		clientOptions.ClientCertificateContexts = [TestCredentials.Context(RsaCertificate), TestCredentials.Context(Cert)];
 		DtlsServerOptions serverOptions = ServerOptions(protocol.Versions);
 		serverOptions.ClientCertificateRequired = true;
-		serverOptions.CertificateValidator = TestValidators.Trusting(_rsaCertificate, Cert);
+		serverOptions.CertificateValidator = TestValidators.Trusting(RsaCertificate, Cert);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		if (ecdsaOnly)
 		{
@@ -350,7 +341,7 @@ public class CertificateSelectionTests : DtlsTestBase
 
 		peers.Handshake();
 
-		X509Certificate2 expected = ecdsaOnly ? Cert : _rsaCertificate;
+		X509Certificate2 expected = ecdsaOnly ? Cert : RsaCertificate;
 		await Assert.That(peers.Client.LocalCertificate?.Thumbprint).IsEqualTo(expected.Thumbprint);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(expected.Thumbprint);
 	}
@@ -384,7 +375,7 @@ public class CertificateSelectionTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task Client_SendsACertificateThatRequiresAnAcceptableIssuerOnlyToServersThatNameItsCa([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool namesCa)
+	public async Task Client_SendsACertificateThatRequiresAnAcceptableIssuerOnlyToServersThatNameItsCa([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool namesCa)
 	{
 		using X509Certificate2 rootA = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 rootB = TestCertificateFactory.CreateEcdsaRoot();
@@ -416,7 +407,7 @@ public class CertificateSelectionTests : DtlsTestBase
 	[Covers("9846-4.5.1.2-9")]
 	[Covers("9846-4.5.1.2-13")]
 	[MatrixDataSource]
-	public async Task Client_PrefersAChainSignedWithAlgorithmsTheRequestListsOf13([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool restricted)
+	public async Task Client_PrefersAChainSignedWithAlgorithmsTheRequestListsOf13([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool restricted)
 	{
 		using X509Certificate2 rsaRoot = TestCertificateFactory.CreateRsaRoot();
 		using X509Certificate2 ecdsaRoot = TestCertificateFactory.CreateEcdsaRoot();
@@ -471,7 +462,7 @@ public class CertificateSelectionTests : DtlsTestBase
 	[RunsTls]
 	[RunsDtls]
 	[MatrixDataSource]
-	public async Task EcdsaChainSignature_MatchesItsSchemeUnlessTheNextKeyIsOnAnotherCurve([Matrix("none", "P-256", "P-384", "RSA", "RSASSA-PSS", "Ed25519", "SM2")] string nextKey, [Matrix(false, true)] bool tls13)
+	public async Task EcdsaChainSignature_MatchesItsSchemeUnlessTheNextKeyIsOnAnotherCurve([Matrix("none", "P-256", "P-384", "RSA", "RSASSA-PSS", "Ed25519", "SM2")] string nextKey, [Matrix] bool tls13)
 	{
 		// A P-256 CA signs the leaf with ECDSA and SHA-256.
 		// The next certificate of the chain carries the CA's name with a key of nextKey, or the chain ends at the leaf.
@@ -486,7 +477,7 @@ public class CertificateSelectionTests : DtlsTestBase
 		// A key that is not an ECDSA key cannot have made the signature, so the real issuer is unknown, as at the end of a chain, and the scheme stands.
 		// In 1.2 ECDSA with SHA-256 fits an issuer on any curve (RFC 8422, Section 2.4).
 		bool otherCurve = tls13 && nextKey is "P-384";
-		await Assert.That(schemes).IsEquivalentTo(otherCurve ? [] : EcdsaP256Only, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(schemes).IsSequenceEqualTo(otherCurve ? [] : EcdsaP256Only);
 	}
 
 	[Test]
@@ -507,8 +498,9 @@ public class CertificateSelectionTests : DtlsTestBase
 
 		peers.Handshake();
 
-		await Assert.That(Convert.ToHexString(peers.Client.LocalRawPublicKey?.Encoded.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(ecdsa.ExportSubjectPublicKeyInfo()));
-		await Assert.That(Convert.ToHexString(peers.Server.GetRemoteRawPublicKey()?.Encoded.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(ecdsa.ExportSubjectPublicKeyInfo()));
+		byte[] expected = ecdsa.ExportSubjectPublicKeyInfo();
+		await Assert.That(peers.Client.LocalRawPublicKey?.Encoded ?? default).IsSequenceEqualTo(expected);
+		await Assert.That(peers.Server.GetRemoteRawPublicKey()?.Encoded ?? default).IsSequenceEqualTo(expected);
 	}
 
 	/// <summary>

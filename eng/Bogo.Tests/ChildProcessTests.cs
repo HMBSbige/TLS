@@ -206,7 +206,7 @@ public class ChildProcessTests
 		await Assert.That(console.ToString()).IsEqualTo(text);
 		await Assert.That(message).StartsWith("It failed.");
 		await Assert.That(message).EndsWith(Environment.NewLine + "the last line, without an end");
-		await Assert.That(message.Count(character => character is 'x')).IsEqualTo(ChildProcess.ErrorTailLength - last.Length);
+		await Assert.That(message.AsSpan().Count('x')).IsEqualTo(ChildProcess.ErrorTailLength - last.Length);
 	}
 
 	[Test]
@@ -243,9 +243,8 @@ public class ChildProcessTests
 		await stderr.Waiting.WaitAsync(cancellationToken);
 		await errors.WaitForEndAsync("program", TimeSpan.FromMilliseconds(100));
 		// The stop ends the waiting read through what the reader heeds; otherwise the read would wait for good, as a process that holds the pipe makes it.
-		bool ended = await Task.WhenAny(stderr.Ended, Task.Delay(TimeSpan.FromSeconds(5), cancellationToken)) == stderr.Ended;
+		await stderr.Ended.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
 
-		await Assert.That(ended).IsTrue();
 		await Assert.That(stderr.Reads).IsEqualTo(2);
 		await Assert.That(console.Text).IsEqualTo("early\n");
 		await Assert.That(errors.Describe("It failed.")).IsEqualTo($"It failed. Its stderr:{Environment.NewLine}early");
@@ -385,7 +384,6 @@ public class ChildProcessTests
 		[SuppressMessage("Usage", "CA2213", Justification = "The second read may take its token as the test closes the reader; it has no timer and no linked token, so there is nothing to release.")]
 		private readonly CancellationTokenSource _closing = new();
 		private int _reads;
-		private volatile bool _closed;
 
 		/// <summary>Completes once the second read waits.</summary>
 		public Task Waiting => _waiting.Task;
@@ -395,7 +393,7 @@ public class ChildProcessTests
 
 		public int Reads => Volatile.Read(ref _reads);
 
-		public bool IsClosed => _closed;
+		public bool IsClosed => _closing.IsCancellationRequested;
 
 		/// <summary>Ends the second read with a line.</summary>
 		public void Bring(string line)
@@ -447,7 +445,6 @@ public class ChildProcessTests
 
 		protected override void Dispose(bool disposing)
 		{
-			_closed = true;
 			_closing.Cancel();
 			base.Dispose(disposing);
 		}

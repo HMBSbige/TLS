@@ -5,7 +5,6 @@ using System.Text;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -49,7 +48,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 
 		// 9846-4.7.3-8: "both sides MUST enforce that a KeyUpdate with the old key is received before accepting any messages encrypted with the new key": the record of epoch 4 that overtakes the KeyUpdate is dropped, and read once the KeyUpdate is in.
 		await Assert.That(beforeKeyUpdate).IsEqualTo(TlsEngineStatus.NeedMoreData);
-		await Assert.That(afterKeyUpdate).IsEquivalentTo("next keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(afterKeyUpdate).IsSequenceEqualTo("next keys"u8.ToArray());
 	}
 
 	[Test]
@@ -95,7 +94,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		// An early record fails authentication under the old key with bad_record_mac (RFC 9846, Section 5.2).
 		// On a separate connection, a record sealed with the updated keys decrypts after KeyUpdate.
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.BadRecordMac);
-		await Assert.That(afterKeyUpdate).IsEquivalentTo("next keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(afterKeyUpdate).IsSequenceEqualTo("next keys"u8.ToArray());
 	}
 
 	[Test]
@@ -145,9 +144,9 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 
 		// 9846-5.1-10, 9846-5.1-11: alerts "MUST NOT be fragmented across records" and "multiple alert messages MUST NOT be coalesced into a single TLSPlaintext record": each record holds one alert, two bytes; 9147-4.5.2-3: the alerts of a failure are fatal, level 2.
 		await Assert.That(plaintext.Single().FirstByte).IsEqualTo((byte)ContentType.Alert);
-		await Assert.That(Convert.ToHexString(plaintext.Single().Payload)).IsEqualTo("02" + ((byte)TlsAlertDescription.IllegalParameter).ToString("X2"));
+		await Assert.That(plaintext.Single().Payload).IsSequenceEqualTo([(byte)2, (byte)TlsAlertDescription.IllegalParameter]);
 		await Assert.That(protectedAlerts.Single().Type).IsEqualTo(ContentType.Alert);
-		await Assert.That(Convert.ToHexString(protectedAlerts.Single().Content)).IsEqualTo("02" + ((byte)TlsAlertDescription.UnexpectedMessage).ToString("X2"));
+		await Assert.That(protectedAlerts.Single().Content).IsSequenceEqualTo([(byte)2, (byte)TlsAlertDescription.UnexpectedMessage]);
 	}
 
 	[Test]
@@ -176,7 +175,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		// 9846-6-6: "All the alerts listed in Section 6.2 MUST be sent with AlertLevel=fatal": the level byte that the peer reads, after it decrypts the record if protected, is 2.
 		// 9846-5.1-10, 9846-5.1-11: an alert is neither "fragmented across records" nor "coalesced" with another: the alert goes alone in one record, two bytes in the clear, and under AES-GCM two bytes of content with the explicit nonce of 1.2 or the content type of 1.3 and the tag.
 		await Assert.That(unprotectedRecord.IsProtected).IsFalse();
-		await Assert.That(ConformanceHandshake.Hex(unprotectedRecord.Payload)).IsEqualTo("02" + ((byte)TlsAlertDescription.NoApplicationProtocol).ToString("X2"));
+		await Assert.That(unprotectedRecord.Payload).IsSequenceEqualTo([(byte)2, (byte)TlsAlertDescription.NoApplicationProtocol]);
 		await Assert.That(unprotected).IsEqualTo(new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.NoApplicationProtocol, IsReceived: true));
 		await Assert.That(protectedRecord.IsProtected).IsTrue();
 		await Assert.That(protectedRecord.Payload.Length).IsEqualTo((version13 ? 1 : 8) + 2 + 16);
@@ -197,24 +196,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 	{
 		using PskOnlyConnection connection = new();
 		connection.Handshake();
-		byte[] withoutContext = new byte[40];
-		byte[] withEmptyContext = new byte[40];
-		byte[] withContext = new byte[40];
-		connection.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, withoutContext);
-		connection.Server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, [], withEmptyContext);
-		connection.Server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, "context"u8, withContext);
-
-		// RFC 9846, Section 7.5: TLS-Exporter(label, context_value, key_length) = HKDF-Expand-Label(Derive-Secret(Secret, label, ""), "exporter", Hash(context_value), key_length), with the "dtls13" prefix of RFC 9147, Section 5.9.
-		byte[] emptyHash = SHA256.HashData([]);
-		byte[] labelSecret = PskOnlyConnection.ExpandLabel(connection.ExporterSecret, "EXPORTER-Test-Label", emptyHash, 32);
-		string expected = Convert.ToHexString(PskOnlyConnection.ExpandLabel(labelSecret, "exporter", emptyHash, 40));
-		string expectedWithContext = Convert.ToHexString(PskOnlyConnection.ExpandLabel(labelSecret, "exporter", SHA256.HashData("context"u8), 40));
-
-		// 9846-7.5-1: "Implementations MUST use the exporter_secret unless explicitly specified by the application".
-		// No context hashes as an empty one, so the two give the same keys, unlike in RFC 5705.
-		await Assert.That(Convert.ToHexString(withoutContext)).IsEqualTo(expected);
-		await Assert.That(Convert.ToHexString(withEmptyContext)).IsEqualTo(expected);
-		await Assert.That(Convert.ToHexString(withContext)).IsEqualTo(expectedWithContext);
+		await AssertExporterAsync(connection, connection.Client, connection.Server);
 	}
 
 	[Test]
@@ -224,18 +206,23 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 	{
 		using TlsPskOnlyConnection connection = new();
 		connection.Peers.Handshake();
+		await AssertExporterAsync(connection, connection.Peers.Client, connection.Peers.Server);
+	}
+
+	private static async Task AssertExporterAsync(PskOnlySecrets connection, TlsEngineBase client, TlsEngineBase server)
+	{
 		byte[] withoutContext = new byte[40];
 		byte[] withEmptyContext = new byte[40];
 		byte[] withContext = new byte[40];
-		connection.Peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, withoutContext);
-		connection.Peers.Server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, [], withEmptyContext);
-		connection.Peers.Server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, "context"u8, withContext);
+		client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, withoutContext);
+		server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, [], withEmptyContext);
+		server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, "context"u8, withContext);
 
-		// RFC 9846, Section 7.5: TLS-Exporter(label, context_value, key_length) = HKDF-Expand-Label(Derive-Secret(Secret, label, ""), "exporter", Hash(context_value), key_length), with the "tls13 " prefix of Section 7.1.
+		// RFC 9846, Section 7.5: TLS-Exporter(label, context_value, key_length) = HKDF-Expand-Label(Derive-Secret(Secret, label, ""), "exporter", Hash(context_value), key_length), with "tls13 " (Section 7.1) or "dtls13" (RFC 9147, Section 5.9).
 		byte[] emptyHash = SHA256.HashData([]);
-		byte[] labelSecret = TlsPskOnlyConnection.ExpandLabel(connection.ExporterSecret, "EXPORTER-Test-Label", emptyHash, 32);
-		string expected = Convert.ToHexString(TlsPskOnlyConnection.ExpandLabel(labelSecret, "exporter", emptyHash, 40));
-		string expectedWithContext = Convert.ToHexString(TlsPskOnlyConnection.ExpandLabel(labelSecret, "exporter", SHA256.HashData("context"u8), 40));
+		byte[] labelSecret = connection.ExpandLabel(connection.ExporterSecret, "EXPORTER-Test-Label", emptyHash, 32);
+		string expected = Convert.ToHexString(connection.ExpandLabel(labelSecret, "exporter", emptyHash, 40));
+		string expectedWithContext = Convert.ToHexString(connection.ExpandLabel(labelSecret, "exporter", SHA256.HashData("context"u8), 40));
 
 		// 9846-7.5-1: "Implementations MUST use the exporter_secret unless explicitly specified by the application".
 		// No context hashes as an empty one, so the two give the same keys, unlike in RFC 5705.
@@ -266,11 +253,11 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 
 		// 9846-5.3-1: "the first record transmitted under a particular traffic key MUST use sequence number 0", and the next ones count on: each record opens under the number that counts it from the first record of its keys, and under no other.
 		await Assert.That(records).Count().IsEqualTo(4);
-		await Assert.That(string.Join(",", opened.Select(static record => record?.Type))).IsEqualTo("Handshake,ApplicationData,Handshake,ApplicationData");
+		await Assert.That(opened.Select(static record => record?.Type)).IsSequenceEqualTo((ContentType?[])[ContentType.Handshake, ContentType.ApplicationData, ContentType.Handshake, ContentType.ApplicationData]);
 		await Assert.That(opened[0]?.Content[0]).IsEqualTo((byte)HandshakeType.Finished);
-		await Assert.That(opened[1]?.Content).IsEquivalentTo("epoch 3"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(opened[1]?.Content).IsSequenceEqualTo("epoch 3"u8.ToArray());
 		await Assert.That(opened[2]?.Content[0]).IsEqualTo((byte)HandshakeType.KeyUpdate);
-		await Assert.That(opened[3]?.Content).IsEquivalentTo("epoch 4"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(opened[3]?.Content).IsSequenceEqualTo("epoch 4"u8.ToArray());
 		await Assert.That(handshake.TryOpen(records[0], 1)).IsNull();
 		await Assert.That(application.TryOpen(records[1], 1)).IsNull();
 		await Assert.That(application.Next().TryOpen(records[3], 1)).IsNull();
@@ -298,7 +285,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 
 		// 9846-5.5-3: "Receiving implementations SHOULD NOT enforce these limits": 2^24.5 records is where an AES-GCM sender stops, and the receiver reads on past it.
 		await Assert.That(limit).IsEqualTo(23_726_566UL);
-		await Assert.That(string.Join(",", read)).IsEqualTo(string.Join(",", Enumerable.Range(0, 5).Select(offset => (limit - 2 + (ulong)offset).ToString(CultureInfo.InvariantCulture))));
+		await Assert.That(read).IsSequenceEqualTo(Enumerable.Range(0, 5).Select(offset => (limit - 2 + (ulong)offset).ToString(CultureInfo.InvariantCulture)));
 		await Assert.That(readKeys.NextSequence).IsEqualTo(limit + 3);
 	}
 
@@ -324,7 +311,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(readKeys.NextSequence).IsEqualTo(ulong.MaxValue);
 		await Assert.That(closing?.Type).IsEqualTo(ContentType.Alert);
-		await Assert.That(closing?.Content).IsEquivalentTo(new byte[] { 1, (byte)TlsAlertDescription.CloseNotify }, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(closing?.Content).IsSequenceEqualTo([(byte)1, (byte)TlsAlertDescription.CloseNotify]);
 	}
 
 	[Test]
@@ -340,7 +327,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 
 		// 9846-6.1-2: close_notify "MUST be sent with AlertLevel=warning", level 1.
 		await Assert.That(closeNotify?.Type).IsEqualTo(ContentType.Alert);
-		await Assert.That(Convert.ToHexString(closeNotify?.Content ?? [])).IsEqualTo("0100");
+		await Assert.That(closeNotify?.Content).IsSequenceEqualTo([(byte)1, (byte)TlsAlertDescription.CloseNotify]);
 	}
 
 	[Test]
@@ -403,7 +390,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		// 9846-5.1-19: "An endpoint that receives a record that exceeds this length", 2^14 bytes, "MUST terminate the connection with a "record_overflow" alert" (5246-6.2.1-2 in 1.2).
 		// The server takes the ClientHello in two records, and the same bytes in one record end the connection.
 		await Assert.That(message.Length).IsEqualTo(StreamRecords.MaxPlaintextLength + 1);
-		await Assert.That(string.Join(",", records.Select(static record => record.Payload.Length))).IsEqualTo($"{StreamRecords.MaxPlaintextLength},1");
+		await Assert.That(records.Select(static record => record.Payload.Length)).IsSequenceEqualTo([StreamRecords.MaxPlaintextLength, 1]);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.RecordOverflow);
 		await Assert.That(whole.Server.NegotiatedProtocol).IsEqualTo(protocol);
 		await AssertRoundTripAsync(whole);
@@ -485,7 +472,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		(TlsEngineStatus status, byte[] delivered) = peers.Receive(peers.Server, altered);
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
 		await Assert.That(delivered).IsEmpty();
-		await Assert.That(peers.Read(peers.Server, record)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Read(peers.Server, record)).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	[Test]

@@ -51,10 +51,10 @@ public class BogoConfigTests
 		await Assert.That(config.IsFormatted).IsTrue();
 		await Assert.That(config.DisabledTests).HasSingleItem();
 		await Assert.That(config.DisabledTests[0]).IsEqualTo(new DisabledPattern("*-TLS1-*", "DTLS 1.0 is not implemented on purpose: RFC 8996 deprecates it."));
-		await Assert.That(string.Join(",", config.ErrorMap)).IsEqualTo(":NO_SHARED_CIPHER:");
-		await Assert.That(string.Join(",", config.ExpectedFailures.Select(static category => category.Id))).IsEqualTo("timing,alert");
-		await Assert.That(string.Join(",", config.ExpectedFailures[0].Tests)).IsEqualTo("Retransmit-A,Retransmit-B");
-		await Assert.That(string.Join(",", config.ExpectedFailures[0].Requirements)).IsEqualTo("9147-5.8.2-7");
+		await Assert.That(config.ErrorMap.Single()).IsEqualTo(":NO_SHARED_CIPHER:");
+		await Assert.That(config.ExpectedFailures.Select(static category => category.Id)).IsSequenceEqualTo(["timing", "alert"]);
+		await Assert.That(config.ExpectedFailures[0].Tests).IsSequenceEqualTo(["Retransmit-A", "Retransmit-B"]);
+		await Assert.That(config.ExpectedFailures[0].Requirements.Single()).IsEqualTo("9147-5.8.2-7");
 		await Assert.That(config.ExpectedFailures[1].Requirements).IsEmpty();
 		await Assert.That(config.ExpectedFailures[0].Intermittent).IsTrue();
 		await Assert.That(config.ExpectedFailures[1].Intermittent).IsFalse();
@@ -82,7 +82,7 @@ public class BogoConfigTests
 		BogoConfig fixedConfig = BogoConfig.Parse(text);
 		await Assert.That(fixedConfig.IsFormatted).IsTrue();
 		await Assert.That(fixedConfig.ExpectedFailures).HasSingleItem();
-		await Assert.That(string.Join(",", fixedConfig.ExpectedFailures[0].Tests)).IsEqualTo("Retransmit-A");
+		await Assert.That(fixedConfig.ExpectedFailures[0].Tests.Single()).IsEqualTo("Retransmit-A");
 		await Assert.That(fixedConfig.ExpectedFailures[0].Intermittent).IsTrue();
 		await Assert.That(text).Contains("\"MaxACKBuffer\": 4092,\n");
 		await Assert.That(config.Format()).IsEqualTo(Sample.ReplaceLineEndings("\n"));

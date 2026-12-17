@@ -18,7 +18,7 @@ public partial class ConnectionContractTests
 		Task<int> pending = transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask();
 		bool waited = !pending.IsCompleted;
 
-		await DisposeConnectionAsync(transports.Server).AsTask().WaitAsync(timeout.Token);
+		await transports.Server.Connection.DisposeAsync().AsTask().WaitAsync(timeout.Token);
 		Exception? error = await ProtocolTransports.CaptureAsync(pending).WaitAsync(timeout.Token);
 
 		await Assert.That(waited).IsTrue();
@@ -37,12 +37,12 @@ public partial class ConnectionContractTests
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 		ProtocolTransport client = transports.Client;
-		await DisposeConnectionAsync(client);
+		await client.Connection.DisposeAsync();
 
 		List<(string Name, Exception? Error)> calls =
 		[
-			("ReceiveAsync", await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token).AsTask())),
-			("SendAsync", await ProtocolTransports.CaptureAsync(client.SendAsync("late"u8.ToArray(), timeout.Token).AsTask())),
+			("ReceiveAsync", await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token))),
+			("SendAsync", await ProtocolTransports.CaptureAsync(client.SendAsync("late"u8.ToArray(), timeout.Token))),
 			("HandshakeAsync", await ProtocolTransports.CaptureAsync(client.HandshakeAsync(timeout.Token)))
 		];
 		if (client.Pipe is null)
@@ -51,7 +51,7 @@ public partial class ConnectionContractTests
 			calls.Add(("ShutdownAsync", await ProtocolTransports.CaptureAsync(client.ShutdownAsync(timeout.Token))));
 		}
 
-		await Assert.That(string.Join(", ", calls.Select(static call => $"{call.Name}: {call.Error?.GetType().Name}"))).IsEqualTo(string.Join(", ", calls.Select(static call => $"{call.Name}: {nameof(ObjectDisposedException)}")));
+		await Assert.That(calls.Select(static call => $"{call.Name}: {call.Error?.GetType().Name}")).IsSequenceEqualTo(calls.Select(static call => $"{call.Name}: {nameof(ObjectDisposedException)}"));
 	}
 
 	[Test]
@@ -66,9 +66,9 @@ public partial class ConnectionContractTests
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 
-		Exception? concurrent = await ProtocolTransports.CaptureAsync(Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () => await DisposeConnectionAsync(transports.Client), timeout.Token)))).WaitAsync(timeout.Token);
+		Exception? concurrent = await ProtocolTransports.CaptureAsync(Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () => await transports.Client.Connection.DisposeAsync(), timeout.Token)))).WaitAsync(timeout.Token);
 		int sent = transports.Client.Sent.Length;
-		Exception? again = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Client).AsTask()).WaitAsync(timeout.Token);
+		Exception? again = await ProtocolTransports.CaptureAsync(transports.Client.Connection.DisposeAsync()).WaitAsync(timeout.Token);
 		int end = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
 
 		await Assert.That(concurrent).IsNull();
@@ -91,7 +91,7 @@ public partial class ConnectionContractTests
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 		await transports.Client.SendAsync("last"u8.ToArray(), timeout.Token);
 
-		await DisposeConnectionAsync(transports.Client);
+		await transports.Client.Connection.DisposeAsync();
 		byte[] last = await transports.Server.ReceiveAsync(timeout.Token);
 		int end = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
 
@@ -115,7 +115,7 @@ public partial class ConnectionContractTests
 		transports.Client.HangSends();
 
 		long started = Stopwatch.GetTimestamp();
-		Exception? error = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Client).AsTask().WaitAsync(Patience, cancellationToken));
+		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.Connection.DisposeAsync().AsTask().WaitAsync(Patience, cancellationToken));
 		TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
 
 		await Assert.That(error).IsNull();
@@ -135,7 +135,7 @@ public partial class ConnectionContractTests
 		await transports.AssertRoundTripAsync(cancellationToken);
 		transports.Client.FailSends();
 
-		Exception? error = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Client).AsTask().WaitAsync(Patience, cancellationToken));
+		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.Connection.DisposeAsync().AsTask().WaitAsync(Patience, cancellationToken));
 
 		await Assert.That(error).IsNull();
 	}
@@ -165,14 +165,14 @@ public partial class ConnectionContractTests
 
 		transports.Server.AlertReceived += Throw;
 		transports.Server.AlertSent += Throw;
-		Task<Exception?> reading = ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> reading = ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token));
 		await transports.Client.ShutdownAsync(timeout.Token);
 		await thrownTwice.Task.WaitAsync(timeout.Token);
 		_ = await reading;
 		bool heldSecrets = false;
 		transports.Server.WithCore(core => heldSecrets = core.HoldsExporterSecret);
 
-		Exception? error = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Server).AsTask().WaitAsync(Patience, cancellationToken));
+		Exception? error = await ProtocolTransports.CaptureAsync(transports.Server.Connection.DisposeAsync().AsTask().WaitAsync(Patience, cancellationToken));
 		bool holdsSecrets = true;
 		transports.Server.WithCore(core => holdsSecrets = core.HoldsExporterSecret);
 
@@ -191,8 +191,8 @@ public partial class ConnectionContractTests
 	{
 		await using ProtocolTransports transports = new(protocol, ClientOptions(protocol), ServerOptions());
 
-		Exception? client = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Client).AsTask().WaitAsync(Patience, cancellationToken));
-		Exception? server = await ProtocolTransports.CaptureAsync(DisposeConnectionAsync(transports.Server).AsTask().WaitAsync(Patience, cancellationToken));
+		Exception? client = await ProtocolTransports.CaptureAsync(transports.Client.Connection.DisposeAsync().AsTask().WaitAsync(Patience, cancellationToken));
+		Exception? server = await ProtocolTransports.CaptureAsync(transports.Server.Connection.DisposeAsync().AsTask().WaitAsync(Patience, cancellationToken));
 
 		await Assert.That(client).IsNull();
 		await Assert.That(server).IsNull();

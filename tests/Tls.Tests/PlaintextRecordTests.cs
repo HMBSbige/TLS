@@ -147,7 +147,7 @@ public class PlaintextRecordTests : DtlsTestBase
 	[Covers("6347-4.1.2.6-3")]
 	[Covers("9147-4.5.1-3")]
 	[MatrixDataSource]
-	public async Task PlaintextRecordFarAhead_LeavesTheHandshakeToGoOn([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(true, false)] bool toServer, [Matrix(5000UL, (1UL << 48) - 1)] ulong recordNumber)
+	public async Task PlaintextRecordFarAhead_LeavesTheHandshakeToGoOn([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool toServer, [Matrix(5000UL, (1UL << 48) - 1)] ulong recordNumber)
 	{
 		using DtlsEngine client = ClientEngine(protocol);
 		using DtlsEngine server = ServerEngine();

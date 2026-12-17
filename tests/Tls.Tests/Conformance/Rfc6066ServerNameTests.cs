@@ -18,7 +18,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task ServerNameThatSelectedTheContextOrCheckedTheCertificate_IsAcknowledgedWithAnEmptyExtension(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(false, true)] bool contextSelected)
+		[Matrix] bool contextSelected)
 	{
 		using TlsConfigurationBase? selected = contextSelected ? ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions()) : null;
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), contextSelected ? new DtlsServerOptions() : ServerOptions()) { SelectedConfiguration = selected };
@@ -29,22 +29,17 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 		// 6066-3-10: a server that used the name "SHALL include an extension of type "server_name" in the (extended) server hello", the EncryptedExtensions in 1.3; 6066-3-11: "The "extension_data" field of this extension SHALL be empty."
 		// 6066-3-9 applies when SNI affects certificate policy.
 		// Without AllowUnrecognizedServerName, matching the name determines whether the sole certificate can be sent.
-		await Assert.That(Hex(Extension.Find(answered, ExtensionType.ServerName))).IsEqualTo("");
+		await Assert.That(Extension.Find(answered, ExtensionType.ServerName)).IsNotNull().And.IsEmpty();
 	}
 
 	[Test]
 	[Covers("6066-3-9")]
 	[Covers("6066-3-10")]
 	[Covers("6066-3-11")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task CertificateSelectedByTheServerName_IsAcknowledged(TestProtocol protocol, bool allowUnrecognizedServerName)
+	[MatrixDataSource]
+	public async Task CertificateSelectedByTheServerName_IsAcknowledged(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix] bool allowUnrecognizedServerName)
 	{
 		using X509Certificate2 other = TestCertificateFactory.CreateEcdsaSelfSigned("CN=other.example", static names => names.AddDnsName("other.example"));
 		DtlsServerOptions serverOptions = ServerOptions();
@@ -57,32 +52,15 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 
 		// 6066-3-9, 6066-3-10: the name selected the certificate of localhost over the one listed first, so the server acknowledges it.
 		await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
-		await Assert.That(Hex(Extension.Find(answered, ExtensionType.ServerName))).IsEqualTo("");
+		await Assert.That(Extension.Find(answered, ExtensionType.ServerName)).IsNotNull().And.IsEmpty();
 	}
 
 	[Test]
 	[Covers("6066-3-10")]
-	[Arguments(TestProtocol.Tls12, "one certificate that goes whatever the name")]
-	[Arguments(TestProtocol.Tls13, "one certificate that goes whatever the name")]
-	[Arguments(TestProtocol.Dtls12, "one certificate that goes whatever the name")]
-	[Arguments(TestProtocol.Dtls13, "one certificate that goes whatever the name")]
-	[Arguments(TestProtocol.Tls12, "a certificate that does not name it")]
-	[Arguments(TestProtocol.Tls13, "a certificate that does not name it")]
-	[Arguments(TestProtocol.Dtls12, "a certificate that does not name it")]
-	[Arguments(TestProtocol.Dtls13, "a certificate that does not name it")]
-	[Arguments(TestProtocol.Tls12, "no server name")]
-	[Arguments(TestProtocol.Tls13, "no server name")]
-	[Arguments(TestProtocol.Dtls12, "no server name")]
-	[Arguments(TestProtocol.Dtls13, "no server name")]
-	[Arguments(TestProtocol.Tls12, "a raw public key")]
-	[Arguments(TestProtocol.Tls13, "a raw public key")]
-	[Arguments(TestProtocol.Dtls12, "a raw public key")]
-	[Arguments(TestProtocol.Dtls13, "a raw public key")]
-	[Arguments(TestProtocol.Tls12, "an external PSK")]
-	[Arguments(TestProtocol.Tls13, "an external PSK")]
-	[Arguments(TestProtocol.Dtls12, "an external PSK")]
-	[Arguments(TestProtocol.Dtls13, "an external PSK")]
-	public async Task ServerNameThatSettledNothing_IsNotAcknowledged(TestProtocol protocol, string authentication)
+	[MatrixDataSource]
+	public async Task ServerNameThatSettledNothing_IsNotAcknowledged(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("one certificate that goes whatever the name", "a certificate that does not name it", "no server name", "a raw public key", "an external PSK")] string authentication)
 	{
 		using X509Certificate2 other = TestCertificateFactory.CreateEcdsaSelfSigned("CN=other.example", static names => names.AddDnsName("other.example"));
 		using X509Certificate2 third = TestCertificateFactory.CreateEcdsaSelfSigned("CN=third.example", static names => names.AddDnsName("third.example"));
@@ -229,7 +207,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 
 		// 6066-1.1-2, 5246-7.4.1.4-5: a client resuming "SHOULD send the same extensions as it would send if it were not attempting resumption", server_name among them; 1.3 adds only pre_shared_key, which carries the ticket.
 		List<ushort> types = [.. resuming.Extensions.Select(static extension => extension.Type).Where(static type => type is not (ushort)ExtensionType.PreSharedKey)];
-		await Assert.That(string.Join(",", types.Order())).IsEqualTo(string.Join(",", full.Order()));
+		await Assert.That(types.Order()).IsSequenceEqualTo(full.Order());
 		await Assert.That(resuming.FindExtension(protocol.Versions is DtlsProtocols.Dtls12 ? ExtensionType.SessionTicket : ExtensionType.PreSharedKey)).IsNotNull().And.IsNotEmpty();
 		await Assert.That(types).Contains((ushort)ExtensionType.ServerName);
 	}
@@ -243,7 +221,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 		byte[] serverName = FirstClientHello(protocol, ClientOptions(protocol)).FindExtension(ExtensionType.ServerName) ?? throw new InvalidOperationException("No server_name.");
 
 		// 6066-3-3: "The ServerNameList MUST NOT contain more than one name of the same name_type": one host_name (0), of nine bytes.
-		await Assert.That(Convert.ToHexString(serverName)).IsEqualTo("000C000009" + Convert.ToHexString(Encoding.ASCII.GetBytes("localhost")));
+		await Assert.That(serverName).IsSequenceEqualTo((byte[])[0, 12, 0, 0, 9, .. "localhost"u8]);
 	}
 
 	[Test]
@@ -251,7 +229,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task ServerNameListWithTwoNamesOfOneType_IsRefusedWithIllegalParameter(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(false, true)] bool unknownType)
+		[Matrix] bool unknownType)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
 		// Two host names, or two names of a future type 7, which the server cannot read, beside one host name.

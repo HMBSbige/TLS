@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography.X509Certificates;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -51,8 +50,8 @@ public class StreamConnectionTests : IDisposable
 		CancellationToken[] seen = connection.Transport.Tokens;
 
 		// Transport I/O uses a connection-owned token independent of caller cancellation.
-		await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(atClient).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atServer).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(atClient).IsSequenceEqualTo("pong"u8.ToArray());
 		await Assert.That(seen).IsNotEmpty();
 		await Assert.That(seen.Any(token => callers.Contains(token))).IsFalse();
 		await Assert.That(seen.Any(static token => token.IsCancellationRequested)).IsFalse();
@@ -79,7 +78,7 @@ public class StreamConnectionTests : IDisposable
 		// Unread application data stays in the transport until the application issues a read.
 		await Assert.That(readsWhileIdle).IsEqualTo(readsBefore);
 		await Assert.That(connection.Transport.Reads).IsGreaterThan(readsBefore);
-		await Assert.That(data).IsEquivalentTo("data"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(data).IsSequenceEqualTo("data"u8.ToArray());
 	}
 
 	[Test]
@@ -117,7 +116,7 @@ public class StreamConnectionTests : IDisposable
 			// The transport takes nothing more and ends no write, whatever its token says, as one whose peer stopped reading.
 			connection.Transport.TakeNothing();
 			Stopwatch elapsed = Stopwatch.StartNew();
-			Exception? error = await ProtocolTransports.CaptureAsync(connection.Client.DisposeAsync().AsTask()).WaitAsync(Patience, cancellationToken);
+			Exception? error = await ProtocolTransports.CaptureAsync(connection.Client.DisposeAsync()).WaitAsync(Patience, cancellationToken);
 			elapsed.Stop();
 
 			// Disposal allows one second for close_notify and another for the pumps, and then disposes the transport.

@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests.Conformance;
 
@@ -53,7 +52,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		mask.Compute([1, 0, 0, 0, .. nonce], computed);
 
 		// 9147-4.2.3-C2, checked against the platform's ChaCha20 keystream rather than the library's.
-		await Assert.That(Convert.ToHexString(computed)).IsEqualTo(Convert.ToHexString(keystream));
+		await Assert.That(computed).IsSequenceEqualTo(keystream);
 	}
 
 	[Test]
@@ -78,9 +77,9 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		// 9147-5.2-C2: the secrets come from a transcript of TLS-style messages "without the message_seq, fragment_offset, and fragment_length values"; 9147-4.2.3-C3: "[sender]_sn_key = HKDF-Expand-Label(Secret, "sn", "", key_length)" unmasks each record number.
 		await Assert.That(handshake.Select(static record => record.Type)).Contains(ContentType.Handshake);
 		await Assert.That(epoch3.Select(static record => record.Type)).Contains(ContentType.Handshake);
-		await Assert.That(epoch4.Single().Content).IsEquivalentTo("epoch 4"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(epoch4.Single().Content).IsSequenceEqualTo("epoch 4"u8.ToArray());
 		// 9846-5.3-1: "the first record transmitted under a particular traffic key MUST use sequence number 0", and the next ones count on.
-		await Assert.That(string.Join(",", handshake.Select(static record => record.Sequence))).IsEqualTo(string.Join(",", Enumerable.Range(0, handshake.Count)));
+		await Assert.That(handshake.Select(static record => record.Sequence)).IsSequenceEqualTo(Enumerable.Range(0, handshake.Count).Select(static n => (ulong)n));
 		await Assert.That(epoch3[0].Sequence).IsEqualTo(0UL);
 		await Assert.That(epoch4[0].Sequence).IsEqualTo(0UL);
 	}
@@ -105,7 +104,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		// 9147-4-5: "The length field MAY be omitted by clearing the L bit", and the record then takes the rest of the datagram; 9147-4-7: "Implementations MAY mix records with and without length fields on the same connection."
 		await Assert.That(withLength).IsEqualTo("with");
 		await Assert.That(withoutLength).IsEqualTo("without");
-		await Assert.That(SessionPump.Read(connection.Server, alone)).IsEquivalentTo("alone"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(connection.Server, alone)).IsSequenceEqualTo("alone"u8.ToArray());
 	}
 
 	[Test]
@@ -129,7 +128,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		await Assert.That(wrapped[0] & 0x08).IsEqualTo(0);
 		await Assert.That(sixteen).IsEqualTo("sixteen");
 		await Assert.That(eight).IsEqualTo("eight");
-		await Assert.That(SessionPump.Read(connection.Server, wrapped)).IsEquivalentTo("wrapped"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(connection.Server, wrapped)).IsSequenceEqualTo("wrapped"u8.ToArray());
 		await Assert.That(connection.Server.HasPendingOutput).IsFalse();
 	}
 
@@ -150,7 +149,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 
 			// 9147-4.1-4: a first byte of 23 is none that DTLS 1.3 demultiplexes, and "the record MUST be rejected as if it had failed deprotection": dropped without an alert, in the clear or under an epoch of the association, and the record after it is still read.
 			await Assert.That(status).IsEqualTo(TlsEngineStatus.Complete);
-			await Assert.That(message.AsMemory(0, written)).IsEquivalentTo("after"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(message.AsMemory(0, written)).IsSequenceEqualTo("after"u8.ToArray());
 			await Assert.That(consumed).IsEqualTo(datagram.Length);
 			await Assert.That(server.HasPendingOutput).IsFalse();
 			await AssertRoundTripAsync(client, server);
@@ -183,7 +182,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 			await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
 			await Assert.That(written).IsEqualTo(0);
 			await Assert.That(server.HasPendingOutput).IsFalse();
-			await Assert.That(SessionPump.Read(server, record)).IsEquivalentTo("after"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(SessionPump.Read(server, record)).IsSequenceEqualTo("after"u8.ToArray());
 		}
 	}
 
@@ -204,7 +203,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		// 9147-9.1-1: "If no CID is negotiated, then the receiver MUST reject any records it receives that contain a CID", though this one is protected with the right keys, its header, C bit and CID included, being what the AEAD covers.
 		await Assert.That(connection.Server.LocalConnectionId.Length).IsEqualTo(0);
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
-		await Assert.That(SessionPump.Read(connection.Server, withoutId)).IsEquivalentTo("without"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(connection.Server, withoutId)).IsSequenceEqualTo("without"u8.ToArray());
 	}
 
 	[Test]
@@ -227,7 +226,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 			// 9147-4.2.3-1: "Receivers MUST reject shorter records as if they had failed deprotection": dropped, and the session goes on.
 			await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
 			await Assert.That(server.HasPendingOutput).IsFalse();
-			await Assert.That(SessionPump.Read(server, record)).IsEquivalentTo("a record of more than sixteen bytes"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(SessionPump.Read(server, record)).IsSequenceEqualTo("a record of more than sixteen bytes"u8.ToArray());
 		}
 	}
 
@@ -251,7 +250,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 
 			// 9147-4.5.1-6: "The window MUST NOT be updated due to a received record until that record has been deprotected successfully", so the forgery that came first does not make the genuine record a replay.
 			await Assert.That(forgery).IsEqualTo(TlsEngineStatus.NeedMoreData);
-			await Assert.That(genuine).IsEquivalentTo("the genuine record"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(genuine).IsSequenceEqualTo("the genuine record"u8.ToArray());
 		}
 	}
 
@@ -391,9 +390,8 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-4-2")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task AlertsBeforeTheServerHello_SayDtls12(bool shutdown)
+	[MatrixDataSource]
+	public async Task AlertsBeforeTheServerHello_SayDtls12([Matrix] bool shutdown)
 	{
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13);
 		client.Handshake([], out _);
@@ -451,7 +449,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		List<ulong> serverNumbers = Numbers(pump.ServerDatagrams);
 
 		// 9147-4.2.3-C4: "sequence number encryption is only applied to the DTLSCiphertext structure and not to the DTLSPlaintext structure": the client's ClientHello records are 0, 1, ... of epoch 0 in the clear, and the server's HelloRetryRequest and ServerHello records start at the number of the ClientHello and go up (RFC 6347, Section 4.2.1).
-		await Assert.That(string.Join(",", clientNumbers)).IsEqualTo(string.Join(",", Enumerable.Range(0, clientNumbers.Count)));
+		await Assert.That(clientNumbers).IsSequenceEqualTo(Enumerable.Range(0, clientNumbers.Count).Select(static n => (ulong)n));
 		await Assert.That(serverNumbers[0]).IsEqualTo(0UL);
 		await Assert.That(serverNumbers.Zip(serverNumbers.Skip(1))).All(static pair => pair.Second > pair.First);
 		await Assert.That(serverNumbers).Count().IsGreaterThanOrEqualTo(2);

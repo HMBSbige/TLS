@@ -37,7 +37,7 @@ public class ContextSelectionTests : DtlsTestBase
 
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, clientContext, routingContext, cancellationToken);
 
-		await Assert.That(string.Join(",", asked)).IsEqualTo("localhost");
+		await Assert.That(asked).IsSequenceEqualTo([(string?)"localhost"]);
 		await Assert.That(transports.Client.RemoteCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
 		await transports.AssertRoundTripAsync(cancellationToken);
 	}
@@ -103,9 +103,9 @@ public class ContextSelectionTests : DtlsTestBase
 		await transports.DisposeAsync();
 
 		// The memory of the selector and of the connection info is the engine's, which outlives the call and the connection unchanged; a client receives no ClientHello.
-		await Assert.That(Convert.ToHexString(selected.Span)).IsEqualTo(Convert.ToHexString(sent));
-		await Assert.That(Convert.ToHexString(received.Span)).IsEqualTo(Convert.ToHexString(sent));
-		await Assert.That(Convert.ToHexString(transports.Server.ClientHello.Span)).IsEqualTo(Convert.ToHexString(sent));
+		await Assert.That(selected).IsSequenceEqualTo(sent);
+		await Assert.That(received).IsSequenceEqualTo(sent);
+		await Assert.That(transports.Server.ClientHello).IsSequenceEqualTo(sent);
 		await Assert.That(clientLength).IsEqualTo(0);
 	}
 
@@ -378,14 +378,14 @@ public class ContextSelectionTests : DtlsTestBase
 	{
 		X500DistinguishedName first = new("CN=Example Root, O=Example");
 		X500DistinguishedName second = new("CN=Other Root, O=Example");
-		string expected = listed ? $"{Convert.ToHexString(first.RawData)},{Convert.ToHexString(second.RawData)}" : "none";
+		byte[][] expected = listed ? [first.RawData, second.RawData] : [];
 		using TlsConfigurationBase selected = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions());
-		string? atSelection = null;
+		ReadOnlyMemory<byte>[]? atSelection = [];
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), new DtlsServerOptions())
 		{
 			SelectConfiguration = server =>
 			{
-				atSelection = Names(server.GetAcceptableIssuers());
+				atSelection = server.GetAcceptableIssuers()?.ToArray();
 				return selected;
 			}
 		};
@@ -396,40 +396,11 @@ public class ContextSelectionTests : DtlsTestBase
 			peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(extensions => [.. extensions, authorities], protocol.IsStream);
 		}
 
-		string before = Names(peers.Server.GetAcceptableIssuers());
+		await Assert.That(peers.Server.GetAcceptableIssuers()).IsNull();
 		peers.Handshake();
-		IReadOnlyList<ReadOnlyMemory<byte>>? after = peers.Server.GetAcceptableIssuers();
-		string afterNames = Names(after);
-		long allocated = AllocatedByCalls(peers.Server);
-		// What a caller does through the list, which it may keep, leaves the names that the server goes by.
-		if (after is IList<ReadOnlyMemory<byte>> { Count: not 0 } list)
-		{
-			try
-			{
-				list[0] = default;
-			}
-			catch (NotSupportedException)
-			{
-			}
-		}
 
-		await Assert.That(before).IsEqualTo("none");
-		await Assert.That(atSelection).IsEqualTo(expected);
-		await Assert.That(afterNames).IsEqualTo(expected);
-		await Assert.That(allocated).IsLessThan(AllocationMeasurement.CollectionSlack);
-		await Assert.That(Names(peers.Server.GetAcceptableIssuers())).IsEqualTo(expected);
-
-		// A thousand calls amplify per-call allocations above the measurement tolerance.
-		static long AllocatedByCalls(TlsEngineBase server)
-		{
-			long before = GC.GetAllocatedBytesForCurrentThread();
-			for (int call = 0; call < 1000; ++call)
-			{
-				_ = server.GetAcceptableIssuers();
-			}
-
-			return GC.GetAllocatedBytesForCurrentThread() - before;
-		}
+		await AssertIssuerNamesAsync(atSelection, expected);
+		await AssertStableIssuersAsync(peers.Server, expected);
 	}
 
 	[Test]
@@ -448,18 +419,16 @@ public class ContextSelectionTests : DtlsTestBase
 		// The client lists the CAs it trusts in certificate_authorities, which this library's client does not send itself.
 		Extension authorities = new(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities([first.RawData, second.RawData]));
 		transports.Client.WithCore(core => core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(extensions => [.. extensions, authorities], protocol.IsStream));
-		string before = Names(transports.Server.AcceptableIssuers);
+		await Assert.That(transports.Server.AcceptableIssuers).IsNull();
 		await transports.HandshakeAsync(cancellationToken);
 		IReadOnlyList<ReadOnlyMemory<byte>>? issuers = transports.Server.AcceptableIssuers;
 		bool same = ReferenceEquals(transports.Server.AcceptableIssuers, issuers);
-		string atClient = Names(transports.Client.AcceptableIssuers);
+		await Assert.That(transports.Client.AcceptableIssuers).IsNull();
 		await transports.Server.DisposeAsync();
 
 		// RFC 9846, Section 4.3.4: the transport gives the names of the ClientHello as the engine does, the same list on each call, which stays as it was, its names included, once the transport is disposed; the client, which the server asked for no certificate, has none.
-		await Assert.That(before).IsEqualTo("none");
-		await Assert.That(Names(issuers)).IsEqualTo($"{Convert.ToHexString(first.RawData)},{Convert.ToHexString(second.RawData)}");
+		await AssertIssuerNamesAsync(issuers, first.RawData, second.RawData);
 		await Assert.That(same).IsTrue();
-		await Assert.That(atClient).IsEqualTo("none");
 		await Assert.That(transports.Server.AcceptableIssuers).IsSameReferenceAs(issuers);
 	}
 
@@ -538,11 +507,5 @@ public class ContextSelectionTests : DtlsTestBase
 			await Assert.That(asked).IsFalse();
 			await Assert.That((thrown as TlsException ?? thrown?.InnerException as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.DecryptError);
 		}
-	}
-
-	/// <summary>The names of a list of acceptable issuers in hex, or "none".</summary>
-	private static string Names(IReadOnlyList<ReadOnlyMemory<byte>>? names)
-	{
-		return names is null ? "none" : string.Join(",", names.Select(static name => Convert.ToHexString(name.Span)));
 	}
 }

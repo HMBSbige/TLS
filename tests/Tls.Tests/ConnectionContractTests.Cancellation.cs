@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -34,7 +33,7 @@ public partial class ConnectionContractTests
 
 		await Assert.That(allWaited).IsTrue();
 		await Assert.That(errors.All(static error => error is OperationCanceledException)).IsTrue();
-		await Assert.That(after).IsEquivalentTo("after"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(after).IsSequenceEqualTo("after"u8.ToArray());
 		await transports.AssertRoundTripAsync(timeout.Token);
 	}
 
@@ -52,11 +51,11 @@ public partial class ConnectionContractTests
 		CancellationToken canceled = new(canceled: true);
 		await transports.Server.SendAsync("waiting"u8.ToArray(), timeout.Token);
 
-		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], canceled).AsTask());
+		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], canceled));
 		byte[] next = await transports.Client.ReceiveAsync(timeout.Token);
 
 		await Assert.That(CanceledBy(error, canceled)).IsTrue();
-		await Assert.That(next).IsEquivalentTo("waiting"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(next).IsSequenceEqualTo("waiting"u8.ToArray());
 	}
 
 	[Test]
@@ -73,14 +72,14 @@ public partial class ConnectionContractTests
 		CancellationToken canceled = new(canceled: true);
 		await transports.AssertRoundTripAsync(timeout.Token);
 
-		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("canceled"u8.ToArray(), canceled).AsTask());
+		Exception? error = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("canceled"u8.ToArray(), canceled));
 		await transports.Client.SendAsync("after"u8.ToArray(), timeout.Token);
 		byte[] next = await transports.Server.ReceiveAsync(timeout.Token);
 
 		// The send of TlsPipe is a write and a flush of its output; as with a Pipe, what was written waits for the next flush.
 		byte[] expected = protocol.IsPipe ? [.. "canceled"u8, .. "after"u8] : "after"u8.ToArray();
 		await Assert.That(CanceledBy(error, canceled)).IsTrue();
-		await Assert.That(next).IsEquivalentTo(expected, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(next).IsSequenceEqualTo(expected);
 	}
 
 	[Test]

@@ -4,7 +4,6 @@ using System.IO.Pipelines;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
 using Tls.Records;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -68,21 +67,21 @@ internal sealed class ProtocolTransports : IAsyncDisposable
 			if (protocol.IsPipe)
 			{
 				(MemoryDuplexPipe client, MemoryDuplexPipe server) = MemoryDuplexPipe.CreatePair();
-				Client = new ProtocolTransport(client, (TlsConfiguration)clientConfiguration, options, isServer: false, leaveInnerStreamsOpen);
-				Server = new ProtocolTransport(server, (TlsConfiguration)serverConfiguration, serverTlsOptions, isServer: true, leaveInnerStreamsOpen);
+				Client = new ProtocolTransport.OverPipe(client, (TlsConfiguration)clientConfiguration, options, isServer: false, leaveInnerStreamsOpen);
+				Server = new ProtocolTransport.OverPipe(server, (TlsConfiguration)serverConfiguration, serverTlsOptions, isServer: true, leaveInnerStreamsOpen);
 			}
 			else
 			{
 				(MemoryDuplexStream client, MemoryDuplexStream server) = MemoryDuplexStream.CreatePair();
-				Client = new ProtocolTransport(client, (TlsConfiguration)clientConfiguration, options, isServer: false, leaveInnerStreamsOpen);
-				Server = new ProtocolTransport(server, (TlsConfiguration)serverConfiguration, serverTlsOptions, isServer: true, leaveInnerStreamsOpen);
+				Client = new ProtocolTransport.OverStream(client, (TlsConfiguration)clientConfiguration, options, isServer: false, leaveInnerStreamsOpen);
+				Server = new ProtocolTransport.OverStream(server, (TlsConfiguration)serverConfiguration, serverTlsOptions, isServer: true, leaveInnerStreamsOpen);
 			}
 		}
 		else
 		{
 			(IDatagramTransport client, IDatagramTransport server) = ChannelDatagramTransport.CreatePair();
-			Client = new ProtocolTransport(client, (DtlsConfiguration)clientConfiguration, engineOptions, isServer: false);
-			Server = new ProtocolTransport(server, (DtlsConfiguration)serverConfiguration, serverEngineOptions, isServer: true);
+			Client = new ProtocolTransport.OverDatagrams(client, (DtlsConfiguration)clientConfiguration, engineOptions, isServer: false);
+			Server = new ProtocolTransport.OverDatagrams(server, (DtlsConfiguration)serverConfiguration, serverEngineOptions, isServer: true);
 		}
 	}
 
@@ -175,9 +174,10 @@ internal sealed class ProtocolTransports : IAsyncDisposable
 
 	public async Task AssertRoundTripAsync(CancellationToken cancellationToken)
 	{
-		(byte[] atServer, byte[] atClient) = await ExchangeAsync("ping"u8.ToArray(), cancellationToken);
-		await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(atClient).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		byte[] ping = "ping"u8.ToArray();
+		(byte[] atServer, byte[] atClient) = await ExchangeAsync(ping, cancellationToken);
+		await Assert.That(atServer).IsSequenceEqualTo(ping);
+		await Assert.That(atClient).IsSequenceEqualTo(ping);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -228,7 +228,13 @@ internal sealed class ProtocolTransports : IAsyncDisposable
 	private static extern ref readonly ReadEpochs ReadEpochsOf(EngineCore core);
 
 	/// <summary>Awaits <paramref name="task" /> and returns its exception, or null.</summary>
-	public static async Task<Exception?> CaptureAsync(Task task)
+	public static Task<Exception?> CaptureAsync(Task task)
+	{
+		return CaptureAsync(new ValueTask(task));
+	}
+
+	/// <inheritdoc cref="CaptureAsync(Task)" />
+	public static async Task<Exception?> CaptureAsync(ValueTask task)
 	{
 		try
 		{
@@ -242,9 +248,17 @@ internal sealed class ProtocolTransports : IAsyncDisposable
 	}
 
 	/// <inheritdoc cref="CaptureAsync(Task)" />
-	public static Task<Exception?> CaptureAsync(ValueTask task)
+	public static async Task<Exception?> CaptureAsync<T>(ValueTask<T> task)
 	{
-		return CaptureAsync(task.AsTask());
+		try
+		{
+			await task;
+			return null;
+		}
+		catch (Exception exception)
+		{
+			return exception;
+		}
 	}
 
 	private static async Task<ProtocolTransports> HandshakeOrDisposeAsync(ProtocolTransports transports, CancellationToken cancellationToken)
@@ -263,57 +277,35 @@ internal sealed class ProtocolTransports : IAsyncDisposable
 }
 
 /// <summary>One end of <see cref="ProtocolTransports" />: a <see cref="DtlsTransport" />, a <see cref="TlsStream" /> or a <see cref="TlsPipe" />.</summary>
-internal sealed class ProtocolTransport : IAsyncDisposable
+internal closed class ProtocolTransport(bool isServer) : IAsyncDisposable
 {
-	private readonly EndableTransport? _endable;
-	private readonly RecordingTransport? _datagrams;
-	private readonly RecordingStream? _bytes;
-	private readonly MemoryDuplexPipe? _pipe;
+	public bool IsServer { get; } = isServer;
 
-	public ProtocolTransport(IDatagramTransport inner, DtlsConfiguration configuration, DtlsEngineOptions? options, bool isServer)
-	{
-		_endable = new EndableTransport(inner);
-		_datagrams = new RecordingTransport(_endable);
-		Dtls = new DtlsTransport(_datagrams, configuration, options) { AlertObserved = Observe };
-		IsServer = isServer;
-	}
+	/// <summary>The connection itself, so tests can dispose it without also disposing the underlying transport.</summary>
+	public abstract IAsyncDisposable Connection { get; }
 
-	/// <summary>A TLS end over <paramref name="inner" />; <paramref name="leaveInnerStreamOpen" /> tells whether disposing the stream leaves the inner stream open, which <see cref="DisposeAsync" /> disposes after it.</summary>
-	public ProtocolTransport(MemoryDuplexStream inner, TlsConfiguration configuration, TlsEngineOptions? options, bool isServer, bool leaveInnerStreamOpen = false)
-	{
-		InnerStream = inner;
-		_bytes = new RecordingStream(inner);
-		Tls = new TlsStream(_bytes, configuration, leaveInnerStreamOpen, options) { AlertObserved = Observe };
-		IsServer = isServer;
-	}
+	public DtlsTransport? Dtls => Connection as DtlsTransport;
 
-	/// <summary>A TLS end over <paramref name="transport" />; <paramref name="leaveTransportOpen" /> tells whether disposing the pipe leaves its transport open, which <see cref="DisposeAsync" /> completes after it.</summary>
-	public ProtocolTransport(MemoryDuplexPipe transport, TlsConfiguration configuration, TlsEngineOptions? options, bool isServer, bool leaveTransportOpen = false)
+	public TlsStream? Tls => Connection as TlsStream;
+
+	public TlsPipe? Pipe => Connection as TlsPipe;
+
+	public T GetConnection<T>() where T : class, IAsyncDisposable
 	{
-		_pipe = transport;
-		Pipe = new TlsPipe(transport, configuration, leaveTransportOpen, options) { AlertObserved = Observe };
-		IsServer = isServer;
+		return Connection as T ?? throw new InvalidOperationException($"Expected {typeof(T).Name}, got {Connection.GetType().Name}.");
 	}
 
 	/// <summary>The stream under <see cref="Tls" />, or null.</summary>
-	public MemoryDuplexStream? InnerStream { get; }
-
-	public bool IsServer { get; }
-
-	public DtlsTransport? Dtls { get; }
-
-	public TlsStream? Tls { get; }
-
-	public TlsPipe? Pipe { get; }
+	public virtual MemoryDuplexStream? InnerStream => null;
 
 	/// <summary>What this end sent, in order: datagrams, or the bytes of each write to the inner stream or each flush of the pipe's transport.</summary>
-	public byte[][] Sent => _datagrams?.Sent ?? _bytes?.Written ?? _pipe?.Written ?? [];
+	public abstract byte[][] Sent { get; }
 
 	/// <summary>How often the output of the transport under <see cref="Pipe" /> was completed, as releasing the transport completes it; 0 for an end of another kind.</summary>
-	public int TransportCompletions => _pipe?.OutputCompletions ?? 0;
+	public virtual int TransportCompletions => 0;
 
 	/// <summary>What the handshake negotiated; null before it completes.</summary>
-	public TlsConnectionInfoBase? ConnectionInfo => Dtls is { } dtls ? dtls.ConnectionInfo : Pipe is { } pipe ? pipe.ConnectionInfo : GetTls().ConnectionInfo;
+	public abstract TlsConnectionInfoBase? ConnectionInfo { get; }
 
 	/// <summary>The negotiated protocol and version, such as <see cref="TestProtocol.Tls13" />; null before the handshake completes.</summary>
 	public TestProtocol? NegotiatedProtocol => ConnectionInfo switch
@@ -351,44 +343,13 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 
 	public bool UsesExtendedMainSecret => ConnectionInfo?.UsesExtendedMainSecret ?? false;
 
-	public bool IsKeyingMaterialExportComplete => Dtls?.IsKeyingMaterialExportComplete ?? Pipe?.IsKeyingMaterialExportComplete ?? GetTls().IsKeyingMaterialExportComplete;
+	public abstract bool IsKeyingMaterialExportComplete { get; }
 
 	/// <summary>The clock of this end's closing bounds (<see cref="Connections.Connection.ClosingClock" />).</summary>
-	public TimeProvider ClosingClock
-	{
-		set
-		{
-			if (Dtls is { } dtls)
-			{
-				dtls.ClosingClock = value;
-			}
-			else if (Pipe is { } pipe)
-			{
-				pipe.ClosingClock = value;
-			}
-			else
-			{
-				GetTls().ClosingClock = value;
-			}
-		}
-	}
+	public abstract TimeProvider ClosingClock { set; }
 
 	/// <summary>Wakes this end's inbound or outbound pump from a step of its connection, as a call does, whether or not the handshake started the pumps.</summary>
-	public void WakePump(bool outbound)
-	{
-		if (Dtls is { } dtls)
-		{
-			dtls.WakePump(outbound);
-		}
-		else if (Pipe is { } pipe)
-		{
-			pipe.WakePump(outbound);
-		}
-		else
-		{
-			GetTls().WakePump(outbound);
-		}
-	}
+	public abstract void WakePump(bool outbound);
 
 	/// <summary>Raised for each alert this end sends, under the end's lock, so a handler must not call into it.</summary>
 	public event EventHandler<TlsAlert>? AlertSent;
@@ -396,7 +357,7 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 	/// <summary>Raised for each alert the peer sends, as <see cref="AlertSent" /> is.</summary>
 	public event EventHandler<TlsAlert>? AlertReceived;
 
-	private void Observe(TlsAlert alert)
+	protected void Observe(TlsAlert alert)
 	{
 		(alert.IsReceived ? AlertReceived : AlertSent)?.Invoke(this, alert);
 	}
@@ -404,41 +365,18 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 	/// <remarks>Async, so that what a TLS connection throws synchronously, as once disposed, comes out of the task.</remarks>
 	public async Task HandshakeAsync(CancellationToken cancellationToken)
 	{
-		await (Dtls is { } dtls ? dtls.HandshakeAsync(cancellationToken) : Pipe is { } pipe ? pipe.HandshakeAsync(cancellationToken) : GetTls().HandshakeAsync(cancellationToken));
+		await (this switch
+		{
+			OverDatagrams end => end.Connection.HandshakeAsync(cancellationToken),
+			OverStream end => end.Connection.HandshakeAsync(cancellationToken),
+			OverPipe end => end.Connection.HandshakeAsync(cancellationToken)
+		});
 	}
 
-	public async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
-	{
-		if (Dtls is { } dtls)
-		{
-			await dtls.SendAsync(data, cancellationToken);
-		}
-		else if (Pipe is { } pipe)
-		{
-			await pipe.Output.WriteAsync(data, cancellationToken);
-		}
-		else
-		{
-			await GetTls().WriteAsync(data, cancellationToken);
-		}
-	}
+	public abstract ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken);
 
 	/// <summary>Receives application data and returns its length, or -1 once the peer's close_notify ended the data.</summary>
-	public async ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
-	{
-		if (Dtls is { } dtls)
-		{
-			return await dtls.ReceiveAsync(buffer, cancellationToken);
-		}
-
-		if (Pipe is { } pipe)
-		{
-			return buffer.IsEmpty ? 0 : await ReceiveAsync(pipe.Input, buffer, cancellationToken);
-		}
-
-		int read = await GetTls().ReadAsync(buffer, cancellationToken);
-		return read is 0 && !buffer.IsEmpty ? -1 : read;
-	}
+	public abstract ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken);
 
 	/// <exception cref="EndOfStreamException">The peer's close_notify ended the data.</exception>
 	public async Task<byte[]> ReceiveAsync(CancellationToken cancellationToken)
@@ -452,9 +390,9 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 	/// <exception cref="EndOfStreamException">The peer's close_notify ended the data.</exception>
 	public byte[] Receive()
 	{
-		byte[] buffer = new byte[256];
-		int received = GetTls().Read(buffer);
-		return received is 0 ? throw new EndOfStreamException("The peer's close_notify ended the data.") : buffer.AsSpan(0, received).ToArray();
+		Span<byte> buffer = stackalloc byte[256];
+		int received = GetConnection<TlsStream>().Read(buffer);
+		return received is 0 ? throw new EndOfStreamException("The peer's close_notify ended the data.") : buffer.Slice(0, received).ToArray();
 	}
 
 	/// <summary>Has the engine send a KeyUpdate, which no public member does.</summary>
@@ -475,215 +413,81 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 
 	public async Task NegotiateClientCertificateAsync(CancellationToken cancellationToken)
 	{
-		await (Dtls is { } dtls ? dtls.NegotiateClientCertificateAsync(cancellationToken)
-			: Pipe is { } pipe ? pipe.NegotiateClientCertificateAsync(cancellationToken) : GetTls().NegotiateClientCertificateAsync(cancellationToken));
+		await (this switch
+		{
+			OverDatagrams end => end.Connection.NegotiateClientCertificateAsync(cancellationToken),
+			OverStream end => end.Connection.NegotiateClientCertificateAsync(cancellationToken),
+			OverPipe end => end.Connection.NegotiateClientCertificateAsync(cancellationToken)
+		});
 	}
 
 	/// <summary>Sends close_notify; a pipe sends it as its output completes, which takes no token.</summary>
 	public async Task ShutdownAsync(CancellationToken cancellationToken)
 	{
-		await (Dtls is { } dtls ? dtls.ShutdownAsync(cancellationToken) : Pipe is { } pipe ? pipe.Output.CompleteAsync() : GetTls().ShutdownAsync(cancellationToken));
+		await (this switch
+		{
+			OverDatagrams end => end.Connection.ShutdownAsync(cancellationToken),
+			OverStream end => end.Connection.ShutdownAsync(cancellationToken),
+			OverPipe end => end.Connection.Output.CompleteAsync()
+		});
 	}
 
-	public void ExportKeyingMaterial(ReadOnlySpan<byte> label, Span<byte> destination)
-	{
-		if (Dtls is { } dtls)
-		{
-			dtls.ExportKeyingMaterial(label, destination);
-		}
-		else if (Pipe is { } pipe)
-		{
-			pipe.ExportKeyingMaterial(label, destination);
-		}
-		else
-		{
-			GetTls().ExportKeyingMaterial(label, destination);
-		}
-	}
+	public abstract void ExportKeyingMaterial(ReadOnlySpan<byte> label, Span<byte> destination);
 
-	public void ExportKeyingMaterial(ReadOnlySpan<byte> label, ReadOnlySpan<byte> context, Span<byte> destination)
-	{
-		if (Dtls is { } dtls)
-		{
-			dtls.ExportKeyingMaterial(label, context, destination);
-		}
-		else if (Pipe is { } pipe)
-		{
-			pipe.ExportKeyingMaterial(label, context, destination);
-		}
-		else
-		{
-			GetTls().ExportKeyingMaterial(label, context, destination);
-		}
-	}
+	public abstract void ExportKeyingMaterial(ReadOnlySpan<byte> label, ReadOnlySpan<byte> context, Span<byte> destination);
 
-	public void CompleteKeyingMaterialExport()
-	{
-		if (Dtls is { } dtls)
-		{
-			dtls.CompleteKeyingMaterialExport();
-		}
-		else if (Pipe is { } pipe)
-		{
-			pipe.CompleteKeyingMaterialExport();
-		}
-		else
-		{
-			GetTls().CompleteKeyingMaterialExport();
-		}
-	}
+	public abstract void CompleteKeyingMaterialExport();
 
 	/// <summary>Sends <paramref name="record" /> straight to the inner transport, as a faulty peer would; <see cref="Sent" /> records it too.</summary>
 	/// <remarks>A record that <see cref="EngineCore.ProtectRecord(Protocol.ContentType, ReadOnlySpan{byte})" /> protects takes the next sequence number of the keys.</remarks>
-	public async Task SendRawAsync(byte[] record, CancellationToken cancellationToken)
-	{
-		if (_datagrams is { } datagrams)
-		{
-			await datagrams.SendAsync(record, cancellationToken);
-		}
-		else if (_pipe is { } pipe)
-		{
-			await pipe.WriteRawAsync(record, cancellationToken);
-		}
-		else
-		{
-			await (_bytes ?? throw new InvalidOperationException("No inner stream.")).WriteAsync(record, cancellationToken);
-		}
-	}
+	public abstract Task SendRawAsync(byte[] record, CancellationToken cancellationToken);
 
 	/// <summary>Runs <paramref name="action" /> on the engine's core under the end's lock, as for setting hooks such as <see cref="EngineCore.OutgoingMessageFilter" />.</summary>
-	public void WithCore(Action<EngineCore> action)
-	{
-		if (Dtls is { } dtls)
-		{
-			dtls.WithSession(session => action(session.Core));
-			return;
-		}
-
-		if (Pipe is { } pipe)
-		{
-			pipe.WithCore(action);
-		}
-		else
-		{
-			GetTls().WithCore(action);
-		}
-	}
+	public abstract void WithCore(Action<EngineCore> action);
 
 	/// <summary>Ends the inner transport, as when the network or the peer goes away without a word; what the peer sends from then on is lost.</summary>
-	public void EndInnerTransport()
-	{
-		if (_endable is { } endable)
-		{
-			endable.End();
-		}
-		else if (_pipe is { } pipe)
-		{
-			pipe.EndInput();
-		}
-		else
-		{
-			(InnerStream ?? throw new InvalidOperationException("No inner stream.")).EndInput();
-		}
-	}
+	public abstract void EndInnerTransport();
+
+	private EndableTransport Datagrams => this is OverDatagrams end ? end.Inner : throw new InvalidOperationException("DTLS only.");
 
 	/// <summary>DTLS: has the inner transport's receives throw <paramref name="failure" /> from now on, as a socket that breaks.</summary>
 	public void FailInnerTransport(Exception failure)
 	{
-		(_endable ?? throw new InvalidOperationException("DTLS only.")).End(failure);
+		Datagrams.End(failure);
 	}
 
 	/// <summary>Simulates a connection reset by failing subsequent sends with an <see cref="IOException" />.</summary>
-	public void FailSends()
-	{
-		if (_endable is { } endable)
-		{
-			endable.FailSends(new IOException("The peer reset the connection."));
-		}
-		else if (_pipe is { } pipe)
-		{
-			pipe.FailWrites();
-		}
-		else
-		{
-			(InnerStream ?? throw new InvalidOperationException("No inner stream.")).FailWrites();
-		}
-	}
+	public abstract void FailSends();
 
 	/// <summary>Lets the sends that <see cref="HangSends" /> holds go, and those after them.</summary>
-	public void ReleaseSends()
-	{
-		if (_endable is { } endable)
-		{
-			endable.ReleaseSends();
-		}
-		else if (_pipe is { } pipe)
-		{
-			pipe.ReleaseWrites();
-		}
-		else
-		{
-			(InnerStream ?? throw new InvalidOperationException("No inner stream.")).ReleaseWrites();
-		}
-	}
+	public abstract void ReleaseSends();
 
 	/// <summary>Simulates a stalled reader by blocking subsequent sends until cancellation or <see cref="ReleaseSends" />.</summary>
-	public void HangSends()
-	{
-		if (_endable is { } endable)
-		{
-			endable.HangSends();
-		}
-		else if (_pipe is { } pipe)
-		{
-			pipe.HangWrites();
-		}
-		else
-		{
-			(InnerStream ?? throw new InvalidOperationException("No inner stream.")).HangWrites();
-		}
-	}
+	public abstract void HangSends();
 
 	/// <inheritdoc cref="EndableTransport.HangNextSend" />
 	public void HangNextSend(Action atCancellation, Func<CancellationToken, Exception> failure)
 	{
-		(_endable ?? throw new InvalidOperationException("DTLS only.")).HangNextSend(atCancellation, failure);
+		Datagrams.HangNextSend(atCancellation, failure);
 	}
 
 	/// <summary>
 	/// TLS: has the next send deliver part (<see cref="MemoryDuplexStream.CutNextWrite" />) or all (<see cref="MemoryDuplexPipe.CutNextFlush" />) of its bytes and then throw what <paramref name="failure" /> makes of its token.
 	/// </summary>
-	public void CutNextSend(Func<CancellationToken, Exception> failure)
-	{
-		if (_pipe is { } pipe)
-		{
-			pipe.CutNextFlush(failure);
-		}
-		else
-		{
-			(InnerStream ?? throw new InvalidOperationException("A datagram goes whole or not at all.")).CutNextWrite(failure);
-		}
-	}
+	public abstract void CutNextSend(Func<CancellationToken, Exception> failure);
 
 	/// <summary>
 	/// Has the next send throw what <paramref name="failure" /> makes of its token: a DTLS datagram goes nowhere, TLS bytes go as <see cref="CutNextSend" /> says.
 	/// </summary>
-	public void FailNextSend(Func<CancellationToken, Exception> failure)
+	public virtual void FailNextSend(Func<CancellationToken, Exception> failure)
 	{
-		if (_endable is { } endable)
-		{
-			endable.FailNextSend(failure);
-		}
-		else
-		{
-			CutNextSend(failure);
-		}
+		CutNextSend(failure);
 	}
 
 	/// <summary>DTLS: drops the datagrams this end sends from now on while its sends succeed, as a network that loses them.</summary>
 	public void DropSends()
 	{
-		(_endable ?? throw new InvalidOperationException("A stream loses nothing.")).DropSends();
+		Datagrams.DropSends();
 	}
 
 	/// <summary>
@@ -699,38 +503,14 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 		}
 		catch (TimeoutException) when (!disposing.IsFaulted)
 		{
-			_endable?.End();
-			if (_bytes is { } bytes)
-			{
-				await bytes.DisposeAsync();
-			}
-
-			if (_pipe is { } pipe)
-			{
-				await pipe.DisposeAsync();
-			}
-
+			await DisposeInnerAsync();
 			return false;
 		}
 	}
 
-	public async ValueTask DisposeAsync()
-	{
-		if (Dtls is { } dtls)
-		{
-			await dtls.DisposeAsync();
-		}
-		else if (Pipe is { } pipe)
-		{
-			await pipe.DisposeAsync();
-			await (_pipe ?? throw new InvalidOperationException("No transport.")).DisposeAsync();
-		}
-		else
-		{
-			await GetTls().DisposeAsync();
-			await (_bytes ?? throw new InvalidOperationException("No inner stream.")).DisposeAsync();
-		}
-	}
+	protected abstract ValueTask DisposeInnerAsync();
+
+	public abstract ValueTask DisposeAsync();
 
 	/// <summary>Receives application data from the input of a <see cref="TlsPipe" />, as <see cref="ReceiveAsync(Memory{byte}, CancellationToken)" /> does.</summary>
 	public static async ValueTask<int> ReceiveAsync(PipeReader input, Memory<byte> buffer, CancellationToken cancellationToken)
@@ -755,9 +535,330 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 		}
 	}
 
-	private TlsStream GetTls()
+	public sealed class OverDatagrams : ProtocolTransport
 	{
-		return Tls ?? throw new InvalidOperationException("No TlsStream.");
+		private readonly RecordingTransport _datagrams;
+
+		public OverDatagrams(IDatagramTransport inner, DtlsConfiguration configuration, DtlsEngineOptions? options, bool isServer) : base(isServer)
+		{
+			Inner = new(inner);
+			_datagrams = new(Inner);
+			Connection = new(_datagrams, configuration, options) { AlertObserved = Observe };
+		}
+
+		public override DtlsTransport Connection { get; }
+
+		public EndableTransport Inner { get; }
+
+		public override byte[][] Sent => _datagrams.Sent;
+
+		public override TlsConnectionInfoBase? ConnectionInfo => Connection.ConnectionInfo;
+
+		public override bool IsKeyingMaterialExportComplete => Connection.IsKeyingMaterialExportComplete;
+
+		public override TimeProvider ClosingClock
+		{
+			set => Connection.ClosingClock = value;
+		}
+
+		public override void WakePump(bool outbound)
+		{
+			Connection.WakePump(outbound);
+		}
+
+		public override async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+		{
+			await Connection.SendAsync(data, cancellationToken);
+		}
+
+		public override async ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+		{
+			return await Connection.ReceiveAsync(buffer, cancellationToken);
+		}
+
+		public override void ExportKeyingMaterial(ReadOnlySpan<byte> label, Span<byte> destination)
+		{
+			Connection.ExportKeyingMaterial(label, destination);
+		}
+
+		public override void ExportKeyingMaterial(ReadOnlySpan<byte> label, ReadOnlySpan<byte> context, Span<byte> destination)
+		{
+			Connection.ExportKeyingMaterial(label, context, destination);
+		}
+
+		public override void CompleteKeyingMaterialExport()
+		{
+			Connection.CompleteKeyingMaterialExport();
+		}
+
+		public override async Task SendRawAsync(byte[] record, CancellationToken cancellationToken)
+		{
+			await _datagrams.SendAsync(record, cancellationToken);
+		}
+
+		public override void WithCore(Action<EngineCore> action)
+		{
+			Connection.WithSession(session => action(session.Core));
+		}
+
+		public override void EndInnerTransport()
+		{
+			Inner.End();
+		}
+
+		public override void FailSends()
+		{
+			Inner.FailSends(new IOException("The peer reset the connection."));
+		}
+
+		public override void ReleaseSends()
+		{
+			Inner.ReleaseSends();
+		}
+
+		public override void HangSends()
+		{
+			Inner.HangSends();
+		}
+
+		public override void CutNextSend(Func<CancellationToken, Exception> failure)
+		{
+			throw new InvalidOperationException("A datagram goes whole or not at all.");
+		}
+
+		public override void FailNextSend(Func<CancellationToken, Exception> failure)
+		{
+			Inner.FailNextSend(failure);
+		}
+
+		protected override ValueTask DisposeInnerAsync()
+		{
+			Inner.End();
+			return ValueTask.CompletedTask;
+		}
+
+		public override async ValueTask DisposeAsync()
+		{
+			await Connection.DisposeAsync();
+		}
+	}
+
+	public sealed class OverStream : ProtocolTransport
+	{
+		private readonly RecordingStream _bytes;
+
+		public OverStream(MemoryDuplexStream inner, TlsConfiguration configuration, TlsEngineOptions? options, bool isServer, bool leaveInnerStreamOpen) : base(isServer)
+		{
+			InnerStream = inner;
+			_bytes = new(inner);
+			Connection = new(_bytes, configuration, leaveInnerStreamOpen, options) { AlertObserved = Observe };
+		}
+
+		public override TlsStream Connection { get; }
+
+		public override MemoryDuplexStream InnerStream { get; }
+
+		public override byte[][] Sent => _bytes.Written;
+
+		public override TlsConnectionInfoBase? ConnectionInfo => Connection.ConnectionInfo;
+
+		public override bool IsKeyingMaterialExportComplete => Connection.IsKeyingMaterialExportComplete;
+
+		public override TimeProvider ClosingClock
+		{
+			set => Connection.ClosingClock = value;
+		}
+
+		public override void WakePump(bool outbound)
+		{
+			Connection.WakePump(outbound);
+		}
+
+		public override async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+		{
+			await Connection.WriteAsync(data, cancellationToken);
+		}
+
+		public override async ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+		{
+			int read = await Connection.ReadAsync(buffer, cancellationToken);
+			return read is 0 && !buffer.IsEmpty ? -1 : read;
+		}
+
+		public override void ExportKeyingMaterial(ReadOnlySpan<byte> label, Span<byte> destination)
+		{
+			Connection.ExportKeyingMaterial(label, destination);
+		}
+
+		public override void ExportKeyingMaterial(ReadOnlySpan<byte> label, ReadOnlySpan<byte> context, Span<byte> destination)
+		{
+			Connection.ExportKeyingMaterial(label, context, destination);
+		}
+
+		public override void CompleteKeyingMaterialExport()
+		{
+			Connection.CompleteKeyingMaterialExport();
+		}
+
+		public override async Task SendRawAsync(byte[] record, CancellationToken cancellationToken)
+		{
+			await _bytes.WriteAsync(record, cancellationToken);
+		}
+
+		public override void WithCore(Action<EngineCore> action)
+		{
+			Connection.WithCore(action);
+		}
+
+		public override void EndInnerTransport()
+		{
+			InnerStream.EndInput();
+		}
+
+		public override void FailSends()
+		{
+			InnerStream.FailWrites();
+		}
+
+		public override void ReleaseSends()
+		{
+			InnerStream.ReleaseWrites();
+		}
+
+		public override void HangSends()
+		{
+			InnerStream.HangWrites();
+		}
+
+		public override void CutNextSend(Func<CancellationToken, Exception> failure)
+		{
+			InnerStream.CutNextWrite(failure);
+		}
+
+		protected override ValueTask DisposeInnerAsync()
+		{
+			return _bytes.DisposeAsync();
+		}
+
+		public override async ValueTask DisposeAsync()
+		{
+			try
+			{
+				await Connection.DisposeAsync();
+			}
+			finally
+			{
+				await _bytes.DisposeAsync();
+			}
+		}
+	}
+
+	public sealed class OverPipe : ProtocolTransport
+	{
+		private readonly MemoryDuplexPipe _transport;
+
+		public OverPipe(MemoryDuplexPipe transport, TlsConfiguration configuration, TlsEngineOptions? options, bool isServer, bool leaveTransportOpen) : base(isServer)
+		{
+			_transport = transport;
+			Connection = new(transport, configuration, leaveTransportOpen, options) { AlertObserved = Observe };
+		}
+
+		public override TlsPipe Connection { get; }
+
+		public override int TransportCompletions => _transport.OutputCompletions;
+
+		public override byte[][] Sent => _transport.Written;
+
+		public override TlsConnectionInfoBase? ConnectionInfo => Connection.ConnectionInfo;
+
+		public override bool IsKeyingMaterialExportComplete => Connection.IsKeyingMaterialExportComplete;
+
+		public override TimeProvider ClosingClock
+		{
+			set => Connection.ClosingClock = value;
+		}
+
+		public override void WakePump(bool outbound)
+		{
+			Connection.WakePump(outbound);
+		}
+
+		public override async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+		{
+			await Connection.Output.WriteAsync(data, cancellationToken);
+		}
+
+		public override async ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+		{
+			return buffer.IsEmpty ? 0 : await ReceiveAsync(Connection.Input, buffer, cancellationToken);
+		}
+
+		public override void ExportKeyingMaterial(ReadOnlySpan<byte> label, Span<byte> destination)
+		{
+			Connection.ExportKeyingMaterial(label, destination);
+		}
+
+		public override void ExportKeyingMaterial(ReadOnlySpan<byte> label, ReadOnlySpan<byte> context, Span<byte> destination)
+		{
+			Connection.ExportKeyingMaterial(label, context, destination);
+		}
+
+		public override void CompleteKeyingMaterialExport()
+		{
+			Connection.CompleteKeyingMaterialExport();
+		}
+
+		public override async Task SendRawAsync(byte[] record, CancellationToken cancellationToken)
+		{
+			await _transport.WriteRawAsync(record, cancellationToken);
+		}
+
+		public override void WithCore(Action<EngineCore> action)
+		{
+			Connection.WithCore(action);
+		}
+
+		public override void EndInnerTransport()
+		{
+			_transport.EndInput();
+		}
+
+		public override void FailSends()
+		{
+			_transport.FailWrites();
+		}
+
+		public override void ReleaseSends()
+		{
+			_transport.ReleaseWrites();
+		}
+
+		public override void HangSends()
+		{
+			_transport.HangWrites();
+		}
+
+		public override void CutNextSend(Func<CancellationToken, Exception> failure)
+		{
+			_transport.CutNextFlush(failure);
+		}
+
+		protected override ValueTask DisposeInnerAsync()
+		{
+			return _transport.DisposeAsync();
+		}
+
+		public override async ValueTask DisposeAsync()
+		{
+			try
+			{
+				await Connection.DisposeAsync();
+			}
+			finally
+			{
+				await DisposeInnerAsync();
+			}
+		}
 	}
 }
 

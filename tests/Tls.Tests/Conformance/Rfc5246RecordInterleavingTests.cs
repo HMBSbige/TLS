@@ -284,7 +284,7 @@ public class Rfc5246RecordInterleavingTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task ApplicationDataBetweenTheRecordsOfAMessageAfterTheHandshake_IsDeliveredInTls12(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13)] TestProtocol protocol,
-		[Matrix(true, false)] bool fromServer)
+		[Matrix] bool fromServer)
 	{
 		using ProtocolPeers peers = Connect(protocol);
 		(TlsEngineBase sender, TlsEngineBase receiver) = fromServer ? (peers.Server, peers.Client) : (peers.Client, peers.Server);

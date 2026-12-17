@@ -74,7 +74,7 @@ public class ImpactAnalysisTests
 		List<AffectedRequirement> affected = await CompareAsync(before, after);
 
 		await Assert.That(Show(affected)).IsEqualTo("9999-4-1: TargetChanged Session.Pad; review: no test covers it directly");
-		await Assert.That(string.Join("\n", affected[0].IndirectTests.Select(test => test.Name))).IsEqualTo("SessionTests.Buffers");
+		await Assert.That(affected[0].IndirectTests.Single().Name).IsEqualTo("SessionTests.Buffers");
 	}
 
 	[Test]
@@ -115,7 +115,7 @@ public class ImpactAnalysisTests
 		List<AffectedRequirement> affected = await CompareAsync(before, after);
 
 		await Assert.That(Show(affected)).IsEqualTo("9999-4.2.1-1: MentionChanged Session.Helper; review: its status is partial");
-		await Assert.That(string.Join("\n", affected[0].Tests.Select(test => test.Name))).IsEqualTo("SessionTests.Buffers");
+		await Assert.That(affected[0].Tests.Single().Name).IsEqualTo("SessionTests.Buffers");
 	}
 
 	[Test]

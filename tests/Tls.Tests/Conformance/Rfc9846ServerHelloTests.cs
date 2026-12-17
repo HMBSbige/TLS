@@ -134,7 +134,7 @@ public class Rfc9846ServerHelloTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task HelloRetryRequestWithACookieTheClientHelloHasNoRoomFor_IsRefusedWithIllegalParameter(
 		[Matrix(TestProtocol.Tls, TestProtocol.Tls13, TestProtocol.Dtls, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(ClientHelloPadding.None, ClientHelloPadding.PaddedLength)] ClientHelloPadding padding)
+		[Matrix] ClientHelloPadding padding)
 	{
 		// A layout that pads sizes the padding from the length of the rest, which is too long here to encode, as the one without.
 		DtlsClientOptions options = WithP256(ClientOptions(protocol));
@@ -271,7 +271,7 @@ public class Rfc9846ServerHelloTests : DtlsTestBase
 	[Covers("9846-4.3.11-14")]
 	[Covers("9846-4.7.1-6")]
 	[MatrixDataSource]
-	public async Task PskWithASuiteOfAnotherHash_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool ticket)
+	public async Task PskWithASuiteOfAnotherHash_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ticket)
 	{
 		// An external PSK uses SHA-256 (RFC 9846, Section 4.3.11), and the ticket comes from a TLS_AES_128_GCM_SHA256 handshake.
 		DtlsClientOptions clientOptions = ticket ? ClientOptions(protocol) : PskClientOptions(protocol);
@@ -322,7 +322,7 @@ public class Rfc9846ServerHelloTests : DtlsTestBase
 		await Assert.That(hello.LegacyVersion).IsEqualTo(ProtocolVersion.Dtls12);
 		await Assert.That(hello.FindExtension(ExtensionType.SupportedVersions)).IsNull();
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
-		await Assert.That(Convert.ToHexString(sent.Payload)).IsEqualTo("02" + ((byte)TlsAlertDescription.ProtocolVersion).ToString("X2"));
+		await Assert.That(sent.Payload).IsSequenceEqualTo([(byte)2, (byte)TlsAlertDescription.ProtocolVersion]);
 	}
 
 	/// <summary>Runs a handshake of <paramref name="protocol" /> until <paramref name="edit" /> rewrites a ServerHello or HelloRetryRequest, and returns the alert the client refuses that with.</summary>

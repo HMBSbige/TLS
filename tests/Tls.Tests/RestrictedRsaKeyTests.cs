@@ -1,6 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using Tls.Tests.Conformance;
 
 namespace Tls.Tests;
@@ -8,18 +7,8 @@ namespace Tls.Tests;
 /// <summary>
 /// rsaEncryption keys that sign with only some of the algorithms of RSA, as a key in a KMS or an HSM may under its owner's policy: the library takes such a key whichever of the algorithms of its RSA schemes it allows, and a handshake signs with that one where the protocol and the peer allow it.
 /// </summary>
-public class RestrictedRsaKeyTests : ProtocolTestBase
+public class RestrictedRsaKeyTests : RsaTestBase
 {
-	private readonly X509Certificate2 _rsaCertificate = TestCertificateFactory.CreateRsaSelfSigned();
-	private readonly RSA _rawKey = RSA.Create(2048);
-
-	[After(Test)]
-	public void DisposeKeys()
-	{
-		_rsaCertificate.Dispose();
-		_rawKey.Dispose();
-	}
-
 	[Test]
 	[Covers("9846-4.5.1.2-4")]
 	// The test signature of a local key comes before any protocol, and both protocols take the key alike.
@@ -33,15 +22,16 @@ public class RestrictedRsaKeyTests : ProtocolTestBase
 	[Arguments(new[] { SignatureAlgorithm.RsaPssSha384, SignatureAlgorithm.RsaPssSha512, SignatureAlgorithm.RsaPkcs1Sha512 }, true, "RsaPssSha384,RsaPkcs1Sha512")]
 	public async Task KeyOfSomeRsaAlgorithms_IsTakenForACertificateAndARawPublicKey(SignatureAlgorithm[] allowed, bool pssFailsWhenSigning, string signed)
 	{
-		RestrictedKey certificateKey = new(TestCredentials.PrivateKey(_rsaCertificate), allowed, pssFailsWhenSigning);
-		RestrictedKey rawKey = new(TestCredentials.Key(_rawKey), allowed, pssFailsWhenSigning);
+		using RSA rsa = RSA.Create(2048);
+		using RestrictedKey certificateKey = new(TestCredentials.PrivateKey(RsaCertificate), allowed, pssFailsWhenSigning);
+		using RestrictedKey rawKey = new(TestCredentials.Key(rsa), allowed, pssFailsWhenSigning);
 
-		TlsCertificateContext context = TlsCertificateContext.Create(TestCredentials.Chain(_rsaCertificate), certificateKey);
+		TlsCertificateContext context = TlsCertificateContext.Create(TestCredentials.Chain(RsaCertificate), certificateKey);
 		DtlsConfiguration.CreateServer(new DtlsServerOptions { ServerRawPublicKeys = [rawKey] }).Dispose();
 
 		// RFC 9846, Section 4.5.1.2: the key is compatible with a scheme of the library, rsa_pss_rsae_* or rsa_pkcs1_* with any of its hashes, so the context takes it, and proves the private key by signing once with the first that the key allows, RSASSA-PSS before RSASSA-PKCS1-v1_5.
 		// A key that fails RSASSA-PSS only when it signs, as a device does, turns to RSASSA-PKCS1-v1_5 at once, rather than try each hash, so that a key that prompts the user prompts twice at most.
-		await Assert.That(context.TargetCertificate.Encoded.Span.SequenceEqual(_rsaCertificate.RawData)).IsTrue();
+		await Assert.That(context.TargetCertificate.Encoded.Span.SequenceEqual(RsaCertificate.RawDataMemory.Span)).IsTrue();
 		await Assert.That(string.Join(",", certificateKey.Signed)).IsEqualTo(signed);
 		await Assert.That(string.Join(",", rawKey.Signed)).IsEqualTo(signed);
 	}
@@ -52,10 +42,10 @@ public class RestrictedRsaKeyTests : ProtocolTestBase
 	[RunsDtls]
 	public async Task KeyOfNoRsaAlgorithmOfTheLibrary_IsRefused()
 	{
-		RestrictedKey key = new(TestCredentials.PrivateKey(_rsaCertificate), [], pssFailsWhenSigning: false);
+		using RestrictedKey key = new(TestCredentials.PrivateKey(RsaCertificate), [], pssFailsWhenSigning: false);
 
 		// The key is compatible with no scheme of the library, which the message names by the algorithms that the key would need one of, RSASSA-PSS first.
-		await Assert.That(() => TlsCertificateContext.Create(TestCredentials.Chain(_rsaCertificate), key)).Throws<NotSupportedException>().WithMessageContaining("RsaPssSha256, RsaPssSha384, RsaPssSha512, RsaPkcs1Sha256, RsaPkcs1Sha384, RsaPkcs1Sha512");
+		await Assert.That(() => TlsCertificateContext.Create(TestCredentials.Chain(RsaCertificate), key)).Throws<NotSupportedException>().WithMessageContaining("RsaPssSha256, RsaPssSha384, RsaPssSha512, RsaPkcs1Sha256, RsaPkcs1Sha384, RsaPkcs1Sha512");
 		await Assert.That(key.Signed).IsEmpty();
 	}
 
@@ -73,9 +63,9 @@ public class RestrictedRsaKeyTests : ProtocolTestBase
 	[Arguments(TestProtocol.Dtls13, SignatureAlgorithm.RsaPkcs1Sha512, "HandshakeFailure")]
 	public async Task ServerKeyOfOneRsaAlgorithm_SignsWithItsScheme(TestProtocol protocol, SignatureAlgorithm algorithm, string expected)
 	{
-		DtlsClientOptions clientOptions = new() { TargetHost = "localhost", CertificateValidator = Trusting(_rsaCertificate), EnabledProtocols = protocol.Versions };
-		RestrictedKey key = new(TestCredentials.PrivateKey(_rsaCertificate), [algorithm], pssFailsWhenSigning: false);
-		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TlsCertificateContext.Create(TestCredentials.Chain(_rsaCertificate), key)] });
+		DtlsClientOptions clientOptions = new() { TargetHost = "localhost", CertificateValidator = Trusting(RsaCertificate), EnabledProtocols = protocol.Versions };
+		using RestrictedKey key = new(TestCredentials.PrivateKey(RsaCertificate), [algorithm], pssFailsWhenSigning: false);
+		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TlsCertificateContext.Create(TestCredentials.Chain(RsaCertificate), key)] });
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 
 		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Server);

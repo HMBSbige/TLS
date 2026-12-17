@@ -2,7 +2,6 @@ using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Protocol;
 using Tls.Records;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -88,7 +87,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		client.WriteRecord("reaches half"u8);
 		OpenedRecord update = application.TryOpen(SessionPump.Drain(client).Single(), sequenceHigh: half & ~0xFFFFUL) ?? throw new InvalidOperationException("Not a record of epoch 3.");
 		// The server's ACK of the KeyUpdate puts the new keys to use.
-		SessionPump.Receive(client, [connection.ServerApplicationKeys.Seal(ContentType.Ack, TrafficKeys.Ack((3, update.Sequence)), 100)]);
+		SessionPump.Receive(client, [connection.ServerApplicationKeys.Seal(ContentType.Ack, TrafficKeys.Ack((3UL, update.Sequence)), 100)]);
 		byte[] after = client.WriteRecord("new keys"u8);
 
 		// 9147-4.5.3-2: "Implementations SHOULD initiate a key update before reaching this limit": the Write that brings the key to half its limit sends a KeyUpdate in the record after its own, and once that is acknowledged the next record goes out under the keys of epoch 4.
@@ -98,7 +97,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		await Assert.That(update.Type).IsEqualTo(ContentType.Handshake);
 		await Assert.That(TrafficKeys.Fragments(update.Content).Single()[0]).IsEqualTo((byte)HandshakeType.KeyUpdate);
 		await Assert.That(after[0] & 3).IsEqualTo(0);
-		await Assert.That(application.Next().TryOpen(after)?.Content).IsEquivalentTo("new keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(application.Next().TryOpen(after)?.Content).IsSequenceEqualTo("new keys"u8.ToArray());
 	}
 
 	[Test]
@@ -125,10 +124,10 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 
 		// RFC 9846, Section 5.5: keys that the KeyUpdate did not replace before their limit close the connection there, with close_notify in the last record they protect.
 		await Assert.That(updates).IsEqualTo(1);
-		await Assert.That(last?.Content).IsEquivalentTo("last"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(last?.Content).IsSequenceEqualTo("last"u8.ToArray());
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(closing?.Type).IsEqualTo(ContentType.Alert);
-		await Assert.That(closing?.Content).IsEquivalentTo(new byte[] { 1, (byte)TlsAlertDescription.CloseNotify }, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(closing?.Content).IsSequenceEqualTo([(byte)1, (byte)TlsAlertDescription.CloseNotify]);
 		await Assert.That(closing?.Sequence).IsEqualTo(limit - 1);
 	}
 
@@ -161,9 +160,8 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 	[Covers("9147-9-8")]
 	[Covers("9147-9-15")]
 	[Covers("9147-9-16")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task ConnectionIdMessagesWithoutAConnectionIdToGive_AreRefusedWithUnexpectedMessage(bool clientAsksForAnId)
+	[MatrixDataSource]
+	public async Task ConnectionIdMessagesWithoutAConnectionIdToGive_AreRefusedWithUnexpectedMessage([Matrix] bool clientAsksForAnId)
 	{
 		using DtlsConfiguration clientContext = ClientContext(DtlsProtocols.Dtls13);
 		using DtlsConfiguration serverContext = ServerContext();
@@ -186,7 +184,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		// 9147-9-6: an endpoint that did not negotiate a CID or negotiated receiving an empty one "MUST NOT send NewConnectionId", and 9147-9-15 neither message without a CID; 9147-9-8 and 9147-9-16: the peer that gets one anyway terminates the connection with "unexpected_message".
 		await Assert.That(server.LocalConnectionId.Length).IsEqualTo(0);
 		await Assert.That(request).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
-		await Assert.That(sent.Where(static message => message.Type is HandshakeType.NewConnectionId)).IsEmpty();
+		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.NewConnectionId);
 		await Assert.That(newId).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 	}
 
@@ -289,10 +287,10 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		TrafficKeys keys = connection.ClientHandshakeKeys;
 
 		// Two ACKs, each of one record of the EncryptedExtensions and not the other; the first covers the ServerHello too.
-		SessionPump.Receive(server, [keys.Seal(ContentType.Ack, TrafficKeys.Ack((0, serverHello.Sequence), (2, flight[0].Sequence)), 100)]);
+		SessionPump.Receive(server, [keys.Seal(ContentType.Ack, TrafficKeys.Ack((0UL, serverHello.Sequence), (2UL, flight[0].Sequence)), 100)]);
 		// The server resends at once what the first ACK leaves out (RFC 9147, Section 7.1).
 		SessionPump.Drain(server);
-		SessionPump.Receive(server, [keys.Seal(ContentType.Ack, TrafficKeys.Ack((2, flight[1].Sequence)), 101)]);
+		SessionPump.Receive(server, [keys.Seal(ContentType.Ack, TrafficKeys.Ack((2UL, flight[1].Sequence)), 101)]);
 		time.Advance(TimeSpan.FromSeconds(5));
 		server.HandleTimeout();
 
@@ -330,7 +328,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		// 9147-7-4: ACKs for post-handshake messages "MAY cover more than one flight": the one ACK lists the record of the NewSessionTicket and that of the KeyUpdate.
 		await Assert.That(sent).Count().IsEqualTo(2);
 		await Assert.That(acks).HasSingleItem();
-		await Assert.That(string.Join(",", TrafficKeys.ParseAck(acks[0].Content).Select(static number => number.Sequence).Order())).IsEqualTo(string.Join(",", sent.Order()));
+		await Assert.That(TrafficKeys.ParseAck(acks[0].Content).Select(static number => number.Sequence).Order()).IsSequenceEqualTo(sent.Order());
 	}
 
 	[Test]
@@ -351,7 +349,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 
 		// 9147-7.1-5: handshake flights other than the client's final one are acknowledged implicitly by the next flight, and "ACKs SHOULD NOT be sent for these flights unless the responding flight cannot be generated immediately": the client answers the server's flight with its Finished at once, and sends no ACK of it, neither with the Finished nor on a timer.
 		await Assert.That(records).Any(static record => record.Type is ContentType.Handshake && TrafficKeys.Fragments(record.Content).Any(static fragment => fragment[0] is (byte)HandshakeType.Finished));
-		await Assert.That(records.Where(static record => record.Type is ContentType.Ack)).IsEmpty();
+		await Assert.That(records).DoesNotContain(static record => record.Type is ContentType.Ack);
 		await Assert.That(ackTimerArmed).IsFalse();
 	}
 
@@ -431,9 +429,9 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 
 		// 9147-7.1-10: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged": the first ACK lists the newest three tickets, and the next one the two it left out besides the sixth.
 		await Assert.That(first).HasSingleItem();
-		await Assert.That(string.Join(",", first[0])).IsEqualTo(string.Join(",", sent[2], sent[3], sent[4]));
+		await Assert.That(first[0]).IsSequenceEqualTo([sent[2], sent[3], sent[4]]);
 		await Assert.That(second).HasSingleItem();
-		await Assert.That(string.Join(",", second[0])).IsEqualTo(string.Join(",", sent[0], sent[1], sent[5]));
+		await Assert.That(second[0]).IsSequenceEqualTo([sent[0], sent[1], sent[5]]);
 	}
 
 	[Test]
@@ -452,8 +450,8 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 
 		// 9147-7-3: "For post-handshake messages, ACKs SHOULD be sent once for each received and processed handshake record": the first ACK lists the newest three tickets, and the ACK timer sends another for the two it had no room for, which fills the room left with the most recently acknowledged ticket.
 		await Assert.That(acks).Count().IsEqualTo(2);
-		await Assert.That(string.Join(",", acks[0])).IsEqualTo(string.Join(",", sent[2], sent[3], sent[4]));
-		await Assert.That(string.Join(",", acks[1])).IsEqualTo(string.Join(",", sent[0], sent[1], sent[4]));
+		await Assert.That(acks[0]).IsSequenceEqualTo([sent[2], sent[3], sent[4]]);
+		await Assert.That(acks[1]).IsSequenceEqualTo([sent[0], sent[1], sent[4]]);
 	}
 
 	[Test]

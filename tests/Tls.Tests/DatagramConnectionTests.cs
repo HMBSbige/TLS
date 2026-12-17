@@ -135,7 +135,7 @@ public class DatagramConnectionTests : DtlsTestBase
 			// The queue holds the first messages, which the receives take in order; those that came while it was full are lost, as datagrams may be.
 			await Assert.That(dropped).IsTrue();
 			await Assert.That(queued).IsEqualTo(capacity);
-			await Assert.That(string.Join(",", received)).IsEqualTo(string.Join(",", Enumerable.Range(0, capacity).Select(static index => $"m{index}")));
+			await Assert.That(received).IsSequenceEqualTo(Enumerable.Range(0, capacity).Select(static index => $"m{index}"));
 			await Assert.That(client.QueuedMessageCount).IsEqualTo(0);
 		}
 	}

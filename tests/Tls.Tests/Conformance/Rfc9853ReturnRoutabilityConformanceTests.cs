@@ -1,9 +1,9 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using Tls.Protocol;
 using Tls.Records;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -23,11 +23,8 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 
 	[Test]
 	[Covers("9853-3-2")]
-	[Arguments(DtlsProtocols.Dtls12, true)]
-	[Arguments(DtlsProtocols.Dtls12, false)]
-	[Arguments(DtlsProtocols.Dtls13, true)]
-	[Arguments(DtlsProtocols.Dtls13, false)]
-	public async Task RrcWithoutConnectionId_IsNotAnswered(DtlsProtocols protocol, bool withConnectionId)
+	[MatrixDataSource]
+	public async Task RrcWithoutConnectionId_IsNotAnswered([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool withConnectionId)
 	{
 		using DtlsEngine client = ClientEngine(protocol);
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { ConnectionId = ServerId });
@@ -203,10 +200,11 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		using PskOnlyConnection connection = new(new DtlsEngineOptions { ConnectionId = clientId }, new DtlsEngineOptions { ConnectionId = ServerId });
 		connection.Handshake();
 		TrafficKeys keys = connection.ClientApplicationKeys;
-		List<string> cookies = [];
+		HashSet<ulong> cookies = [];
+		HashSet<uint> prefixes = [];
+		byte[] datagram = new byte[128];
 		for (int challenge = 0; challenge < 32; ++challenge)
 		{
-			byte[] datagram = new byte[128];
 			// Challenges to the current path, and repeated ones to a new path, as a check that makes up for loss sends (RFC 9853, Section 5.3).
 			int written;
 			if (challenge % 2 is 0)
@@ -221,13 +219,15 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 			// msg_type, then the 8-byte cookie (RFC 9853, Section 4).
 			OpenedRecord record = keys.TryOpen(datagram.AsSpan(0, written), ServerId.Length) ?? throw new InvalidOperationException("The challenge does not open.");
 			await Assert.That(record.Type).IsEqualTo(ContentType.ReturnRoutabilityCheck);
-			cookies.Add(Convert.ToHexString(record.Content.AsSpan(1)));
+			await Assert.That(record.Content.Length).IsEqualTo(9);
+			ulong cookie = BinaryPrimitives.ReadUInt64BigEndian(record.Content.AsSpan(1));
+			cookies.Add(cookie);
+			prefixes.Add((uint)(cookie >> 32));
 		}
 
 		// 9853-5.3-4: "Each path_challenge message MUST contain random data": 32 cookies of 8 bytes, all different, and with different first halves too, which a counter or a clock would share; a repeated challenge does not repeat its cookie either (9853-5.3-1).
-		await Assert.That(cookies).All(static cookie => cookie.Length is 16);
-		await Assert.That(cookies.Distinct()).Count().IsEqualTo(32);
-		await Assert.That(cookies.Select(static cookie => cookie.Substring(0, 8)).Distinct()).Count().IsEqualTo(32);
+		await Assert.That(cookies).Count().IsEqualTo(32);
+		await Assert.That(prefixes).Count().IsEqualTo(32);
 	}
 
 	[Test]
@@ -412,7 +412,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await Assert.That(second).IsEqualTo(first);
 		await Assert.That(moved).IsTrue();
 		await Assert.That(ConnectionIdOf(followed)).IsEqualTo(first);
-		await Assert.That(SessionPump.Read(client, followed)).IsEquivalentTo("followed"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, followed)).IsSequenceEqualTo("followed"u8.ToArray());
 	}
 
 	[Test]
@@ -463,8 +463,8 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		// 9853-5.3-1 permits retransmission after loss, and 9853-5.3-3 recommends pacing challenges.
 		// Each probed address gets three challenges spaced T/3 apart, one RTT when T = 3xRTT.
 		// Expiry on the new path ends the check (9853-5.2-5).
-		string expected = enhanced ? "old,-,old,old,new,-,new,new" : "new,-,new,new";
-		await Assert.That(string.Join(",", challenges)).IsEqualTo(expected);
+		string[] expected = enhanced ? ["old", "-", "old", "old", "new", "-", "new", "new"] : ["new", "-", "new", "new"];
+		await Assert.That(challenges).IsSequenceEqualTo(expected);
 		await Assert.That(ended).IsTrue();
 		await Assert.That(afterT).IsFalse();
 		await Assert.That(server.RemoteEndPoint?.ToString()).IsEqualTo(oldPath.Client.LocalEndPoint?.ToString());
@@ -756,7 +756,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		// The client probes another address of its own with a path_challenge alone, sent from there.
 		byte[] challenge = new byte[256];
 		client.WritePathChallenge(challenge, out int written);
-		await other.SendAsync(challenge.AsSpan(0, written).ToArray(), listener.LocalEndPoint, cancellationToken);
+		await other.SendAsync(challenge.AsMemory(0, written), listener.LocalEndPoint, cancellationToken);
 		bool responded = false;
 		for (int datagram = 0; datagram < 4 && !responded && await ReceiveAsync(other, listener.LocalEndPoint, cancellationToken) is { } received; ++datagram)
 		{
@@ -1005,7 +1005,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		// The session fails as it seals the challenge, which is no datagram lost: its close_notify, which the record kept for an alert carries, goes out to the peer, and the receives end with the failure once they returned the data of the record that brought the check, rather than wait for a datagram that the peer need not send.
 		await Assert.That(length).IsEqualTo(5);
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
-		await Assert.That(string.Join(",", alerts)).IsEqualTo(nameof(TlsAlertDescription.CloseNotify));
+		await Assert.That(alerts).IsSequenceEqualTo([TlsAlertDescription.CloseNotify]);
 		await Assert.That(sentTo).HasSingleItem();
 		await Assert.That(sentTo[0]).IsEqualTo(ClientAddress);
 	}

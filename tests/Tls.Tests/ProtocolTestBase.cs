@@ -3,7 +3,6 @@ using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Records;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -44,6 +43,57 @@ public abstract class ProtocolTestBase : IDisposable
 	protected static ICertificateValidator Trusting(X509Certificate2 certificate)
 	{
 		return TestValidators.Trusting(certificate);
+	}
+
+	private protected static IEnumerable<TlsAlertDescription> SentAlerts(TlsEngineBase session)
+	{
+		return (session.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description);
+	}
+
+	private protected static async Task AssertIssuerNamesAsync(IReadOnlyList<ReadOnlyMemory<byte>>? names, params byte[][] expected)
+	{
+		if (expected.Length is 0)
+		{
+			await Assert.That(names).IsNull();
+			return;
+		}
+
+		names ??= [];
+		await Assert.That(names).Count().IsEqualTo(expected.Length);
+		for (int index = 0; index < expected.Length; ++index)
+		{
+			await Assert.That(names[index]).IsSequenceEqualTo(expected[index]);
+		}
+	}
+
+	private protected static async Task AssertStableIssuersAsync(TlsEngineBase engine, byte[][] expected)
+	{
+		IReadOnlyList<ReadOnlyMemory<byte>>? issuers = engine.GetAcceptableIssuers();
+		await AssertIssuerNamesAsync(issuers, expected);
+
+		// A thousand calls amplify per-call allocations above the measurement tolerance.
+		long before = GC.GetAllocatedBytesForCurrentThread();
+		for (int call = 0; call < 1000; ++call)
+		{
+			_ = engine.GetAcceptableIssuers();
+		}
+
+		long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+		// What callers do through the list must not change the names the engine gives.
+		if (issuers is IList<ReadOnlyMemory<byte>> { Count: not 0 } list)
+		{
+			try
+			{
+				list[0] = default;
+			}
+			catch (NotSupportedException)
+			{
+			}
+		}
+
+		await Assert.That(allocated).IsLessThan(AllocationMeasurement.CollectionSlack);
+		await Assert.That(engine.GetAcceptableIssuers()).IsSameReferenceAs(issuers);
+		await AssertIssuerNamesAsync(engine.GetAcceptableIssuers(), expected);
 	}
 
 	/// <summary>A client of the versions of <paramref name="protocol" /> that trusts <see cref="Cert" />.</summary>
@@ -186,9 +236,10 @@ public abstract class ProtocolTestBase : IDisposable
 
 	private protected static async Task AssertRoundTripAsync(ProtocolPeers peers)
 	{
-		(byte[] atServer, byte[] atClient) = peers.Exchange("ping"u8);
-		await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(atClient).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		byte[] ping = "ping"u8.ToArray();
+		(byte[] atServer, byte[] atClient) = peers.Exchange(ping);
+		await Assert.That(atServer).IsSequenceEqualTo(ping);
+		await Assert.That(atClient).IsSequenceEqualTo(ping);
 	}
 
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_stream")]

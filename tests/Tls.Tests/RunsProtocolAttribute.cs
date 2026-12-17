@@ -47,7 +47,15 @@ public abstract class RunsProtocolAttribute(string protocol) : PropertyAttribute
 			return;
 		}
 
-		List<string> protocols = [.. details.TestClassArguments.Concat(details.TestMethodArguments).OfType<TestProtocol>().Select(static protocol => protocol.IsStream ? "tls" : "dtls").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+		SortedSet<string> protocols = new(StringComparer.Ordinal);
+		foreach (object? argument in details.TestClassArguments.Concat(details.TestMethodArguments))
+		{
+			if (argument is TestProtocol protocol)
+			{
+				protocols.Add(protocol.IsStream ? "tls" : "dtls");
+			}
+		}
+
 		if (protocols.Count is 0)
 		{
 			// By parameter types, as another overload is a test of its own with its own tags.
@@ -55,10 +63,10 @@ public abstract class RunsProtocolAttribute(string protocol) : PropertyAttribute
 			Type[] parameters = [.. metadata.Parameters.Select(static parameter => parameter.Type)];
 			MethodInfo method = metadata.Type.GetMethod(details.MethodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.ExactBinding, parameters)
 				?? throw new InvalidOperationException($"No method {details.MethodName}({string.Join(", ", parameters.Select(static type => type.Name))}) in {metadata.Type}.");
-			protocols = Values([method]);
+			AddTags(method);
 			if (protocols.Count is 0 && method.DeclaringType is { } declaring)
 			{
-				protocols = Values([declaring]);
+				AddTags(declaring);
 			}
 		}
 
@@ -66,11 +74,14 @@ public abstract class RunsProtocolAttribute(string protocol) : PropertyAttribute
 		{
 			context.AddProperty(PropertyName, value);
 		}
-	}
 
-	private static List<string> Values(IEnumerable<MemberInfo> members)
-	{
-		return [.. members.SelectMany(member => member.GetCustomAttributes<RunsProtocolAttribute>(false)).Select(tag => tag.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+		void AddTags(MemberInfo member)
+		{
+			foreach (RunsProtocolAttribute tag in member.GetCustomAttributes<RunsProtocolAttribute>(false))
+			{
+				protocols.Add(tag.Value);
+			}
+		}
 	}
 }
 

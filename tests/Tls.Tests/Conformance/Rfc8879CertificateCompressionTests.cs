@@ -47,9 +47,8 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 	[Test]
 	[RunsDtls]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task UnknownAlgorithm_CannotBeConfigured(bool decompression)
+	[MatrixDataSource]
+	public async Task UnknownAlgorithm_CannotBeConfigured([Matrix] bool decompression)
 	{
 		DtlsClientOptions clientOptions = ClientOptions();
 		DtlsServerOptions serverOptions = ServerOptions();
@@ -206,11 +205,8 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 	[Covers("8879-4-3")]
 	[Covers("8879-5-4")]
 	[Covers("8879-5-5")]
-	[Arguments(TestProtocol.Tls13, 1)]
-	[Arguments(TestProtocol.Tls13, -1)]
-	[Arguments(TestProtocol.Dtls13, 1)]
-	[Arguments(TestProtocol.Dtls13, -1)]
-	public async Task UncompressedLengthThatDisagreesWithTheOutput_IsRefusedWithBadCertificate(TestProtocol protocol, int change)
+	[MatrixDataSource]
+	public async Task UncompressedLengthThatDisagreesWithTheOutput_IsRefusedWithBadCertificate([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(1, -1)] int change)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
 		peers.Server.Core.OutgoingMessageFilter = EditCompressedCertificate(message => message with { UncompressedLength = message.UncompressedLength + change });
@@ -282,13 +278,10 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 	[Test]
 	[Covers("8879-4-2")]
-	[Arguments(TestProtocol.Tls13, (ushort)1)]
-	[Arguments(TestProtocol.Tls13, (ushort)3)]
-	[Arguments(TestProtocol.Tls13, (ushort)0xff01)]
-	[Arguments(TestProtocol.Dtls13, (ushort)1)]
-	[Arguments(TestProtocol.Dtls13, (ushort)3)]
-	[Arguments(TestProtocol.Dtls13, (ushort)0xff01)]
-	public async Task CompressedCertificateWithAnAlgorithmNotOffered_IsRefusedWithIllegalParameter(TestProtocol protocol, ushort algorithm)
+	[MatrixDataSource]
+	public async Task CompressedCertificateWithAnAlgorithmNotOffered_IsRefusedWithIllegalParameter(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix((ushort)1, (ushort)3, (ushort)0xff01)] ushort algorithm)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.CertificateDecompressionAlgorithms = [TlsCertificateCompressionAlgorithm.Brotli];
@@ -368,7 +361,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 		// 8879-4-1: the CertificateRequest offers the server's algorithms, and the client compresses its certificate with the first of its own among them.
 		CertificateRequestMessage sentRequest = CertificateRequestMessage.Parse13(request.Single(static message => message.Type is HandshakeType.CertificateRequest).Body);
-		await Assert.That(string.Join(",", sentRequest.CompressionAlgorithms ?? [])).IsEqualTo("2,1");
+		await Assert.That(sentRequest.CompressionAlgorithms).IsSequenceEqualTo((ushort[])[2, 1]);
 		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(answer.Single(static message => message.Type is HandshakeType.CompressedCertificate).Body)).IsEqualTo((ushort)TlsCertificateCompressionAlgorithm.Brotli);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}
@@ -577,7 +570,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 		// 8879-4-4, 8879-4-5, 8879-4-6, 8879-5-2: zlib (RFC 1950), Brotli (RFC 7932) and Zstandard (RFC 8878) give back exactly what was compressed.
 		await Assert.That(compressed.Length).IsLessThan(certificate.Length / 10);
-		await Assert.That(restored.AsSpan().SequenceEqual(certificate)).IsTrue();
+		await Assert.That(restored).IsSequenceEqualTo(certificate);
 	}
 
 	[Test]
@@ -590,7 +583,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 		byte[] restored = CertificateCompression.Decompress(ZlibMessage(certificate.Length, stream), [TlsCertificateCompressionAlgorithm.Zlib], 0xffffff);
 
-		await Assert.That(restored.AsSpan().SequenceEqual(certificate)).IsTrue();
+		await Assert.That(restored).IsSequenceEqualTo(certificate);
 	}
 
 	[Test]
@@ -675,7 +668,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 			byte[] restored = CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Zlib], 0xffffff);
 
 			// 8879-4-4: one stream of RFC 1950 that ends where the data does decodes to what was compressed, however many reads of its input it takes.
-			await Assert.That(restored.AsSpan().SequenceEqual(content)).IsTrue();
+			await Assert.That(restored).IsSequenceEqualTo(content);
 		}
 		else
 		{
@@ -745,7 +738,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 		// 8879-5-3: a stream of 18 to 24 bits is decoded in the smallest such window that holds the certificate, 18 bits for these lengths, and gives back the same certificate.
 		await Assert.That(lowered is null ? windowBits : 17 + ((lowered[0] >> 1) & 7)).IsEqualTo(18);
-		await Assert.That(CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff).AsSpan().SequenceEqual(certificate)).IsTrue();
+		await Assert.That(CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff)).IsSequenceEqualTo(certificate);
 	}
 
 	[Test]
@@ -791,8 +784,8 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 		byte[] other = cache.GetOrCompress(TlsCertificateCompressionAlgorithm.Brotli, second);
 
 		// A context's sessions get the same CompressedCertificate for the same Certificate, each a copy of its own, and another Certificate is compressed anew rather than answered with the last one.
-		await Assert.That(CertificateCompression.Decompress(again, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff).AsSpan().SequenceEqual(first)).IsTrue();
-		await Assert.That(CertificateCompression.Decompress(other, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff).AsSpan().SequenceEqual(second)).IsTrue();
+		await Assert.That(CertificateCompression.Decompress(again, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff)).IsSequenceEqualTo(first);
+		await Assert.That(CertificateCompression.Decompress(other, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff)).IsSequenceEqualTo(second);
 		await Assert.That(cache.Compressions).IsEqualTo(2);
 	}
 
@@ -821,7 +814,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 		foreach ((TlsCertificateCompressionAlgorithm algorithm, byte[] certificate, byte[] message) in sent)
 		{
 			await Assert.That(CompressedCertificateMessage.Parse(message).Algorithm).IsEqualTo((ushort)algorithm);
-			await Assert.That(CertificateCompression.Decompress(message, [algorithm], 0xffffff).AsSpan().SequenceEqual(certificate)).IsTrue();
+			await Assert.That(CertificateCompression.Decompress(message, [algorithm], 0xffffff)).IsSequenceEqualTo(certificate);
 		}
 	}
 
@@ -857,7 +850,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 		// Each answer is compressed, and neither takes the place of the Certificates of the handshakes, which fill the cache.
 		await Assert.That(compressions).IsEqualTo("1,2,3,4,5,6,6,6,6,6");
 		byte[] message = cache.GetOrCompress(TlsCertificateCompressionAlgorithm.Brotli, answer);
-		await Assert.That(CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff).AsSpan().SequenceEqual(answer)).IsTrue();
+		await Assert.That(CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff)).IsSequenceEqualTo(answer);
 	}
 
 	/// <summary>3000 bytes that repeat every <paramref name="period" /> bytes and start with 0, the empty certificate_request_context of a Certificate in the handshake.</summary>
@@ -990,24 +983,15 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 		// Erratum 8753 (Verified) to 8879-4-3 to 8879-4-5: uncompressed_length is "the length of the encoded Certificate structure, without a four-byte handshake header", which is also what is compressed.
 		await Assert.That(compressed.UncompressedLength).IsEqualTo(certificate.Length);
-		await Assert.That(Hex(output[..written])).IsEqualTo(Hex(certificate));
+		await Assert.That(output.AsMemory(0, written)).IsSequenceEqualTo(certificate);
 	}
 
 	[Test]
 	[Covers("8879-5-1")]
-	[Arguments(TestProtocol.Tls13, "none")]
-	[Arguments(TestProtocol.Tls13, "entry extension")]
-	[Arguments(TestProtocol.Tls13, "request context")]
-	[Arguments(TestProtocol.Tls13, "trailing byte")]
-	[Arguments(TestProtocol.Tls13, "malformed certificate")]
-	[Arguments(TestProtocol.Tls13, "untrusted certificate")]
-	[Arguments(TestProtocol.Dtls13, "none")]
-	[Arguments(TestProtocol.Dtls13, "entry extension")]
-	[Arguments(TestProtocol.Dtls13, "request context")]
-	[Arguments(TestProtocol.Dtls13, "trailing byte")]
-	[Arguments(TestProtocol.Dtls13, "malformed certificate")]
-	[Arguments(TestProtocol.Dtls13, "untrusted certificate")]
-	public async Task ServerCertificate_IsProcessedTheSameCompressedOrNot(TestProtocol protocol, string change)
+	[MatrixDataSource]
+	public async Task ServerCertificate_IsProcessedTheSameCompressedOrNot(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("none", "entry extension", "request context", "trailing byte", "malformed certificate", "untrusted certificate")] string change)
 	{
 		using X509Certificate2 untrusted = TestCertificateFactory.CreateEcdsaSelfSigned();
 		Func<byte[], byte[]> edit = change switch

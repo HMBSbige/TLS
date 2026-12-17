@@ -89,7 +89,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		// IgnoreStapledOcspResponse makes UsesStapledOcspResponse false, so the client asks for nothing, and the tryLater that the server holds, which the client would have to refuse (6066-8-9), never comes; the validator takes the status that it cannot learn offline as unknown.
 		ClientHello hello = ClientHello.Parse(sent.First(static message => message.Type is HandshakeType.ClientHello).Body, protocol.IsStream);
 		await Assert.That(hello.FindExtension(ExtensionType.StatusRequest)).IsNull();
-		await Assert.That(Hex(validator.Contexts.Single().StapledOcspResponse.ToArray())).IsEqualTo("");
+		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsEmpty();
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -146,9 +146,9 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		// 6066-8-9: the validator gets the response as the server stapled it, in a 1.2 CertificateStatus, which the Finished messages hash (6066-1.1-1), or in the status_request of the leaf's 1.3 entry (9846-4.5.1.1-1), and finds the leaf good.
 		// The context that an application creates to validate itself carries it too, and the client keeps it no longer than the handshake.
 		await Assert.That(sent.Any(static message => message.Type is HandshakeType.CertificateStatus)).IsEqualTo(protocol.Versions is DtlsProtocols.Dtls12);
-		await Assert.That(validator.Contexts).HasSingleItem();
-		await Assert.That(Hex(validator.Contexts[0].StapledOcspResponse.ToArray())).IsEqualTo(Hex(response));
-		await Assert.That(Hex(created?.StapledOcspResponse.ToArray())).IsEqualTo(Hex(response));
+		CertificateValidationContext validated = await Assert.That(validator.Contexts).HasSingleItem();
+		await Assert.That(validated.StapledOcspResponse).IsSequenceEqualTo(response);
+		await Assert.That(created?.StapledOcspResponse ?? default).IsSequenceEqualTo(response);
 		await Assert.That(peers.Client.Core.HoldsClientHelloState).IsFalse();
 		await AssertRoundTripAsync(peers);
 	}
@@ -177,7 +177,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 	public async Task UnsatisfactoryResponse_FailsTheHandshakeWithBadCertificateStatusResponse(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
 		[Matrix("bad signature", "expired", "unknown status", "for another certificate", "from another responder", "unsuccessful", "not DER")] string problem,
-		[Matrix(false, true)] bool ignoreRevocationUnknown)
+		[Matrix] bool ignoreRevocationUnknown)
 	{
 		using TestStaplingChain chain = new();
 		using X509Certificate2 other = chain.Issue();
@@ -214,7 +214,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 	[MatrixDataSource]
 	public async Task ServerThatStaplesNothing_LeavesTheValidatorToCheckWithoutAResponse(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(false, true)] bool ignoreRevocationUnknown)
+		[Matrix] bool ignoreRevocationUnknown)
 	{
 		using TestStaplingChain chain = new();
 		TestValidators.Recording validator = new(chain.Validator(ignoreRevocationUnknown));
@@ -224,7 +224,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 
 		// 6066-11.6-C1: a server that pretends not to support the extension gains nothing, as the validator checks the certificate as it would without stapling.
 		// Offline, no source tells the status, so the handshake fails unless the application takes an unknown status, as one that requires no OCSP validation does (6066-11.6-1).
-		await Assert.That(Hex(validator.Contexts.Single().StapledOcspResponse.ToArray())).IsEqualTo("");
+		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsEmpty();
 		await Assert.That(alert).IsEqualTo(ignoreRevocationUnknown ? null : TlsAlertDescription.CertificateUnknown);
 	}
 
@@ -245,7 +245,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		// The ServerHello announces a CertificateStatus that does not come: the ServerKeyExchange follows the Certificate, and the validator checks the certificate without a response.
 		await Assert.That(Extension.Find(ServerHello.Parse(HandshakeEdits.Single(sent, HandshakeType.ServerHello)).Extensions, ExtensionType.StatusRequest)).IsNotNull();
 		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.CertificateStatus);
-		await Assert.That(Hex(validator.Contexts.Single().StapledOcspResponse.ToArray())).IsEqualTo("");
+		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsEmpty();
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -332,7 +332,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		byte[] stapled = protocol.Versions is DtlsProtocols.Dtls12
 			? CertificateStatus.ReadOcspResponse(HandshakeEdits.Single(sent, HandshakeType.CertificateStatus)).ToArray()
 			: CertificateMessage.Parse13(HandshakeEdits.Single(sent, HandshakeType.Certificate), [request]).OcspResponse;
-		await Assert.That(Hex(stapled)).IsEqualTo(Hex(response));
+		await Assert.That(stapled).IsSequenceEqualTo(response);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnsupportedExtension);
 	}
 
@@ -366,7 +366,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 
 		// 6066-8-C1, 6066-8-8: a CertificateStatus comes once, right after the Certificate, and only after a ServerHello that answered status_request; anywhere else it is unexpected_message (RFC 5246, Section 7.4).
 		// The server's flight is the same messages, each in a record of its own, which the client takes where the CertificateStatus belongs.
-		await Assert.That(string.Join(",", flight.Select(static message => message.Type))).IsEqualTo("ServerHello,Certificate,CertificateStatus,ServerKeyExchange,ServerHelloDone");
+		await Assert.That(flight.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ServerHello, HandshakeType.Certificate, HandshakeType.CertificateStatus, HandshakeType.ServerKeyExchange, HandshakeType.ServerHelloDone]);
 		await Assert.That(alert).IsEqualTo(place is "after the Certificate" ? null : TlsAlertDescription.UnexpectedMessage);
 	}
 
@@ -397,7 +397,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 	[Test]
 	[Covers("9846-4.5.1.1-1")]
 	[MatrixDataSource]
-	public async Task StatusOfAnotherEntry_IsReadAndDropped([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool decodes)
+	public async Task StatusOfAnotherEntry_IsReadAndDropped([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool decodes)
 	{
 		using TestStaplingChain chain = new();
 		byte[] response = chain.Response();
@@ -417,7 +417,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		await Assert.That(alert).IsEqualTo(decodes ? null : TlsAlertDescription.DecodeError);
 		if (decodes)
 		{
-			await Assert.That(Hex(validator.Contexts.Single().StapledOcspResponse.ToArray())).IsEqualTo(Hex(response));
+			await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsSequenceEqualTo(response);
 		}
 	}
 
@@ -478,7 +478,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 
 		// The client decompresses the Certificate, and the leaf's entry gives the validator the response.
 		await Assert.That(sent).Contains(static message => message.Type is HandshakeType.CompressedCertificate);
-		await Assert.That(Hex(validator.Contexts.Single().StapledOcspResponse.ToArray())).IsEqualTo(Hex(response));
+		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsSequenceEqualTo(response);
 		await AssertRoundTripAsync(peers);
 	}
 

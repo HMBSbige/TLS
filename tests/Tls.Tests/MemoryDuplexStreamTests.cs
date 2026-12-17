@@ -24,8 +24,8 @@ public class MemoryDuplexStreamTests
 			byte[] expected = [];
 			if (held is not Held.Nothing)
 			{
-				await client.WriteAsync(new byte[] { 1, 2, 3, 4, 5, 6 });
 				expected = [1, 2, 3, 4, 5, 6];
+				await client.WriteAsync(expected);
 			}
 
 			if (held is Held.RestOfAWrite)
@@ -41,7 +41,7 @@ public class MemoryDuplexStreamTests
 			await client.DisposeAsync();
 			byte[] rest = new byte[16];
 			int taken = await server.ReadAtLeastAsync(rest, rest.Length, throwOnEndOfStream: false);
-			await Assert.That(Convert.ToHexString(rest, 0, taken)).IsEqualTo(Convert.ToHexString(expected));
+			await Assert.That(rest.AsMemory(0, taken)).IsSequenceEqualTo(expected);
 		}
 	}
 }

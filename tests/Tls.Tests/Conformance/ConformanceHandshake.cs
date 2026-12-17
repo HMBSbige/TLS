@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using Tls.Engine;
 using Tls.Protocol;
@@ -109,25 +110,17 @@ internal static class ConformanceHandshake
 	/// <summary>Runs <paramref name="action" /> and returns the alert it fails with, or null when it does not fail.</summary>
 	public static TlsAlertDescription? Refusal(Action action)
 	{
-		try
-		{
-			action();
-			return null;
-		}
-		catch (Exception exception) when (AlertOf(exception) is { } alert)
-		{
-			return alert;
-		}
+		return Refusal(action, null);
 	}
 
-	private static TlsAlertDescription? Refusal(Action handshake, TlsEngineBase refusing)
+	private static TlsAlertDescription? Refusal(Action handshake, TlsEngineBase? refusing)
 	{
 		try
 		{
 			handshake();
 			return null;
 		}
-		catch (Exception exception) when (refusing.Core.IsFaulted && AlertOf(exception) is { } alert)
+		catch (Exception exception) when ((refusing is null || refusing.Core.IsFaulted) && AlertOf(exception) is { } alert)
 		{
 			return alert;
 		}
@@ -252,17 +245,23 @@ internal static class ConformanceHandshake
 		}
 
 		List<WireMessage> messages = [];
-		byte[] bytes = [.. handshake];
+		ReadOnlySpan<byte> bytes = CollectionsMarshal.AsSpan(handshake);
+		int recordIndex = 0;
 		for (int offset = 0; offset + 4 <= bytes.Length;)
 		{
-			int length = ReadUInt24(bytes.AsSpan(offset + 1));
+			int length = ReadUInt24(bytes.Slice(offset + 1));
 			if (offset + 4 + length > bytes.Length)
 			{
 				throw new InvalidOperationException("A handshake message that the records do not hold whole.");
 			}
 
-			(_, ushort version, ulong recordSequence) = starts.FindLast(start => start.Start <= offset);
-			messages.Add(new WireMessage((HandshakeType)bytes[offset], 0, version, recordSequence, bytes.AsSpan(offset + 4, length).ToArray()));
+			while (recordIndex + 1 < starts.Count && starts[recordIndex + 1].Start <= offset)
+			{
+				++recordIndex;
+			}
+
+			(_, ushort version, ulong recordSequence) = starts[recordIndex];
+			messages.Add(new WireMessage((HandshakeType)bytes[offset], 0, version, recordSequence, bytes.Slice(offset + 4, length).ToArray()));
 			offset += 4 + length;
 		}
 
@@ -293,17 +292,31 @@ internal static class ConformanceHandshake
 	/// <summary>The whole records of what a TLS peer sent, in order (RFC 5246, Section 6.2.1; RFC 9846, Section 5.1).</summary>
 	public static List<TlsRecord> TlsRecords(IEnumerable<byte[]> sent)
 	{
-		byte[] bytes = [.. sent.SelectMany(static chunk => chunk)];
 		List<TlsRecord> records = [];
-		ReadOnlySpan<byte> rest = bytes;
-		while (rest.Length >= TlsRecord.HeaderLength && rest.Length >= TlsRecord.HeaderLength + BinaryPrimitives.ReadUInt16BigEndian(rest.Slice(3)))
+		ReadOnlySpan<byte> rest = sent is IReadOnlyList<byte[]> list && list is [var single] ? single : sent.SelectMany(static chunk => chunk).ToArray();
+		while (TryReadTlsPayload(rest, out ReadOnlySpan<byte> payload))
 		{
-			int length = BinaryPrimitives.ReadUInt16BigEndian(rest.Slice(3));
-			records.Add(new TlsRecord((ContentType)rest[0], BinaryPrimitives.ReadUInt16BigEndian(rest.Slice(1)), rest.Slice(TlsRecord.HeaderLength, length).ToArray()));
-			rest = rest.Slice(TlsRecord.HeaderLength + length);
+			records.Add(new TlsRecord((ContentType)rest[0], BinaryPrimitives.ReadUInt16BigEndian(rest.Slice(1)), payload.ToArray()));
+			rest = rest.Slice(TlsRecord.HeaderLength + payload.Length);
 		}
 
 		return records;
+	}
+
+	private static bool TryReadTlsPayload(ReadOnlySpan<byte> record, out ReadOnlySpan<byte> payload)
+	{
+		if (record.Length >= TlsRecord.HeaderLength)
+		{
+			int length = BinaryPrimitives.ReadUInt16BigEndian(record.Slice(3));
+			if (record.Length >= TlsRecord.HeaderLength + length)
+			{
+				payload = record.Slice(TlsRecord.HeaderLength, length);
+				return true;
+			}
+		}
+
+		payload = [];
+		return false;
 	}
 
 	/// <summary>The records of DTLS datagrams, in order, each up to the first bytes that do not frame.</summary>
@@ -326,11 +339,21 @@ internal static class ConformanceHandshake
 	/// In DTLS, reads alert records in epoch 0.
 	/// <paramref name="sent" /> holds datagrams in DTLS, bytes in TLS.
 	/// </summary>
-	public static List<(ushort Version, byte[] Payload)> UnprotectedAlerts(TestProtocol protocol, IEnumerable<byte[]> sent)
+	private static IEnumerable<(ushort Version, byte[] Payload)> UnprotectedAlerts(TestProtocol protocol, IEnumerable<byte[]> sent)
 	{
 		return protocol.IsStream
-			? [.. TlsRecords(sent).TakeWhile(static record => record.Type is not ContentType.ApplicationData).Where(static record => record.Type is ContentType.Alert).Select(static record => (record.Version, record.Payload))]
-			: [.. DtlsRecords(sent).Where(static record => record is { IsUnified: false, Type: ContentType.Alert, Epoch: 0 }).Select(static record => (record.Version, record.Payload))];
+			? TlsRecords(sent).TakeWhile(static record => record.Type is not ContentType.ApplicationData).Where(static record => record.Type is ContentType.Alert).Select(static record => (record.Version, record.Payload))
+			: DtlsRecords(sent).Where(static record => record is { IsUnified: false, Type: ContentType.Alert, Epoch: 0 }).Select(static record => (record.Version, record.Payload));
+	}
+
+	public static async Task AssertFatalAlert(TestProtocol protocol, IEnumerable<byte[]> sent, TlsAlertDescription description, ushort? recordVersion = null)
+	{
+		(ushort version, byte[] payload) = await Assert.That(UnprotectedAlerts(protocol, sent)).HasSingleItem();
+		await Assert.That(payload).IsSequenceEqualTo([(byte)TlsAlertLevel.Fatal, (byte)description]);
+		if (recordVersion is { } expected)
+		{
+			await Assert.That(version).IsEqualTo(expected);
+		}
 	}
 
 	/// <summary>
@@ -431,23 +454,31 @@ internal static class ConformanceHandshake
 	/// <remarks>Passes over a leading ChangeCipherSpec, which middlebox compatibility mode sends before a second ClientHello (RFC 9846, Appendix E.4).</remarks>
 	private static byte[]? EditFirstTlsMessage(byte[] sent, HandshakeType type, Func<byte[], byte[]?> edit)
 	{
-		List<TlsRecord> records = TlsRecords([sent]);
-		int skipped = records.TakeWhile(static record => record.Type is ContentType.ChangeCipherSpec).Count();
-		int start = records.Take(skipped).Sum(static record => TlsRecord.HeaderLength + record.Payload.Length);
-		if (records.Skip(skipped).FirstOrDefault() is not { Type: ContentType.Handshake } record || record.Payload.Length < 4 || record.Payload[0] != (byte)type)
+		ReadOnlySpan<byte> rest = sent;
+		while (TryReadTlsPayload(rest, out ReadOnlySpan<byte> payload))
 		{
-			return null;
+			if (rest[0] is (byte)ContentType.ChangeCipherSpec)
+			{
+				rest = rest.Slice(TlsRecord.HeaderLength + payload.Length);
+				continue;
+			}
+
+			if (rest[0] is not (byte)ContentType.Handshake || payload.Length < 4 || payload[0] != (byte)type)
+			{
+				return null;
+			}
+
+			int length = ReadUInt24(payload.Slice(1));
+			if (4 + length > payload.Length || edit(payload.Slice(4, length).ToArray()) is not { } body)
+			{
+				return null;
+			}
+
+			int newLength = payload.Length - length + body.Length;
+			return [.. sent.AsSpan(0, sent.Length - rest.Length + 3), (byte)(newLength >> 8), (byte)newLength, (byte)type, (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length, .. body, .. rest.Slice(TlsRecord.HeaderLength + 4 + length)];
 		}
 
-		byte[] payload = record.Payload;
-		int length = ReadUInt24(payload.AsSpan(1));
-		if (4 + length > payload.Length || edit(payload.AsSpan(4, length).ToArray()) is not { } body)
-		{
-			return null;
-		}
-
-		byte[] message = [(byte)type, (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length, .. body, .. payload.AsSpan(4 + length)];
-		return [.. sent.AsSpan(0, start), (byte)ContentType.Handshake, (byte)(record.Version >> 8), (byte)record.Version, (byte)(message.Length >> 8), (byte)message.Length, .. message, .. sent.AsSpan(start + TlsRecord.HeaderLength + payload.Length)];
+		return null;
 	}
 
 	/// <summary>
@@ -545,11 +576,12 @@ internal static class ConformanceHandshake
 	public static byte[] WithCertificateRequestExtension(byte[] body, Extension extension)
 	{
 		BufferReader reader = new(body);
-		byte[] context = reader.ReadVector8().ToArray();
+		ReadOnlySpan<byte> context = reader.ReadVector8();
 		List<Extension> extensions = Extension.ParseList(reader.ReadVector16());
+		extensions.Add(extension);
 		BufferWriter writer = new(body.Length + 4 + extension.Data.Length);
 		writer.WriteVector8(context);
-		Extension.WriteList(writer, [.. extensions, extension]);
+		Extension.WriteList(writer, extensions);
 		return writer.ToArray();
 	}
 

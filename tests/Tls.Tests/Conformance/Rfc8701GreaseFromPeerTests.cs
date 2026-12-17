@@ -71,7 +71,7 @@ public class Rfc8701GreaseFromPeerTests : DtlsTestBase
 		await Assert.That(ExtensionCodec.ParseClientKeyShares(last.FindExtension(ExtensionType.KeyShare) ?? [])[0].Group).IsEqualTo(GreaseGroup);
 		await Assert.That(ExtensionCodec.ParseUInt16List(last.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1)[0]).IsEqualTo(GreaseVersion);
 		await Assert.That(ExtensionCodec.ParseByteList(last.FindExtension(ExtensionType.PskKeyExchangeModes) ?? [])[0]).IsEqualTo(GreasePskMode);
-		await Assert.That(Hex(ExtensionCodec.ParseApplicationProtocols(last.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? [])[0].Protocol.ToArray())).IsEqualTo(Hex(GreaseAlpn));
+		await Assert.That(ExtensionCodec.ParseApplicationProtocols(last.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? [])[0].Protocol).IsSequenceEqualTo(GreaseAlpn);
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol);
 		await Assert.That(peers.Server.NegotiatedApplicationProtocol).IsEqualTo(Coap);
 		await Assert.That(serverHellos).IsNotEmpty();

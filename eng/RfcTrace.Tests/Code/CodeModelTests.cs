@@ -66,8 +66,8 @@ public class CodeModelTests
 	{
 		TestIndex index = TestIndex.Build([Parse("tests/Tls.Tests/T.cs", Tests)]);
 
-		await Assert.That(string.Join(" ", index.Tests.Values.Select(test => test.Name).Order(StringComparer.Ordinal))).IsEqualTo("InteropTests.Runs Nested.Inner RecordTests.Constant RecordTests.Reads RecordTests.Writes");
-		await Assert.That(string.Join(" ", index.Tests.Keys.Order(StringComparer.Ordinal))).IsEqualTo("Tls.Tests.InteropTests.Runs() Tls.Tests.RecordTests+Nested.Inner() Tls.Tests.RecordTests.Constant() Tls.Tests.RecordTests.Reads() Tls.Tests.RecordTests.Writes()");
+		await Assert.That(index.Tests.Values.Select(static test => test.Name)).IsEquivalentTo(["InteropTests.Runs", "Nested.Inner", "RecordTests.Constant", "RecordTests.Reads", "RecordTests.Writes"], StringComparer.Ordinal);
+		await Assert.That(index.Tests.Keys).IsEquivalentTo(["Tls.Tests.InteropTests.Runs()", "Tls.Tests.RecordTests+Nested.Inner()", "Tls.Tests.RecordTests.Constant()", "Tls.Tests.RecordTests.Reads()", "Tls.Tests.RecordTests.Writes()"], StringComparer.Ordinal);
 		await Assert.That(index.Tests["Tls.Tests.InteropTests.Runs()"].Explicit).IsTrue();
 		await Assert.That(index.Tests["Tls.Tests.RecordTests.Reads()"].Explicit).IsTrue();
 		await Assert.That(index.Tests["Tls.Tests.RecordTests.Writes()"].Explicit).IsFalse();
@@ -113,7 +113,7 @@ public class CodeModelTests
 
 		CodeModel code = (await repository.LoadAsync()).Code;
 
-		await Assert.That(string.Join(" ", code.Anchors.SelectMany(static entry => entry.Anchor.Ids))).IsEqualTo("9999-1-1");
+		await Assert.That(code.Anchors.SelectMany(static entry => entry.Anchor.Ids)).IsSequenceEqualTo(["9999-1-1"]);
 		await Assert.That(Show(code.Tests.GetCoverage("9999-1-1"))).IsEqualTo("ZstdTests.Compresses");
 	}
 
@@ -420,7 +420,7 @@ public class CodeModelTests
 			Same.Second: Dtls from Default
 			""".ReplaceLineEndings("\n"));
 		await Assert.That(Describe(index.GetCoverage("9147-1-1").Single().Test)).IsEqualTo("Same.Second: Dtls from Default");
-		await Assert.That(string.Join(" ", index.ProtocolTags.Select(tag => $"{tag.Type}:{tag.TypeHasTests}"))).IsEqualTo("Same:True Inner:True Same:False");
+		await Assert.That(index.ProtocolTags.Select(static tag => (tag.Type ?? "", tag.TypeHasTests))).IsSequenceEqualTo([("Same", true), ("Inner", true), ("Same", false)]);
 	}
 
 	[Test]

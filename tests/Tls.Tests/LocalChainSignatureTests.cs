@@ -27,7 +27,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 	[Covers("5246-7.4.2-15")]
 	[Covers("9846-4.3.3-4")]
 	[MatrixDataSource]
-	public async Task ServerOf12_RefusesAClientThatDoesNotListHowItsChainIsSigned([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(true, false)] bool certificateList)
+	public async Task ServerOf12_RefusesAClientThatDoesNotListHowItsChainIsSigned([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool certificateList)
 	{
 		// The RSA root signs the ECDSA leaf with rsa_pkcs1_sha256, which the client omits from its certificate signature algorithms (RFC 9846, Section 4.3.3).
 		// Without signature_algorithms_cert, signature_algorithms applies to certificates.
@@ -99,7 +99,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 5246, Section 7.4.2 has no exception for the root, but the library applies that of RFC 9846, Section 4.3.3.
-		await Assert.That(Hex(sentChain)).IsEqualTo(Hex([leaf.RawData, root.RawData]));
+		await AssertChainAsync(sentChain, leaf, root);
 	}
 
 	[Test]
@@ -127,7 +127,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		// RFC 5246, Section 7.4.6 requires an empty Certificate when no chain matches the requested signature algorithms.
 		// This server requires client authentication, so it refuses the empty Certificate.
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
-		await Assert.That(string.Join(",", sentChains)).IsEqualTo("0");
+		await Assert.That(sentChains).IsSequenceEqualTo([0]);
 	}
 
 	[Test]
@@ -165,7 +165,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 5246, Sections 7.4.4 and 7.4.6 have no exception for the root, but the library applies that of RFC 9846, Section 4.3.3.
-		await Assert.That(Hex(sentChain)).IsEqualTo(Hex([clientCertificate.RawData, root.RawData]));
+		await AssertChainAsync(sentChain, clientCertificate, root);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 	}
 
@@ -267,7 +267,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		}
 		else
 		{
-			await Assert.That(TestCredentials.Context(leaf, [ca, root]).TargetCertificate.Subject.Span.SequenceEqual(leaf.SubjectName.RawData)).IsTrue();
+			await Assert.That(TestCredentials.Context(leaf, [ca, root]).TargetCertificate.Subject).IsSequenceEqualTo(leaf.SubjectName.RawData);
 		}
 	}
 
@@ -275,7 +275,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 	[Covers("5246-7.4.2-13")]
 	[Covers("9846-4.5.1.2-9")]
 	[MatrixDataSource]
-	public async Task LeafOfItsIssuersNameWithoutSubjectKeyIdentifier_CountsWithItsSignature([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool includeRoot)
+	public async Task LeafOfItsIssuersNameWithoutSubjectKeyIdentifier_CountsWithItsSignature([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool includeRoot)
 	{
 		// An ECDSA leaf that an RSA root of the same name signs, with an authority key identifier that names the root's key and no subject key identifier, which RFC 5280, Section 4.2.1.2 only recommends in an end-entity certificate.
 		// Without the root it is the last certificate of its chain, and its names alone do not tell that another key signed it.
@@ -362,9 +362,11 @@ public class LocalChainSignatureTests : DtlsTestBase
 		return TestCertificateFactory.Create(name.Name, new PublicKey(key), name, sha1);
 	}
 
-	private static string Hex(List<byte[]> chain)
+	private static async Task AssertChainAsync(List<byte[]> chain, X509Certificate2 leaf, X509Certificate2 root)
 	{
-		return string.Join(",", chain.ConvertAll(Convert.ToHexString));
+		await Assert.That(chain).Count().IsEqualTo(2);
+		await Assert.That(leaf.RawDataMemory).IsSequenceEqualTo(chain[0]);
+		await Assert.That(root.RawDataMemory).IsSequenceEqualTo(chain[1]);
 	}
 
 	/// <summary>

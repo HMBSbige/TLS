@@ -52,7 +52,7 @@ public class RfcJsonTests
 
 		RequirementFile file = RfcJson.ParseRequirements(json);
 
-		await Assert.That(string.Join("|", file.Requirements[0].Untestable ?? [])).IsEqualTo("It takes 2^48 KeyUpdates.|So it cannot be tested.");
+		await Assert.That(file.Requirements[0].Untestable ?? []).IsSequenceEqualTo(["It takes 2^48 KeyUpdates.", "So it cannot be tested."]);
 		await Assert.That(RfcJson.Serialize(file)).IsEqualTo("""
 			{
 				"rfc": 9147,

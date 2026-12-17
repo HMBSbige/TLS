@@ -6,7 +6,7 @@ public class SrtpTests : DtlsTestBase
 	[Test]
 	[Covers("5764-4.1.1-6")]
 	[MatrixDataSource]
-	public async Task ServerRequiringSrtp_RefusesAClientWithoutACommonProfile([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(true, false)] bool offersSrtp)
+	public async Task ServerRequiringSrtp_RefusesAClientWithoutACommonProfile([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool offersSrtp)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.SrtpProfiles = offersSrtp ? [DtlsSrtpProfile.Aes128CmHmacSha1_80] : null;

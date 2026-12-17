@@ -13,21 +13,13 @@ namespace Tls.Tests;
 /// <summary>
 /// Handshakes with RSA certificates: the ECDHE_RSA suites of TLS 1.2 and DTLS 1.2 and the RSASSA-PSS and RSASSA-PKCS1-v1_5 signatures they take (RFC 9846, Sections 4.3.3 and 9.1; RFC 8422, Section 5.3; RFC 9325, Section 4.5), over TLS and DTLS.
 /// </summary>
-public class RsaCertificateTests : DtlsTestBase
+public class RsaCertificateTests : RsaTestBase
 {
 	private const string Sha1Oid = "1.3.14.3.2.26";
 	private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
 	private const string Sha384Oid = "2.16.840.1.101.3.4.2.2";
 	private const string Sha512Oid = "2.16.840.1.101.3.4.2.3";
 	private const string RsassaPssOid = "1.2.840.113549.1.1.10";
-
-	private readonly X509Certificate2 _rsaCertificate = TestCertificateFactory.CreateRsaSelfSigned();
-
-	[After(Test)]
-	public void DisposeRsaCertificate()
-	{
-		_rsaCertificate.Dispose();
-	}
 
 	[Test]
 	[Covers("8422-6-1")]
@@ -40,14 +32,14 @@ public class RsaCertificateTests : DtlsTestBase
 	{
 		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
 		clientOptions.CipherSuites = [suite];
-		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(RsaCertificate));
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
 		// RFC 9846, Section 9.1 requires support for rsa_pss_rsae_sha256 unless an application profile specifies otherwise.
-		await Assert.That(Codes(schemes)).IsEqualTo(Codes([(ushort)SignatureScheme.RsaPssRsaeSha256]));
-		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_rsaCertificate.Thumbprint);
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssRsaeSha256]);
+		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(RsaCertificate.Thumbprint);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -57,7 +49,7 @@ public class RsaCertificateTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls12)]
 	public async Task RsaServer_TakesTheStrongestEcdheRsaSuiteOfADefaultClient(TestProtocol protocol)
 	{
-		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		peers.Handshake();
 
 		// The client offers both families; the server takes the ones its key allows (RFC 8422, Section 5.3), AES-256-GCM first (RFC 9325, Section 4.2.1).
@@ -68,12 +60,12 @@ public class RsaCertificateTests : DtlsTestBase
 	[Covers("8422-2.1-1")]
 	[Covers("8422-5.3-3")]
 	[MatrixDataSource]
-	public async Task SuitesOf12_FollowTheServersKey([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(true, false)] bool rsaServer)
+	public async Task SuitesOf12_FollowTheServersKey([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rsaServer)
 	{
 		// The client offers only the suites of the other key type.
 		DtlsClientOptions clientOptions = rsaServer ? RsaClientOptions(protocol) : ClientOptions(protocol);
 		clientOptions.CipherSuites = [rsaServer ? TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 : TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256];
-		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(rsaServer ? _rsaCertificate : Cert));
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(rsaServer ? RsaCertificate : Cert));
 
 		// RFC 8422, Section 5.3: ECDHE_ECDSA needs an ECDSA or EdDSA certificate and ECDHE_RSA an RSA one, so there is no common suite.
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
@@ -91,13 +83,13 @@ public class RsaCertificateTests : DtlsTestBase
 		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
 		[Matrix((ushort)SignatureScheme.RsaPssRsaeSha256, (ushort)SignatureScheme.RsaPssRsaeSha384, (ushort)SignatureScheme.RsaPssRsaeSha512, (ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPkcs1Sha384, (ushort)SignatureScheme.RsaPkcs1Sha512)] ushort scheme)
 	{
-		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		OfferSchemes(peers.Client, scheme);
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
 
 		// TLS 1.2 selects an advertised RSA signature algorithm (RFC 5246, Section 7.4.1.4.1), including the RSASSA-PSS schemes defined in RFC 9846, Section 4.3.3.
-		await Assert.That(Codes(schemes)).IsEqualTo(Codes([scheme]));
+		await Assert.That(schemes).IsSequenceEqualTo([scheme]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -107,12 +99,12 @@ public class RsaCertificateTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls12)]
 	public async Task RsaServerOf12_PrefersPssToPkcs1(TestProtocol protocol)
 	{
-		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		OfferSchemes(peers.Client, (ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPssRsaeSha256);
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
 
-		await Assert.That(Codes(schemes)).IsEqualTo(Codes([(ushort)SignatureScheme.RsaPssRsaeSha256]));
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssRsaeSha256]);
 	}
 
 	[Test]
@@ -129,14 +121,13 @@ public class RsaCertificateTests : DtlsTestBase
 	public async Task RsaServerOf13_SignsWithRsaPssRsae(TestProtocol protocol, int keySize, ushort scheme)
 	{
 		using X509Certificate2 certificate = TestCertificateFactory.CreateRsaSelfSigned(keySize);
-		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
-		clientOptions.CertificateValidator = Trusting(certificate);
+		DtlsClientOptions clientOptions = RsaClientOptions(protocol, certificate);
 		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(certificate));
 		OfferSchemes(peers.Client, scheme);
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
 
-		await Assert.That(Codes(schemes)).IsEqualTo(Codes([scheme]));
+		await Assert.That(schemes).IsSequenceEqualTo([scheme]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -145,7 +136,7 @@ public class RsaCertificateTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task RsaServerOf13_NeverSignsWithRsaPkcs1(TestProtocol protocol)
 	{
-		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		OfferSchemes(peers.Client, (ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPkcs1Sha384, (ushort)SignatureScheme.RsaPkcs1Sha512);
 
 		// The client offers only PKCS#1 v1.5 schemes, so the TLS 1.3 server has no eligible RSA signature scheme (RFC 9963, Section 4).
@@ -164,11 +155,11 @@ public class RsaCertificateTests : DtlsTestBase
 	[MatrixExclusion(TestProtocol.Dtls13, false, false)]
 	public async Task ClientCertificate_OfEitherKeyType_Authenticates(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(true, false)] bool rsaServer,
-		[Matrix(true, false)] bool rsaClient)
+		[Matrix] bool rsaServer,
+		[Matrix] bool rsaClient)
 	{
 		using X509Certificate2 clientCertificate = rsaClient ? TestCertificateFactory.CreateRsaSelfSigned() : TestCertificateFactory.CreateEcdsaSelfSigned();
-		X509Certificate2 serverCertificate = rsaServer ? _rsaCertificate : Cert;
+		X509Certificate2 serverCertificate = rsaServer ? RsaCertificate : Cert;
 		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
 		clientOptions.CertificateValidator = Trusting(serverCertificate);
 		DtlsServerOptions serverOptions = ServerOptionsWith(serverCertificate);
@@ -181,7 +172,7 @@ public class RsaCertificateTests : DtlsTestBase
 		// RFC 8422, Section 3: an ECDSA client certificate works with ECDHE_RSA too, and an RSA one with ECDHE_ECDSA.
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(serverCertificate.Thumbprint);
-		await Assert.That(Codes(clientSchemes)).IsEqualTo(Codes([rsaClient ? (ushort)SignatureScheme.RsaPssRsaeSha256 : (ushort)SignatureScheme.EcdsaSecp256r1Sha256]));
+		await Assert.That(clientSchemes).IsSequenceEqualTo([rsaClient ? (ushort)SignatureScheme.RsaPssRsaeSha256 : (ushort)SignatureScheme.EcdsaSecp256r1Sha256]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -201,7 +192,7 @@ public class RsaCertificateTests : DtlsTestBase
 		List<ushort> clientSchemes = HandshakeEdits.RecordSchemes(peers.Client);
 		peers.Handshake();
 
-		await Assert.That(Codes(clientSchemes)).IsEqualTo(Codes([(ushort)SignatureScheme.RsaPkcs1Sha256]));
+		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPkcs1Sha256]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 	}
 
@@ -212,7 +203,7 @@ public class RsaCertificateTests : DtlsTestBase
 	public async Task CertificateVerifyOf13WithRsaPkcs1_IsRefusedWithIllegalParameter(TestProtocol protocol)
 	{
 		// The client offers 1.2 as well, so its signature_algorithms lists RSASSA-PKCS1-v1_5.
-		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		peers.Server.Core.OutgoingMessageFilter = static (type, body) => Relabel(type, body, SignatureScheme.RsaPkcs1Sha256);
 
 		// RFC 9846, Section 4.3.3: the RSASSA-PKCS1-v1_5 code points are not defined for 1.3 handshake signatures.
@@ -229,7 +220,7 @@ public class RsaCertificateTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task RsaPssPssSchemeWithAnRsaEncryptionKey_IsRefusedWithIllegalParameter(TestProtocol protocol)
 	{
-		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(_rsaCertificate));
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		// rsa_pss_pss_sha256 signs exactly as rsa_pss_rsae_sha256 does, so only the key's algorithm tells them apart.
 		peers.Server.Core.OutgoingMessageFilter = static (type, body) => Relabel(type, body, SignatureScheme.RsaPssPssSha256);
 
@@ -252,15 +243,14 @@ public class RsaCertificateTests : DtlsTestBase
 		using RSA key = RSA.Create(2048);
 		(byte[]? parameters, SignatureScheme scheme) = Pss(hash);
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(key, parameters, root);
-		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
-		clientOptions.CertificateValidator = Trusting(root);
+		DtlsClientOptions clientOptions = RsaClientOptions(protocol, root);
 		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.PssContext(pss, key, parameters)] });
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* with the hash that the parameters name; without them the key takes each, and SHA-256 comes first.
 		// The client takes rsa_pss_pss_* from an id-RSASSA-PSS key alone, in 1.2 after an ECDHE_RSA suite.
-		await Assert.That(Codes(schemes)).IsEqualTo(Codes([(ushort)scheme]));
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)scheme]);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.PublicKeyInfo.Algorithm.Oid).IsEqualTo(RsassaPssOid);
 		await Assert.That(peers.Client.NegotiatedCipherSuite.ToString()).StartsWith(protocol.Versions is DtlsProtocols.Dtls12 ? "TLS_ECDHE_RSA_" : "TLS_");
 		await AssertRoundTripAsync(peers);
@@ -281,7 +271,7 @@ public class RsaCertificateTests : DtlsTestBase
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(key, parameters, root);
 		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
 		clientOptions.ClientCertificateContexts = [TestCredentials.PssContext(pss, key, parameters)];
-		DtlsServerOptions serverOptions = ServerOptionsWith(_rsaCertificate);
+		DtlsServerOptions serverOptions = ServerOptionsWith(RsaCertificate);
 		serverOptions.ClientCertificateRequired = true;
 		serverOptions.CertificateValidator = Trusting(root);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
@@ -289,7 +279,7 @@ public class RsaCertificateTests : DtlsTestBase
 		peers.Handshake();
 
 		// The CertificateRequest lists rsa_pss_pss_*, and the server verifies the CertificateVerify with the id-RSASSA-PSS key of the client's certificate.
-		await Assert.That(Codes(schemes)).IsEqualTo(Codes([(ushort)scheme]));
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)scheme]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.PublicKeyInfo.Algorithm.Oid).IsEqualTo(RsassaPssOid);
 		await AssertRoundTripAsync(peers);
 	}
@@ -308,8 +298,7 @@ public class RsaCertificateTests : DtlsTestBase
 		using RSA key = RSA.Create(2048);
 		(byte[]? parameters, _) = Pss("SHA-256");
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(key, parameters, root);
-		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
-		clientOptions.CertificateValidator = Trusting(root);
+		DtlsClientOptions clientOptions = RsaClientOptions(protocol, root);
 		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.PssContext(pss, key, parameters)] });
 		// A client list without rsa_pss_pss_* and SHA-1: ECDSA, rsa_pss_rsae_* and rsa_pkcs1_* with SHA-256, SHA-384 and SHA-512.
 		OfferSchemes(peers.Client, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601);
@@ -325,11 +314,11 @@ public class RsaCertificateTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task ServerCertificateOfTheOtherKeyType_IsRefused(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(true, false)] bool rsaServer)
+		[Matrix] bool rsaServer)
 	{
-		using ProtocolPeers peers = new(protocol, new DtlsClientOptions { TargetHost = "localhost", EnabledProtocols = protocol.Versions }, ServerOptionsWith(rsaServer ? _rsaCertificate : Cert));
+		using ProtocolPeers peers = new(protocol, new DtlsClientOptions { TargetHost = "localhost", EnabledProtocols = protocol.Versions }, ServerOptionsWith(rsaServer ? RsaCertificate : Cert));
 		// The server sends a certificate of the other key type in place of its own.
-		SendInPlaceOfItsCertificate(peers, rsaServer ? Cert : _rsaCertificate);
+		SendInPlaceOfItsCertificate(peers, rsaServer ? Cert : RsaCertificate);
 
 		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers.Handshake);
 
@@ -349,9 +338,8 @@ public class RsaCertificateTests : DtlsTestBase
 	public async Task PeerRsaKeyShorterThan2048Bits_IsRefusedAsABadCertificate(TestProtocol protocol)
 	{
 		using X509Certificate2 small = TestCertificateFactory.CreateRsaSelfSigned(1024);
-		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
-		clientOptions.CertificateValidator = Trusting(small);
-		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(_rsaCertificate));
+		DtlsClientOptions clientOptions = RsaClientOptions(protocol, small);
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptionsWith(RsaCertificate));
 		// This library refuses to sign with such a key, so the server sends the small certificate in place of its own.
 		SendInPlaceOfItsCertificate(peers, small);
 
@@ -435,7 +423,7 @@ public class RsaCertificateTests : DtlsTestBase
 	[Arguments(false)]
 	public async Task CertificateContext_SignsWithTheCallersKey(bool rsa)
 	{
-		X509Certificate2 certificate = rsa ? _rsaCertificate : Cert;
+		X509Certificate2 certificate = rsa ? RsaCertificate : Cert;
 		using ISignatureKey privateKey = TestCredentials.PrivateKey(certificate);
 		using DtlsConfiguration context = DtlsConfiguration.CreateServer(new DtlsServerOptions { ServerCertificateContexts = [TlsCertificateContext.Create(TestCredentials.Chain(certificate), privateKey)] });
 		ContextSettings settings = context.AcquireSettings();
@@ -480,8 +468,7 @@ public class RsaCertificateTests : DtlsTestBase
 			request.CertificateExtensions.Add(names.Build());
 			DateTimeOffset now = DateTimeOffset.UtcNow;
 			using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddDays(1));
-			DtlsClientOptions clientOptions = RsaClientOptions(TestProtocol.Dtls.WithVersions(protocol));
-			clientOptions.CertificateValidator = Trusting(certificate);
+			DtlsClientOptions clientOptions = RsaClientOptions(TestProtocol.Dtls.WithVersions(protocol), certificate);
 			using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptionsWith(certificate));
 			using DtlsEngine client = ClientEngine(clientOptions);
 			using DtlsEngine server = new(serverContext);
@@ -514,7 +501,7 @@ public class RsaCertificateTests : DtlsTestBase
 	public async Task EcdheRsaSessionOf12_Resumes(TestProtocol protocol)
 	{
 		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, RsaClientOptions(protocol));
-		using TlsConfigurationBase serverConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptionsWith(_rsaCertificate));
+		using TlsConfigurationBase serverConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptionsWith(RsaCertificate));
 		using (ProtocolPeers first = new(protocol, clientConfiguration, serverConfiguration))
 		{
 			first.Handshake();
@@ -533,10 +520,10 @@ public class RsaCertificateTests : DtlsTestBase
 		return new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(certificate)] };
 	}
 
-	/// <summary>Options of a client of either protocol that enables the versions of <paramref name="protocol" /> and trusts the RSA certificate.</summary>
-	private DtlsClientOptions RsaClientOptions(TestProtocol protocol)
+	/// <summary>Options of a client of either protocol that enables the versions of <paramref name="protocol" /> and trusts <paramref name="certificate" /> or the RSA fixture by default.</summary>
+	private DtlsClientOptions RsaClientOptions(TestProtocol protocol, X509Certificate2? certificate = null)
 	{
-		return new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(_rsaCertificate), EnabledProtocols = protocol.Versions };
+		return new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(certificate ?? RsaCertificate), EnabledProtocols = protocol.Versions };
 	}
 
 	/// <summary>
@@ -591,10 +578,5 @@ public class RsaCertificateTests : DtlsTestBase
 			default:
 				return body;
 		}
-	}
-
-	private static string Codes(IEnumerable<ushort> schemes)
-	{
-		return string.Join(",", schemes.Select(static scheme => $"0x{scheme:X4}"));
 	}
 }

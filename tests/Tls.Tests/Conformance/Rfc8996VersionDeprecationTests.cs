@@ -51,7 +51,7 @@ public class Rfc8996VersionDeprecationTests : DtlsTestBase
 
 		// 8996-4-1: "TLS 1.0 MUST NOT be used"; 8996-6-1, 8996-6-2: implementations "MUST NOT negotiate" TLS 1.0 or 1.1.
 		// No value of TlsProtocols names a version below 1.2, and a configuration refuses any other bit, so that neither side can enable one.
-		await Assert.That(string.Join(",", Enum.GetValues<TlsProtocols>())).IsEqualTo("None,Tls12,Tls13");
+		await Assert.That(Enum.GetValues<TlsProtocols>()).IsSequenceEqualTo([TlsProtocols.None, TlsProtocols.Tls12, TlsProtocols.Tls13]);
 		await Assert.That(() => TlsConfiguration.CreateClient(client)).Throws<ArgumentException>().WithParameterName(nameof(TlsClientOptions.EnabledProtocols));
 		await Assert.That(() => TlsConfiguration.CreateServer(server)).Throws<ArgumentException>().WithParameterName(nameof(TlsServerOptions.EnabledProtocols));
 	}
@@ -159,7 +159,7 @@ public class Rfc8996VersionDeprecationTests : DtlsTestBase
 		Complete(peers, clientHello);
 
 		// 8996-4-6: "TLS servers MUST accept any value {03,XX} (including {03,00}) as the record layer version number for ClientHello, but they MUST NOT negotiate TLS 1.0": the handshake completes, with 1.3 where the server enables it and 1.2 otherwise.
-		await Assert.That(string.Join(",", TlsRecords(clientHello).Select(static record => record.Version).Distinct())).IsEqualTo(recordVersion.ToString());
+		await Assert.That(TlsRecords(clientHello)).IsNotEmpty().And.All(record => record.Version == recordVersion);
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(serverProtocol is TestProtocol.Tls ? TestProtocol.Tls13 : TestProtocol.Tls12);
 		await Assert.That(peers.Client.NegotiatedProtocol).IsEqualTo(peers.Server.NegotiatedProtocol);
 		await AssertRoundTripAsync(peers);
@@ -259,7 +259,7 @@ public class Rfc8996VersionDeprecationTests : DtlsTestBase
 
 		// 9325-3.1.1-7: an implementation of TLS 1.3 "MUST prefer to negotiate TLS 1.3 over earlier versions of TLS".
 		// The client lists 1.3 first, and the server picks 1.3 from a list that puts 1.2 first as well.
-		await Assert.That(string.Join(",", ExtensionCodec.ParseUInt16List(offer.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1).Select(static version => version.ToString("X4")))).IsEqualTo("0304,0303");
+		await Assert.That(ExtensionCodec.ParseUInt16List(offer.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1)).IsSequenceEqualTo([ProtocolVersion.Tls13, ProtocolVersion.Tls12]);
 		await Assert.That(ExtensionCodec.ParseUInt16(hello.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo(ProtocolVersion.Tls13);
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(TestProtocol.Tls13);
 		await Assert.That(peers.Client.NegotiatedProtocol).IsEqualTo(TestProtocol.Tls13);

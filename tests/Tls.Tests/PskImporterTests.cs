@@ -40,19 +40,21 @@ public class PskImporterTests : DtlsTestBase
 			"dd1b735b3f7d553bc88c73c357b775442a2d3bfadb68c9f1a0aab4b2d4a7fa4d5ee2c447f038047d34a5b332ee1ba9bc")
 	];
 
+	private static readonly (HashKind Hash, string Identity, string Key)[] DtlsVectors = [.. Vectors.Select(static vector => (vector.Hash, vector.Identity, vector.Key))];
+
 	/// <summary>The ImportedIdentity and ipskx of each target KDF for the protocol.</summary>
 	private static (HashKind Hash, string Identity, string Key)[] VectorsOf(TestProtocol protocol)
 	{
-		return protocol.IsStream ? TlsVectors : [.. Vectors.Select(static vector => (vector.Hash, vector.Identity, vector.Key))];
+		return protocol.IsStream ? TlsVectors : DtlsVectors;
 	}
 
-	private static DtlsClientOptions ImporterClientOptions(DtlsProtocols protocols = DtlsProtocols.Dtls13, params TlsCipherSuite[] suites)
+	private static DtlsClientOptions ImporterClientOptions(DtlsProtocols protocols = DtlsProtocols.Dtls13, params ReadOnlySpan<TlsCipherSuite> suites)
 	{
 		return ImporterClientOptions(TestProtocol.Dtls.WithVersions(protocols), suites);
 	}
 
 	/// <summary>A client of <paramref name="protocol" /> that imports the external PSK of device-1 with <see cref="Context" />, with <paramref name="suites" /> alone when given.</summary>
-	private static DtlsClientOptions ImporterClientOptions(TestProtocol protocol, params TlsCipherSuite[] suites)
+	private static DtlsClientOptions ImporterClientOptions(TestProtocol protocol, params ReadOnlySpan<TlsCipherSuite> suites)
 	{
 		return new DtlsClientOptions
 		{
@@ -101,7 +103,7 @@ public class PskImporterTests : DtlsTestBase
 
 		await Assert.That(Convert.ToHexStringLower(identity)).IsEqualTo(identityHex);
 		await Assert.That(Convert.ToHexStringLower(key)).IsEqualTo(keyHex);
-		await Assert.That(Convert.ToHexStringLower(key)).IsEqualTo(Convert.ToHexStringLower(expected));
+		await Assert.That(key).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -116,7 +118,7 @@ public class PskImporterTests : DtlsTestBase
 		byte[] partial = [1, (byte)(initial.Body.Length >> 16), (byte)(initial.Body.Length >> 8), (byte)initial.Body.Length, .. initial.Body.AsSpan(0, initial.Body.Length - bindersSize)];
 
 		// RFC 9258, Section 5.1: one imported identity for each hash of the suites offered, two for three suites, and the external identity is not offered as it is.
-		await Assert.That(string.Join(",", identities.Select(static identity => Convert.ToHexStringLower(identity.Identity)))).IsEqualTo(string.Join(",", Vectors.Select(static vector => vector.Identity)));
+		await Assert.That(identities.Select(static identity => Convert.ToHexStringLower(identity.Identity))).IsSequenceEqualTo(Vectors.Select(static vector => vector.Identity));
 		await Assert.That(identities).All(static identity => identity.ObfuscatedTicketAge is 0);
 		for (int index = 0; index < Vectors.Length; ++index)
 		{
@@ -125,7 +127,7 @@ public class PskImporterTests : DtlsTestBase
 			byte[] binderKey = Convert.FromHexString(Vectors[index].BinderKey);
 			byte[] finishedKey = HKDF.Expand(name, binderKey, binderKey.Length, HkdfLabel(binderKey.Length, "dtls13finished", []));
 			byte[] expected = name == HashAlgorithmName.SHA256 ? HMACSHA256.HashData(finishedKey, SHA256.HashData(partial)) : HMACSHA384.HashData(finishedKey, SHA384.HashData(partial));
-			await Assert.That(Convert.ToHexStringLower(binders[index])).IsEqualTo(Convert.ToHexStringLower(expected));
+			await Assert.That(binders[index]).IsSequenceEqualTo(expected);
 		}
 	}
 
@@ -143,7 +145,7 @@ public class PskImporterTests : DtlsTestBase
 		peers.Handshake();
 
 		// The resolver looks up the external identity; the server erases the key it returned once it has imported it.
-		await Assert.That(string.Join(",", asked)).IsEqualTo(Device1);
+		await Assert.That(asked).IsSequenceEqualTo([Device1]);
 		await Assert.That(Convert.ToHexStringLower(peers.Server.Core.PskIdentity.Span)).IsEqualTo(Device1);
 		await Assert.That(peers.Server.NegotiatedCipherSuite).IsEqualTo(suite);
 		await Assert.That(peers.Client.GetRemoteCertificate()).IsNull();
@@ -162,7 +164,7 @@ public class PskImporterTests : DtlsTestBase
 		await using (client)
 		await using (server)
 		{
-			await Assert.That(string.Join(",", asked)).IsEqualTo(Device1);
+			await Assert.That(asked).IsSequenceEqualTo([Device1]);
 			await Assert.That(client.ConnectionInfo?.RemoteCertificate).IsNull();
 			await AssertRoundTripAsync(client, server, cancellationToken);
 		}
@@ -183,7 +185,7 @@ public class PskImporterTests : DtlsTestBase
 		peers.Handshake();
 
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol.WithVersions(DtlsProtocols.Dtls12));
-		await Assert.That(string.Join(",", asked)).IsEqualTo(Device1);
+		await Assert.That(asked).IsSequenceEqualTo([Device1]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -192,7 +194,7 @@ public class PskImporterTests : DtlsTestBase
 	[Covers("9846-4.3.11-6")]
 	[Covers("9846-4.3.11-7")]
 	[MatrixDataSource]
-	public async Task ImporterAtOneEndOnly_LeavesTheIdentityUnknown([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(true, false)] bool clientImports, [Matrix(false, true)] bool serverHasCertificate)
+	public async Task ImporterAtOneEndOnly_LeavesTheIdentityUnknown([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool clientImports, [Matrix] bool serverHasCertificate)
 	{
 		DtlsClientOptions clientOptions = clientImports ? ImporterClientOptions(protocol) : PskClientOptions(protocol);
 		clientOptions.TargetHost = "localhost";
@@ -201,33 +203,25 @@ public class PskImporterTests : DtlsTestBase
 		DtlsServerOptions serverOptions = ImporterServerOptions(asked, usePskImporter: !clientImports);
 		serverOptions.ServerCertificateContexts = serverHasCertificate ? ServerOptions().ServerCertificateContexts : null;
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
-		Exception? thrown = null;
-		try
-		{
-			peers.Handshake();
-		}
-		catch (Exception exception)
-		{
-			thrown = exception;
-		}
 
 		// RFC 9258, Section 5.2: the endpoints use an external PSK only when both import it or neither does.
-		// A server without the importer looks up each whole imported identity, the one for SHA-384 too once the one for SHA-256 is unknown (RFC 9846, Section 4.3.11); in DTLS the HelloRetryRequest of the cookie exchange fixed a SHA-256 suite, after which the client offers the PSK of that hash alone.
-		// One with the importer does not take an identity that is not imported.
-		string sha256 = Convert.ToHexStringLower(PskImporter.EncodeIdentity("device-1"u8, Context, HashKind.Sha256, protocol.IsStream));
-		string sha384 = Convert.ToHexStringLower(PskImporter.EncodeIdentity("device-1"u8, Context, HashKind.Sha384, protocol.IsStream));
-		await Assert.That(string.Join(",", asked)).IsEqualTo(!clientImports ? "" : protocol.IsStream ? $"{sha256},{sha384}" : sha256);
 		if (serverHasCertificate)
 		{
 			// RFC 9846, Section 4.3.11: the unknown PSK is ignored for a certificate handshake.
-			await Assert.That(thrown).IsNull();
+			peers.Handshake();
 			await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(Cert.Thumbprint);
 		}
 		else
 		{
 			// The alert of an unknown identity, which a wrong key also gets (RFC 9846, Section 6.2).
+			Exception? thrown = await Assert.That(peers.Handshake).Throws<Exception>();
 			await Assert.That((thrown as TlsException ?? thrown?.InnerException as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.DecryptError);
 		}
+
+		// A server without the importer looks up each whole imported identity, the one for SHA-384 too once the one for SHA-256 is unknown (RFC 9846, Section 4.3.11); in DTLS the HelloRetryRequest of the cookie exchange fixed a SHA-256 suite, after which the client offers the PSK of that hash alone.
+		// One with the importer does not take an identity that is not imported.
+		string[] expected = !clientImports ? [] : protocol.IsStream ? [TlsVectors[0].Identity, TlsVectors[1].Identity] : [DtlsVectors[0].Identity];
+		await Assert.That(asked).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -252,7 +246,7 @@ public class PskImporterTests : DtlsTestBase
 		ServerHello? hello = Conformance.ConformanceHandshake.ReadServerHello(protocol, answer[0]);
 
 		// RFC 9846, Section 4.3.11: the unknown PSK is ignored, and the server takes the next one, whose external identity it knows.
-		await Assert.That(string.Join(",", asked)).IsEqualTo($"{Convert.ToHexStringLower("old-device"u8)},{Device1}");
+		await Assert.That(asked).IsSequenceEqualTo([Convert.ToHexStringLower("old-device"u8), Device1]);
 		await Assert.That(hello?.FindExtension(ExtensionType.PreSharedKey) is { } selected ? ExtensionCodec.ParseUInt16(selected) : -1).IsEqualTo(1);
 	}
 
@@ -333,9 +327,9 @@ public class PskImporterTests : DtlsTestBase
 		// RFC 9257, Section 6: the main PSK SHOULD be deleted once the imported keys exist.
 		// 1.2 PSK suites still use it as it is.
 		await Assert.That(settings.PskKey is not null).IsEqualTo(kept);
-		await Assert.That(string.Join(",", importedKeys.Select(Convert.ToHexStringLower))).IsEqualTo(string.Join(",", VectorsOf(protocol).Select(static vector => vector.Key)));
+		await Assert.That(importedKeys.Select(Convert.ToHexStringLower)).IsSequenceEqualTo(VectorsOf(protocol).Select(static vector => vector.Key));
 		settings.Release();
-		await Assert.That(importedKeys).All(static key => key.All(static value => value is 0));
+		await Assert.That(importedKeys).All(static key => !key.AsSpan().ContainsAnyExcept((byte)0));
 	}
 
 	[Test]

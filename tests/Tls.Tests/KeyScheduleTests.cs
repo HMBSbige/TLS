@@ -93,7 +93,7 @@ public class KeyScheduleTests
 		byte[] info = [0x00, 0x10, 0x09, .. "dtls13key"u8, 0x00];
 		HashFunctions.HkdfExpand(HashKind.Sha256, secret, expected, info);
 
-		await Assert.That(Convert.ToHexString(dtls.ExpandLabel(secret, "key", [], 16))).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(dtls.ExpandLabel(secret, "key", [], 16)).IsSequenceEqualTo(expected);
 	}
 
 	[Test]

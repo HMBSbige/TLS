@@ -47,7 +47,7 @@ public class ConnectionInfoTests : ProtocolTestBase
 		await Assert.That(server.RemoteCertificate).IsNull();
 		await Assert.That(client.UsesExtendedMainSecret && server.UsesExtendedMainSecret).IsTrue();
 		// The last ClientHello that the client sent, which only a server receives.
-		await Assert.That(Convert.ToHexString(server.ClientHello.Span)).IsEqualTo(Convert.ToHexString(sent));
+		await Assert.That(server.ClientHello).IsSequenceEqualTo(sent);
 		await Assert.That(client.ClientHello.Length + client.ClientHelloOuter.Length + server.ClientHelloOuter.Length).IsEqualTo(0);
 		// Nothing changed since, so a read gives the same instance.
 		await Assert.That(transports.Client.ConnectionInfo).IsSameReferenceAs(client);
@@ -94,7 +94,7 @@ public class ConnectionInfoTests : ProtocolTestBase
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		TlsConnectionInfoBase server = transports.Server.ConnectionInfo ?? throw new InvalidOperationException("The server published nothing.");
-		string hello = Convert.ToHexString(server.ClientHello.Span);
+		byte[] hello = server.ClientHello.ToArray();
 		TlsConnectionInfoBase client = transports.Client.ConnectionInfo ?? throw new InvalidOperationException("The client published nothing.");
 
 		await transports.DisposeAsync();
@@ -102,7 +102,7 @@ public class ConnectionInfoTests : ProtocolTestBase
 		// Disposing releases the engines, but neither replaces nor clears what was published: the memory it gives is the engine's, which it never writes.
 		await Assert.That(transports.Server.ConnectionInfo).IsSameReferenceAs(server);
 		await Assert.That(transports.Client.ConnectionInfo).IsSameReferenceAs(client);
-		await Assert.That(Convert.ToHexString(server.ClientHello.Span)).IsEqualTo(hello);
+		await Assert.That(server.ClientHello).IsSequenceEqualTo(hello);
 		await Assert.That(client.RemoteCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
 	}
 

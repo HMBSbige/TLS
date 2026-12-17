@@ -45,7 +45,7 @@ public class Rfc5764ApplicationDataTests : DtlsTestBase
 
 			// 5764-4.1-C1: "When the "use_srtp" extension is in effect, implementations must not place more than one application data "record" per datagram": each message went in a datagram of its own.
 			await Assert.That(client.ConnectionInfo?.SrtpProfile).IsEqualTo(DtlsSrtpProfile.AeadAes128Gcm);
-			await Assert.That(string.Join(",", received.Order())).IsEqualTo(string.Join(",", lengths));
+			await Assert.That(received.Order()).IsSequenceEqualTo(lengths);
 			await Assert.That(perDatagram.Sum()).IsEqualTo(lengths.Length);
 			await Assert.That(perDatagram.Max()).IsEqualTo(1);
 		}

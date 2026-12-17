@@ -2,6 +2,7 @@ using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
+using Tls.Tests.Conformance;
 
 namespace Tls.Tests;
 
@@ -20,7 +21,7 @@ public class FlightTests : DtlsTestBase
 
 		// RFC 6347, Section 4.2.3: messages of one flight "may be placed in the same DTLS record, provided that there is room".
 		List<HandshakeType> record = PlaintextRecords(pump.ServerDatagrams).Single(static types => types[0] is HandshakeType.ServerHello);
-		await Assert.That(string.Join(",", record)).IsEqualTo("ServerHello,Certificate,ServerKeyExchange,ServerHelloDone");
+		await Assert.That(record).IsSequenceEqualTo([HandshakeType.ServerHello, HandshakeType.Certificate, HandshakeType.ServerKeyExchange, HandshakeType.ServerHelloDone]);
 	}
 
 	[Test]
@@ -127,9 +128,9 @@ public class FlightTests : DtlsTestBase
 		// RFC 9147, Section 5.8.4: each category has a state machine of its own, so a flight that fills a transmission (Section 5.8.3) does not hold another back: the first expiry has no room for the KeyUpdate, and each one after starts with it.
 		// The timer doubles at each expiry (Section 5.8.2), and the KeyUpdate that waits for its turn draws no expiry of its own in between.
 		await Assert.That(ticketRecords).IsEqualTo(10);
-		await Assert.That(string.Join(",", ticketResent)).IsEqualTo("True,True,True,True");
-		await Assert.That(string.Join(",", keyUpdateResent)).IsEqualTo("False,True,True,True");
-		await Assert.That(string.Join(",", timers.Select(static timer => timer.TotalMilliseconds))).IsEqualTo("100,200,400,800");
+		await Assert.That(ticketResent).IsSequenceEqualTo([true, true, true, true]);
+		await Assert.That(keyUpdateResent).IsSequenceEqualTo([false, true, true, true]);
+		await Assert.That(timers.Select(static timer => timer.TotalMilliseconds)).IsSequenceEqualTo([100d, 200d, 400d, 800d]);
 	}
 
 	[Test]
@@ -167,7 +168,7 @@ public class FlightTests : DtlsTestBase
 
 		// Each expiry resends at least the flight whose turn it is, and the next expiry starts with the first flight that did not fit (RFC 9147, Sections 5.8.3 and 5.8.4).
 		// With two full flights ahead of it, the CertificateRequest goes out again at the third expiry, and the ticket, whose turn comes round again, shares the room it leaves.
-		await Assert.That(string.Join(",", resent)).IsEqualTo("NewSessionTicket,NewConnectionId,NewSessionTicket+ClientAuthentication");
+		await Assert.That(resent).IsSequenceEqualTo(["NewSessionTicket", "NewConnectionId", "NewSessionTicket+ClientAuthentication"]);
 	}
 
 	[Test]
@@ -189,7 +190,7 @@ public class FlightTests : DtlsTestBase
 		server.Core.SendPostHandshakeMessage(HandshakeType.NewConnectionId, new byte[6000]);
 		int connectionIdRecords = CountRecords(SessionPump.Drain(server));
 		(ulong, ulong)[][] before = [.. flights.Select(server.Core.GetUnacknowledgedRecords)];
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(before[0].Order().First(), before[1].Order().First()))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(before[0].Min(), before[1].Min()))]);
 		int resentForAck = CountRecords(SessionPump.Drain(server));
 		string resentFirst = Resent(before);
 		// Nothing more arrives, and the timer of both flights fires.
@@ -235,7 +236,7 @@ public class FlightTests : DtlsTestBase
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		server.RequestClientCertificate();
 		bool sentWhileWaiting = server.HasPendingOutput;
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
 		int sentForAck = CountRecords(SessionPump.Drain(server));
 		bool connectionIdsSent = server.Core.GetUnacknowledgedRecords(FlightCategory.NewConnectionId).Length is not 0;
 		bool requestSent = server.Core.GetUnacknowledgedRecords(FlightCategory.ClientAuthentication).Length is not 0;
@@ -280,7 +281,7 @@ public class FlightTests : DtlsTestBase
 		client.Core.SendPostHandshakeMessage(HandshakeType.RequestConnectionId, [8]);
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		bool switched = server.UseNewPeerConnectionId();
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
 		bool sentForAck = server.HasPendingOutput;
 		// The client answers the request, and the server acknowledges the answer at once.
 		SessionPump.Receive(client, request);

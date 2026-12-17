@@ -544,20 +544,16 @@ public class CertificateValidationTests : DtlsTestBase
 	[Covers("8422-2.2-1")]
 	[Covers("9846-4.5.1.2-3")]
 	[Covers("10015-2-5")]
-	[Arguments(TestProtocol.Tls, X509KeyUsageFlags.NonRepudiation, false, false)]
-	[Arguments(TestProtocol.Tls, X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation, true, false)]
-	[Arguments(TestProtocol.Tls, X509KeyUsageFlags.KeyEncipherment, false, true)]
-	[Arguments(TestProtocol.Tls, X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true, true)]
-	[Arguments(TestProtocol.Dtls, X509KeyUsageFlags.NonRepudiation, false, false)]
-	[Arguments(TestProtocol.Dtls, X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation, true, false)]
-	[Arguments(TestProtocol.Dtls, X509KeyUsageFlags.KeyEncipherment, false, true)]
-	[Arguments(TestProtocol.Dtls, X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true, true)]
-	public async Task LocalCertificate_SignsOnlyWhereItsKeyUsageAllows(TestProtocol protocol, X509KeyUsageFlags usage, bool accepted, bool rsa)
+	[MatrixDataSource]
+	public async Task LocalCertificate_SignsOnlyWhereItsKeyUsageAllows(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix(X509KeyUsageFlags.NonRepudiation, X509KeyUsageFlags.KeyEncipherment)] X509KeyUsageFlags usage,
+		[Matrix] bool digitalSignature)
 	{
-		using X509Certificate2 certificate = TestCertificateFactory.CreateSelfSignedWithKeyUsage(usage, rsa);
+		using X509Certificate2 certificate = TestCertificateFactory.CreateSelfSignedWithKeyUsage(digitalSignature ? usage | X509KeyUsageFlags.DigitalSignature : usage);
 
 		// RFC 9846, Section 4.5.1.2, and RFC 5246, Sections 7.4.2 and 7.4.6: a certificate the library sends, as server or client, must let its key make the handshake signatures, so the certificate context, which both take, refuses one whose key usage leaves out digitalSignature.
-		if (accepted)
+		if (digitalSignature)
 		{
 			TlsCertificateContext context = TestCredentials.Context(certificate);
 			ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerCertificateContexts = [context] }).Dispose();
@@ -620,7 +616,7 @@ public class CertificateValidationTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task CertificateForAnotherUsage_GetsItsAlertWhateverItsRevocationStatus(
 		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(false, true)] bool softFail)
+		[Matrix] bool softFail)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 leaf = Leaf(root, extendedKeyUsage: "1.3.6.1.5.5.7.3.2");
@@ -679,7 +675,7 @@ public class CertificateValidationTests : DtlsTestBase
 		// The library's rules take the path, and the callback refuses the timestamps of what they take: certificate_unknown, not the bad_certificate of a signature that the path does not rely on.
 		// The result that refuses the certificate keeps the path as the validator took it.
 		await Assert.That(Conformance.ConformanceHandshake.Refusal(peers, peers.Client)).IsEqualTo(TlsAlertDescription.CertificateUnknown);
-		await Assert.That(string.Join(", ", result?.Errors ?? [])).IsEqualTo("Unspecified");
+		await Assert.That(result?.Errors ?? []).IsSequenceEqualTo([CertificateValidationError.Unspecified]);
 		await Assert.That(result?.Path.Count).IsEqualTo(2);
 		await Assert.That(result?.Path[0]).IsSameReferenceAs(path[0]);
 		await Assert.That(result?.Path[1]).IsSameReferenceAs(path[1]);
@@ -723,7 +719,7 @@ public class CertificateValidationTests : DtlsTestBase
 		// The path holds the leaf alone, as the anchor is no certificate, but the anchor trusts the leaf's issuer, not the leaf, so no name binds the leaf to the server.
 		// The result that the session returns keeps the anchor that the validator found.
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.CertificateUnknown);
-		await Assert.That(string.Join(", ", result?.Errors ?? [])).IsEqualTo("NameMismatch");
+		await Assert.That(result?.Errors ?? []).IsSequenceEqualTo([CertificateValidationError.NameMismatch]);
 		await Assert.That(result?.Path.Count).IsEqualTo(1);
 		await Assert.That(result?.TrustAnchor).IsSameReferenceAs(anchor);
 	}
@@ -738,18 +734,18 @@ public class CertificateValidationTests : DtlsTestBase
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 leaf = Leaf(root);
 		using X509Certificate2 pinned = TestCertificateFactory.CreateEcdsaSelfSigned();
-		ICertificateValidator pin = new FingerprintCertificateValidator([new CertificateFingerprint(HashAlgorithmName.SHA256, SHA256.HashData(pinned.RawData))]);
+		ICertificateValidator pin = new FingerprintCertificateValidator([new CertificateFingerprint(HashAlgorithmName.SHA256, SHA256.HashData(pinned.RawDataMemory.Span))]);
 
 		(CertificateValidationResult? accepted, TlsException? unbound) = ValidateWithoutAHostName(protocol, [leaf.RawData], Trusting(root));
 		(CertificateValidationResult? refused, TlsException? unpinned) = ValidateWithoutAHostName(protocol, [Cert.RawData], pin);
 
 		// The validator finds a path to a trust anchor, which no name binds to the server, so the client refuses the certificate for the missing name and says how to give one.
 		await Assert.That(unbound?.Alert).IsEqualTo(TlsAlertDescription.CertificateUnknown);
-		await Assert.That(string.Join(", ", accepted?.Errors ?? [])).IsEqualTo("NameMismatch");
+		await Assert.That(accepted?.Errors ?? []).IsSequenceEqualTo([CertificateValidationError.NameMismatch]);
 		await Assert.That(unbound?.Message).IsEqualTo("Remote certificate rejected: NameMismatch. No host name binds the certificate to the server: set TargetHost, or validate with a validator that trusts the server's certificate itself.");
 		// A pin, which a WebRTC peer validates with and which checks no name, refuses a certificate that it does not match as UntrustedRoot: a name would not make the certificate acceptable, so the refusal is the validator's alone.
 		await Assert.That(unpinned?.Alert).IsEqualTo(TlsAlertDescription.UnknownCa);
-		await Assert.That(string.Join(", ", refused?.Errors ?? [])).IsEqualTo("UntrustedRoot");
+		await Assert.That(refused?.Errors ?? []).IsSequenceEqualTo([CertificateValidationError.UntrustedRoot]);
 		await Assert.That(unpinned?.Message).IsEqualTo("Remote certificate rejected: UntrustedRoot.");
 	}
 
@@ -779,7 +775,7 @@ public class CertificateValidationTests : DtlsTestBase
 
 		// The validator accepts a path that relies on SHA-1, which the session refuses: the result returned is the one that decided, with the error that the session adds, the validator's path and its message, so that the caller sees why.
 		await Assert.That(returned?.IsValid).IsFalse();
-		await Assert.That(string.Join(",", returned?.Errors ?? [])).IsEqualTo("WeakAlgorithm");
+		await Assert.That(returned?.Errors ?? []).IsSequenceEqualTo([CertificateValidationError.WeakAlgorithm]);
 		await Assert.That(returned?.Path.Count).IsEqualTo(2);
 		await Assert.That(returned?.Message).StartsWith("Accepted.");
 	}
@@ -823,8 +819,8 @@ public class CertificateValidationTests : DtlsTestBase
 		}.Handshake();
 
 		// The context that a caller validates in itself is the one that the context's validator gets: the peer's certificates, the usage of its role, the name of the server that a client expects and none on a server, and the deadline of the handshake on the session's clock.
-		await Assert.That(string.Join(",", created?.PresentedCertificates.Select(static certificate => certificate.Thumbprint) ?? [])).IsEqualTo(Cert.Thumbprint);
-		await Assert.That(string.Join(",", given?.PresentedCertificates.Select(static certificate => certificate.Thumbprint) ?? [])).IsEqualTo(Cert.Thumbprint);
+		await Assert.That(created?.PresentedCertificates.Select(static certificate => certificate.Thumbprint) ?? []).IsSequenceEqualTo([Cert.Thumbprint]);
+		await Assert.That(given?.PresentedCertificates.Select(static certificate => certificate.Thumbprint) ?? []).IsSequenceEqualTo([Cert.Thumbprint]);
 		await Assert.That(created?.Usage).IsEqualTo(onServer ? CertificateUsage.ClientAuthentication : CertificateUsage.ServerAuthentication);
 		await Assert.That(given?.Usage).IsEqualTo(created?.Usage);
 		await Assert.That(created?.HostName).IsEqualTo(onServer ? null : "localhost");
@@ -919,9 +915,9 @@ public class CertificateValidationTests : DtlsTestBase
 		using X509Certificate2 der = request.Create(root.SubjectName, X509SignatureGenerator.CreateForECDsa(rootKey), now.AddMinutes(-1), now.AddDays(1), RandomNumberGenerator.GetBytes(8));
 
 		// Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature }; the tbsCertificate is copied up to its extensions ([3]), and each extension written again with its critical field, then signed anew.
-		AsnReader certificate = new AsnReader(der.RawData, AsnEncodingRules.DER).ReadSequence();
+		AsnReader certificate = new AsnReader(der.RawDataMemory, AsnEncodingRules.DER).ReadSequence();
 		AsnReader tbs = certificate.ReadSequence();
-		byte[] signatureAlgorithm = certificate.ReadEncodedValue().ToArray();
+		ReadOnlySpan<byte> signatureAlgorithm = certificate.ReadEncodedValue().Span;
 		Asn1Tag extensionsTag = new(TagClass.ContextSpecific, 3, true);
 		AsnWriter rewritten = new(AsnEncodingRules.DER);
 		using (rewritten.PushSequence())

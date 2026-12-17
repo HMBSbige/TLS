@@ -37,7 +37,7 @@ public class KeyShareTests
 		await Assert.That(client.PublicKey.Length).IsEqualTo(clientLength);
 		await Assert.That(serverKeyExchange.Length).IsEqualTo(serverLength);
 		await Assert.That(serverSecret.Length).IsEqualTo(secretLength);
-		await Assert.That(Convert.ToHexString(clientSecret ?? [])).IsEqualTo(Convert.ToHexString(serverSecret));
+		await Assert.That(clientSecret ?? []).IsSequenceEqualTo(serverSecret);
 	}
 
 	[Test]
@@ -74,8 +74,9 @@ public class KeyShareTests
 
 		foreach (byte[] peerKey in invalid)
 		{
-			await Assert.That(KeyShare.Respond(group, peerKey)).IsNull().Because(Convert.ToHexString(peerKey));
-			await Assert.That(client.DeriveSharedSecret(peerKey)).IsNull().Because(Convert.ToHexString(peerKey));
+			string hex = Convert.ToHexString(peerKey);
+			await Assert.That(KeyShare.Respond(group, peerKey)).IsNull().Because(hex);
+			await Assert.That(client.DeriveSharedSecret(peerKey)).IsNull().Because(hex);
 		}
 	}
 
@@ -103,32 +104,28 @@ public class KeyShareTests
 
 	[Test]
 	[Covers("9954-3.2-2")]
-	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768, true)]
-	[Arguments(TlsKeyExchangeGroup.SecP256r1MLKEM768, false)]
-	[Arguments(TlsKeyExchangeGroup.SecP384r1MLKEM1024, false)]
-	public Task HybridClient_FollowsTheByteOrderOfRfc10024(TlsKeyExchangeGroup group, bool kemFirst)
+	[MethodDataSource(nameof(Hybrids))]
+	public Task HybridClient_FollowsTheByteOrderOfRfc10024(IHybrid hybrid)
 	{
-		return group switch
-		{
-			TlsKeyExchangeGroup.X25519MLKEM768 => AssertClientByteOrder<X25519, MLKem768>(group, kemFirst),
-			TlsKeyExchangeGroup.SecP256r1MLKEM768 => AssertClientByteOrder<EcdhP256, MLKem768>(group, kemFirst),
-			_ => AssertClientByteOrder<EcdhP384, MLKem1024>(group, kemFirst)
-		};
+		return hybrid.CheckClient();
 	}
 
 	[Test]
 	[Covers("9954-3.2-2")]
-	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768, true)]
-	[Arguments(TlsKeyExchangeGroup.SecP256r1MLKEM768, false)]
-	[Arguments(TlsKeyExchangeGroup.SecP384r1MLKEM1024, false)]
-	public Task HybridServer_FollowsTheByteOrderOfRfc10024(TlsKeyExchangeGroup group, bool kemFirst)
+	[MethodDataSource(nameof(Hybrids))]
+	public Task HybridServer_FollowsTheByteOrderOfRfc10024(IHybrid hybrid)
 	{
-		return group switch
-		{
-			TlsKeyExchangeGroup.X25519MLKEM768 => AssertServerByteOrder<X25519, MLKem768>(group, kemFirst),
-			TlsKeyExchangeGroup.SecP256r1MLKEM768 => AssertServerByteOrder<EcdhP256, MLKem768>(group, kemFirst),
-			_ => AssertServerByteOrder<EcdhP384, MLKem1024>(group, kemFirst)
-		};
+		return hybrid.CheckServer();
+	}
+
+	public static IEnumerable<Func<IHybrid>> Hybrids()
+	{
+		return
+		[
+			static () => new Hybrid<X25519, MLKem768>(TlsKeyExchangeGroup.X25519MLKEM768, kemFirst: true),
+			static () => new Hybrid<EcdhP256, MLKem768>(TlsKeyExchangeGroup.SecP256r1MLKEM768, kemFirst: false),
+			static () => new Hybrid<EcdhP384, MLKem1024>(TlsKeyExchangeGroup.SecP384r1MLKEM1024, kemFirst: false)
+		];
 	}
 
 	[Test]
@@ -147,7 +144,7 @@ public class KeyShareTests
 
 		await Assert.That(KeyShare.Respond(group, tampered)).IsNull();
 		// RFC 10024, Section 4.2: shares of the wrong length, the ciphertext included, are refused.
-		await Assert.That(KeyShare.Respond(group, client.PublicKey.AsSpan(1).ToArray())).IsNull();
+		await Assert.That(KeyShare.Respond(group, client.PublicKey.AsSpan(1))).IsNull();
 		await Assert.That(KeyShare.Respond(group, [.. client.PublicKey, 0])).IsNull();
 		await Assert.That(client.DeriveSharedSecret(new byte[serverLength - 1])).IsNull();
 		await Assert.That(client.DeriveSharedSecret(new byte[serverLength + 1])).IsNull();
@@ -215,7 +212,7 @@ public class KeyShareTests
 		{
 			byte[] peerKeyExchange = [.. ciphertext, .. Convert.FromHexString(u)];
 
-			await Assert.That(Convert.ToHexString(share.DeriveSharedSecret(peerKeyExchange) ?? [])).IsEqualTo(Convert.ToHexString(expected)).Because(u);
+			await Assert.That(share.DeriveSharedSecret(peerKeyExchange) ?? []).IsSequenceEqualTo(expected).Because(u);
 		}
 
 		await Assert.That(publicKey[^1] & 0x80).IsEqualTo(0);
@@ -235,7 +232,7 @@ public class KeyShareTests
 		// RFC 7748, Section 5: 5 and p + 5 = 2^448 - 2^224 + 4, whose top bit is set and counts, decode to the base point, so the secret with each is X448(k, 5), the public key of the share itself (Section 6.2); a key of another length is refused.
 		foreach (string u in (string[])["0500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "04000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"])
 		{
-			await Assert.That(Convert.ToHexString(share.DeriveSharedSecret(Convert.FromHexString(u)) ?? [])).IsEqualTo(Convert.ToHexString(share.PublicKey)).Because(u);
+			await Assert.That(share.DeriveSharedSecret(Convert.FromHexString(u)) ?? []).IsSequenceEqualTo(share.PublicKey).Because(u);
 		}
 
 		await Assert.That(share.PublicKey.Length).IsEqualTo(X448.PublicKeyLength);
@@ -292,8 +289,9 @@ public class KeyShareTests
 		// RFC 9846, Section 7.4.2 and RFC 8422, Section 5.11 refuse the all-zero secret, whichever side sees it.
 		using KeyShare x448 = KeyShare.Generate(TlsKeyExchangeGroup.X448);
 
-		await Assert.That(x448.DeriveSharedSecret(Convert.FromHexString(point))).IsNull();
-		await Assert.That(KeyShare.Respond(TlsKeyExchangeGroup.X448, Convert.FromHexString(point))).IsNull();
+		byte[] lowOrder = Convert.FromHexString(point);
+		await Assert.That(x448.DeriveSharedSecret(lowOrder)).IsNull();
+		await Assert.That(KeyShare.Respond(TlsKeyExchangeGroup.X448, lowOrder)).IsNull();
 	}
 
 	[Test]
@@ -309,42 +307,64 @@ public class KeyShareTests
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 	}
 
-	/// <summary>
-	/// Answers the client's share with a server share built here by hand, in the order of RFC 10024: the ML-KEM part first in each concatenation with <paramref name="kemFirst" />, and the ECDHE part first otherwise (Sections 4.1 to 4.3).
-	/// </summary>
-	private static async Task AssertClientByteOrder<TKeyAgreement, TKem>(TlsKeyExchangeGroup group, bool kemFirst) where TKeyAgreement : class, IKeyAgreement<TKeyAgreement> where TKem : class, IKem<TKem>
+	public interface IHybrid
 	{
-		using KeyShare client = KeyShare.Generate(group);
-		int clientEcdhe = kemFirst ? TKem.EncapsulationKeyLength : 0;
-		int clientKem = kemFirst ? 0 : TKeyAgreement.PublicKeyLength;
-		using TKem encapsulation = TKem.ImportEncapsulationKey(client.PublicKey.AsSpan(clientKem, TKem.EncapsulationKeyLength));
-		using TKeyAgreement server = TKeyAgreement.GenerateKey();
-		byte[] serverKeyExchange = new byte[TKeyAgreement.PublicKeyLength + TKem.CiphertextLength];
-		byte[] expected = new byte[TKeyAgreement.SharedSecretLength + TKem.SharedSecretLength];
-		encapsulation.Encapsulate(serverKeyExchange.AsSpan(kemFirst ? 0 : TKeyAgreement.PublicKeyLength, TKem.CiphertextLength), expected.AsSpan(kemFirst ? 0 : TKeyAgreement.SharedSecretLength, TKem.SharedSecretLength));
-		server.ExportPublicKey(serverKeyExchange.AsSpan(kemFirst ? TKem.CiphertextLength : 0, TKeyAgreement.PublicKeyLength));
-		bool derived = server.TryDeriveSharedSecret(client.PublicKey.AsSpan(clientEcdhe, TKeyAgreement.PublicKeyLength), expected.AsSpan(kemFirst ? TKem.SharedSecretLength : 0, TKeyAgreement.SharedSecretLength));
+		Task CheckClient();
 
-		await Assert.That(derived).IsTrue();
-		await Assert.That(Convert.ToHexString(client.DeriveSharedSecret(serverKeyExchange) ?? [])).IsEqualTo(Convert.ToHexString(expected));
+		Task CheckServer();
 	}
 
-	/// <summary>Has the server answer a client share built here by hand, and checks its share and secret against that order.</summary>
-	private static async Task AssertServerByteOrder<TKeyAgreement, TKem>(TlsKeyExchangeGroup group, bool kemFirst) where TKeyAgreement : class, IKeyAgreement<TKeyAgreement> where TKem : class, IKem<TKem>
+	/// <summary>Builds either side by hand in the order of RFC 10024, Sections 4.1 to 4.3: the ML-KEM part first in each concatenation for X25519, ECDHE first otherwise.</summary>
+	private sealed class Hybrid<TKeyAgreement, TKem>(TlsKeyExchangeGroup group, bool kemFirst) : IHybrid
+		where TKeyAgreement : class, IKeyAgreement<TKeyAgreement>
+		where TKem : class, IKem<TKem>
 	{
-		using TKem kem = TKem.GenerateKey();
-		using TKeyAgreement ecdhe = TKeyAgreement.GenerateKey();
-		byte[] clientKeyExchange = new byte[TKeyAgreement.PublicKeyLength + TKem.EncapsulationKeyLength];
-		kem.ExportEncapsulationKey(clientKeyExchange.AsSpan(kemFirst ? 0 : TKeyAgreement.PublicKeyLength, TKem.EncapsulationKeyLength));
-		ecdhe.ExportPublicKey(clientKeyExchange.AsSpan(kemFirst ? TKem.EncapsulationKeyLength : 0, TKeyAgreement.PublicKeyLength));
-		(byte[] serverKeyExchange, byte[] secret) = KeyShare.Respond(group, clientKeyExchange) ?? throw new InvalidOperationException("The server rejected a valid key share.");
-		byte[] expected = new byte[TKeyAgreement.SharedSecretLength + TKem.SharedSecretLength];
-		bool decapsulated = kem.TryDecapsulate(serverKeyExchange.AsSpan(kemFirst ? 0 : TKeyAgreement.PublicKeyLength, TKem.CiphertextLength), expected.AsSpan(kemFirst ? 0 : TKeyAgreement.SharedSecretLength, TKem.SharedSecretLength));
-		bool derived = ecdhe.TryDeriveSharedSecret(serverKeyExchange.AsSpan(kemFirst ? TKem.CiphertextLength : 0, TKeyAgreement.PublicKeyLength), expected.AsSpan(kemFirst ? TKem.SharedSecretLength : 0, TKeyAgreement.SharedSecretLength));
+		public override string ToString()
+		{
+			return group.ToString();
+		}
 
-		await Assert.That(decapsulated).IsTrue();
-		await Assert.That(derived).IsTrue();
-		await Assert.That(Convert.ToHexString(secret)).IsEqualTo(Convert.ToHexString(expected));
+		public async Task CheckClient()
+		{
+			using KeyShare client = KeyShare.Generate(group);
+			using TKem encapsulation = TKem.ImportEncapsulationKey(KemPart(client.PublicKey, TKem.EncapsulationKeyLength));
+			using TKeyAgreement server = TKeyAgreement.GenerateKey();
+			byte[] serverKeyExchange = new byte[TKeyAgreement.PublicKeyLength + TKem.CiphertextLength];
+			byte[] expected = new byte[TKeyAgreement.SharedSecretLength + TKem.SharedSecretLength];
+			encapsulation.Encapsulate(KemPart(serverKeyExchange, TKem.CiphertextLength), KemPart(expected, TKem.SharedSecretLength));
+			server.ExportPublicKey(EcdhePart(serverKeyExchange, TKeyAgreement.PublicKeyLength));
+			bool derived = server.TryDeriveSharedSecret(EcdhePart(client.PublicKey, TKeyAgreement.PublicKeyLength), EcdhePart(expected, TKeyAgreement.SharedSecretLength));
+
+			await Assert.That(derived).IsTrue();
+			await Assert.That(client.DeriveSharedSecret(serverKeyExchange) ?? []).IsSequenceEqualTo(expected);
+		}
+
+		public async Task CheckServer()
+		{
+			using TKem kem = TKem.GenerateKey();
+			using TKeyAgreement ecdhe = TKeyAgreement.GenerateKey();
+			byte[] clientKeyExchange = new byte[TKeyAgreement.PublicKeyLength + TKem.EncapsulationKeyLength];
+			kem.ExportEncapsulationKey(KemPart(clientKeyExchange, TKem.EncapsulationKeyLength));
+			ecdhe.ExportPublicKey(EcdhePart(clientKeyExchange, TKeyAgreement.PublicKeyLength));
+			(byte[] serverKeyExchange, byte[] secret) = KeyShare.Respond(group, clientKeyExchange) ?? throw new InvalidOperationException("The server rejected a valid key share.");
+			byte[] expected = new byte[TKeyAgreement.SharedSecretLength + TKem.SharedSecretLength];
+			bool decapsulated = kem.TryDecapsulate(KemPart(serverKeyExchange, TKem.CiphertextLength), KemPart(expected, TKem.SharedSecretLength));
+			bool derived = ecdhe.TryDeriveSharedSecret(EcdhePart(serverKeyExchange, TKeyAgreement.PublicKeyLength), EcdhePart(expected, TKeyAgreement.SharedSecretLength));
+
+			await Assert.That(decapsulated).IsTrue();
+			await Assert.That(derived).IsTrue();
+			await Assert.That(secret).IsSequenceEqualTo(expected);
+		}
+
+		private Span<byte> KemPart(byte[] bytes, int length)
+		{
+			return bytes.AsSpan(kemFirst ? 0 : bytes.Length - length, length);
+		}
+
+		private Span<byte> EcdhePart(byte[] bytes, int length)
+		{
+			return bytes.AsSpan(kemFirst ? bytes.Length - length : 0, length);
+		}
 	}
 
 	/// <summary>
@@ -368,7 +388,7 @@ public class KeyShareTests
 	private static string Multiply<TKeyAgreement>(string privateKey, string u) where TKeyAgreement : class, IKeyAgreement<TKeyAgreement>
 	{
 		using TKeyAgreement key = TKeyAgreement.ImportPrivateKey(Convert.FromHexString(privateKey));
-		byte[] output = new byte[TKeyAgreement.SharedSecretLength];
+		Span<byte> output = stackalloc byte[TKeyAgreement.SharedSecretLength];
 		return key.TryDeriveSharedSecret(Convert.FromHexString(u), output) ? Convert.ToHexStringLower(output) : "refused";
 	}
 
@@ -376,7 +396,7 @@ public class KeyShareTests
 	private static string PublicKeyOf<TKeyAgreement>(string privateKey) where TKeyAgreement : class, IKeyAgreement<TKeyAgreement>
 	{
 		using TKeyAgreement key = TKeyAgreement.ImportPrivateKey(Convert.FromHexString(privateKey));
-		byte[] publicKey = new byte[TKeyAgreement.PublicKeyLength];
+		Span<byte> publicKey = stackalloc byte[TKeyAgreement.PublicKeyLength];
 		key.ExportPublicKey(publicKey);
 		return Convert.ToHexStringLower(publicKey);
 	}

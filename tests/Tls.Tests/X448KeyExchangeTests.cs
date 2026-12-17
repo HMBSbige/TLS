@@ -24,8 +24,8 @@ public class X448KeyExchangeTests : DtlsTestBase
 		ServerHello serverHello = ServerHello.Parse(serverSent[HandshakeType.ServerHello].Single());
 
 		// RFC 9846, Section 4.3.8.2: the key_exchange of X448 is the 56-byte public value of RFC 7748, Section 6.2, in the group the client offered.
-		await Assert.That(X25519KeyExchangeTests.Describe(X25519KeyExchangeTests.ClientShares(clientSent[HandshakeType.ClientHello][^1], protocol.IsStream))).IsEqualTo("X448:56");
-		await Assert.That(X25519KeyExchangeTests.Describe([ExtensionCodec.ParseServerKeyShare(serverHello.FindExtension(ExtensionType.KeyShare) ?? [])])).IsEqualTo("X448:56");
+		await Assert.That(X25519KeyExchangeTests.ClientShare(clientSent[HandshakeType.ClientHello][^1], protocol.IsStream)).IsEqualTo((TlsKeyExchangeGroup.X448, 56));
+		await Assert.That(X25519KeyExchangeTests.ServerShare(serverHello)).IsEqualTo((TlsKeyExchangeGroup.X448, 56));
 		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X448);
 		await Assert.That(peers.Server.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X448);
 		await AssertRoundTripAsync(peers);
@@ -64,7 +64,7 @@ public class X448KeyExchangeTests : DtlsTestBase
 	[Covers("7748-6.2-1")]
 	[Covers("9846-7.4.2-3")]
 	[MatrixDataSource]
-	public async Task LowOrderX448KeyShareOf13_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(true, false)] bool fromServer, [Matrix(ZeroPoint, MinusOnePoint)] string point)
+	public async Task LowOrderX448KeyShareOf13_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool fromServer, [Matrix(ZeroPoint, MinusOnePoint)] string point)
 	{
 		TlsAlertDescription? alert = X25519KeyExchangeTests.LowOrderKeyShareRefusal(ClientOptions(protocol), ServerOptions(), protocol, TlsKeyExchangeGroup.X448, fromServer, Convert.FromHexString(point));
 
@@ -77,7 +77,7 @@ public class X448KeyExchangeTests : DtlsTestBase
 	[Covers("8422-5.10-2")]
 	[Covers("8422-5.11-3")]
 	[MatrixDataSource]
-	public async Task LowOrderX448PointOf12_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(true, false)] bool fromServer, [Matrix(ZeroPoint, MinusOnePoint)] string point)
+	public async Task LowOrderX448PointOf12_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool fromServer, [Matrix(ZeroPoint, MinusOnePoint)] string point)
 	{
 		TlsAlertDescription? alert = X25519KeyExchangeTests.LowOrderPointRefusal(protocol, TlsKeyExchangeGroup.X448, fromServer, Convert.FromHexString(point));
 

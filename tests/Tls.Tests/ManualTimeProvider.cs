@@ -10,7 +10,7 @@ internal sealed class ManualTimeProvider : TimeProvider
 	private readonly Lock _sync = new();
 	private readonly DateTimeOffset _start = DateTimeOffset.UtcNow;
 	private readonly List<ManualTimer> _timers = [];
-	private TaskCompletionSource _timersChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+	private TaskCompletionSource? _timersChanged;
 	private TimeSpan _elapsed;
 
 	private TimeSpan _afterNextRead;
@@ -32,7 +32,16 @@ internal sealed class ManualTimeProvider : TimeProvider
 	/// Completes when a timer is armed or stopped.
 	/// Reading it before checking a condition such as <see cref="IsArmedFor" /> lets no change slip in between.
 	/// </summary>
-	public Task TimersChanged => Volatile.Read(ref _timersChanged).Task;
+	public Task TimersChanged
+	{
+		get
+		{
+			lock (_sync)
+			{
+				return (_timersChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+			}
+		}
+	}
 
 	/// <summary>Whether a timer is set to fire exactly <paramref name="delay" /> from now.</summary>
 	/// <remarks>
@@ -43,7 +52,8 @@ internal sealed class ManualTimeProvider : TimeProvider
 	{
 		lock (_sync)
 		{
-			return _timers.Exists(timer => timer.Due == _elapsed + delay);
+			TimeSpan due = _elapsed + delay;
+			return _timers.Exists(timer => timer.Due == due);
 		}
 	}
 
@@ -60,8 +70,8 @@ internal sealed class ManualTimeProvider : TimeProvider
 			ManualTimer? due;
 			lock (_sync)
 			{
-				due = _timers.Where(timer => timer.Due <= _elapsed).MinBy(static timer => timer.Due);
-				if (due is null)
+				due = _timers.MinBy(static timer => timer.Due);
+				if (due?.Due is not { } deadline || deadline > _elapsed)
 				{
 					return;
 				}
@@ -124,6 +134,12 @@ internal sealed class ManualTimeProvider : TimeProvider
 		return timer;
 	}
 
+	private void NotifyTimerChange()
+	{
+		_timersChanged?.TrySetResult();
+		_timersChanged = null;
+	}
+
 	private static void ThrowIfTooLong(TimeSpan dueTime, TimeSpan period)
 	{
 		ArgumentOutOfRangeException.ThrowIfGreaterThan(dueTime, LongestTimerDelay);
@@ -145,9 +161,9 @@ internal sealed class ManualTimeProvider : TimeProvider
 			{
 				Due = dueTime == Timeout.InfiniteTimeSpan ? null : time._elapsed + dueTime;
 				_period = period;
+				time.NotifyTimerChange();
 			}
 
-			Interlocked.Exchange(ref time._timersChanged, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
 			return true;
 		}
 
@@ -168,7 +184,10 @@ internal sealed class ManualTimeProvider : TimeProvider
 			lock (time._sync)
 			{
 				Due = null;
-				time._timers.Remove(this);
+				if (time._timers.Remove(this))
+				{
+					time.NotifyTimerChange();
+				}
 			}
 		}
 

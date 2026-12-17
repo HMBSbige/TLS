@@ -11,7 +11,6 @@ using System.Text;
 using Tls.Protocol;
 using Tls.Records;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.TransportLifecycleTests;
 
 namespace Tls.Tests;
@@ -102,7 +101,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		byte[] secondKey = [.. Enumerable.Range(0, 32).Select(static value => (byte)value)];
 		DtlsServerOptions serverOptions = new()
 		{
-			PskKeyResolver = (identity, _) => ValueTask.FromResult(identity.Span.SequenceEqual("device-1"u8) ? new ReadOnlyMemory<byte>?(PskKey) : identity.Span.SequenceEqual("device-2"u8) ? new ReadOnlyMemory<byte>?(secondKey) : null)
+			PskKeyResolver = (identity, _) => ValueTask.FromResult(identity.Span.SequenceEqual("device-1"u8) ? PskKey : identity.Span.SequenceEqual("device-2"u8) ? secondKey : (ReadOnlyMemory<byte>?)null)
 		};
 		DtlsClientOptions secondOptions = PskClientOptions(protocol);
 		secondOptions.PskIdentity = "device-2"u8.ToArray();
@@ -165,8 +164,8 @@ public class TransportHandshakeTests : DtlsTestBase
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, clientOptions, serverOptions, cancellationToken);
 
 		// The chain beyond the leaf, as an application that authorizes by the CA under the root reads it.
-		await Assert.That(string.Join(",", transports.Client.RemoteCertificates?.Select(static certificate => certificate.Thumbprint) ?? [])).IsEqualTo($"{serverLeaf.Thumbprint},{root.Thumbprint}");
-		await Assert.That(string.Join(",", transports.Server.RemoteCertificates?.Select(static certificate => certificate.Thumbprint) ?? [])).IsEqualTo($"{clientLeaf.Thumbprint},{root.Thumbprint}");
+		await Assert.That(transports.Client.RemoteCertificates?.Select(static certificate => certificate.Thumbprint) ?? []).IsSequenceEqualTo([serverLeaf.Thumbprint, root.Thumbprint]);
+		await Assert.That(transports.Server.RemoteCertificates?.Select(static certificate => certificate.Thumbprint) ?? []).IsSequenceEqualTo([clientLeaf.Thumbprint, root.Thumbprint]);
 	}
 
 	[Test]
@@ -245,7 +244,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	[Arguments(TestProtocol.TlsPipe13)]
 	public async Task ShortKeyFromTheResolver_FailsBothSidesWithInternalError(TestProtocol protocol, CancellationToken cancellationToken)
 	{
-		DtlsClientOptions clientOptions = new() { PskIdentity = "device-1"u8.ToArray(), PskKey = "0123456789abcdef"u8.ToArray(), EnabledProtocols = protocol.Versions };
+		DtlsClientOptions clientOptions = PskClientOptions(protocol);
 		DtlsServerOptions serverOptions = new() { PskKeyResolver = static (_, _) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[8]) };
 		await using ProtocolTransports transports = new(protocol, clientOptions, serverOptions, ProtocolTransports.StillClock(protocol));
 
@@ -282,7 +281,7 @@ public class TransportHandshakeTests : DtlsTestBase
 			return default;
 		}
 
-		DtlsClientOptions clientOptions = selector ? ClientOptions(protocol) : new DtlsClientOptions { PskIdentity = "device-1"u8.ToArray(), PskKey = "0123456789abcdef"u8.ToArray(), EnabledProtocols = protocol };
+		DtlsClientOptions clientOptions = selector ? ClientOptions(protocol) : PskClientOptions(TestProtocol.Dtls.WithVersions(protocol));
 		DtlsServerOptions serverOptions = selector
 			? new DtlsServerOptions { ServerConfigurationSelector = (_, token) => NeverAsync<DtlsConfiguration>(token) }
 			: new DtlsServerOptions { PskKeyResolver = async (_, token) => await NeverAsync<ReadOnlyMemory<byte>?>(token) };
@@ -317,7 +316,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	public async Task CallbackThatThrows_EndsBothSidesWithInternalError(DtlsProtocols protocol, bool selector, CancellationToken cancellationToken)
 	{
 		InvalidOperationException misconfigured = new("The callback failed.");
-		DtlsClientOptions clientOptions = selector ? ClientOptions(protocol) : new DtlsClientOptions { PskIdentity = "device-1"u8.ToArray(), PskKey = "0123456789abcdef"u8.ToArray(), EnabledProtocols = protocol };
+		DtlsClientOptions clientOptions = selector ? ClientOptions(protocol) : PskClientOptions(TestProtocol.Dtls.WithVersions(protocol));
 		DtlsServerOptions serverOptions = selector
 			? new DtlsServerOptions { ServerConfigurationSelector = (_, _) => throw misconfigured }
 			: new DtlsServerOptions { PskKeyResolver = (_, _) => throw misconfigured };
@@ -336,7 +335,7 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		// RFC 9846, Section 6.2: the handshake cannot go on, so the server fails it with internal_error and sends the alert, as for a validator that throws, and the client fails at once rather than at its deadline; the server's caller gets what the callback threw.
 		await Assert.That(serverError).IsSameReferenceAs(misconfigured);
-		await Assert.That(sent.Select(static alert => alert.Description)).Contains(TlsAlertDescription.InternalError);
+		await Assert.That(sent).Contains(static alert => alert.Description is TlsAlertDescription.InternalError);
 		await Assert.That((clientError as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 	}
 
@@ -347,7 +346,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	{
 		InvalidOperationException misconfigured = new("The resolver failed.");
 		EndableTransport? serverSide = null;
-		DtlsClientOptions clientOptions = new() { PskIdentity = "device-1"u8.ToArray(), PskKey = "0123456789abcdef"u8.ToArray(), EnabledProtocols = protocol };
+		DtlsClientOptions clientOptions = PskClientOptions(TestProtocol.Dtls.WithVersions(protocol));
 		DtlsServerOptions serverOptions = new()
 		{
 			PskKeyResolver = (_, _) =>
@@ -394,7 +393,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		// Completed on the test's thread, so that the call is over, observed or not, once the exception is set.
 		TaskCompletionSource<ReadOnlyMemory<byte>?> answer = new();
-		DtlsClientOptions clientOptions = new() { PskIdentity = "device-1"u8.ToArray(), PskKey = "0123456789abcdef"u8.ToArray(), EnabledProtocols = DtlsProtocols.Dtls13 };
+		DtlsClientOptions clientOptions = PskClientOptions(TestProtocol.Dtls13);
 		DtlsServerOptions serverOptions = new()
 		{
 			PskKeyResolver = (_, _) =>
@@ -495,14 +494,13 @@ public class TransportHandshakeTests : DtlsTestBase
 			ConcurrentQueue<TlsAlert> sent = new();
 			transports.Server.AlertSent += (_, alert) => sent.Enqueue(alert);
 			using CancellationTokenSource limit = Within(TimeSpan.FromSeconds(10), cancellationToken);
-			TlsStream? stream = transports.Server.Tls;
-			Task<Exception?> serverHandshake = ProtocolTransports.CaptureAsync(withoutToken && stream is not null ? stream.HandshakeAsync().AsTask() : transports.Server.HandshakeAsync(limit.Token));
+			Task<Exception?> serverHandshake = ServerHandshakeAsync(transports, withoutToken, limit.Token);
 			Exception? clientError = await ProtocolTransports.CaptureAsync(transports.Client.HandshakeAsync(limit.Token));
 			Exception? serverError = await serverHandshake.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
 			// RFC 9846, Section 6.2: the handshake cannot go on, so the server fails it with internal_error and sends the alert, as for a validator that throws, and the client, which TLS gives no handshake timeout, fails at once rather than wait for the server without end; the server's caller gets what the callback threw, also from a handshake without a token.
 			await Assert.That(serverError).IsSameReferenceAs(misconfigured);
-			await Assert.That(sent.Select(static alert => alert.Description)).Contains(TlsAlertDescription.InternalError);
+			await Assert.That(sent).Contains(static alert => alert.Description is TlsAlertDescription.InternalError);
 			await Assert.That((clientError as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 		}
 	}
@@ -560,9 +558,8 @@ public class TransportHandshakeTests : DtlsTestBase
 			await using ProtocolTransports transports = new(protocol, clientConfiguration, serverConfiguration);
 			using CancellationTokenSource limit = Within(TimeSpan.FromSeconds(20), cancellationToken);
 			using CancellationTokenSource giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-			TlsStream? stream = transports.Server.Tls;
 			// The server first, so that it waits for the ClientHello, as a server does.
-			Task<Exception?> serverHandshake = ProtocolTransports.CaptureAsync(withoutToken && stream is not null ? stream.HandshakeAsync().AsTask() : transports.Server.HandshakeAsync(giveUp.Token));
+			Task<Exception?> serverHandshake = ServerHandshakeAsync(transports, withoutToken, giveUp.Token);
 			Task<Exception?> clientHandshake = ProtocolTransports.CaptureAsync(transports.Client.HandshakeAsync(limit.Token));
 			Exception? serverError;
 			try
@@ -664,8 +661,9 @@ public class TransportHandshakeTests : DtlsTestBase
 	/// <summary>Runs the server's handshake of <paramref name="transports" />, of a TlsStream without a token when <paramref name="withoutToken" />.</summary>
 	private static Task<Exception?> ServerHandshakeAsync(ProtocolTransports transports, bool withoutToken, CancellationToken cancellationToken)
 	{
-		TlsStream? stream = transports.Server.Tls;
-		return ProtocolTransports.CaptureAsync(withoutToken && stream is not null ? stream.HandshakeAsync().AsTask() : transports.Server.HandshakeAsync(cancellationToken));
+		return withoutToken && transports.Server.Tls is { } stream
+			? ProtocolTransports.CaptureAsync(stream.HandshakeAsync())
+			: ProtocolTransports.CaptureAsync(transports.Server.HandshakeAsync(cancellationToken));
 	}
 
 	[Test]
@@ -818,7 +816,7 @@ public class TransportHandshakeTests : DtlsTestBase
 				{
 					GivingUp.Cancel => giveUp.CancelAsync(),
 					GivingUp.DisposeAsync => transports.Server.DisposeAsync().AsTask(),
-					_ => Task.Run(() => (transports.Server.Tls ?? throw new InvalidOperationException("No TlsStream.")).Dispose(), CancellationToken.None)
+					_ => Task.Run(() => transports.Server.GetConnection<TlsStream>().Dispose(), CancellationToken.None)
 				};
 				serverError = await serverHandshake.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 				canceledAtOnce = callbackToken.IsCancellationRequested;
@@ -1017,7 +1015,6 @@ public class TransportHandshakeTests : DtlsTestBase
 		TimeSpan handshakeTimeout = TimeSpan.FromSeconds(10);
 		TaskCompletionSource<CancellationToken> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		using ManualResetEventSlim release = new();
-		byte[] key = "0123456789abcdef"u8.ToArray();
 		using DtlsConfiguration selected = ServerContext();
 		// Stands for a callback that waits for a connection, a lock or synchronous I/O before it returns its task.
 		T Block<T>(T answer, CancellationToken token)
@@ -1027,10 +1024,10 @@ public class TransportHandshakeTests : DtlsTestBase
 			return answer;
 		}
 
-		DtlsClientOptions clientOptions = selector ? ClientOptions(protocol) : new DtlsClientOptions { PskIdentity = "device-1"u8.ToArray(), PskKey = key, EnabledProtocols = protocol };
+		DtlsClientOptions clientOptions = selector ? ClientOptions(protocol) : PskClientOptions(TestProtocol.Dtls.WithVersions(protocol));
 		DtlsServerOptions serverOptions = selector
 			? new DtlsServerOptions { ServerConfigurationSelector = (_, token) => ValueTask.FromResult<DtlsConfiguration?>(Block(selected, token)) }
-			: new DtlsServerOptions { PskKeyResolver = (_, token) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(Block(key, token)) };
+			: new DtlsServerOptions { PskKeyResolver = (_, token) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(Block(PskKey, token)) };
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
 		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(serverOptions);
 		(IDatagramTransport clientTransport, IDatagramTransport serverTransport) = ChannelDatagramTransport.CreatePair();
@@ -1214,7 +1211,7 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		// The negotiation read the data on its way to the answer and kept it, in order, for the reads that follow.
 		await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
-		await Assert.That(received.AsMemory(0, 5)).IsEquivalentTo("early"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received.AsMemory(0, 5)).IsSequenceEqualTo("early"u8.ToArray());
 		await Assert.That(received.AsSpan(5).SequenceEqual(large)).IsTrue();
 		await Assert.That(answered).IsEqualTo(4);
 	}
@@ -1301,9 +1298,11 @@ public class TransportHandshakeTests : DtlsTestBase
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 
 		// The client writes a thousand records of 8 bytes before it reads the CertificateRequest.
+		byte[] record = new byte[sizeof(long)];
 		for (long i = 0; i < 1000; ++i)
 		{
-			await transports.Client.SendAsync(BitConverter.GetBytes(i), timeout.Token);
+			BitConverter.TryWriteBytes(record, i);
+			await transports.Client.SendAsync(record, timeout.Token);
 		}
 
 		Task negotiation = transports.Server.NegotiateClientCertificateAsync(timeout.Token);
@@ -1316,7 +1315,7 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		// RFC 9846, Section 4.7.2: the server takes the records that come before the answer, and keeps their data for the reads that follow, in order, in buffers that each take many records rather than one of 16 KiB for each, which go back cleared once read.
 		await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
-		await Assert.That(Enumerable.Range(0, 1000).Select(index => BitConverter.ToInt64(received, 8 * index))).IsEquivalentTo(Enumerable.Range(0, 1000).Select(static index => (long)index), EqualityComparer<long>.Default, CollectionOrdering.Matching);
+		await Assert.That(Enumerable.Range(0, 1000).Select(index => BitConverter.ToInt64(received, 8 * index))).IsSequenceEqualTo(Enumerable.Range(0, 1000).Select(static index => (long)index));
 		await Assert.That(held).IsLessThanOrEqualTo(2 * TlsEngineBase.MaxPlaintextRecordSize);
 		await Assert.That(pool.HeldBytes).IsEqualTo(0L);
 		await Assert.That(pool.ReturnedDirty).IsEqualTo(0);
@@ -1377,7 +1376,7 @@ public class TransportHandshakeTests : DtlsTestBase
 			await Assert.That(error).IsNull();
 			await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 			await Assert.That(readError).IsNull();
-			await Assert.That(atClient).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(atClient).IsSequenceEqualTo("pong"u8.ToArray());
 		}
 		finally
 		{
@@ -1397,7 +1396,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.TlsPipe13, ClientOptionsWithCertificate(clientCertificate, TestProtocol.TlsPipe13), ServerOptionsTrusting(clientCertificate, required: false), cancellationToken);
-		TlsPipe server = transports.Server.Pipe ?? throw new InvalidOperationException("No pipe.");
+		TlsPipe server = transports.Server.GetConnection<TlsPipe>();
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(60), cancellationToken);
 		// The client sends 512 KiB, more than the read-ahead, before it reads the CertificateRequest, which it answers once the server took all of it.
 		byte[] data = new byte[TlsEngineBase.MaxPlaintextRecordSize];
@@ -1457,7 +1456,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		}
 		else
 		{
-			(transport.Pipe ?? throw new InvalidOperationException("No TLS transport.")).BlockPool = pool;
+			transport.GetConnection<TlsPipe>().BlockPool = pool;
 		}
 
 		return pool;
@@ -1513,7 +1512,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	[Test]
 	[Covers("9846-6.2-2")]
 	[MatrixDataSource]
-	public async Task ValidatorThatFailsAfterTheHandshake_ReachesTheClientAsInternalError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13, TestProtocol.TlsPipe13)] TestProtocol protocol, [Matrix(false, true)] bool cryptographic, CancellationToken cancellationToken)
+	public async Task ValidatorThatFailsAfterTheHandshake_ReachesTheClientAsInternalError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13, TestProtocol.TlsPipe13)] TestProtocol protocol, [Matrix] bool cryptographic, CancellationToken cancellationToken)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: false);
@@ -1523,7 +1522,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 
 		// A TLS client answers the CertificateRequest as it reads, which a DtlsTransport does in the background.
-		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		Exception? serverError = await ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(timeout.Token));
 		Exception? clientError = await clientReceive;
 
@@ -1578,7 +1577,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		time.Arm();
 
 		// A TLS client answers the CertificateRequest as it reads, which a DtlsTransport does in the background.
-		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		Exception? serverError = await ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(timeout.Token));
 		Exception? clientError = await clientReceive;
 
@@ -1710,8 +1709,8 @@ public class TransportHandshakeTests : DtlsTestBase
 		// RFC 9846, Section 6.1: "If a user cancels an operation after the handshake is complete, just closing the connection by sending a "close_notify" is more appropriate."
 		// The session, which waits for the answer or for its validation, cannot go on without them, so the server closes the connection with close_notify alone before the negotiation returns, the validator stops, and the client reads the end of the data at once; what the server is asked from then on throws, rather than meet a suspension that no one resolves, and the same in both protocols.
 		await Assert.That(error is OperationCanceledException).IsTrue();
-		await Assert.That(string.Join(", ", sentBeforeTheNegotiationReturned)).IsEqualTo(CloseNotifySent.ToString());
-		await Assert.That(string.Join(", ", sent)).IsEqualTo(CloseNotifySent.ToString());
+		await Assert.That(sentBeforeTheNegotiationReturned).IsSequenceEqualTo([CloseNotifySent]);
+		await Assert.That(sent).IsSequenceEqualTo([CloseNotifySent]);
 		await Assert.That(end).IsEqualTo(-1);
 		await Assert.That(read?.Message).IsEqualTo("The client certificate negotiation was given up, which closed the connection.");
 		await Assert.That(write?.Message).IsEqualTo(read?.Message);
@@ -1771,7 +1770,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		await giveUp.CancelAsync();
 		bool returnedWhileHeld = negotiation.IsCompleted;
 		serverSide.ReleaseSends();
-		Exception? error = await ProtocolTransports.CaptureAsync(negotiation.AsTask()).WaitAsync(timeout.Token);
+		Exception? error = await ProtocolTransports.CaptureAsync(negotiation).WaitAsync(timeout.Token);
 		TlsAlert[] sentBeforeTheNegotiationReturned = [.. sent];
 		await send;
 		byte[] buffer = new byte[16];
@@ -1781,7 +1780,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		// The close_notify that the cancellation asks for goes out after the datagram that the transport holds, so the negotiation returns only once the datagram went and the close_notify was sealed.
 		await Assert.That(error is OperationCanceledException).IsTrue();
 		await Assert.That(returnedWhileHeld).IsFalse();
-		await Assert.That(string.Join(", ", sentBeforeTheNegotiationReturned)).IsEqualTo(CloseNotifySent.ToString());
+		await Assert.That(sentBeforeTheNegotiationReturned).IsSequenceEqualTo([CloseNotifySent]);
 		await Assert.That(held).IsEqualTo(4);
 		await Assert.That(end).IsEqualTo(-1);
 	}
@@ -1813,7 +1812,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		// The client stops reading: the transport takes nothing more, and application data waits ahead of the close_notify that the cancellation asks for.
 		transports.Server.HangSends();
 		byte[] data = new byte[protocol.IsStream ? 256 * 1024 : 100];
-		Task<Exception?> send = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(data, CancellationToken.None).AsTask());
+		Task<Exception?> send = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(data, CancellationToken.None));
 		await Task.Delay(200, timeout.Token);
 		bool sendPending = !send.IsCompleted;
 
@@ -1852,7 +1851,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		// The server waits for an answer that is lost, as datagrams may be.
 		clientSide.DropSends();
 		int sentBefore = recorder.Sent.Length;
-		Task<Exception?> negotiation = ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(giveUp.Token).AsTask());
+		Task<Exception?> negotiation = ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(giveUp.Token));
 		while (recorder.Sent.Length == sentBefore)
 		{
 			await Task.Delay(10, timeout.Token);
@@ -1868,7 +1867,7 @@ public class TransportHandshakeTests : DtlsTestBase
 			giveUp.Cancel();
 		});
 		Exception? error = await negotiation.WaitAsync(timeout.Token);
-		Exception? atClient = await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? atClient = await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token));
 
 		// RFC 9846, Section 6.2: the failure of the session that the close met is no datagram lost: the close, best effort, sends the alert that the session queued in place of close_notify, which the failed session seals no more, and the negotiation throws its caller's cancellation, which ended it.
 		await Assert.That(error is OperationCanceledException).IsTrue();
@@ -1903,8 +1902,8 @@ public class TransportHandshakeTests : DtlsTestBase
 		await Assert.That(error is OperationCanceledException).IsTrue();
 		await Assert.That(requested).IsFalse();
 		await Assert.That(sent).IsEmpty();
-		await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(atClient).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atServer).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(atClient).IsSequenceEqualTo("pong"u8.ToArray());
 		await Assert.That(next).IsNull();
 		await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 	}
@@ -1942,12 +1941,12 @@ public class TransportHandshakeTests : DtlsTestBase
 			byte[] atClient = await (clientRead ?? transports.Client.ReceiveAsync(timeout.Token)).WaitAsync(timeout.Token);
 			await Assert.That(error).IsNull();
 			await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
-			await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-			await Assert.That(atClient).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(atServer).IsSequenceEqualTo("ping"u8.ToArray());
+			await Assert.That(atClient).IsSequenceEqualTo("pong"u8.ToArray());
 			return;
 		}
 
-		Exception? sending = await ProtocolTransports.CaptureAsync(transports.Server.SendAsync("pong"u8.ToArray(), timeout.Token).AsTask());
+		Exception? sending = await ProtocolTransports.CaptureAsync(transports.Server.SendAsync("pong"u8.ToArray(), timeout.Token));
 		Exception? receiving = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(timeout.Token));
 		Exception? atPeer = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(timeout.Token));
 
@@ -1995,7 +1994,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		// The failure of the session sends its alert, as every other does, here the close_notify that the last record takes, which a TLS client reads as the end of the data, as DtlsTransport sends it under its gate.
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(alertWentOut).IsTrue();
-		await Assert.That(string.Join(", ", sent)).IsEqualTo(CloseNotifySent.ToString());
+		await Assert.That(sent).IsSequenceEqualTo([CloseNotifySent]);
 		await Assert.That(end).IsEqualTo(-1);
 	}
 
@@ -2036,7 +2035,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		// No answer can come once the reading ended, so the negotiation throws what ended it, and closes the connection as any other way out once the request entered the session does: with close_notify, which the client reads as the end of the data, before the negotiation returns, and the session ends, so that what the server is asked from then on throws.
 		await Assert.That(error).IsTypeOf<IOException>();
 		await Assert.That(outstanding).IsFalse();
-		await Assert.That(string.Join(", ", sentBeforeTheNegotiationReturned)).IsEqualTo(CloseNotifySent.ToString());
+		await Assert.That(sentBeforeTheNegotiationReturned).IsSequenceEqualTo([CloseNotifySent]);
 		await Assert.That(end).IsEqualTo(-1);
 		await Assert.That(write?.Message).IsEqualTo("The client certificate negotiation was given up, which closed the connection.");
 	}
@@ -2113,7 +2112,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		TlsAlert[] sentBeforeTheNegotiationReturned = [.. sent];
 		bool outstanding = true;
 		transports.Server.WithCore(core => outstanding = core.IsClientAuthenticationOutstanding);
-		Exception? write = await ProtocolTransports.CaptureAsync(transports.Server.SendAsync("pong"u8.ToArray(), timeout.Token).AsTask());
+		Exception? write = await ProtocolTransports.CaptureAsync(transports.Server.SendAsync("pong"u8.ToArray(), timeout.Token));
 		Exception? shutdown = await ProtocolTransports.CaptureAsync(transports.Server.ShutdownAsync(timeout.Token));
 		Exception? again = await ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(timeout.Token));
 
@@ -2138,7 +2137,7 @@ public class TransportHandshakeTests : DtlsTestBase
 
 				break;
 			default:
-				await Assert.That(string.Join(", ", sentBeforeTheNegotiationReturned)).IsEqualTo(CloseNotifySent.ToString());
+				await Assert.That(sentBeforeTheNegotiationReturned).IsSequenceEqualTo([CloseNotifySent]);
 				await Assert.That(outstanding).IsFalse();
 				await Assert.That(dataEnded).IsEqualTo(-1);
 				await Assert.That(error?.Message).IsEqualTo("The DTLS connection closed before the client certificate negotiation completed.");
@@ -2155,7 +2154,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsEngineOptions options = new() { TimeProvider = new ManualTimeProvider() };
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.Dtls13, ClientOptionsWithCertificate(clientCertificate, TestProtocol.Dtls13), ServerOptionsTrusting(clientCertificate, required: false), cancellationToken, options);
-		DtlsTransport server = transports.Server.Dtls ?? throw new InvalidOperationException("The server is not DTLS.");
+		DtlsTransport server = transports.Server.GetConnection<DtlsTransport>();
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		(Task<Exception?> negotiation, Task<Exception?> receive) = await StartNegotiationThatWaitsForTheReceiveLoopAsync(transports, timeout.Token);
 		// Disposing holds at its close_notify, before it stops the inbound pump and the negotiation's wait, as when the inner transport takes its time; the inner transport fails meanwhile, which ends the inbound pump.
@@ -2177,7 +2176,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	/// </summary>
 	private static async Task<(Task<Exception?> Negotiation, Task<Exception?> Receive)> StartNegotiationThatWaitsForTheReceiveLoopAsync(ProtocolTransports transports, CancellationToken cancellationToken)
 	{
-		DtlsTransport server = transports.Server.Dtls ?? throw new InvalidOperationException("The server is not DTLS.");
+		DtlsTransport server = transports.Server.GetConnection<DtlsTransport>();
 		transports.Client.DropSends();
 		int sentBefore = transports.Server.Sent.Length;
 		Task<Exception?> negotiation = ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(cancellationToken));
@@ -2187,7 +2186,7 @@ public class TransportHandshakeTests : DtlsTestBase
 			await Task.Delay(10, cancellationToken);
 		}
 
-		return (negotiation, ProtocolTransports.CaptureAsync(server.ReceiveAsync(new byte[16], cancellationToken).AsTask()));
+		return (negotiation, ProtocolTransports.CaptureAsync(server.ReceiveAsync(new byte[16], cancellationToken)));
 	}
 
 	private static TlsAlert CloseNotifySent => new(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false);
@@ -2312,7 +2311,7 @@ public class TransportHandshakeTests : DtlsTestBase
 	[Covers("9846-6.1-7")]
 	[Covers("9846-6.1-9")]
 	[MatrixDataSource]
-	public async Task ShutdownOrDisposing_EndsThePeersDataWithCloseNotify([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13, TestProtocol.TlsPipe12, TestProtocol.TlsPipe13)] TestProtocol protocol, [Matrix(false, true)] bool dispose, CancellationToken cancellationToken)
+	public async Task ShutdownOrDisposing_EndsThePeersDataWithCloseNotify([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13, TestProtocol.TlsPipe12, TestProtocol.TlsPipe13)] TestProtocol protocol, [Matrix] bool dispose, CancellationToken cancellationToken)
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(5), cancellationToken);
@@ -2592,8 +2591,8 @@ public class TransportHandshakeTests : DtlsTestBase
 
 		// RFC 9846, Appendix F.1.4: the transport erases the exporter's secrets once the application has its keys, and the connection goes on.
 		await Assert.That(clientKeys).Any(static value => value is not 0);
-		await Assert.That(Convert.ToHexString(clientKeys)).IsEqualTo(Convert.ToHexString(serverKeys));
-		await Assert.That(Convert.ToHexString(otherContext)).IsNotEqualTo(Convert.ToHexString(clientKeys));
+		await Assert.That(clientKeys).IsSequenceEqualTo(serverKeys);
+		await Assert.That(otherContext.AsSpan().SequenceEqual(clientKeys)).IsFalse();
 		await Assert.That(transports.Client.IsKeyingMaterialExportComplete).IsTrue();
 		await Assert.That(erased).IsTrue();
 		await Assert.That(() => transports.Client.ExportKeyingMaterial("EXTRACTOR-dtls_srtp"u8, new byte[60])).Throws<InvalidOperationException>();

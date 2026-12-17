@@ -1,6 +1,5 @@
 using Tls.Crypto;
 using Tls.Engine;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -49,7 +48,7 @@ public class SessionCacheTests
 		int[] found = [.. Enumerable.Range(0, added).Where(index => cache.Find(Id(index), time.GetUtcNow()) is not null)];
 
 		await Assert.That(cache.Count).IsEqualTo(capacity);
-		await Assert.That(found).IsEquivalentTo(Enumerable.Range(added - capacity, capacity), EqualityComparer<int>.Default, CollectionOrdering.Matching);
+		await Assert.That(found).IsSequenceEqualTo(Enumerable.Range(added - capacity, capacity));
 	}
 
 	[Test]

@@ -23,7 +23,7 @@ public class LocalEcdsaKeyTests
 	[Covers("9325-4.2-4")]
 	[Covers("9846-C.3-1")]
 	[MatrixDataSource]
-	public async Task CryptoBaseKey_SignsWithANewNonceEachTime([Matrix(256, 384, 521)] int curve, [Matrix(false, true)] bool rawPublicKey)
+	public async Task CryptoBaseKey_SignsWithANewNonceEachTime([Matrix(256, 384, 521)] int curve, [Matrix] bool rawPublicKey)
 	{
 		(ECCurve named, Type expected, SignatureScheme scheme, HashAlgorithmName hash) = curve switch
 		{
@@ -54,7 +54,7 @@ public class LocalEcdsaKeyTests
 		await Assert.That(key.Key).IsSameReferenceAs(privateKey);
 		await Assert.That(key.Key.GetType()).IsEqualTo(expected);
 		// Fresh nonce randomness makes two signatures of the same content differ; deterministic ECDSA would repeat them.
-		await Assert.That(Convert.ToHexString(second)).IsNotEqualTo(Convert.ToHexString(first));
+		await Assert.That(second.AsSpan().SequenceEqual(first)).IsFalse();
 		// The platform and peer verifiers both accept the ANSI X9.62 DER encoding (RFC 8422, Section 5.10).
 		foreach (byte[] signature in (byte[][])[first, second])
 		{

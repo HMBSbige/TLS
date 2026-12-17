@@ -46,12 +46,12 @@ public class Rfc5246PremasterSecretTests : DtlsTestBase
 		peers.Handshake();
 		byte[] exported = new byte[32];
 		peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, exported);
-		byte[] expected = Rfc5705ExporterTests.ExpectedExport(peers, HashAlgorithmName.SHA256, whileHeld ?? [], "EXPORTER-Test-Label"u8.ToArray(), null, exported.Length);
+		byte[] expected = Rfc5705ExporterTests.ExpectedExport(peers, HashAlgorithmName.SHA256, whileHeld ?? [], "EXPORTER-Test-Label"u8, null, exported.Length);
 
 		// The buffer held the premaster secret, the ECDH shared secret itself for an ECDHE suite (RFC 8422, Section 5.10), from which an oracle of RFC 7627 and RFC 5705 gives the exporter of the connection.
 		// 5246-8.1-C1 calls for erasing the premaster secret after master secret derivation, so the original buffer contains only zeros by Finished.
 		await Assert.That(whileHeld).IsNotNull().And.Any(static value => value is not 0);
-		await Assert.That(Convert.ToHexString(exported)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(exported).IsSequenceEqualTo(expected);
 		await Assert.That(zeroedAtFinished).IsTrue();
 		await Assert.That(SharedSecret12Of(context)).IsNull();
 	}
@@ -123,7 +123,7 @@ public class Rfc5246PremasterSecretTests : DtlsTestBase
 
 		// 5246-8.1-C1: the master secret derives from the premaster secret, and the array that held the premaster secret is all zeros once the derivation returns.
 		await Assert.That(whileHeld).Any(static value => value is not 0);
-		await Assert.That(Convert.ToHexString(context.MasterSecret12 ?? [])).IsEqualTo(Convert.ToHexString(expectedMaster));
+		await Assert.That(context.MasterSecret12).IsSequenceEqualTo(expectedMaster);
 		await Assert.That(zeroedOnReturn).IsTrue();
 	}
 }

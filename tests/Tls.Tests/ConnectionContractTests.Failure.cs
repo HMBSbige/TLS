@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -47,23 +46,23 @@ public partial class ConnectionContractTests
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 		await transports.AssertRoundTripAsync(timeout.Token);
-		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		bool clientWaited = !clientReceive.IsCompleted;
 
 		await transports.Client.SendAsync("before"u8.ToArray(), timeout.Token);
 		// An application_data record whose ciphertext the server's keys cannot open.
 		await transports.Client.SendRawAsync([(byte)ContentType.ApplicationData, 3, 3, 0, 32, .. RandomNumberGenerator.GetBytes(32)], timeout.Token);
 		byte[] before = await transports.Server.ReceiveAsync(timeout.Token);
-		Exception? failure = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? failure = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token));
 		List<Exception?> later =
 		[
-			await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask()),
-			await ProtocolTransports.CaptureAsync(transports.Server.SendAsync("after"u8.ToArray(), timeout.Token).AsTask()),
+			await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token)),
+			await ProtocolTransports.CaptureAsync(transports.Server.SendAsync("after"u8.ToArray(), timeout.Token)),
 			await ProtocolTransports.CaptureAsync(transports.Server.ShutdownAsync(timeout.Token))
 		];
 		Exception? atClient = await clientReceive.WaitAsync(timeout.Token);
 
-		await Assert.That(before).IsEquivalentTo("before"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(before).IsSequenceEqualTo("before"u8.ToArray());
 		await Assert.That((failure as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.BadRecordMac);
 		await Assert.That(later.All(error => ReferenceEquals(error, failure))).IsTrue();
 		await Assert.That(clientWaited).IsTrue();
@@ -127,7 +126,7 @@ public partial class ConnectionContractTests
 
 		(Exception? client, Exception? server) = await transports.TryHandshakeAsync(timeout.Token);
 		// A client of 1.3 finishes before the server's verdict, which reaches it with its next receive.
-		Exception? clientFailure = client ?? await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? clientFailure = client ?? await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 
 		await Assert.That(server).IsTypeOf<AuthenticationException>();
 		await Assert.That(ConformanceHandshake.AlertOf(clientFailure)).IsNotNull();
@@ -150,7 +149,7 @@ public partial class ConnectionContractTests
 		byte[] after = await clientReceive.WaitAsync(timeout.Token);
 
 		await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
-		await Assert.That(after).IsEquivalentTo("after"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(after).IsSequenceEqualTo("after"u8.ToArray());
 	}
 
 	[Test]
@@ -163,7 +162,7 @@ public partial class ConnectionContractTests
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(Cert, protocol), ServerOptionsTrusting(other, required: false), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 		await transports.AssertRoundTripAsync(timeout.Token);
-		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> clientReceive = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 
 		Exception? negotiation = await ProtocolTransports.CaptureAsync(transports.Server.NegotiateClientCertificateAsync(timeout.Token));
 		Exception? atClient = await clientReceive.WaitAsync(timeout.Token);
@@ -192,7 +191,7 @@ public partial class ConnectionContractTests
 		transports.Server.ExportKeyingMaterial("EXPERIMENTAL other"u8, otherLabel);
 		transports.Server.ExportKeyingMaterial("EXPERIMENTAL contract"u8, "context"u8, withContext);
 
-		await Assert.That(atClient).IsEquivalentTo(atServer, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atClient).IsSequenceEqualTo(atServer);
 		await Assert.That(atServer.AsSpan().SequenceEqual(otherLabel)).IsFalse();
 		await Assert.That(atServer.AsSpan().SequenceEqual(withContext)).IsFalse();
 		await Assert.That(atServer.AsSpan().ContainsAnyExcept((byte)0)).IsTrue();
@@ -238,8 +237,8 @@ public partial class ConnectionContractTests
 		await transports.AssertRoundTripAsync(timeout.Token);
 		transports.Client.FailSends();
 
-		Exception? first = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("lost"u8.ToArray(), timeout.Token).AsTask());
-		Exception? later = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("later"u8.ToArray(), timeout.Token).AsTask());
+		Exception? first = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("lost"u8.ToArray(), timeout.Token));
+		Exception? later = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("later"u8.ToArray(), timeout.Token));
 
 		await Assert.That(first).IsAssignableTo<IOException>();
 		await Assert.That(later).IsAssignableTo<IOException>();
@@ -254,13 +253,13 @@ public partial class ConnectionContractTests
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 		await transports.AssertRoundTripAsync(timeout.Token);
 		SocketException failure = new((int)SocketError.NetworkDown);
-		Task<Exception?> pending = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> pending = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		bool waited = !pending.IsCompleted;
 
 		transports.Client.FailInnerTransport(failure);
 		Exception? receive = await pending.WaitAsync(timeout.Token);
-		Exception? receiveAgain = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
-		Exception? send = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
+		Exception? receiveAgain = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
+		Exception? send = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token));
 
 		// A failure of the inner transport is one of the connection: an IOException with the transport's exception inside.
 		await Assert.That(waited).IsTrue();

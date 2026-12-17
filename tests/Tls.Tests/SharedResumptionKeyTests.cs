@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -92,9 +91,9 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		List<(HandshakeType Type, byte[] Body)> issued = HandshakeEdits.RecordMessages(server);
 		new SessionPump(client, server).Handshake();
 
-		await Assert.That(string.Join(",", KeyNames(firstIssued, protocol))).IsEqualTo(Convert.ToHexString(current.Name.Span));
+		await Assert.That(KeyNames(firstIssued, protocol).Single()).IsEqualTo(Convert.ToHexString(current.Name.Span));
 		await Assert.That(client.IsResumed).IsTrue();
-		await Assert.That(string.Join(",", KeyNames(issued, protocol))).IsEqualTo(Convert.ToHexString(next.Name.Span));
+		await Assert.That(KeyNames(issued, protocol).Single()).IsEqualTo(Convert.ToHexString(next.Name.Span));
 	}
 
 	[Test]
@@ -286,8 +285,9 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		// Once the clock works, the update takes effect, and the timer destroys the key in time.
 		await Assert.That(countAfter).IsEqualTo(countBefore);
 		await Assert.That(server.IsResumed).IsEqualTo(timer is "sets");
-		await Assert.That(string.Join(",", KeyNames(issued, protocol))).IsEqualTo(timer is "sets" ? Convert.ToHexString(held.Name.Span) : "");
-		await Assert.That(string.Join(",", KeyNames(issuedOnceItWorks, protocol))).IsEqualTo(Convert.ToHexString(given.Name.Span));
+		string[] expected = timer is "sets" ? [Convert.ToHexString(held.Name.Span)] : [];
+		await Assert.That(KeyNames(issued, protocol)).IsSequenceEqualTo(expected);
+		await Assert.That(KeyNames(issuedOnceItWorks, protocol).Single()).IsEqualTo(Convert.ToHexString(given.Name.Span));
 		await Assert.That(ring.Count).IsEqualTo(0);
 
 		void Fail(bool fails)
@@ -326,7 +326,7 @@ public class SharedResumptionKeyTests : DtlsTestBase
 
 		await Assert.That(server.IsResumed).IsFalse();
 		await Assert.That(ring.Count).IsEqualTo(1);
-		await Assert.That(string.Join(",", KeyNames(issued, protocol))).IsEqualTo(Convert.ToHexString(replacement.Name.Span));
+		await Assert.That(KeyNames(issued, protocol).Single()).IsEqualTo(Convert.ToHexString(replacement.Name.Span));
 	}
 
 	[Test]
@@ -468,7 +468,7 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		using AesGcm gcm = new(key, 16);
 		gcm.Decrypt(ticket.AsSpan(18, 12), ticket.AsSpan(30, state.Length), ticket.AsSpan(30 + state.Length), state, associatedData);
 
-		await Assert.That(ticket.AsMemory(2, 16)).IsEquivalentTo(name, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(ticket.AsMemory(2, 16)).IsSequenceEqualTo(name);
 		// The state starts with its format, 6.
 		await Assert.That(state[0]).IsEqualTo((byte)6);
 	}
@@ -494,7 +494,7 @@ public class SharedResumptionKeyTests : DtlsTestBase
 
 		// RFC 5077, Section 4: "The key_name should be randomly generated to avoid collisions between servers", both for generated keys and for the keys that contexts make for themselves.
 		await Assert.That(generated.Name.Length).IsEqualTo(16);
-		await Assert.That(generated.Name.ToArray()).IsNotEquivalentTo(other.Name.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(generated.Name.Span.SequenceEqual(other.Name.Span)).IsFalse();
 		await Assert.That(sharedName).IsEqualTo(Convert.ToHexString(generated.Name.Span));
 		await Assert.That(firstOwnName).IsNotEqualTo(secondOwnName);
 	}

@@ -26,15 +26,10 @@ public sealed class CertificateChainConformanceTests : IDisposable
 	[Covers("5246-7.4.2-14")]
 	[Covers("7925-4.4.4-2")]
 	[Covers("7925-4.4.4-4")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task ChainOfThreeIntermediates_GoesInOrderAndValidates(TestProtocol protocol, bool fromClient)
+	[MatrixDataSource]
+	public async Task ChainOfThreeIntermediates_GoesInOrderAndValidates(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix] bool fromClient)
 	{
 		(X509Certificate2 root, X509Certificate2 leaf, X509Certificate2[] intermediates) = CreateChain();
 		X509Certificate2 otherLeaf = Own(TestCertificateFactory.CreateEcdsaSelfSigned());
@@ -69,10 +64,17 @@ public sealed class CertificateChainConformanceTests : IDisposable
 		TlsEngineBase receiver = fromClient ? peers.Server : peers.Client;
 		Certificate validated = receiver.GetRemoteCertificate() ?? throw new InvalidOperationException("No peer certificate.");
 		await Assert.That(validated.Thumbprint).IsEqualTo(leaf.Thumbprint);
-		string expected = string.Join(",", new[] { leaf, intermediates[2], intermediates[1], intermediates[0] }.Select(static certificate => Convert.ToHexString(certificate.RawData)));
-		await Assert.That(string.Join(",", sent.Select(Convert.ToHexString))).IsEqualTo(expected);
 		// The receiver gives every certificate it got, the leaf first, as CertificateValidationContext.PresentedCertificates takes them.
-		await Assert.That(string.Join(",", receiver.GetRemoteCertificates()?.Select(static certificate => Convert.ToHexString(certificate.Encoded.Span)) ?? [])).IsEqualTo(expected);
+		IReadOnlyList<Certificate> received = receiver.GetRemoteCertificates() ?? throw new InvalidOperationException("No peer certificate chain.");
+		X509Certificate2[] expected = [leaf, intermediates[2], intermediates[1], intermediates[0]];
+		await Assert.That(sent).Count().IsEqualTo(expected.Length);
+		await Assert.That(received).Count().IsEqualTo(expected.Length);
+		for (int i = 0; i < expected.Length; ++i)
+		{
+			byte[] encoded = expected[i].RawData;
+			await Assert.That(sent[i]).IsSequenceEqualTo(encoded);
+			await Assert.That(received[i].Encoded).IsSequenceEqualTo(encoded);
+		}
 	}
 
 	[Test]
@@ -105,13 +107,13 @@ public sealed class CertificateChainConformanceTests : IDisposable
 		X509Certificate2 issuer = root;
 		X509SignatureGenerator signer = X509SignatureGenerator.CreateForECDsa(rootKey);
 		X509Certificate2[] intermediates = new X509Certificate2[3];
-		for (int i = 0; i < 3; ++i)
+		for (int i = 0; i < intermediates.Length; ++i)
 		{
-			AsymmetricAlgorithm key = Own<AsymmetricAlgorithm>(i is 1 ? RSA.Create(2048) : ECDsa.Create(ECCurve.NamedCurves.nistP256));
-			PublicKey publicKey = key is RSA rsa ? new PublicKey(rsa) : new PublicKey((ECDsa)key);
-			intermediates[i] = Own(TestCertificateFactory.Create($"CN=Conformance Intermediate {i + 1} {unique}", publicKey, issuer.SubjectName, signer));
-			issuer = intermediates[i];
-			signer = key is RSA rsaSigner ? X509SignatureGenerator.CreateForRSA(rsaSigner, RSASignaturePadding.Pkcs1) : X509SignatureGenerator.CreateForECDsa((ECDsa)key);
+			X509SignatureGenerator next = i is 1
+				? X509SignatureGenerator.CreateForRSA(Own(RSA.Create(2048)), RSASignaturePadding.Pkcs1)
+				: X509SignatureGenerator.CreateForECDsa(Own(ECDsa.Create(ECCurve.NamedCurves.nistP256)));
+			issuer = intermediates[i] = Own(TestCertificateFactory.Create($"CN=Conformance Intermediate {i + 1} {unique}", next.PublicKey, issuer.SubjectName, signer));
+			signer = next;
 		}
 
 		ECDsa leafKey = Own(ECDsa.Create(ECCurve.NamedCurves.nistP256));

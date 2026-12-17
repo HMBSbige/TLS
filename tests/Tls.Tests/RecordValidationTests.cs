@@ -4,7 +4,6 @@ using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 
 namespace Tls.Tests;
@@ -16,7 +15,7 @@ public class RecordValidationTests : DtlsTestBase
 	[Covers("6347-4.1.2.7-3")]
 	[Covers("9846-5.4-4")]
 	[MatrixDataSource]
-	public async Task EmptyHandshakeOrAlertRecord_EndsTheSessionWithUnexpectedMessage([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool alert)
+	public async Task EmptyHandshakeOrAlertRecord_EndsTheSessionWithUnexpectedMessage([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool alert)
 	{
 		using ProtocolPeers peers = Connect(protocol);
 		byte[] record = peers.Client.Core.ProtectRecord(alert ? ContentType.Alert : ContentType.Handshake, []);
@@ -197,7 +196,7 @@ public class RecordValidationTests : DtlsTestBase
 		byte[] message = new byte[64];
 
 		server.Read(datagram, message, out int consumed, out int first);
-		await Assert.That(message.AsMemory(0, first)).IsEquivalentTo("one"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(message.AsMemory(0, first)).IsSequenceEqualTo("one"u8.ToArray());
 
 		// RFC 9147, Section 4: after a record of another association, the rest of the datagram is not processed.
 		TlsEngineStatus rest = server.Read(datagram.AsSpan(consumed), message, out int restConsumed, out _);
@@ -300,7 +299,7 @@ public class RecordValidationTests : DtlsTestBase
 
 		// 9846-6.1-1: "Any data received after a closure alert has been received MUST be ignored": TLS records come in order, so what the client sent before its close_notify is read, and what follows it is neither read nor opened, so it neither delivers data nor fails the connection.
 		await Assert.That(first).IsEqualTo(TlsEngineStatus.Complete);
-		await Assert.That(read).IsEquivalentTo("before"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(read).IsSequenceEqualTo("before"u8.ToArray());
 		await Assert.That(closed).IsEqualTo(TlsEngineStatus.Closed);
 		await Assert.That(again).IsEqualTo(TlsEngineStatus.Closed);
 		await Assert.That(afterClosure.Length + afterAgain.Length).IsEqualTo(0);
@@ -549,7 +548,7 @@ public class RecordValidationTests : DtlsTestBase
 		}
 
 		// RFC 9147, Section 5.10: the alert may have been lost, so the repeated record gets it again, though not more than once per 100 ms.
-		await Assert.That(string.Join(",", alerts)).IsEqualTo("1,0,1");
+		await Assert.That(alerts).IsSequenceEqualTo([1, 0, 1]);
 	}
 
 	[Test]

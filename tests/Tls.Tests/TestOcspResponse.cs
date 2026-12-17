@@ -141,7 +141,7 @@ internal sealed record TestOcspResponse
 				{
 					foreach (X509Certificate2 included in Certificates)
 					{
-						writer.WriteEncodedValue(included.RawData);
+						writer.WriteEncodedValue(included.RawDataMemory.Span);
 					}
 				}
 			}

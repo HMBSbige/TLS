@@ -28,7 +28,7 @@ internal static class TestCertificateFactory
 	/// </summary>
 	public static X509Certificate2 WithPrivateKey(X509Certificate2 certificate, AsymmetricAlgorithm key)
 	{
-		X509Certificate2 publicOnly = X509CertificateLoader.LoadCertificate(certificate.RawData);
+		X509Certificate2 publicOnly = X509CertificateLoader.LoadCertificate(certificate.RawDataMemory.Span);
 		PrivateKeys.Add(publicOnly, key.ExportPkcs8PrivateKey());
 		return publicOnly;
 	}
@@ -47,15 +47,8 @@ internal static class TestCertificateFactory
 			return certificate.GetECDsaPrivateKey();
 		}
 
-		if (certificate.GetECDsaPublicKey() is not { } publicKey)
-		{
-			return null;
-		}
-
-		publicKey.Dispose();
-		ECDsa key = ECDsa.Create();
-		key.ImportPkcs8PrivateKey(pkcs8, out _);
-		return key;
+		using ECDsa? publicKey = certificate.GetECDsaPublicKey();
+		return publicKey is null ? null : ImportPrivateKey(ECDsa.Create(), pkcs8);
 	}
 
 	/// <summary>The private key of <paramref name="certificate" /> as GetRSAPrivateKey gives it, from the factory or else the platform; null for none.</summary>
@@ -66,15 +59,22 @@ internal static class TestCertificateFactory
 			return certificate.GetRSAPrivateKey();
 		}
 
-		if (certificate.GetRSAPublicKey() is not { } publicKey)
-		{
-			return null;
-		}
+		using RSA? publicKey = certificate.GetRSAPublicKey();
+		return publicKey is null ? null : ImportPrivateKey(RSA.Create(), pkcs8);
+	}
 
-		publicKey.Dispose();
-		RSA key = RSA.Create();
-		key.ImportPkcs8PrivateKey(pkcs8, out _);
-		return key;
+	public static T ImportPrivateKey<T>(T key, ReadOnlySpan<byte> pkcs8) where T : AsymmetricAlgorithm
+	{
+		try
+		{
+			key.ImportPkcs8PrivateKey(pkcs8, out _);
+			return key;
+		}
+		catch
+		{
+			key.Dispose();
+			throw;
+		}
 	}
 
 	public static X509Certificate2 CreateEcdsaSelfSigned()
@@ -113,10 +113,10 @@ internal static class TestCertificateFactory
 		return CreateSelfSigned(request, key, TimeSpan.FromDays(1));
 	}
 
-	/// <summary>A self-signed localhost certificate for a new P-256 or RSA key, with a critical key usage extension of <paramref name="usages" />.</summary>
-	public static X509Certificate2 CreateSelfSignedWithKeyUsage(X509KeyUsageFlags usages, bool rsa)
+	/// <summary>A self-signed localhost certificate (RSA for key encipherment, P-256 otherwise) with a critical key usage extension of <paramref name="usages" />.</summary>
+	public static X509Certificate2 CreateSelfSignedWithKeyUsage(X509KeyUsageFlags usages)
 	{
-		using AsymmetricAlgorithm key = rsa ? RSA.Create(2048) : ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		using AsymmetricAlgorithm key = usages.HasFlag(X509KeyUsageFlags.KeyEncipherment) ? RSA.Create(2048) : ECDsa.Create(ECCurve.NamedCurves.nistP256);
 		CertificateRequest request = key is RSA rsaKey ? new CertificateRequest("CN=localhost", rsaKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1) : new CertificateRequest("CN=localhost", (ECDsa)key, HashAlgorithmName.SHA256);
 		request.CertificateExtensions.Add(LocalhostName());
 		request.CertificateExtensions.Add(new X509KeyUsageExtension(usages, true));

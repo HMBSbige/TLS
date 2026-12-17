@@ -63,11 +63,10 @@ public class Rfc8422NistCurveHandshakeTests : DtlsTestBase
 
 	[Test]
 	[Covers("8422-2.1-2")]
-	[Arguments(TestProtocol.Tls12, "signature")]
-	[Arguments(TestProtocol.Tls12, "point")]
-	[Arguments(TestProtocol.Dtls12, "signature")]
-	[Arguments(TestProtocol.Dtls12, "point")]
-	public async Task ServerKeyExchangeOf12WithAnEcdsaSignatureThatDoesNotVerify_IsRefusedWithDecryptError(TestProtocol protocol, string change)
+	[MatrixDataSource]
+	public async Task ServerKeyExchangeOf12WithAnEcdsaSignatureThatDoesNotVerify_IsRefusedWithDecryptError(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
+		[Matrix("signature", "point")] string change)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
@@ -99,15 +98,8 @@ public class Rfc8422NistCurveHandshakeTests : DtlsTestBase
 
 	[Test]
 	[Covers("9325-4.5-2")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task Secp192r1OfAClient_IsNeverSelected(TestProtocol protocol, bool alone)
+	[MatrixDataSource]
+	public async Task Secp192r1OfAClient_IsNeverSelected([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool alone)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];

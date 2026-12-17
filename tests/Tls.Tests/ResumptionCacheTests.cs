@@ -1,6 +1,5 @@
 using Tls.Crypto;
 using Tls.Engine;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -105,7 +104,7 @@ public class ResumptionCacheTests
 
 		// The cache stays bounded however many tickets a server sends: the two oldest go, with their secrets.
 		await Assert.That(cached).IsEqualTo(8);
-		await Assert.That(taken).IsEquivalentTo(tickets.Skip(2).Reverse(), EqualityComparer<ClientTicket>.Default, CollectionOrdering.Matching);
+		await Assert.That(taken).IsSequenceEqualTo(tickets.Skip(2).Reverse());
 		await Assert.That(IsCleared(tickets[0]) && IsCleared(tickets[1])).IsTrue();
 		await Assert.That(taken).DoesNotContain(IsCleared);
 	}

@@ -5,7 +5,6 @@ using CryptoBase.SM2;
 using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Net.Security;
-using System.Numerics;
 using System.Text;
 using Tls.Crypto;
 using Tls.Records;
@@ -42,18 +41,16 @@ public class ShangMiPrimitiveTests
 		byte[] decrypted = new byte[plaintext.Length];
 		using RecordCipher cipher = RecordCipher.Create(aead, Convert.FromHexString(Key));
 		cipher.Encrypt(nonce, plaintext, ciphertext, tag, associatedData);
-		string sealedTag = Convert.ToHexString(tag);
-		bool opened = cipher.TryDecrypt(nonce, ciphertext, tag, decrypted, associatedData);
-		tag[^1] ^= 1;
-		bool forged = cipher.TryDecrypt(nonce, ciphertext, tag, new byte[plaintext.Length], associatedData);
 
 		// RFC 8998, Sections 3.5.1 and 3.5.2: a key of 16 bytes, a nonce of 12 and a tag of 16.
 		await Assert.That((RecordCipher.GetKeySize(aead), RecordCipher.NonceSize, tag.Length)).IsEqualTo((16, 12, 16));
 		await Assert.That(Convert.ToHexString(ciphertext)).IsEqualTo(expectedCiphertext);
-		await Assert.That(sealedTag).IsEqualTo(expectedTag);
-		await Assert.That(opened).IsTrue();
-		await Assert.That(Convert.ToHexString(decrypted)).IsEqualTo(Plaintext);
-		await Assert.That(forged).IsFalse();
+		await Assert.That(Convert.ToHexString(tag)).IsEqualTo(expectedTag);
+		await Assert.That(cipher.TryDecrypt(nonce, ciphertext, tag, decrypted, associatedData)).IsTrue();
+		await Assert.That(decrypted).IsSequenceEqualTo(plaintext);
+
+		tag[^1] ^= 1;
+		await Assert.That(cipher.TryDecrypt(nonce, ciphertext, tag, decrypted, associatedData)).IsFalse();
 	}
 
 	[Test]
@@ -77,19 +74,20 @@ public class ShangMiPrimitiveTests
 		// RFC 8998, Section 3.4 uses the TLS 1.3 key schedule with HKDF (RFC 5869) over HMAC-SM3 (RFC 2104).
 		// No standard publishes an HKDF-SM3 vector, so the test builds HMAC-SM3 from the hash, whose examples the SM3 standard gives: a zero-padded key in a 64-byte block and the pads 0x36 and 0x5c.
 		byte[] key = Convert.FromHexString(Key);
-		byte[] message = "ShangMi"u8.ToArray();
+		ReadOnlySpan<byte> message = "ShangMi"u8;
 		byte[] mac = new byte[32];
 		byte[] pseudorandomKey = new byte[32];
 		byte[] output = new byte[48];
 		HashFunctions.Hmac(HashKind.Sm3, key, message, mac);
 		HashFunctions.HkdfExtract(HashKind.Sm3, message, key, pseudorandomKey);
 		HashFunctions.HkdfExpand(HashKind.Sm3, pseudorandomKey, output, "info"u8);
-		byte[] first = Hmac(pseudorandomKey, [.. "info"u8, 1]);
-		byte[] second = Hmac(pseudorandomKey, [.. first, .. "info"u8, 2]);
+		byte[] expectedKey = Hmac(key, message);
+		byte[] first = Hmac(expectedKey, [.. "info"u8, 1]);
+		byte[] second = Hmac(expectedKey, [.. first, .. "info"u8, 2]);
 
-		await Assert.That(Convert.ToHexString(mac)).IsEqualTo(Convert.ToHexString(Hmac(key, message)));
-		await Assert.That(Convert.ToHexString(pseudorandomKey)).IsEqualTo(Convert.ToHexString(Hmac(key, message)));
-		await Assert.That(Convert.ToHexString(output)).IsEqualTo(Convert.ToHexString([.. first, .. second.AsSpan(0, 16)]));
+		await Assert.That(mac).IsSequenceEqualTo(expectedKey);
+		await Assert.That(pseudorandomKey).IsSequenceEqualTo(expectedKey);
+		await Assert.That(output).IsSequenceEqualTo([.. first, .. second.AsSpan(0, 16)]);
 		await Assert.That(new KeySchedule(HashKind.Sm3, stream: true).HashLength).IsEqualTo(32);
 	}
 
@@ -120,17 +118,17 @@ public class ShangMiPrimitiveTests
 	{
 		// RFC 8998, Section 3.2.1: TLSv1.3+GM+Cipher+Suite is the identifier of the signer in the signatures of a TLS 1.3 handshake.
 		using SM2Key key = SM2Key.GenerateKey();
-		CertificateKey localKey = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
+		using CertificateKey localKey = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
 		using CertificateKey peerKey = PeerKey(key);
 		byte[] content = "the content of a CertificateVerify"u8.ToArray();
 		byte[] signature = localKey.Sign(SignatureScheme.Sm2SigSm3, content);
 		byte[] withDefaultIdentifier = new byte[SM2Key.MaxSignatureLength];
-		withDefaultIdentifier = withDefaultIdentifier.AsSpan(0, key.Sign(content, withDefaultIdentifier)).ToArray();
+		int length = key.Sign(content, withDefaultIdentifier);
 
 		await Assert.That(key.Verify(content, signature, "TLSv1.3+GM+Cipher+Suite"u8)).IsTrue();
 		await Assert.That(key.Verify(content, signature)).IsFalse();
 		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, content, signature)).IsTrue();
-		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, content, withDefaultIdentifier)).IsFalse();
+		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, content, withDefaultIdentifier.AsSpan(0, length))).IsFalse();
 		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, "another content"u8, signature)).IsFalse();
 	}
 
@@ -143,8 +141,8 @@ public class ShangMiPrimitiveTests
 		// TLS 1.2 has no such scheme (Section 3.1).
 		using SM2Key key = SM2Key.GenerateKey();
 		using EcdsaP256 ecdsa = EcdsaP256.GenerateKey();
-		CertificateKey sm2Key = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
-		CertificateKey ecdsaKey = CertificateKey.FromLocalRawKey(ecdsa, nameof(ecdsa)).Key;
+		using CertificateKey sm2Key = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
+		using CertificateKey ecdsaKey = CertificateKey.FromLocalRawKey(ecdsa, nameof(ecdsa)).Key;
 		ushort[] offered = [(ushort)SignatureScheme.EcdsaSecp256r1Sha256, (ushort)SignatureScheme.Sm2SigSm3, (ushort)SignatureScheme.Ed25519];
 
 		await Assert.That(SignatureSchemes.Fits(SignatureScheme.Sm2SigSm3, sm2Key, Versions.V13)).IsTrue();
@@ -178,17 +176,15 @@ public class ShangMiPrimitiveTests
 		// RFC 8998, Sections 3.3.1 and 3.4: an ECDHE on curveSM2, as that of the NIST curves (RFC 9846, Sections 4.3.8.2 and 7.4.2), not the key exchange protocol of SM2.
 		using KeyShare client = KeyShare.Generate(TlsKeyExchangeGroup.CurveSM2);
 		(byte[] keyExchange, byte[] serverSecret) = KeyShare.Respond(TlsKeyExchangeGroup.CurveSM2, client.PublicKey) ?? throw new InvalidOperationException();
-		byte[]? clientSecret = client.DeriveSharedSecret(keyExchange);
 		using EcdhSM2 other = EcdhSM2.GenerateKey();
 		byte[] otherPublicKey = new byte[EcdhSM2.PublicKeyLength];
 		other.ExportPublicKey(otherPublicKey);
 		byte[] expected = new byte[EcdhSM2.SharedSecretLength];
-		bool derived = other.TryDeriveSharedSecret(client.PublicKey, expected);
 
 		await Assert.That((client.PublicKey.Length, client.PublicKey[0], keyExchange.Length, keyExchange[0], serverSecret.Length)).IsEqualTo((65, (byte)4, 65, (byte)4, 32));
-		await Assert.That(Convert.ToHexString(clientSecret ?? [])).IsEqualTo(Convert.ToHexString(serverSecret));
-		await Assert.That(derived).IsTrue();
-		await Assert.That(Convert.ToHexString(client.DeriveSharedSecret(otherPublicKey) ?? [])).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(client.DeriveSharedSecret(keyExchange)).IsSequenceEqualTo(serverSecret);
+		await Assert.That(other.TryDeriveSharedSecret(client.PublicKey, expected)).IsTrue();
+		await Assert.That(client.DeriveSharedSecret(otherPublicKey)).IsSequenceEqualTo(expected);
 		await Assert.That(KeyShare.IsEcdhe((ushort)TlsKeyExchangeGroup.CurveSM2)).IsFalse();
 		await Assert.That(KeyShare.IsHybrid(TlsKeyExchangeGroup.CurveSM2)).IsFalse();
 	}
@@ -204,22 +200,15 @@ public class ShangMiPrimitiveTests
 		// RFC 9846, Section 4.3.8.2: the peer's public value is checked to be a point of the curve; the handshake answers null with illegal_parameter.
 		using KeyShare own = KeyShare.Generate(TlsKeyExchangeGroup.CurveSM2);
 		using KeyShare peer = KeyShare.Generate(TlsKeyExchangeGroup.CurveSM2);
-		byte[] share = [.. peer.PublicKey];
-		switch (change)
+		byte[] point = peer.PublicKey;
+		byte[] share = change switch
 		{
-			case "off the curve":
-				share[^1] ^= 1;
-				break;
-			case "compressed":
-				share = [(byte)(2 + (share[^1] & 1)), .. share.AsSpan(1, 32)];
-				break;
-			case "short":
-				share = share.AsSpan(0, share.Length - 1).ToArray();
-				break;
-			default:
-				share = [0];
-				break;
-		}
+			"off the curve" => [.. point.AsSpan(0, point.Length - 1), (byte)(point[^1] ^ 1)],
+			"compressed" => [(byte)(2 + (point[^1] & 1)), .. point.AsSpan(1, 32)],
+			"short" => point[..^1],
+			"infinity" => [0],
+			_ => throw new ArgumentOutOfRangeException(nameof(change))
+		};
 
 		await Assert.That(own.DeriveSharedSecret(share)).IsNull();
 		await Assert.That(KeyShare.Respond(TlsKeyExchangeGroup.CurveSM2, share)).IsNull();
@@ -227,25 +216,22 @@ public class ShangMiPrimitiveTests
 
 	[Test]
 	[Covers("8998-4-C1")]
-	public async Task RecordsOfSm4_HaveTheLimitsOfAes()
+	[Arguments(TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuite.TLS_AES_128_GCM_SHA256, "TLS_SM4_GCM_SM3")]
+	[Arguments(TlsCipherSuites.TLS_SM4_CCM_SM3, TlsCipherSuite.TLS_AES_128_CCM_SHA256, "TLS_SM4_CCM_SM3")]
+	public async Task RecordsOfSm4_HaveTheLimitsOfAes(TlsCipherSuite sm4Suite, TlsCipherSuite aesSuite, string name)
 	{
 		// RFC 8998 gives no usage limit; those of AES-GCM and AES-CCM (RFC 9846, Section 5.5) follow from the block size and the mode, which SM4 shares.
-		CipherSuiteInfo gcm = CipherSuiteInfo.Find((ushort)TlsCipherSuites.TLS_SM4_GCM_SM3) ?? throw new InvalidOperationException();
-		CipherSuiteInfo ccm = CipherSuiteInfo.Find((ushort)TlsCipherSuites.TLS_SM4_CCM_SM3) ?? throw new InvalidOperationException();
-		CipherSuiteInfo aesGcm = CipherSuiteInfo.Find((ushort)TlsCipherSuite.TLS_AES_128_GCM_SHA256) ?? throw new InvalidOperationException();
-		CipherSuiteInfo aesCcm = CipherSuiteInfo.Find((ushort)TlsCipherSuite.TLS_AES_128_CCM_SHA256) ?? throw new InvalidOperationException();
+		CipherSuiteInfo sm4 = CipherSuiteInfo.Find((ushort)sm4Suite) ?? throw new InvalidOperationException();
+		CipherSuiteInfo aes = CipherSuiteInfo.Find((ushort)aesSuite) ?? throw new InvalidOperationException();
 		byte[] key = new byte[16];
 		byte[] iv = new byte[12];
-		using RecordProtection gcmKeys = RecordProtection.Create(gcm, 3, key, iv, key, stream: true);
-		using RecordProtection ccmKeys = RecordProtection.Create(ccm, 3, key, iv, key, stream: true);
-		using RecordProtection aesGcmKeys = RecordProtection.Create(aesGcm, 3, key, iv, key, stream: true);
-		using RecordProtection aesCcmKeys = RecordProtection.Create(aesCcm, 3, key, iv, key, stream: true);
+		using RecordProtection sm4Keys = RecordProtection.Create(sm4, 3, key, iv, key, stream: true);
+		using RecordProtection aesKeys = RecordProtection.Create(aes, 3, key, iv, key, stream: true);
 
-		await Assert.That((gcmKeys.SequenceLimit, gcmKeys.TagSize)).IsEqualTo((aesGcmKeys.SequenceLimit, 16));
-		await Assert.That((ccmKeys.SequenceLimit, ccmKeys.TagSize)).IsEqualTo((aesCcmKeys.SequenceLimit, 16));
-		await Assert.That((gcm.Name, ccm.Name, gcm.IsDtlsOk, ccm.IsDtlsOk, gcm.IsDefault, ccm.IsDefault)).IsEqualTo(("TLS_SM4_GCM_SM3", "TLS_SM4_CCM_SM3", false, false, false, false));
+		await Assert.That((sm4Keys.SequenceLimit, sm4Keys.FailureLimit, sm4Keys.TagSize)).IsEqualTo((aesKeys.SequenceLimit, aesKeys.FailureLimit, 16));
+		await Assert.That((sm4.Name, sm4.IsDtlsOk, sm4.IsDefault)).IsEqualTo((name, false, false));
 		// RFC 9147, Section 4.2.3: a suite based on neither AES nor ChaCha20 defines its own record number encryption for DTLS, and RFC 8998 defines none.
-		await Assert.That(() => RecordProtection.Create(gcm, 3, key, iv, key, stream: false)).Throws<NotSupportedException>();
+		await Assert.That(() => RecordProtection.Create(sm4, 3, key, iv, key)).Throws<NotSupportedException>();
 	}
 
 	/// <summary>The public key of <paramref name="key" /> as a handshake imports that of a peer's certificate.</summary>
@@ -262,22 +248,30 @@ public class ShangMiPrimitiveTests
 		AsnWriter writer = new(AsnEncodingRules.DER);
 		using (writer.PushSequence())
 		{
-			writer.WriteInteger(new BigInteger(Convert.FromHexString(r), isUnsigned: true, isBigEndian: true));
-			writer.WriteInteger(new BigInteger(Convert.FromHexString(s), isUnsigned: true, isBigEndian: true));
+			writer.WriteIntegerUnsigned(Convert.FromHexString(r));
+			writer.WriteIntegerUnsigned(Convert.FromHexString(s));
 		}
 
 		return writer.Encode();
 	}
 
 	/// <summary>HMAC (RFC 2104) built from SM3, whose block is 64 bytes long.</summary>
-	private static byte[] Hmac(byte[] key, byte[] message)
+	private static byte[] Hmac(ReadOnlySpan<byte> key, ReadOnlySpan<byte> message)
 	{
-		byte[] block = new byte[64];
-		key.CopyTo(block, 0);
-		byte[] inner = new byte[32];
-		HashFunctions.Hash(HashKind.Sm3, [.. block.Select(static value => (byte)(value ^ 0x36)), .. message], inner);
+		Span<byte> innerPad = stackalloc byte[64];
+		Span<byte> outerPad = stackalloc byte[64];
+		innerPad.Fill(0x36);
+		outerPad.Fill(0x5c);
+		for (int i = 0; i < key.Length; ++i)
+		{
+			innerPad[i] ^= key[i];
+			outerPad[i] ^= key[i];
+		}
+
+		Span<byte> inner = stackalloc byte[32];
+		HashFunctions.Hash(HashKind.Sm3, innerPad, message, inner);
 		byte[] outer = new byte[32];
-		HashFunctions.Hash(HashKind.Sm3, [.. block.Select(static value => (byte)(value ^ 0x5c)), .. inner], outer);
+		HashFunctions.Hash(HashKind.Sm3, outerPad, inner, outer);
 		return outer;
 	}
 

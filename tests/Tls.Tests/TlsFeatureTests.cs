@@ -188,7 +188,7 @@ public class TlsFeatureTests : IDisposable
 
 		await Assert.That(client.NegotiatedProtocol).IsEqualTo(protocols);
 		await Assert.That(client.NegotiatedCipherSuite).IsEqualTo(suite);
-		await Assert.That(Convert.ToHexString(server.PskIdentity.Span)).IsEqualTo(Convert.ToHexString(PskIdentity));
+		await Assert.That(server.PskIdentity).IsSequenceEqualTo(PskIdentity);
 		await Assert.That(client.GetRemoteCertificate()).IsNull();
 		await Assert.That(Encoding.ASCII.GetString(atServer)).IsEqualTo("psk");
 	}
@@ -202,7 +202,7 @@ public class TlsFeatureTests : IDisposable
 
 		pair.Connect(ResolvePsk);
 
-		await Assert.That(Convert.ToHexString(pair.Server.PskIdentity.Span)).IsEqualTo(Convert.ToHexString(PskIdentity));
+		await Assert.That(pair.Server.PskIdentity).IsSequenceEqualTo(PskIdentity);
 	}
 
 	[Test]
@@ -519,8 +519,8 @@ public class TlsFeatureTests : IDisposable
 		// The legacy_session_id length follows the record header, handshake header, legacy_version and random.
 		await Assert.That((int)clientHello[5 + 4 + 2 + 32]).IsEqualTo(32);
 		// The server's ServerHello, its dummy ChangeCipherSpec, then protected records; the client's dummy ChangeCipherSpec, then protected records.
-		await Assert.That(string.Join(',', RecordTypes(serverFlight).Distinct())).IsEqualTo("22,20,23");
-		await Assert.That(string.Join(',', RecordTypes(clientFlight).Distinct())).IsEqualTo("20,23");
+		await Assert.That(RecordTypes(serverFlight).Distinct()).IsSequenceEqualTo([(byte)22, (byte)20, (byte)23]);
+		await Assert.That(RecordTypes(clientFlight).Distinct()).IsSequenceEqualTo([(byte)20, (byte)23]);
 	}
 
 	[Test]

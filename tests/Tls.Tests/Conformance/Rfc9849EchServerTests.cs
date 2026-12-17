@@ -105,15 +105,10 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	[Covers("9849-5.1-4")]
 	[Covers("9849-5.1-7")]
 	[CoversIndirectly("9849-5.1-8")]
-	[Arguments(TestProtocol.Tls, "encrypted_client_hello")]
-	[Arguments(TestProtocol.Tls, "missing")]
-	[Arguments(TestProtocol.Tls, "reversed")]
-	[Arguments(TestProtocol.Tls, "twice")]
-	[Arguments(TestProtocol.Dtls, "encrypted_client_hello")]
-	[Arguments(TestProtocol.Dtls, "missing")]
-	[Arguments(TestProtocol.Dtls, "reversed")]
-	[Arguments(TestProtocol.Dtls, "twice")]
-	public async Task InvalidOuterExtensionReferences_AreRefusedWithIllegalParameter(TestProtocol protocol, string reference)
+	[MatrixDataSource]
+	public async Task InvalidOuterExtensionReferences_AreRefusedWithIllegalParameter(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix("encrypted_client_hello", "missing", "reversed", "twice")] string reference)
 	{
 		// RFC 9849, Section 5.1: a reference to encrypted_client_hello, to an extension the ClientHelloOuter lacks, out of its order, or twice.
 		TlsAlertDescription? alert = FirstClientHelloRefusal(protocol, sent => Reseal(protocol, sent, encoded => EditEncodedHello(encoded, hello =>
@@ -134,13 +129,10 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9849-7.1-5")]
-	[Arguments(TestProtocol.Tls, "no inner extension")]
-	[Arguments(TestProtocol.Tls, "1.2")]
-	[Arguments(TestProtocol.Tls, "no supported_versions")]
-	[Arguments(TestProtocol.Dtls, "no inner extension")]
-	[Arguments(TestProtocol.Dtls, "1.2")]
-	[Arguments(TestProtocol.Dtls, "no supported_versions")]
-	public async Task InvalidClientHelloInner_IsRefusedWithIllegalParameter(TestProtocol protocol, string flaw)
+	[MatrixDataSource]
+	public async Task InvalidClientHelloInner_IsRefusedWithIllegalParameter(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix("no inner extension", "1.2", "no supported_versions")] string flaw)
 	{
 		// RFC 9849, Section 7.1: the ClientHelloInner carries the inner encrypted_client_hello and offers no 1.2 or below, which one without supported_versions does.
 		List<ushort> versions = [ProtocolVersion.Version13(protocol.IsStream), ProtocolVersion.Version12(protocol.IsStream)];
@@ -157,11 +149,10 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9846-4.2.2-7")]
 	[Covers("9846-E.5-9")]
-	[Arguments(TestProtocol.Tls, "ClientHelloOuter")]
-	[Arguments(TestProtocol.Tls, "ClientHelloInner")]
-	[Arguments(TestProtocol.Dtls, "ClientHelloOuter")]
-	[Arguments(TestProtocol.Dtls, "ClientHelloInner")]
-	public async Task ClientHelloWhoseLegacyVersionIsNot12_IsRefusedWithProtocolVersion(TestProtocol protocol, string which)
+	[MatrixDataSource]
+	public async Task ClientHelloWhoseLegacyVersionIsNot12_IsRefusedWithProtocolVersion(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix("ClientHelloOuter", "ClientHelloInner")] string which)
 	{
 		// 1.3 in legacy_version: in the ClientHelloOuter, which the server checks as it receives it, before it decrypts anything; or in the ClientHelloInner, resealed, which the server goes on with once it decrypts it (RFC 9849, Section 7.1).
 		ushort later = ProtocolVersion.Version13(protocol.IsStream);
@@ -190,7 +181,7 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		byte[]? retryConfigs = Extension.Find(ParseEncryptedExtensions(Single(sent, HandshakeType.EncryptedExtensions)), ExtensionType.EncryptedClientHello);
 
 		// RFC 9849, Section 7.1: the configs marked for retry, and no other.
-		await Assert.That(Convert.ToHexString(retryConfigs ?? [])).IsEqualTo(Convert.ToHexString(ConfigList));
+		await Assert.That(retryConfigs ?? []).IsSequenceEqualTo(ConfigList);
 		await Assert.That(peers.Server.IsEncryptedClientHelloAccepted).IsFalse();
 		await Assert.That(peers.Server.TargetHostName).IsEqualTo(PublicName);
 	}
@@ -201,11 +192,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	[Covers("9849-7.1-2")]
 	[Covers("9849-7.1-4")]
 	[Covers("9849-8.1-2")]
-	[Arguments(TestProtocol.Tls, true)]
-	[Arguments(TestProtocol.Tls, false)]
-	[Arguments(TestProtocol.Dtls, true)]
-	[Arguments(TestProtocol.Dtls, false)]
-	public async Task KeysWithTheSameConfigId_AreTriedInTurn(TestProtocol protocol, bool retiredConfig)
+	[MatrixDataSource]
+	public async Task KeysWithTheSameConfigId_AreTriedInTurn([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool retiredConfig)
 	{
 		// RFC 9849, Section 7.1: the candidates are the configs whose config_id matches, and the server tries each until one decrypts.
 		// Clients with cached configs can still use the retired key, which is absent from retry configs (Sections 4.1 and 8.1).
@@ -277,7 +265,7 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		using DtlsConfiguration accepted = DtlsConfiguration.CreateClient(ClientOptions(ConfigList));
 		using DtlsConfiguration stale = DtlsConfiguration.CreateClient(ClientOptions(TlsEncryptedClientHelloKey.CreateConfigList([TlsEncryptedClientHelloKey.Generate(PublicName, 7, maximumNameLength: 32)])));
 		using DtlsConfiguration grease = DtlsConfiguration.CreateClient(ClientOptions(ReadOnlyMemory<byte>.Empty));
-		List<ServerHello> retries = [.. new[] { accepted, stale, grease }.Select(context => HelloRetryRequest(context, serverContext))];
+		ServerHello[] retries = [HelloRetryRequest(accepted, serverContext), HelloRetryRequest(stale, serverContext), HelloRetryRequest(grease, serverContext)];
 
 		await Assert.That(retries.Select(static retry => string.Join(',', retry.Extensions.Select(static extension => extension.Type))).Distinct()).HasSingleItem();
 		await Assert.That(retries).All(static retry => retry.FindExtension(ExtensionType.EncryptedClientHello) is { Length: EchClientHello.ConfirmationLength });
@@ -316,15 +304,15 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		// RFC 9147, Section 3.1: the server answers the retransmission with its HelloRetryRequest again, made anew as it keeps no state, and Section 5.5 forbids changing its bytes.
 		// The cookie, and where ECH is rejected the bytes in place of the confirmation, are the same for the same ClientHello, so the HelloRetryRequest repeats whether the server accepted ECH or not (RFC 9849, Section 10.10.4).
 		// Keys that rotate between the two answers give another cookie, so a difference is tried once more.
-		(string first, string second) = HelloRetryRequests(clientContext, serverContext);
-		if (first != second)
+		(byte[] first, byte[] second) = HelloRetryRequests(clientContext, serverContext);
+		if (!first.AsSpan().SequenceEqual(second))
 		{
 			(first, second) = HelloRetryRequests(clientContext, serverContext);
 		}
 
-		await Assert.That(second).IsEqualTo(first);
+		await Assert.That(second).IsSequenceEqualTo(first);
 
-		static (string First, string Second) HelloRetryRequests(DtlsConfiguration clientContext, DtlsConfiguration serverContext)
+		static (byte[] First, byte[] Second) HelloRetryRequests(DtlsConfiguration clientContext, DtlsConfiguration serverContext)
 		{
 			ManualTimeProvider time = new();
 			using DtlsEngine client = new(clientContext, new DtlsEngineOptions { TimeProvider = time });
@@ -338,7 +326,7 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 			ServerHello first = ReadServerHello(SessionPump.Drain(server).Single()) ?? throw new InvalidOperationException("No HelloRetryRequest.");
 			Receive(server, helloAgain);
 			ServerHello second = ReadServerHello(SessionPump.Drain(server).Single()) ?? throw new InvalidOperationException("No HelloRetryRequest.");
-			return (Convert.ToHexString(first.Encode()), Convert.ToHexString(second.Encode()));
+			return (first.Encode(), second.Encode());
 		}
 	}
 
@@ -374,9 +362,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9147-5.11-1")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task ClientHelloOf12ThatStartsOverAfterAHelloRetryRequest_ForgetsTheEchOfTheClientHelloAnswered(bool echAccepted)
+	[MatrixDataSource]
+	public async Task ClientHelloOf12ThatStartsOverAfterAHelloRetryRequest_ForgetsTheEchOfTheClientHelloAnswered([Matrix] bool echAccepted)
 	{
 		// A DTLS server of both versions answers a ClientHello of DTLS 1.3, with an ECH that it accepts or none, with a HelloRetryRequest, and keeps the accepted ECH for the second ClientHelloOuter.
 		// The client abandons that handshake and starts over with DTLS 1.2, which looks to the server like a new handshake with epoch 0 (RFC 9147, Section 5.11), so its second ClientHello, after the HelloVerifyRequest, is no ClientHelloOuter.
@@ -503,23 +490,20 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		await using ProtocolTransports transports = new(protocol, clientConfiguration, backend);
 		transports.Client.WithCore(core => core.OutgoingMessageFilter = EditClientHelloExtensions(static extensions => Insert(extensions, new Extension(ExtensionType.EncryptedClientHello, EchClientHello.InnerExtension)), protocol.IsStream));
 		await transports.HandshakeAsync(cancellationToken);
-		byte[] hello = transports.Server.ClientHello.ToArray();
+		ReadOnlyMemory<byte> hello = transports.Server.ClientHello;
 
 		// The ClientHello as the backend received it, the ClientHelloInner, is the one that the handshake went on with, and the backend saw no ClientHelloOuter, which it gives neither the selector nor the application, as a server without ECH.
 		await Assert.That(selectedOuter.Length).IsEqualTo(0);
 		await Assert.That(transports.Server.ClientHelloOuter.Length).IsEqualTo(0);
-		await Assert.That(ClientHello.Parse(hello, protocol.IsStream).FindExtension(ExtensionType.EncryptedClientHello)).IsNotNull();
-		await Assert.That(Convert.ToHexString(selected.Span)).IsEqualTo(Convert.ToHexString(hello));
+		await Assert.That(ClientHello.Parse(hello.Span, protocol.IsStream).FindExtension(ExtensionType.EncryptedClientHello)).IsNotNull();
+		await Assert.That(selected.Span.SequenceEqual(hello.Span)).IsTrue();
 		await Assert.That(transports.Client.RemoteCertificate?.Thumbprint).IsEqualTo(SecretCertificate.Thumbprint);
 	}
 
 	[Test]
 	[Covers("9849-7-3")]
-	[Arguments(TestProtocol.Tls, false)]
-	[Arguments(TestProtocol.Tls, true)]
-	[Arguments(TestProtocol.Dtls, false)]
-	[Arguments(TestProtocol.Dtls, true)]
-	public async Task DeclaredBackend_RefusesAClientHelloOuterWithIllegalParameter(TestProtocol protocol, bool grease)
+	[MatrixDataSource]
+	public async Task DeclaredBackend_RefusesAClientHelloOuterWithIllegalParameter([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool grease)
 	{
 		// RFC 9849, Section 7: a backend of split mode, which clients reach only through the client-facing server, refuses the outer encrypted_client_hello, a GREASE one included, in a session and, in DTLS, in VerifyClientHello.
 		// A server not declared a backend ignores it.
@@ -631,9 +615,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9147-5.5-2")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task LongestStatelessHelloRetryRequest_FitsTheDatagramMtuThatTheServerTakes(bool echAccepted)
+	[MatrixDataSource]
+	public async Task LongestStatelessHelloRetryRequest_FitsTheDatagramMtuThatTheServerTakes([Matrix] bool echAccepted)
 	{
 		// The longest answer: a HelloRetryRequest that asks for secp256r1, under TLS_AES_256_GCM_SHA384, with the ECH state of a P-521 key, accepted or rejected alike (RFC 9849, Section 10.10.4).
 		TlsEncryptedClientHelloKey key = TlsEncryptedClientHelloKey.Generate(PublicName, 9, maximumNameLength: 32, kem: TlsHpkeKem.DhKemP521);
@@ -681,18 +664,13 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 
 		// A client with a stale config gets the retry configs in the exception of ConnectAsync.
 		using DtlsConfiguration staleContext = DtlsConfiguration.CreateClient(ClientOptions(TlsEncryptedClientHelloKey.CreateConfigList([TlsEncryptedClientHelloKey.Generate(PublicName, 7)])));
-		Exception? failure = null;
-		try
+		TlsException? failure = await Assert.That(async () =>
 		{
 			await using DtlsTransport stale = await DtlsTransport.ConnectAsync(listener.LocalEndPoint, staleContext, cancellationToken: cancellationToken);
-		}
-		catch (TlsException exception)
-		{
-			failure = exception;
-		}
+		}).Throws<TlsException>();
 
-		await Assert.That((failure as TlsException)?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
-		await Assert.That(Convert.ToHexString((failure as TlsException)?.EncryptedClientHelloRetryConfigList.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(ConfigList));
+		await Assert.That(failure?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
+		await Assert.That(failure?.EncryptedClientHelloRetryConfigList ?? default).IsSequenceEqualTo(ConfigList);
 	}
 
 	[Test]
@@ -735,13 +713,11 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.TlsPipe13, true)]
-	[Arguments(TestProtocol.TlsPipe13, false)]
-	public async Task ClientHelloOuter_ReachesTheSelectorAndTheServersTransportOnlyOnceEchIsAccepted(TestProtocol protocol, bool accepted, CancellationToken cancellationToken)
+	[MatrixDataSource]
+	public async Task ClientHelloOuter_ReachesTheSelectorAndTheServersTransportOnlyOnceEchIsAccepted(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13, TestProtocol.TlsPipe13)] TestProtocol protocol,
+		[Matrix] bool accepted,
+		CancellationToken cancellationToken)
 	{
 		ReadOnlyMemory<byte> selectedOuter = default;
 		ReadOnlyMemory<byte> selected = default;
@@ -760,33 +736,26 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(accepted ? ConfigList : ReadOnlyMemory<byte>.Empty, protocol));
 
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, clientContext, routingContext, cancellationToken);
-		byte[] outer = transports.Server.ClientHelloOuter.ToArray();
-		byte[] received = transports.Server.ClientHello.ToArray();
-		ClientHello? parsed = accepted ? ClientHello.Parse(outer, protocol.IsStream) : null;
+		ReadOnlyMemory<byte> outer = transports.Server.ClientHelloOuter;
+		ReadOnlyMemory<byte> received = transports.Server.ClientHello;
+		ClientHello? parsed = accepted ? ClientHello.Parse(outer.Span, protocol.IsStream) : null;
 
 		// The ClientHello is the one that the handshake went on with, whose server name selected the configuration: the ClientHelloInner once ECH is accepted, beside the ClientHelloOuter that the network saw, which names the public name; otherwise the ClientHello as received, and nothing else.
-		await Assert.That(Convert.ToHexString(received)).IsEqualTo(Convert.ToHexString(selected.Span));
-		await Assert.That(ClientHello.Parse(received, protocol.IsStream).FindExtension(ExtensionType.ServerName) is { } serverName ? ExtensionCodec.ParseServerName(serverName) : null).IsEqualTo(SecretName);
+		await Assert.That(received.Span.SequenceEqual(selected.Span)).IsTrue();
+		await Assert.That(ClientHello.Parse(received.Span, protocol.IsStream).FindExtension(ExtensionType.ServerName) is { } serverName ? ExtensionCodec.ParseServerName(serverName) : null).IsEqualTo(SecretName);
 		await Assert.That(outer.Length is not 0).IsEqualTo(accepted);
-		await Assert.That(Convert.ToHexString(outer)).IsEqualTo(Convert.ToHexString(selectedOuter.Span));
+		await Assert.That(outer.Span.SequenceEqual(selectedOuter.Span)).IsTrue();
 		await Assert.That(parsed?.FindExtension(ExtensionType.ServerName) is { } name ? ExtensionCodec.ParseServerName(name) : null).IsEqualTo(accepted ? PublicName : null);
 		await Assert.That(parsed?.FindExtension(ExtensionType.EncryptedClientHello) is not null).IsEqualTo(accepted);
-		await Assert.That(Convert.ToHexString(selected.Span) != Convert.ToHexString(outer)).IsTrue();
+		await Assert.That(selected.Span.SequenceEqual(outer.Span)).IsFalse();
 		await Assert.That(transports.Client.RemoteCertificate?.Thumbprint).IsEqualTo(SecretCertificate.Thumbprint);
 	}
 
 	[Test]
-	[Arguments(TestProtocol.Tls, "accepted")]
-	[Arguments(TestProtocol.Tls, "accepted after a HelloRetryRequest")]
-	[Arguments(TestProtocol.Tls, "rejected")]
-	[Arguments(TestProtocol.Tls, "GREASE")]
-	[Arguments(TestProtocol.Tls, "none")]
-	[Arguments(TestProtocol.Dtls, "accepted")]
-	[Arguments(TestProtocol.Dtls, "accepted after a HelloRetryRequest")]
-	[Arguments(TestProtocol.Dtls, "rejected")]
-	[Arguments(TestProtocol.Dtls, "GREASE")]
-	[Arguments(TestProtocol.Dtls, "none")]
-	public async Task ClientHelloOuter_IsTheLastOneThatTheClientSent_OnlyOnceTheServerAcceptsEch(TestProtocol protocol, string ech)
+	[MatrixDataSource]
+	public async Task ClientHelloOuter_IsTheLastOneThatTheClientSent_OnlyOnceTheServerAcceptsEch(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix("accepted", "accepted after a HelloRetryRequest", "rejected", "GREASE", "none")] string ech)
 	{
 		bool accepted = ech.StartsWith("accepted", StringComparison.Ordinal);
 		DtlsClientOptions clientOptions = ClientOptions(ech switch
@@ -828,8 +797,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		await Assert.That(peers.Server.IsEncryptedClientHelloAccepted).IsEqualTo(accepted);
 		await Assert.That(sent.Count).IsEqualTo(ech is "accepted after a HelloRetryRequest" || !protocol.IsStream ? 2 : 1);
 		await Assert.That(copied).IsEqualTo(accepted);
-		await Assert.That(Convert.ToHexString(outer)).IsEqualTo(accepted ? Convert.ToHexString(sent[^1]) : "");
-		await Assert.That(Convert.ToHexString(hello) == Convert.ToHexString(sent[^1])).IsEqualTo(!accepted);
+		await Assert.That(outer).IsSequenceEqualTo(accepted ? sent[^1] : []);
+		await Assert.That(hello.AsSpan().SequenceEqual(sent[^1])).IsEqualTo(!accepted);
 		await Assert.That(peers.Client.GetClientHelloOuterLength()).IsEqualTo(0);
 		await Assert.That(peers.Client.TryGetClientHelloOuterBytes(new byte[4096], out _)).IsFalse();
 	}
@@ -882,11 +851,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9849-7.1-8")]
-	[Arguments(TestProtocol.Tls13, 8170)]
-	[Arguments(TestProtocol.Tls13, 8172)]
-	[Arguments(TestProtocol.Dtls13, 8170)]
-	[Arguments(TestProtocol.Dtls13, 8172)]
-	public async Task RetryConfigsThatDoNotAllFitBesideTheOtherExtensions_GoAsManyAsFit(TestProtocol protocol, int extensions)
+	[MatrixDataSource]
+	public async Task RetryConfigsThatDoNotAllFitBesideTheOtherExtensions_GoAsManyAsFit([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(8170, 8172)] int extensions)
 	{
 		// The first two configs total 65506 or 65522 bytes.
 		// ALPN, record_size_limit and the server_name acknowledgment take 19 more.
@@ -910,8 +876,9 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		(Exception? failure, _) = RunToFailure(peers);
 
 		byte[] expected = EchConfig.EncodeList(extensions is 8170 ? [first, second] : [first, third.Config.ToArray()]);
-		await Assert.That(AsDtlsException(failure)?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
-		await Assert.That(Convert.ToHexString(AsDtlsException(failure)?.EncryptedClientHelloRetryConfigList.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(expected));
+		TlsException? rejection = AsDtlsException(failure);
+		await Assert.That(rejection?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
+		await Assert.That(rejection?.EncryptedClientHelloRetryConfigList ?? default).IsSequenceEqualTo(expected);
 	}
 
 	/// <summary>An ECHConfig of the public key of <see cref="EncryptedClientHelloTestBase.Key" /> that takes exactly <paramref name="length" /> bytes: empty extensions, and a public name for the rest.</summary>
@@ -986,9 +953,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task DecryptionLimiterWhosePermitsComeBackWithTheirLeases_GrantsNoOtherUntilTheDecryptionAndItsAnswerEnd(bool answerThrows)
+	[MatrixDataSource]
+	public async Task DecryptionLimiterWhosePermitsComeBackWithTheirLeases_GrantsNoOtherUntilTheDecryptionAndItsAnswerEnd([Matrix] bool answerThrows)
 	{
 		// A ConcurrencyLimiter, whose permits come back as their leases are disposed, bounds the decryptions that run at once, also of listeners that share it.
 		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptions(groups: [TlsKeyExchangeGroup.X25519]));
@@ -1035,9 +1001,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Timeout(30_000)]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task Listener_WarnsOfTheDecryptionLimiterThatThrows_ThoughTheClockFailedTheRoutingBefore(bool sameException, CancellationToken cancellationToken)
+	[MatrixDataSource]
+	public async Task Listener_WarnsOfTheDecryptionLimiterThatThrows_ThoughTheClockFailedTheRoutingBefore([Matrix] bool sameException, CancellationToken cancellationToken)
 	{
 		CapturingLoggerProvider log = new();
 		using ILoggerFactory loggerFactory = log.CreateFactory();
@@ -1089,7 +1054,7 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		await Assert.That(failed[0].Exception).IsSameReferenceAs(clockFailure);
 		await Assert.That(failed[1].Exception).IsSameReferenceAs(limiterFailure);
 		await Assert.That(failed[2].Exception).IsSameReferenceAs(limiterFailure);
-		await Assert.That(string.Join(",", failed.Select(static entry => entry.Level))).IsEqualTo("Warning,Warning,Debug");
+		await Assert.That(failed.Select(static entry => entry.Level)).IsSequenceEqualTo([LogLevel.Warning, LogLevel.Warning, LogLevel.Debug]);
 	}
 
 	[Test]
@@ -1284,7 +1249,7 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		await Assert.That(config.KemId).IsEqualTo((ushort)kem);
 		await Assert.That(key.PrivateKey.Length).IsEqualTo(hpkeKem.PrivateKeyLength);
 		await Assert.That(hpkeKem.TryGetPublicKey(key.PrivateKey.Span, publicKey)).IsTrue();
-		await Assert.That(Convert.ToHexString(publicKey)).IsEqualTo(Convert.ToHexString(config.PublicKey));
+		await Assert.That(publicKey).IsSequenceEqualTo(config.PublicKey);
 		if (kem is TlsHpkeKem.DhKemX25519)
 		{
 			await Assert.That(key.PrivateKey.Span[0] & 7).IsEqualTo(0);

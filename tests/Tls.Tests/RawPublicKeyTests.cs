@@ -331,7 +331,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Covers("7250-C3")]
 	[Covers("7250-C6")]
 	[MatrixDataSource]
-	public async Task ServerWithBoth_TakesTheNextTypeWhenTheClientCannotTakeItsRawPublicKey([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool withRawPublicKey)
+	public async Task ServerWithBoth_TakesTheNextTypeWhenTheClientCannotTakeItsRawPublicKey([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool withRawPublicKey)
 	{
 		// A device of RFC 7925 that verifies ecdsa_secp256r1_sha256 alone prefers raw public keys and takes certificates too.
 		// The server's raw public key is RSA, which it cannot verify, and its certificate ECDSA: adding the raw public key leaves the certificate the credential that authenticates.
@@ -464,7 +464,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Covers("7925-6-3")]
 	[Covers("9846-4.5.1-15")]
 	[MatrixDataSource]
-	public async Task RawPublicKeyOnlyServer_RefusesAClientThatTakesNone([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool listsTypes)
+	public async Task RawPublicKeyOnlyServer_RefusesAClientThatTakesNone([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool listsTypes)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), RpkServerOptions(_serverKey));
 		if (listsTypes)
@@ -636,7 +636,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Covers("7250-C10")]
 	[Covers("9846-4.7.2-3")]
 	[MatrixDataSource]
-	public async Task PostHandshakeRequest_IsAnsweredWithTheNegotiatedType([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool withCertificate)
+	public async Task PostHandshakeRequest_IsAnsweredWithTheNegotiatedType([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool withCertificate)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions clientOptions = withCertificate ? ClientOptionsWithCertificate(clientCertificate, protocol) : ClientOptions(protocol);
@@ -811,8 +811,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		peers.Handshake();
 
 		// As with a certificate that holds such a key: rsa_pss_pss_* with the hash of the parameters, and SHA-256, the first, without them (RFC 9846, Section 4.3.3).
-		await Assert.That(Codes(serverSchemes)).IsEqualTo(Codes([(ushort)SignatureScheme.RsaPssPssSha384]));
-		await Assert.That(Codes(clientSchemes)).IsEqualTo(Codes([(ushort)SignatureScheme.RsaPssPssSha256]));
+		await Assert.That(serverSchemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssPssSha384]);
+		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssPssSha256]);
 		await Assert.That(peers.Client.GetRemoteRawPublicKey()?.Algorithm.Oid).IsEqualTo(RsassaPssOid);
 		await Assert.That(peers.Server.GetRemoteRawPublicKey()?.Algorithm.Oid).IsEqualTo(RsassaPssOid);
 		await AssertRoundTripAsync(peers);
@@ -923,7 +923,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Test]
 	[Covers("7250-C6")]
 	[MatrixDataSource]
-	public async Task Resumption_AnswersTheServerCertificateTypeOfTheFullHandshake([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool withCertificate)
+	public async Task Resumption_AnswersTheServerCertificateTypeOfTheFullHandshake([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool withCertificate)
 	{
 		// A server with a raw public key alone, to a client that takes raw public keys alone; or one with a certificate too, to a client that lists X.509 first.
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
@@ -982,7 +982,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await Assert.That(AnsweredServerCertificateType(resumed)).IsNull();
-		await Assert.That(Hex(peers.Server.Core.PskIdentity.ToArray())).IsEqualTo(Hex("device-1"u8.ToArray()));
+		await Assert.That(peers.Server.Core.PskIdentity.Span.SequenceEqual("device-1"u8)).IsTrue();
 		await Assert.That(peers.Client.GetRemoteRawPublicKey()).IsNull();
 		await AssertRoundTripAsync(peers);
 	}
@@ -1123,11 +1123,6 @@ public class RawPublicKeyTests : DtlsTestBase
 		options.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
 		options.RawPublicKeyValidationCallback = Pin(_serverKey);
 		return options;
-	}
-
-	private static string Codes(IEnumerable<ushort> schemes)
-	{
-		return string.Join(",", schemes.Select(static scheme => $"0x{scheme:X4}"));
 	}
 
 	private static byte[] EncodeCertificate13(byte[][] entries)

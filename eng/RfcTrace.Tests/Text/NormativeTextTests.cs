@@ -120,7 +120,7 @@ public class NormativeTextTests
 		NormativeSection section = Text.Get("2") ?? throw new InvalidOperationException("No section 2.");
 		KeywordSentence sentence = section.Sentences[1];
 
-		await Assert.That(string.Join(" ", sentence.Keywords.Select(keyword => keyword.Value))).IsEqualTo("SHOULD MAY");
+		await Assert.That(sentence.Keywords.Select(static keyword => keyword.Value)).IsSequenceEqualTo(["SHOULD", "MAY"]);
 		await Assert.That(sentence.Keywords).All(keyword => section.Text[keyword.Start..keyword.End] == keyword.Value);
 		await Assert.That(section.Text[sentence.Start..sentence.End]).IsEqualTo(sentence.Text);
 	}
@@ -138,13 +138,13 @@ public class NormativeTextTests
 	{
 		List<KeywordSentence> rows = Sentences("2.1");
 
-		await Assert.That(string.Join(" | ", rows.Select(row => $"{row.Text} ({row.Exclusion})"))).IsEqualTo("A MUST be sent (None) | B MAY be sent (None)");
+		await Assert.That(rows.Select(static row => (row.Text, row.Exclusion))).IsSequenceEqualTo([("A MUST be sent", SentenceExclusion.None), ("B MAY be sent", SentenceExclusion.None)]);
 	}
 
 	[Test]
 	public async Task TextBeforeTheFirstSection_IsLeftOut()
 	{
-		await Assert.That(string.Join(" ", Text.Sections.Select(section => section.Section))).IsEqualTo("1 2 2.1 3");
+		await Assert.That(Text.Sections.Select(static section => section.Section)).IsSequenceEqualTo(["1", "2", "2.1", "3"]);
 	}
 
 	[Test]
@@ -178,6 +178,6 @@ public class NormativeTextTests
 		NormativeText text = NormativeText.Parse(Rfc9997.Replace(boilerplate, replacement, StringComparison.Ordinal));
 
 		await Assert.That(text.CountsLowercase).IsFalse();
-		await Assert.That(string.Join("\n", (text.Get("2")?.Sentences ?? []).Select(Describe))).IsEqualTo("Clients MUST send a hello and should wait. [MUST]");
+		await Assert.That((text.Get("2")?.Sentences ?? []).Select(Describe)).IsSequenceEqualTo(["Clients MUST send a hello and should wait. [MUST]"]);
 	}
 }

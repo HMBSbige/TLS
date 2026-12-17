@@ -6,7 +6,6 @@ using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -43,8 +42,8 @@ public class KeyUpdateTests : DtlsTestBase
 
 		await Assert.That(WriteEpoch(beforeAck)).IsEqualTo(3);
 		await Assert.That(WriteEpoch(afterAck)).IsEqualTo(0);
-		await Assert.That(SessionPump.Read(server, beforeAck)).IsEquivalentTo("before"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(server, afterAck)).IsEquivalentTo("after"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, beforeAck)).IsSequenceEqualTo("before"u8.ToArray());
+		await Assert.That(SessionPump.Read(server, afterAck)).IsSequenceEqualTo("after"u8.ToArray());
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -72,7 +71,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(writing).IsSameReferenceAs(thrown);
 		await Assert.That(client.Core.Failure).IsSameReferenceAs(thrown);
 		await Assert.That(sent).HasSingleItem();
-		await Assert.That(SentAlerts(client)).IsEqualTo("InternalError");
+		await Assert.That(SentAlerts(client)).IsSequenceEqualTo([TlsAlertDescription.InternalError]);
 	}
 
 	[Test]
@@ -104,7 +103,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(again).IsSameReferenceAs(thrown);
 		await Assert.That(server.Core.IsFaulted).IsTrue();
 		await Assert.That(sent).HasSingleItem();
-		await Assert.That(SentAlerts(server)).IsEqualTo("InternalError");
+		await Assert.That(SentAlerts(server)).IsSequenceEqualTo([TlsAlertDescription.InternalError]);
 	}
 
 	[Test]
@@ -127,7 +126,7 @@ public class KeyUpdateTests : DtlsTestBase
 
 		// The write reads no clock of its own: the KeyUpdate that its record starts reads it once, as its flight goes out.
 		await Assert.That(failure).IsNull();
-		await Assert.That(string.Join(",", server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate))).IsEqualTo($"(3, {half})");
+		await Assert.That(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)).IsSequenceEqualTo([(3UL, half)]);
 	}
 
 	[Test]
@@ -157,7 +156,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(failure).IsNull();
 		await Assert.That(server.Core.IsFaulted).IsFalse();
 		await Assert.That(keys.NextSequence).IsEqualTo(half + 1);
-		await Assert.That(string.Join(",", server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate))).IsEqualTo(string.Join(",", pending));
+		await Assert.That(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)).IsSequenceEqualTo(pending);
 	}
 
 	[Test]
@@ -185,7 +184,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(server.Core.IsFaulted).IsTrue();
 		await Assert.That(sent).HasSingleItem();
-		await Assert.That(SentAlerts(server)).IsEqualTo("CloseNotify");
+		await Assert.That(SentAlerts(server)).IsSequenceEqualTo([TlsAlertDescription.CloseNotify]);
 	}
 
 	[Test]
@@ -397,9 +396,9 @@ public class KeyUpdateTests : DtlsTestBase
 			server.Read(record, message, out _, out _);
 		}
 
-		string beforeHalf = KeyUpdates(sent);
+		byte[] beforeHalf = KeyUpdates(sent);
 		server.Read(forged[63], message, out _, out _);
-		string atHalf = KeyUpdates(sent);
+		byte[] atHalf = KeyUpdates(sent);
 		pump.Exchange();
 		int clientEpoch = WriteEpoch(client.WriteRecord("new keys"u8));
 		byte[] readBeforeLimit = SessionPump.Read(server, beforeLimit);
@@ -414,13 +413,13 @@ public class KeyUpdateTests : DtlsTestBase
 		// 9325-4.4-2: at the limit, the server drops the old keys rather than closing the connection, as the client has moved on.
 		// A record under those keys reads before the limit, another does not after it, and the session goes on.
 		await Assert.That(beforeHalf).IsEmpty();
-		await Assert.That(atHalf).IsEqualTo("01");
+		await Assert.That(atHalf).IsSequenceEqualTo([(byte)1]);
 		await Assert.That(clientEpoch).IsEqualTo(0);
-		await Assert.That(readBeforeLimit).IsEquivalentTo("before"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(readBeforeLimit).IsSequenceEqualTo("before"u8.ToArray());
 		await Assert.That(afterLimitStatus).IsEqualTo(TlsEngineStatus.NeedMoreData);
 		await Assert.That(afterLimitWritten).IsEqualTo(0);
 		await Assert.That(server.Core.IsFaulted).IsFalse();
-		await Assert.That(KeyUpdates(sent)).IsEqualTo("01");
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo([(byte)1]);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -502,14 +501,14 @@ public class KeyUpdateTests : DtlsTestBase
 		peers.DeliverTo(peers.Client, answer);
 
 		// 9846-4.7.3-7: "Both sender and receiver MUST encrypt their KeyUpdate messages with the old keys": each KeyUpdate is one protected record, the last that the old write keys of its sender sealed and the last that the old read keys of its receiver opened.
-		await Assert.That(string.Join(",", ConformanceHandshake.TlsRecords(keyUpdate).Select(static record => record.Type))).IsEqualTo(nameof(ContentType.ApplicationData));
-		await Assert.That(string.Join(",", ConformanceHandshake.TlsRecords(answer).Select(static record => record.Type))).IsEqualTo(nameof(ContentType.ApplicationData));
-		await Assert.That(string.Join(",", clientWrite.NextSequence - before[0], serverRead.NextSequence - before[1], serverWrite.NextSequence - before[2], clientRead.NextSequence - before[3])).IsEqualTo("1,1,1,1");
-		await Assert.That(string.Join(",", clientWrite.Epoch, serverRead.Epoch, serverWrite.Epoch, clientRead.Epoch)).IsEqualTo("3,3,3,3");
+		await Assert.That(ConformanceHandshake.TlsRecords(keyUpdate).Select(static record => record.Type)).IsSequenceEqualTo([ContentType.ApplicationData]);
+		await Assert.That(ConformanceHandshake.TlsRecords(answer).Select(static record => record.Type)).IsSequenceEqualTo([ContentType.ApplicationData]);
+		await Assert.That((clientWrite.NextSequence - before[0], serverRead.NextSequence - before[1], serverWrite.NextSequence - before[2], clientRead.NextSequence - before[3])).IsEqualTo((1UL, 1UL, 1UL, 1UL));
+		await Assert.That((clientWrite.Epoch, serverRead.Epoch, serverWrite.Epoch, clientRead.Epoch)).IsEqualTo((3UL, 3UL, 3UL, 3UL));
 		// 9846-7.2-1: once the next secret and its keys are computed, the old ones "SHOULD" go: each side writes and reads under the keys of epoch 4 alone, and holds no write keys of earlier epochs.
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch, ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("4,4,4,4");
-		await Assert.That(string.Join(",", WriteKeyEpochs(peers.Client))).IsEqualTo("4");
-		await Assert.That(string.Join(",", WriteKeyEpochs(peers.Server))).IsEqualTo("4");
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch, ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((4UL, 4UL, 4UL, 4UL));
+		await Assert.That(WriteKeyEpochs(peers.Client)).IsSequenceEqualTo([4UL]);
+		await Assert.That(WriteKeyEpochs(peers.Server)).IsSequenceEqualTo([4UL]);
 		await AssertRoundTripAsync(peers);
 		await Assert.That(StreamReadKeys(peers.Server).NextSequence).IsEqualTo(1UL);
 		await Assert.That(StreamReadKeys(peers.Client).NextSequence).IsEqualTo(1UL);
@@ -578,7 +577,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(SessionPump.Drain(server)).HasSingleItem();
 		await Assert.That(sent).IsEmpty();
 		await Assert.That(ApplicationWriteKeys(server).Epoch).IsEqualTo(3UL);
-		await Assert.That(SessionPump.Read(client, server.WriteRecord("still open"u8))).IsEquivalentTo("still open"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("still open"u8))).IsSequenceEqualTo("still open"u8.ToArray());
 	}
 
 	[Test]
@@ -608,12 +607,12 @@ public class KeyUpdateTests : DtlsTestBase
 		// RFC 9846, Section 6.1: the peer's close_notify closes only its write side, so the server goes on writing, and updates its keys halfway to their limit (RFC 9325, Section 4.4; RFC 9846, Section 5.5) as before, with update_not_requested, as the client can send nothing more.
 		// TLS awaits no acknowledgement, so the next record goes under the new keys, which the client, which still reads, opens.
 		await Assert.That(closed).IsEqualTo(TlsEngineStatus.Closed);
-		await Assert.That(string.Join(",", ConformanceHandshake.TlsRecords(keyUpdate).Select(static record => record.Type))).IsEqualTo(nameof(ContentType.ApplicationData));
+		await Assert.That(ConformanceHandshake.TlsRecords(keyUpdate).Select(static record => record.Type)).IsSequenceEqualTo([ContentType.ApplicationData]);
 		await Assert.That(Convert.ToHexString(HandshakeEdits.Single(sent, HandshakeType.KeyUpdate))).IsEqualTo("00");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("4,4");
-		await Assert.That(string.Join(",", WriteKeyEpochs(peers.Server))).IsEqualTo("4");
-		await Assert.That(read).IsEquivalentTo("reaches half"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(readAfterUpdate).IsEquivalentTo("new keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((4UL, 4UL));
+		await Assert.That(WriteKeyEpochs(peers.Server)).IsSequenceEqualTo([4UL]);
+		await Assert.That(read).IsSequenceEqualTo("reaches half"u8.ToArray());
+		await Assert.That(readAfterUpdate).IsSequenceEqualTo("new keys"u8.ToArray());
 		await Assert.That(peers.Drain(peers.Client)).IsEmpty();
 	}
 
@@ -635,7 +634,7 @@ public class KeyUpdateTests : DtlsTestBase
 		// RFC 9846, Section 6.1: a peer that sent close_notify sends nothing more, so it could not answer update_requested; the KeyUpdate goes out as update_not_requested, and the server writes under its new keys.
 		await Assert.That(Convert.ToHexString(HandshakeEdits.Single(sent, HandshakeType.KeyUpdate))).IsEqualTo("00");
 		await Assert.That(ApplicationWriteKeys(peers.Server).Epoch).IsEqualTo(4UL);
-		await Assert.That(read).IsEquivalentTo("new keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(read).IsSequenceEqualTo("new keys"u8.ToArray());
 		await Assert.That(peers.Drain(peers.Client)).IsEmpty();
 	}
 
@@ -663,9 +662,9 @@ public class KeyUpdateTests : DtlsTestBase
 		peers.DeliverTo(peers.Client, answers);
 
 		// RFC 9846, Section 4.7.3: a request that comes once the answer to the one before went out may follow that answer, so the server answers each with a KeyUpdate of update_not_requested, even with no application data between them, and the client reads under each generation in turn.
-		await Assert.That(KeyUpdates(sent)).IsEqualTo("00,00,00,00,00");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch)).IsEqualTo("8,8");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("8,8");
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo(new byte[5]);
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch)).IsEqualTo((8UL, 8UL));
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((8UL, 8UL));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -698,10 +697,10 @@ public class KeyUpdateTests : DtlsTestBase
 		peers.DeliverTo(peers.Client, [.. answer, .. next]);
 
 		// RFC 9846, Section 4.7.3: the KeyUpdate that answers the first request reaches the client after the four that came before it went out, and before the server's next application data, so it answers them too, as the section has a receiver that stays silent answer several requests with a single update.
-		await Assert.That(KeyUpdates(sent)).IsEqualTo("00,00");
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo(new byte[2]);
 		await Assert.That(ConformanceHandshake.TlsRecords(answer)).HasSingleItem();
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch)).IsEqualTo("9,9");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("5,5");
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch)).IsEqualTo((9UL, 9UL));
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((5UL, 5UL));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -718,7 +717,7 @@ public class KeyUpdateTests : DtlsTestBase
 		// The client asks again only once the server's answer has reached it, as RFC 9846, Section 4.7.3 has a requester wait for a KeyUpdate of the peer.
 		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
 		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, peers.Drain(peers.Client)));
-		await Assert.That(KeyUpdates(sent)).IsEqualTo("00");
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo([(byte)0]);
 		if (applicationDataBetween)
 		{
 			await Assert.That(Encoding.ASCII.GetString(peers.Read(peers.Client, peers.Server.WriteRecord("under the answer's keys"u8)))).IsEqualTo("under the answer's keys");
@@ -728,8 +727,8 @@ public class KeyUpdateTests : DtlsTestBase
 		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, peers.Drain(peers.Client)));
 
 		// Whether the server wrote application data in between or stayed silent, the second request gets a KeyUpdate of its own.
-		await Assert.That(KeyUpdates(sent)).IsEqualTo("00,00");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("5,5");
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo(new byte[2]);
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((5UL, 5UL));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -750,8 +749,8 @@ public class KeyUpdateTests : DtlsTestBase
 		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, peers.Drain(peers.Client)));
 
 		// A KeyUpdate of the server's own accord answers no request, so the request that follows it gets one more, as over DTLS.
-		await Assert.That(KeyUpdates(sent)).IsEqualTo("00,00,00");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("6,6");
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo(new byte[3]);
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((6UL, 6UL));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -802,8 +801,8 @@ public class KeyUpdateTests : DtlsTestBase
 
 		// RFC 9147, Section 4.5.3: a KeyUpdate starts before the limit, whatever record took the keys to half their records, here a path_challenge rather than application data, and goes in the record after it.
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.Complete);
-		await Assert.That(string.Join(",", sent.Select(static message => message.Type))).IsEqualTo(nameof(HandshakeType.KeyUpdate));
-		await Assert.That(string.Join(",", update)).IsEqualTo($"(3, {half})");
+		await Assert.That(sent.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.KeyUpdate]);
+		await Assert.That(update).IsSequenceEqualTo([(3UL, half)]);
 	}
 
 	[Test]
@@ -828,9 +827,9 @@ public class KeyUpdateTests : DtlsTestBase
 
 		// The answer to a peer's challenge takes the keys to half their records too, and the KeyUpdate goes after it, in a datagram of its own, rather than ahead of the record that brought it about.
 		await Assert.That(server.PathChallenged).IsTrue();
-		await Assert.That(string.Join(",", throughAnswer.Select(static queued => queued.PathAnswer))).IsEqualTo(bool.TrueString);
+		await Assert.That(throughAnswer.Select(static queued => queued.PathAnswer)).IsSequenceEqualTo([true]);
 		await Assert.That(rest).HasSingleItem();
-		await Assert.That(string.Join(",", update)).IsEqualTo($"(3, {half})");
+		await Assert.That(update).IsSequenceEqualTo([(3UL, half)]);
 	}
 
 	[Test]
@@ -849,13 +848,13 @@ public class KeyUpdateTests : DtlsTestBase
 
 		// A NewSessionTicket of three records in datagrams of 1200 bytes, the second of which takes the keys to half their records.
 		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new byte[3000]);
-		List<ulong> ticket = [.. server.Core.GetUnacknowledgedRecords(FlightCategory.NewSessionTicket).Select(static record => record.Sequence)];
-		List<ulong> update = [.. server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate).Select(static record => record.Sequence)];
+		IEnumerable<ulong> ticket = server.Core.GetUnacknowledgedRecords(FlightCategory.NewSessionTicket).Select(static record => record.Sequence);
+		IEnumerable<ulong> update = server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate).Select(static record => record.Sequence);
 
 		// The KeyUpdate starts once the flight has gone out whole, rather than between its records, so that it follows every record of the flight.
-		await Assert.That(string.Join(",", sent.Select(static message => message.Type))).IsEqualTo($"{HandshakeType.NewSessionTicket},{HandshakeType.KeyUpdate}");
-		await Assert.That(string.Join(",", ticket)).IsEqualTo($"{half - 2},{half - 1},{half}");
-		await Assert.That(string.Join(",", update)).IsEqualTo($"{half + 1}");
+		await Assert.That(sent.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.NewSessionTicket, HandshakeType.KeyUpdate]);
+		await Assert.That(ticket).IsSequenceEqualTo([half - 2, half - 1, half]);
+		await Assert.That(update).IsSequenceEqualTo([half + 1]);
 	}
 
 	[Test]
@@ -883,10 +882,10 @@ public class KeyUpdateTests : DtlsTestBase
 
 		// The KeyUpdate goes after the last record of the ticket, rather than between its records, and the keys change with it, so the client reads the ticket whole, then the KeyUpdate, and opens what follows under the new keys.
 		// RFC 9846, Section 5.3: the sender rekeys rather than let its sequence number wrap, at half a record limit far below 2^64.
-		await Assert.That(string.Join(",", sent.Select(static message => message.Type))).IsEqualTo($"{HandshakeType.NewSessionTicket},{HandshakeType.KeyUpdate}");
+		await Assert.That(sent.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.NewSessionTicket, HandshakeType.KeyUpdate]);
 		await Assert.That(ConformanceHandshake.TlsRecords(flight)).Count().IsEqualTo(4);
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("4,4");
-		await Assert.That(read).IsEquivalentTo("new keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((4UL, 4UL));
+		await Assert.That(read).IsSequenceEqualTo("new keys"u8.ToArray());
 	}
 
 	[Test]
@@ -921,7 +920,7 @@ public class KeyUpdateTests : DtlsTestBase
 		// Then the client updates its keys, and an ACK of the KeyUpdate alone arrives, as from a peer that lists each record once.
 		client.Core.UpdateKeys();
 		List<byte[]> keyUpdate = SessionPump.Drain(client);
-		SessionPump.Receive(client, [server.Core.ProtectRecord(ContentType.Ack, EncodeAck(client.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
+		SessionPump.Receive(client, [server.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(client.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
 		int whileTheAnswerIsUnacknowledged = WriteEpoch(client.WriteRecord("c"u8));
 
 		// The server's own ACK of the KeyUpdate lists the answer again.
@@ -997,16 +996,10 @@ public class KeyUpdateTests : DtlsTestBase
 		SessionPump.Drain(server);
 	}
 
-	/// <summary>The bodies of the KeyUpdate messages among <paramref name="sent" />, in hex.</summary>
-	private static string KeyUpdates(List<(HandshakeType Type, byte[] Body)> sent)
+	/// <summary>Each KeyUpdate carries exactly one request byte (RFC 9846, Section 4.7.3).</summary>
+	private static byte[] KeyUpdates(List<(HandshakeType Type, byte[] Body)> sent)
 	{
-		return string.Join(",", sent.Where(static message => message.Type is HandshakeType.KeyUpdate).Select(static message => Convert.ToHexString(message.Body)));
-	}
-
-	/// <summary>The alerts that <paramref name="session" /> sent since they were last taken, by description.</summary>
-	private static string SentAlerts(DtlsEngine session)
-	{
-		return string.Join(",", (session.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description));
+		return [.. sent.Where(static message => message.Type is HandshakeType.KeyUpdate).Select(static message => message.Body.Single())];
 	}
 
 	/// <summary>Has <paramref name="session" /> write a record of the request that <paramref name="request" /> names: a message, a path_challenge, or one for a new path.</summary>
@@ -1025,20 +1018,5 @@ public class KeyUpdateTests : DtlsTestBase
 	internal static int WriteEpoch(byte[] datagram)
 	{
 		return datagram[0] & 0x03;
-	}
-
-	/// <summary>An ACK message that lists the record numbers (RFC 9147, Section 7).</summary>
-	internal static byte[] EncodeAck(params (ulong Epoch, ulong Sequence)[] records)
-	{
-		byte[] ack = new byte[2 + (16 * records.Length)];
-		BinaryPrimitives.WriteUInt16BigEndian(ack, (ushort)(16 * records.Length));
-		for (int index = 0; index < records.Length; ++index)
-		{
-			Span<byte> number = ack.AsSpan().Slice(2 + (16 * index), 16);
-			BinaryPrimitives.WriteUInt64BigEndian(number, records[index].Epoch);
-			BinaryPrimitives.WriteUInt64BigEndian(number.Slice(8), records[index].Sequence);
-		}
-
-		return ack;
 	}
 }

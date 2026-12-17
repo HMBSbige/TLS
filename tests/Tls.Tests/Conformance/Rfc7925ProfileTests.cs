@@ -143,11 +143,8 @@ public class Rfc7925ProfileTests : DtlsTestBase
 
 	[Test]
 	[Covers("7925-12-1")]
-	[Arguments(TestProtocol.Tls13, 0u)]
-	[Arguments(TestProtocol.Tls13, uint.MaxValue)]
-	[Arguments(TestProtocol.Dtls13, 0u)]
-	[Arguments(TestProtocol.Dtls13, uint.MaxValue)]
-	public async Task HelloRandomsWithAnyTime_AreAccepted(TestProtocol protocol, uint time)
+	[MatrixDataSource]
+	public async Task HelloRandomsWithAnyTime_AreAccepted([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(0u, uint.MaxValue)] uint time)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
 		// The first four bytes of each random, gmt_unix_time in TLS 1.2, say a time decades away from now; the transcript keeps the edit.

@@ -70,20 +70,18 @@ public class LoggingTests : DtlsTestBase
 		new SessionPump(client, server).Handshake();
 
 		// The event comes once the handshake completes, so it carries the negotiated suite and group and, for the second handshake, the resumption.
-		List<LogEntry> clientEvents = clientLog.WithId(HandshakeCompleted);
-		List<LogEntry> serverEvents = serverLog.WithId(HandshakeCompleted);
-		await Assert.That(clientEvents).Count().IsEqualTo(2);
-		await Assert.That(serverEvents).Count().IsEqualTo(2);
-		await AssertCompletedAsync(clientEvents[1], client, "client");
-		await AssertCompletedAsync(serverEvents[1], server, "server");
-		await Assert.That(string.Join(",", clientEvents.Select(static entry => entry["IsResumed"]))).IsEqualTo("False,True");
-		await Assert.That(string.Join(",", serverEvents.Select(static entry => entry["IsResumed"]))).IsEqualTo("False,True");
-		await Assert.That(clientLog.WithId(HandshakeStarted)).Count().IsEqualTo(2);
-		await Assert.That(clientLog.WithId(HandshakeStarted)[0].Level).IsEqualTo(LogLevel.Debug);
+		await AssertCompletedAsync(clientLog, client, "client");
+		await AssertCompletedAsync(serverLog, server, "server");
+		List<LogEntry> started = clientLog.WithId(HandshakeStarted);
+		await Assert.That(started).Count().IsEqualTo(2);
+		await Assert.That(started[0].Level).IsEqualTo(LogLevel.Debug);
 	}
 
-	private static async Task AssertCompletedAsync(LogEntry entry, DtlsEngine session, string role)
+	private static async Task AssertCompletedAsync(CapturingLoggerProvider log, DtlsEngine session, string role)
 	{
+		List<LogEntry> completed = log.WithId(HandshakeCompleted);
+		await Assert.That(completed.Select(static entry => entry["IsResumed"])).IsSequenceEqualTo((object?[])[false, true]);
+		LogEntry entry = completed[1];
 		await Assert.That(entry.Category).IsEqualTo("Tls.DtlsEngine");
 		await Assert.That(entry.Level).IsEqualTo(LogLevel.Information);
 		await Assert.That(entry["Role"]).IsEqualTo(role);
@@ -354,7 +352,7 @@ public class LoggingTests : DtlsTestBase
 		LogEntry canceled = await Assert.That(clientLog.WithId(HandshakeCanceled)).HasSingleItem();
 		await Assert.That(canceled.Level).IsEqualTo(LogLevel.Debug);
 		await Assert.That(clientLog.WithId(HandshakeFailed)).IsEmpty();
-		await Assert.That(string.Join(",", clientLog.WithId(AlertSent).Select(static entry => entry["AlertDescription"]))).IsEqualTo("UserCanceled,CloseNotify");
+		await Assert.That(clientLog.WithId(AlertSent).Select(static entry => entry["AlertDescription"])).IsSequenceEqualTo((object?[])[TlsAlertDescription.UserCanceled, TlsAlertDescription.CloseNotify]);
 	}
 
 	[Test]
@@ -398,7 +396,7 @@ public class LoggingTests : DtlsTestBase
 
 		// Each event names the doubled timer (RFC 9147, Section 5.8.2); the records shrink after the third unanswered one (Section 4.4), once.
 		List<LogEntry> retransmissions = clientLog.WithId(FlightsRetransmitted);
-		await Assert.That(string.Join(",", retransmissions.Select(static entry => entry["Timeout"] is TimeSpan timeout ? timeout.TotalSeconds : -1))).IsEqualTo("2,4,8,16,32");
+		await Assert.That(retransmissions.Select(static entry => (entry["Timeout"] as TimeSpan?)?.TotalSeconds)).IsSequenceEqualTo((double?[])[2, 4, 8, 16, 32]);
 		await Assert.That(retransmissions).All(static entry => entry.Level is LogLevel.Debug);
 		LogEntry shrunk = await Assert.That(clientLog.WithId(HandshakeRecordsShrunk)).HasSingleItem();
 		await Assert.That(shrunk["Mtu"]).IsEqualTo(548);
@@ -518,7 +516,7 @@ public class LoggingTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task FailedHandshakeOfATransport_IsLoggedOnce_WhetherItsSessionFailedOrNot([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool server, [Matrix(false, true)] bool failsInTheSession, CancellationToken cancellationToken)
+	public async Task FailedHandshakeOfATransport_IsLoggedOnce_WhetherItsSessionFailedOrNot([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool server, [Matrix] bool failsInTheSession, CancellationToken cancellationToken)
 	{
 		CapturingLoggerProvider log = new();
 		using ILoggerFactory factory = log.CreateFactory();
@@ -563,7 +561,7 @@ public class LoggingTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task HandshakeThatTheTransportEnded_IsLoggedOnce_ThoughTheApplicationShutsTheConnectionDownAfterIt([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe)] TestProtocol protocol, [Matrix(false, true)] bool server, CancellationToken cancellationToken)
+	public async Task HandshakeThatTheTransportEnded_IsLoggedOnce_ThoughTheApplicationShutsTheConnectionDownAfterIt([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe)] TestProtocol protocol, [Matrix] bool server, CancellationToken cancellationToken)
 	{
 		CapturingLoggerProvider log = new();
 		using ILoggerFactory factory = log.CreateFactory();
@@ -722,14 +720,11 @@ public class LoggingTests : DtlsTestBase
 		await peerHandshake;
 
 		// The session completed its handshake, which is logged, and then the connection failed, with what HandshakeAsync throws and no alert, as a Warning, as one that fails after its handshake is: not a second outcome of the handshake.
-		LogEntry[] outcomes = [.. log.Entries.Where(static entry => entry.EventId is HandshakeCompleted or HandshakeFailed or HandshakeCanceled or ConnectionFailed)];
 		await Assert.That(failure).IsTypeOf<IOException>();
-		await Assert.That(string.Join(",", outcomes.Select(static entry => entry.EventId))).IsEqualTo($"{HandshakeCompleted},{ConnectionFailed}");
-		await Assert.That(outcomes[1].Level).IsEqualTo(LogLevel.Warning);
-		await Assert.That(outcomes[1].Exception).IsSameReferenceAs(failure);
-		await Assert.That(outcomes[1].Category).IsEqualTo(protocol.IsStream ? "Tls.TlsEngine" : "Tls.DtlsEngine");
-		await Assert.That(outcomes[1]["Reason"]).IsEqualTo(nameof(IOException));
-		await Assert.That(outcomes[1]["Alert"]).IsEqualTo("none");
+		LogEntry failed = await AssertConnectionFailedAfterHandshakeAsync(log);
+		await Assert.That(failed.Exception).IsSameReferenceAs(failure);
+		await Assert.That(failed.Category).IsEqualTo(protocol.IsStream ? "Tls.TlsEngine" : "Tls.DtlsEngine");
+		await Assert.That(failed["Reason"]).IsEqualTo(nameof(IOException));
 	}
 
 	[Test]
@@ -769,19 +764,25 @@ public class LoggingTests : DtlsTestBase
 		await handshake;
 
 		// As for any transport: the completion, then the failure of the connection, a failure of the transport with the socket's exception inside, as a Warning.
-		LogEntry[] outcomes = [.. serverLog.Entries.Where(static entry => entry.EventId is HandshakeCompleted or HandshakeFailed or HandshakeCanceled or ConnectionFailed)];
 		await Assert.That(failed).IsTrue();
-		await Assert.That(string.Join(",", outcomes.Select(static entry => entry.EventId))).IsEqualTo($"{HandshakeCompleted},{ConnectionFailed}");
+		LogEntry failure = await AssertConnectionFailedAfterHandshakeAsync(serverLog);
+		await Assert.That(failure.Exception).IsTypeOf<IOException>();
+		await Assert.That(failure.Exception?.InnerException).IsTypeOf<SocketException>();
+		await Assert.That(failure["RemoteEndPoint"]?.ToString()).IsEqualTo(udp.Client.LocalEndPoint?.ToString());
+	}
+
+	private static async Task<LogEntry> AssertConnectionFailedAfterHandshakeAsync(CapturingLoggerProvider log)
+	{
+		LogEntry[] outcomes = [.. log.Entries.Where(static entry => entry.EventId is HandshakeCompleted or HandshakeFailed or HandshakeCanceled or ConnectionFailed)];
+		await Assert.That(outcomes.Select(static entry => entry.EventId)).IsSequenceEqualTo([HandshakeCompleted, ConnectionFailed]);
 		await Assert.That(outcomes[1].Level).IsEqualTo(LogLevel.Warning);
-		await Assert.That(outcomes[1].Exception).IsTypeOf<IOException>();
-		await Assert.That(outcomes[1].Exception?.InnerException).IsTypeOf<SocketException>();
-		await Assert.That(outcomes[1]["RemoteEndPoint"]?.ToString()).IsEqualTo(udp.Client.LocalEndPoint?.ToString());
 		await Assert.That(outcomes[1]["Alert"]).IsEqualTo("none");
+		return outcomes[1];
 	}
 
 	[Test]
 	[MatrixDataSource]
-	public async Task HandshakeOfATransportThatItsCallerCancels_IsLoggedAsCanceled_NotAsFailed([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool server, CancellationToken cancellationToken)
+	public async Task HandshakeOfATransportThatItsCallerCancels_IsLoggedAsCanceled_NotAsFailed([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool server, CancellationToken cancellationToken)
 	{
 		CapturingLoggerProvider log = new();
 		using ILoggerFactory factory = log.CreateFactory();
@@ -804,7 +805,7 @@ public class LoggingTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task HandshakeGivenUpWhileTheTransportHoldsItsFlight_IsLoggedAsCanceledOnce_ThoughNoAlertGoesOut([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool server, [Matrix(false, true)] bool disposing, CancellationToken cancellationToken)
+	public async Task HandshakeGivenUpWhileTheTransportHoldsItsFlight_IsLoggedAsCanceledOnce_ThoughNoAlertGoesOut([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool server, [Matrix] bool disposing, CancellationToken cancellationToken)
 	{
 		CapturingLoggerProvider log = new();
 		using ILoggerFactory factory = log.CreateFactory();
@@ -852,7 +853,7 @@ public class LoggingTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task TransportDisposedBeforeItsHandshake_LogsNoHandshake([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool server)
+	public async Task TransportDisposedBeforeItsHandshake_LogsNoHandshake([Matrix(TestProtocol.Tls, TestProtocol.TlsPipe, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool server)
 	{
 		CapturingLoggerProvider log = new();
 		using ILoggerFactory factory = log.CreateFactory();
@@ -898,7 +899,7 @@ public class LoggingTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task RefusedCertificate_IsLoggedWithoutTheServerNameOrTheSubject([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool clientCertificate)
+	public async Task RefusedCertificate_IsLoggedWithoutTheServerNameOrTheSubject([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool clientCertificate)
 	{
 		// A validator whose messages name the certificate by its subject and the host name it checked, as CryptoBase.X509's do.
 		const string hostName = "secret.example";

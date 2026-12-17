@@ -1,6 +1,5 @@
 using Tls.Protocol;
 using Tls.Records;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
 namespace Tls.Tests.Conformance;
@@ -32,12 +31,12 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		string writtenId = Convert.ToHexString(written);
 
 		// 9147-9-10: a session that writes a connection ID asks for spares after the handshake, as many as it keeps; 9147-9-11: "Endpoints SHOULD respond to RequestConnectionId by sending a NewConnectionId with usage "cid_spare" containing num_cids CIDs"; 9147-9-3: the first one goes to the next path, and the server reads the record that carries it.
-		await Assert.That(Convert.ToHexString(request)).IsEqualTo("03");
+		await Assert.That(request).IsSequenceEqualTo([(byte)3]);
 		await Assert.That(usage).IsEqualTo((byte)1);
-		await Assert.That(string.Join(",", ids)).IsEqualTo("E0000001,E0000002,E0000003");
+		await Assert.That(ids).IsSequenceEqualTo(["E0000001", "E0000002", "E0000003"]);
 		await Assert.That(switched).IsTrue();
 		await Assert.That(writtenId).IsEqualTo("E0000001");
-		await Assert.That(SessionPump.Read(server, record)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, record)).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	[Test]
@@ -61,15 +60,14 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		}
 
 		// 9147-9-13: "An endpoint MAY handle requests which it considers excessive by responding with a NewConnectionId message containing fewer than num_cids CIDs, including no CIDs at all": 8 at once, 16 over the session.
-		await Assert.That(string.Join(",", answered)).IsEqualTo("8,8,0");
+		await Assert.That(answered).IsSequenceEqualTo([8, 8, 0]);
 	}
 
 	[Test]
 	[Covers("9147-9-7")]
 	[Covers("9147-9-15")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task RequestConnectionId_IsNotSentWhileWritingAnEmptyId(bool serverAsksForAnId)
+	[MatrixDataSource]
+	public async Task RequestConnectionId_IsNotSentWhileWritingAnEmptyId([Matrix] bool serverAsksForAnId)
 	{
 		ManualTimeProvider time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { ConnectionId = ClientId, TimeProvider = time });
@@ -174,9 +172,9 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		await Assert.That(ClientIdOf(afterMove)).IsEqualTo("D0000001");
 		await Assert.That(movedAgain).IsTrue();
 		await Assert.That(ClientIdOf(afterSecondMove)).IsEqualTo("D0000002");
-		await Assert.That(SessionPump.Read(client, data)).IsEquivalentTo("still old"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, afterMove)).IsEquivalentTo("moved"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, afterSecondMove)).IsEquivalentTo("moved again"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, data)).IsSequenceEqualTo("still old"u8.ToArray());
+		await Assert.That(SessionPump.Read(client, afterMove)).IsSequenceEqualTo("moved"u8.ToArray());
+		await Assert.That(SessionPump.Read(client, afterSecondMove)).IsSequenceEqualTo("moved again"u8.ToArray());
 	}
 
 	[Test]
@@ -207,7 +205,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		await Assert.That(spares).IsEqualTo(2);
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(server.Core.IsFaulted).IsTrue();
-		await Assert.That(string.Join(",", alerts)).IsEqualTo(nameof(TlsAlertDescription.CloseNotify));
+		await Assert.That(alerts).IsSequenceEqualTo([TlsAlertDescription.CloseNotify]);
 	}
 
 	[Test]
@@ -272,9 +270,8 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 	[Test]
 	[Covers("9853-5.3-1")]
 	[Covers("9853-9-1")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task AnotherChallengeToANewPath_KeepsItsSpare_AndItsAnswerCounts(bool firstCheckEnded)
+	[MatrixDataSource]
+	public async Task AnotherChallengeToANewPath_KeepsItsSpare_AndItsAnswerCounts([Matrix] bool firstCheckEnded)
 	{
 		ManualTimeProvider time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { ConnectionId = ClientId, TimeProvider = time, ConnectionIdGenerator = Counter(0xD0) });
@@ -311,7 +308,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		await Assert.That(moved).IsTrue();
 		await Assert.That(ClientIdOf(afterMove)).IsEqualTo("D0000001");
 		await Assert.That(afterTheMove).IsEqualTo("D0000002");
-		await Assert.That(SessionPump.Read(client, afterMove)).IsEquivalentTo("moved"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, afterMove)).IsSequenceEqualTo("moved"u8.ToArray());
 	}
 
 	[Test]
@@ -339,7 +336,8 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		}
 
 		// 9147-9-1: cid_immediate puts the first to use at once, and the others stay spare like those of cid_spare; 9147-9-3: in the order given, each once.
-		await Assert.That(string.Join(",", written)).IsEqualTo(usage is 0 ? "A1A2A3A4,B1B2B3B4,C1C2C3C4" : "51525354,A1A2A3A4,B1B2B3B4,C1C2C3C4");
+		string[] expected = usage is 0 ? ["A1A2A3A4", "B1B2B3B4", "C1C2C3C4"] : ["51525354", "A1A2A3A4", "B1B2B3B4", "C1C2C3C4"];
+		await Assert.That(written).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -369,9 +367,9 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		// 9147-9-1: "one of the new CIDs MUST be used immediately for all future records", so the spares that the server gave before go with the connection ID that the client wrote: a new path takes the other new one, and none of those before.
 		// 9147-9-10: that leaves the client short of a spare, and it asks for one.
 		await Assert.That(sparesBefore).IsEqualTo(2);
-		await Assert.That(string.Join(",", written)).IsEqualTo("C1C1C1C1,D1D1D1D1");
+		await Assert.That(written).IsSequenceEqualTo(["C1C1C1C1", "D1D1D1D1"]);
 		await Assert.That(requests).Count().IsEqualTo(requestsBefore + 1);
-		await Assert.That(Convert.ToHexString(requests[^1].Body)).IsEqualTo("01");
+		await Assert.That(requests[^1].Body).IsSequenceEqualTo([(byte)1]);
 	}
 
 	[Test]
@@ -417,9 +415,8 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-6.2-2")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task SwitchOrChallengeForANewPathWhoseClockThrows_FailsTheSessionWithThatExceptionAsItIs(bool challenge)
+	[MatrixDataSource]
+	public async Task SwitchOrChallengeForANewPathWhoseClockThrows_FailsTheSessionWithThatExceptionAsItIs([Matrix] bool challenge)
 	{
 		FailingClock time = new();
 		ClockFailure thrown = new();
@@ -624,7 +621,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 
 		// RFC 9146, Section 8: "DTLS 1.2 does not offer the ability to request new CIDs during the session lifetime".
 		await Assert.That(client.UseNewPeerConnectionId()).IsFalse();
-		await Assert.That(fromClient.Where(static message => message.Type is HandshakeType.RequestConnectionId)).IsEmpty();
+		await Assert.That(fromClient).DoesNotContain(static message => message.Type is HandshakeType.RequestConnectionId);
 		await Assert.That(client.HasPendingOutput).IsFalse();
 	}
 

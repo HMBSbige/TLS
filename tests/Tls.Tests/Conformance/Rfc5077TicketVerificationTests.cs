@@ -17,11 +17,8 @@ public class Rfc5077TicketVerificationTests : DtlsTestBase
 
 	[Test]
 	[Covers("5077-5.4-C1")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	public async Task Ticket_IsVerifiedByOneSymmetricDecryption(TestProtocol protocol, bool damagedTag)
+	[MatrixDataSource]
+	public async Task Ticket_IsVerifiedByOneSymmetricDecryption([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool damagedTag)
 	{
 		ManualTimeProvider time = new();
 		DtlsEngineOptions options = new() { TimeProvider = time };
@@ -66,7 +63,7 @@ public class Rfc5077TicketVerificationTests : DtlsTestBase
 
 		// 5077-5.4-C1 recommends lightweight ticket verification.
 		// A ticket that the oracle resealed with that one cipher resumes the session, so the server verifies it by the decryption alone, and a damaged tag fails it into a full handshake.
-		await Assert.That(Convert.ToHexString(offer.FindExtension(ExtensionType.SessionTicket) ?? [])).IsEqualTo(Convert.ToHexString(resealed));
+		await Assert.That(offer.FindExtension(ExtensionType.SessionTicket)).IsSequenceEqualTo(resealed);
 		await Assert.That(second.Server.IsResumed).IsEqualTo(!damagedTag);
 		await Assert.That(second.Client.IsResumed).IsEqualTo(!damagedTag);
 		await AssertRoundTripAsync(second);

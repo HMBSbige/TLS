@@ -69,7 +69,7 @@ public class Rfc6066MaxFragmentLengthTests : DtlsTestBase
 
 		// 6066-4-3, 6066-4-4: the server accepts with the same MaxFragmentLength, in the EncryptedExtensions in 1.3.
 		// 6066-4-7: both sides "MUST immediately begin fragmenting messages (including handshake messages) to ensure that no fragment larger than the negotiated length is sent": the server's RSA Certificate, unprotected in 1.2, and the application data stay within the length.
-		await Assert.That(Hex(Extension.Find(answered, ExtensionType.MaxFragmentLength))).IsEqualTo(Hex(RecordSizeExtensions.WriteMaxFragmentLength(length)));
+		await Assert.That(Extension.Find(answered, ExtensionType.MaxFragmentLength)).IsSequenceEqualTo(RecordSizeExtensions.WriteMaxFragmentLength(length));
 		await Assert.That(Extension.Find(answered, ExtensionType.RecordSizeLimit)).IsNull();
 		await Assert.That(peers.Client.NegotiatedMaxFragmentLength).IsEqualTo(length);
 		await Assert.That(peers.Server.NegotiatedMaxFragmentLength).IsEqualTo(length);

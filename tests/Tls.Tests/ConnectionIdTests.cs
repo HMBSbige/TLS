@@ -1,6 +1,5 @@
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -26,13 +25,13 @@ public class ConnectionIdTests : DtlsTestBase
 		byte[] toServer = client.WriteRecord("ping"u8);
 		byte[] toClient = server.WriteRecord("pong"u8);
 
-		await Assert.That(Convert.ToHexString(client.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(ServerId));
-		await Assert.That(Convert.ToHexString(server.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(ClientId));
-		await Assert.That(Convert.ToHexString(server.LocalConnectionId.Span)).IsEqualTo(Convert.ToHexString(ServerId));
+		await Assert.That(client.PeerConnectionId).IsSequenceEqualTo(ServerId);
+		await Assert.That(server.PeerConnectionId).IsSequenceEqualTo(ClientId);
+		await Assert.That(server.LocalConnectionId).IsSequenceEqualTo(ServerId);
 		await Assert.That(DtlsEngine.TryGetConnectionId(toServer, ServerId.Length, out ReadOnlySpan<byte> serverId) && serverId.SequenceEqual(ServerId)).IsTrue();
 		await Assert.That(DtlsEngine.TryGetConnectionId(toClient, ClientId.Length, out ReadOnlySpan<byte> clientId) && clientId.SequenceEqual(ClientId)).IsTrue();
-		await Assert.That(SessionPump.Read(server, toServer)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, toClient)).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, toServer)).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(SessionPump.Read(client, toClient)).IsSequenceEqualTo("pong"u8.ToArray());
 	}
 
 	[Test]
@@ -53,8 +52,8 @@ public class ConnectionIdTests : DtlsTestBase
 		await Assert.That(DtlsEngine.TryGetConnectionId(toServer, ServerId.Length, out _)).IsTrue();
 		await Assert.That(DtlsEngine.TryGetConnectionId(toClient, ServerId.Length, out _)).IsFalse();
 		await Assert.That(server.PeerConnectionId.IsEmpty).IsTrue();
-		await Assert.That(SessionPump.Read(server, toServer)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, toClient)).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, toServer)).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(SessionPump.Read(client, toClient)).IsSequenceEqualTo("pong"u8.ToArray());
 	}
 
 	[Test]
@@ -72,7 +71,7 @@ public class ConnectionIdTests : DtlsTestBase
 
 		await Assert.That(DtlsEngine.TryGetConnectionId(toServer, 8, out _)).IsFalse();
 		await Assert.That(client.PeerConnectionId.IsEmpty).IsTrue();
-		await Assert.That(SessionPump.Read(server, toServer)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, toServer)).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	[Test]
@@ -103,7 +102,7 @@ public class ConnectionIdTests : DtlsTestBase
 
 		// RFC 9147, Section 9: the server answers, here with no spare IDs as it has no generator, and the client acknowledges the NewConnectionId (Section 7), on its ACK timer.
 		await Assert.That(client.HasPendingOutput).IsTrue();
-		await Assert.That(Convert.ToHexString(client.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(ServerId));
+		await Assert.That(client.PeerConnectionId).IsSequenceEqualTo(ServerId);
 	}
 
 	[Test]

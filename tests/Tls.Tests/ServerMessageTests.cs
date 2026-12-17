@@ -1,7 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -152,8 +151,8 @@ public class ServerMessageTests : DtlsTestBase
 
 		await Assert.That(second.MessageSequence).IsEqualTo((ushort)1);
 		await Assert.That(second.Hello.Cookie).IsEmpty();
-		await Assert.That(second.Hello.Random).IsEquivalentTo(first.Random, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(second.Hello.CipherSuites).IsEquivalentTo(first.CipherSuites, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(second.Hello.Random).IsSequenceEqualTo(first.Random);
+		await Assert.That(second.Hello.CipherSuites).IsSequenceEqualTo(first.CipherSuites);
 	}
 
 	[Test]
@@ -251,7 +250,7 @@ public class ServerMessageTests : DtlsTestBase
 	[Covers("9325-3.5-1")]
 	[Covers("9325-3.5-3")]
 	[MatrixDataSource]
-	public async Task ServerHelloSelecting12WithoutAnEmptyRenegotiationInfo_IsRefusedWithHandshakeFailure([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(true, false)] bool missing)
+	public async Task ServerHelloSelecting12WithoutAnEmptyRenegotiationInfo_IsRefusedWithHandshakeFailure([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool missing)
 	{
 		Extension renegotiationInfo = new(ExtensionType.RenegotiationInfo, [0x01, 0x42]);
 		TlsAlertDescription? alert = ClientRefusal(protocol, hello => With(hello, extensions: [.. hello.Extensions.Where(static extension => extension.Type is not (ushort)ExtensionType.RenegotiationInfo), .. missing ? [] : new[] { renegotiationInfo }]));

@@ -9,11 +9,10 @@ public class Rfc5764SrtpConformanceTests : DtlsTestBase
 {
 	[Test]
 	[Covers("7714-12-1")]
-	[Arguments(DtlsProtocols.Dtls12, DtlsSrtpProfile.AeadAes128Gcm)]
-	[Arguments(DtlsProtocols.Dtls12, DtlsSrtpProfile.AeadAes256Gcm)]
-	[Arguments(DtlsProtocols.Dtls13, DtlsSrtpProfile.AeadAes128Gcm)]
-	[Arguments(DtlsProtocols.Dtls13, DtlsSrtpProfile.AeadAes256Gcm)]
-	public async Task EachAesGcmProfile_Negotiates(DtlsProtocols protocol, DtlsSrtpProfile profile)
+	[MatrixDataSource]
+	public async Task EachAesGcmProfile_Negotiates(
+		[Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol,
+		[Matrix(DtlsSrtpProfile.AeadAes128Gcm, DtlsSrtpProfile.AeadAes256Gcm)] DtlsSrtpProfile profile)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.SrtpProfiles = [profile];
@@ -47,11 +46,10 @@ public class Rfc5764SrtpConformanceTests : DtlsTestBase
 	[Test]
 	[Covers("5764-4.1.1-3")]
 	[Covers("5764-4.1.1-4")]
-	[Arguments(DtlsProtocols.Dtls12, "000400070008")]
-	[Arguments(DtlsProtocols.Dtls13, "000400070008")]
-	[Arguments(DtlsProtocols.Dtls12, "00020001")]
-	[Arguments(DtlsProtocols.Dtls13, "00020001")]
-	public async Task UseSrtpAnswerWithoutExactlyOneOfferedProfile_IsRefusedWithIllegalParameter(DtlsProtocols protocol, string profiles)
+	[MatrixDataSource]
+	public async Task UseSrtpAnswerWithoutExactlyOneOfferedProfile_IsRefusedWithIllegalParameter(
+		[Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol,
+		[Matrix("000400070008", "00020001")] string profiles)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.SrtpProfiles = [DtlsSrtpProfile.AeadAes128Gcm, DtlsSrtpProfile.AeadAes256Gcm];

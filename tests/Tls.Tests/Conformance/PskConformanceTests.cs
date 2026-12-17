@@ -35,17 +35,14 @@ public class PskConformanceTests : DtlsTestBase
 
 		// 4279-5.3-1: "TLS implementations supporting these ciphersuites MUST support arbitrary PSK identities up to 128 octets in length, and arbitrary PSKs up to 64 octets in length"; 4279-5.3-3: "Supporting longer identities and keys is RECOMMENDED."
 		await Assert.That(peers.Client.NegotiatedProtocol).IsEqualTo(protocol);
-		await Assert.That(Convert.ToHexString(peers.Server.Core.PskIdentity.Span)).IsEqualTo(Convert.ToHexString(identity));
+		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(identity);
 		await AssertRoundTripAsync(peers);
 	}
 
 	[Test]
 	[Covers("8442-3-3")]
-	[Arguments(TestProtocol.Tls, true)]
-	[Arguments(TestProtocol.Tls, false)]
-	[Arguments(TestProtocol.Dtls, true)]
-	[Arguments(TestProtocol.Dtls, false)]
-	public async Task PskSuiteOfAnotherVersion_IsRefusedWithIllegalParameter(TestProtocol protocol, bool version13)
+	[MatrixDataSource]
+	public async Task PskSuiteOfAnotherVersion_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool version13)
 	{
 		// The client offers TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256 for 1.2 beside TLS_AES_128_GCM_SHA256 for 1.3.
 		DtlsServerOptions serverOptions = PskServerOptions();
@@ -71,13 +68,8 @@ public class PskConformanceTests : DtlsTestBase
 	[Test]
 	[Covers("7925-6-2")]
 	[Covers("7925-6-3")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task FailedPskHandshake_SendsNoCertificateAlert(TestProtocol protocol, bool unknownIdentity)
+	[MatrixDataSource]
+	public async Task FailedPskHandshake_SendsNoCertificateAlert([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool unknownIdentity)
 	{
 		// In 1.2 an unknown identity fails as a wrong key does: a TLS server answers the client's Finished, which it cannot decrypt, with bad_record_mac (RFC 5246, Section 6.2.3.3).
 		// A DTLS server drops the record (RFC 6347, Section 4.1.2.7), so the 1.2 cases are of TLS alone.
@@ -103,11 +95,10 @@ public class PskConformanceTests : DtlsTestBase
 	[Test]
 	[Covers("4279-2-2")]
 	[Covers("7925-6-5")]
-	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)]
-	public async Task UnknownIdentity_FailsWhereAWrongKeyFails(TestProtocol protocol, TlsCipherSuite suite)
+	[MatrixDataSource]
+	public async Task UnknownIdentity_FailsWhereAWrongKeyFails(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
+		[Matrix(TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)] TlsCipherSuite suite)
 	{
 		List<string> resolved = [];
 		DtlsServerOptions serverOptions = PskServerOptions(suite);
@@ -128,7 +119,7 @@ public class PskConformanceTests : DtlsTestBase
 
 		// 4279-2-2: the server "MAY continue the protocol as if the PSK identity existed but the key was incorrect".
 		// The client's Finished does not decrypt, which TLS answers with bad_record_mac (RFC 5246, Section 6.2.3.3) and DTLS drops (RFC 6347, Section 4.1.2.7).
-		await Assert.That(string.Join(", ", resolved)).IsEqualTo("device-2, device-1");
+		await Assert.That(resolved).IsSequenceEqualTo(["device-2", "device-1"]);
 		await Assert.That(wrongKeyFailure).IsEqualTo(protocol.IsStream ? TlsAlertDescription.BadRecordMac : null);
 		await Assert.That(unknownFailure).IsEqualTo(wrongKeyFailure);
 		// The random key that stood in for the unknown one went once the keys were derived, as a known key does.

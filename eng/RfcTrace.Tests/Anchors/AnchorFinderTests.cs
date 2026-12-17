@@ -36,7 +36,7 @@ public class AnchorFinderTests
 			""");
 
 		await Assert.That(anchor.Error).IsEqualTo(AnchorError.None);
-		await Assert.That(string.Join(" ", anchor.Ids)).IsEqualTo("9147-5.5-5 9147-5.5-6");
+		await Assert.That(anchor.Ids).IsSequenceEqualTo(["9147-5.5-5", "9147-5.5-6"]);
 		await Assert.That(anchor.TargetKind).IsEqualTo(AnchorTargetKind.Statement);
 		await Assert.That(anchor.Member).IsEqualTo("Outer.Inner.Run");
 		await Assert.That(anchor.Line).IsEqualTo(10);
@@ -81,8 +81,8 @@ public class AnchorFinderTests
 		AnchorTargetKind kind = Enum.Parse<AnchorTargetKind>(kindName);
 		List<Anchor> anchors = AnchorFinder.Find(await CSharpSyntaxTree.ParseText($"class C\n{{\n\t{member}\n}}\n").GetRootAsync(), "src/Tls/File.cs");
 
-		await Assert.That(anchors.Select(anchor => anchor.Error)).DoesNotContain(error => error is not AnchorError.None);
-		await Assert.That(anchors.Select(anchor => anchor.TargetKind)).DoesNotContain(found => found != kind);
+		await Assert.That(anchors).DoesNotContain(static anchor => anchor.Error is not AnchorError.None);
+		await Assert.That(anchors).DoesNotContain(anchor => anchor.TargetKind != kind);
 		await Assert.That(anchors[0].Member).IsEqualTo(name);
 	}
 
@@ -135,7 +135,7 @@ public class AnchorFinderTests
 	{
 		Anchor anchor = Single("class C\n{\n\t//= 9147-1-1 x 9147-1-2\n\tint b;\n}\n");
 
-		await Assert.That(string.Join(" ", anchor.Ids)).IsEqualTo("9147-1-1 9147-1-2");
+		await Assert.That(anchor.Ids).IsSequenceEqualTo(["9147-1-1", "9147-1-2"]);
 		await Assert.That(anchor.Message).Contains("x");
 	}
 
@@ -164,7 +164,7 @@ public class AnchorFinderTests
 			""", CodeModel.ParseOptions, path));
 		DeclarationIndex declarations = DeclarationIndex.Build([source]);
 
-		await Assert.That(string.Join(", ", AnchorFinder.Find(await source.Tree.GetRootAsync(), source.Path).Select(static anchor => anchor.Member))).IsEqualTo("EchOutcomes.Confirms, EchOutcomes.Check");
+		await Assert.That(AnchorFinder.Find(await source.Tree.GetRootAsync(), source.Path).Select(static anchor => anchor.Member ?? "")).IsSequenceEqualTo(["EchOutcomes.Confirms", "EchOutcomes.Check"]);
 		await Assert.That(declarations.Has("EchOutcomes.Confirms")).IsTrue();
 		await Assert.That(declarations.Has("EchOutcomes.Check")).IsTrue();
 		await Assert.That(declarations.Get("EchOutcomes")).HasSingleItem();

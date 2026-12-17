@@ -109,10 +109,10 @@ public class UpstreamCommandTests
 		await Assert.That(exit).IsEqualTo(0);
 		await Assert.That(upstreamLock.TextUrl).IsEqualTo("https://example.invalid/rfc{0}.txt");
 		await Assert.That(rfc.Sha256).IsEqualTo(sha256);
-		await Assert.That(string.Join(' ', rfc.Updates ?? [])).IsEqualTo("5246");
-		await Assert.That(string.Join(' ', rfc.UpdatedBy ?? [])).IsEqualTo("9998");
+		await Assert.That(rfc.Updates ?? []).IsSequenceEqualTo([5246]);
+		await Assert.That(rfc.UpdatedBy ?? []).IsSequenceEqualTo([9998]);
 		await Assert.That(rfc.ObsoletedBy).IsNull();
-		await Assert.That(string.Join(' ', (rfc.Errata ?? []).Select(pair => $"{pair.Key}:{pair.Value.Status}:{pair.Value.Type}:{pair.Value.Section}"))).IsEqualTo("100:Reported:Technical:4 101:Verified:Editorial:GLOBAL");
+		await Assert.That((rfc.Errata ?? []).Select(static pair => (pair.Key, pair.Value.Status, pair.Value.Type, pair.Value.Section ?? ""))).IsSequenceEqualTo([(100, "Reported", "Technical", "4"), (101, "Verified", "Editorial", "GLOBAL")]);
 	}
 
 	[Test]
@@ -150,7 +150,7 @@ public class UpstreamCommandTests
 		await RunAsync(repository, new FakeUpstream(), update: true);
 		LockedRegistry extensions = (ReadLock(repository).Registries ?? []).Single(static registry => registry.Id == "tls-extensiontype-values-1");
 
-		await Assert.That(string.Join(", ", extensions.Entries.Select(static entry => $"{entry.Value} {entry.Name}"))).IsEqualTo("0 server_name, 1 max_fragment_length");
+		await Assert.That(extensions.Entries.Select(static entry => (entry.Value, entry.Name ?? ""))).IsSequenceEqualTo([("0", "server_name"), ("1", "max_fragment_length")]);
 	}
 
 	[Test]
@@ -258,7 +258,7 @@ public class UpstreamCommandTests
 
 		await RunAsync(repository, upstream);
 
-		await Assert.That(string.Join(' ', upstream.Requested)).IsEqualTo($"{RfcIndex.Url} {Errata.Url}");
+		await Assert.That(upstream.Requested).IsSequenceEqualTo([RfcIndex.Url, Errata.Url]);
 	}
 
 	[Test]

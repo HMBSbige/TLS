@@ -21,12 +21,12 @@ internal static class TestCredentials
 	/// <summary>The certificates as CryptoBase.X509 decodes them, the leaf first.</summary>
 	public static Certificate[] Chain(X509Certificate2 leaf, IEnumerable<X509Certificate2>? intermediates = null)
 	{
-		return [Decode(leaf), .. (intermediates ?? []).Select(Decode)];
+		return intermediates is null ? [Decode(leaf)] : [Decode(leaf), .. intermediates.Select(Decode)];
 	}
 
 	public static Certificate Decode(X509Certificate2 certificate)
 	{
-		return Certificate.Decode(certificate.RawData);
+		return Certificate.Decode(certificate.RawDataMemory.Span);
 	}
 
 	/// <summary>The private key of <paramref name="certificate" />: a CryptoBase key when TestCertificateFactory keeps it, otherwise a platform key.</summary>
@@ -38,15 +38,7 @@ internal static class TestCredentials
 	/// <summary>A CryptoBase copy of <paramref name="key" />.</summary>
 	public static ISignatureKey Key(AsymmetricAlgorithm key)
 	{
-		byte[] pkcs8 = key.ExportPkcs8PrivateKey();
-		try
-		{
-			return SignatureKey.ImportPkcs8PrivateKey(pkcs8);
-		}
-		finally
-		{
-			CryptographicOperations.ZeroMemory(pkcs8);
-		}
+		return ImportAndClear(key.ExportPkcs8PrivateKey());
 	}
 
 	/// <summary>
@@ -54,7 +46,11 @@ internal static class TestCredentials
 	/// </summary>
 	public static ISignatureKey PssKey(RSA key, byte[]? parameters)
 	{
-		byte[] pkcs8 = TestCertificateFactory.PssPrivateKeyInfo(key, parameters);
+		return ImportAndClear(TestCertificateFactory.PssPrivateKeyInfo(key, parameters));
+	}
+
+	private static ISignatureKey ImportAndClear(byte[] pkcs8)
+	{
 		try
 		{
 			return SignatureKey.ImportPkcs8PrivateKey(pkcs8);

@@ -41,7 +41,7 @@ public class AnalysisTests
 		Analysis analysis = fixture.Analyze("""{ "ExpectedFailures": { "timing": { "Kind": "bogo-specific", "Reason": "It waits.", "Tests": ["B", "C*"] } } }""");
 
 		await Assert.That(analysis.Problems).IsEmpty();
-		await Assert.That(string.Join(",", analysis.Failures.Single().Tests)).IsEqualTo("B,C1");
+		await Assert.That(analysis.Failures.Single().Tests).IsSequenceEqualTo(["B", "C1"]);
 		await Assert.That(analysis.Count(Outcome.Passed)).IsEqualTo(2);
 		await Assert.That(analysis.Count(Outcome.Failed)).IsEqualTo(2);
 	}
@@ -83,7 +83,7 @@ public class AnalysisTests
 			ExpectedFailures.alert: Z-* matches no failure; check --fix removes it.
 			""".ReplaceLineEndings("\n"));
 		BogoConfig fixedConfig = Fix(analysis);
-		await Assert.That(string.Join(";", fixedConfig.ExpectedFailures.Select(static category => $"{category.Id}={string.Join(",", category.Tests)}"))).IsEqualTo("timing=B");
+		await Assert.That(fixedConfig.ExpectedFailures.Select(static category => (category.Id, category.Tests.Single()))).IsSequenceEqualTo([("timing", "B")]);
 		await Assert.That(fixture.Analyze(fixedConfig.Format()).Problems).IsEmpty();
 	}
 
@@ -106,10 +106,10 @@ public class AnalysisTests
 			ExpectedFailures.timing: Gone is not a selected test; check --fix removes it.
 			ExpectedFailures.timing: Z-* matches no failure; check --fix removes it.
 			""".ReplaceLineEndings("\n"));
-		await Assert.That(string.Join(",", analysis.Failures.Single().Passed)).IsEqualTo("A,G-1");
+		await Assert.That(analysis.Failures.Single().Passed).IsSequenceEqualTo(["A", "G-1"]);
 		await Assert.That(analysis.Failures.Single().Tests).IsEmpty();
 		BogoConfig fixedConfig = Fix(analysis);
-		await Assert.That(string.Join(",", fixedConfig.ExpectedFailures.Single().Tests)).IsEqualTo("A,G-*");
+		await Assert.That(fixedConfig.ExpectedFailures.Single().Tests).IsSequenceEqualTo(["A", "G-*"]);
 		await Assert.That(fixedConfig.ExpectedFailures.Single().Intermittent).IsTrue();
 		await Assert.That(fixture.Analyze(fixedConfig.Format()).Problems).IsEmpty();
 	}
@@ -133,7 +133,7 @@ public class AnalysisTests
 			B is in timing and alert of ExpectedFailures; it counts in timing.
 			C failed, and no category of ExpectedFailures lists it:
 			""".ReplaceLineEndings("\n"));
-		await Assert.That(string.Join(",", analysis.Failures[0].Tests)).IsEqualTo("A,B,G-1");
+		await Assert.That(analysis.Failures[0].Tests).IsSequenceEqualTo(["A", "B", "G-1"]);
 		await Assert.That(analysis.Failures[0].Passed).IsEmpty();
 		await Assert.That(Messages(analysis, ProblemKind.StaleExpectation)).IsEmpty();
 	}
@@ -168,8 +168,8 @@ public class AnalysisTests
 
 		Analysis analysis = fixture.Analyze("{}");
 
-		await Assert.That(string.Join(";", analysis.Skips.Select(static group => $"{group.Capability.Id}={group.Tests.Count}/{group.Only}"))).IsEqualTo("ocsp-stapling=2/1;alps=1/0;unknown-flag=1/1");
-		await Assert.That(string.Join(",", analysis.SkippedWhileRunning)).IsEqualTo("S3");
+		await Assert.That(analysis.Skips.Select(static group => (group.Capability.Id, group.Tests.Count, group.Only))).IsSequenceEqualTo([("ocsp-stapling", 2, 1), ("alps", 1, 0), ("unknown-flag", 1, 1)]);
+		await Assert.That(analysis.SkippedWhileRunning.Single()).IsEqualTo("S3");
 		await Assert.That(Messages(analysis, ProblemKind.Skip)).IsEqualTo("unknown-flag: -foo skips S4. Declare it in ShimFlags.Table.");
 	}
 
@@ -181,7 +181,7 @@ public class AnalysisTests
 		Analysis analysis = fixture.Analyze("""{ "DisabledTests": { "D-*": "Not implemented.", "Gone-*": "Removed upstream." } }""");
 
 		await Assert.That(Messages(analysis, ProblemKind.DisabledTests)).IsEqualTo("Gone-* matches no selected test.");
-		await Assert.That(string.Join(",", analysis.Disabled[0].Tests)).IsEqualTo("D-1");
+		await Assert.That(analysis.Disabled[0].Tests.Single()).IsEqualTo("D-1");
 		await Assert.That(analysis.Count(Outcome.Disabled)).IsEqualTo(1);
 	}
 
@@ -220,7 +220,7 @@ public class AnalysisTests
 			""");
 
 		await Assert.That(Messages(analysis, ProblemKind.ErrorMap)).IsEqualTo("No selected test expects :B:.");
-		await Assert.That(string.Join(";", analysis.ErrorMap.Select(static use => $"{use.Code}={use.Expecting}/{use.Passing}"))).IsEqualTo(":A:=2/1;:B:=0/0");
+		await Assert.That(analysis.ErrorMap).IsSequenceEqualTo([new ErrorMapUse(":A:", 2, 1), new ErrorMapUse(":B:", 0, 0)]);
 	}
 
 	[Test]
@@ -296,7 +296,7 @@ public class AnalysisTests
 		{
 			(Run() with { LocalChanges = [" M go.mod", "?? extra.go"] }).Write(path);
 
-			await Assert.That(string.Join("|", RunInfo.Read(path).LocalChanges)).IsEqualTo(" M go.mod|?? extra.go");
+			await Assert.That(RunInfo.Read(path).LocalChanges).IsSequenceEqualTo([" M go.mod", "?? extra.go"]);
 
 			Run().Write(path);
 			string older = (await File.ReadAllTextAsync(path)).Replace("\"localChanges\": [],", "", StringComparison.Ordinal);
@@ -388,7 +388,7 @@ public class AnalysisTests
 
 		await Assert.That(table[0]).IsEqualTo("| Selected | Passed | Failed | Skipped (89) | Disabled | No result |");
 		await Assert.That(table[2]).IsEqualTo("| 7 | 2 | 1 | 1 | 1 | 2 |");
-		await Assert.That(counts[1..].Sum()).IsEqualTo(counts[0]);
+		await Assert.That(counts.Skip(1).Sum()).IsEqualTo(counts[0]);
 	}
 
 	[Test]
@@ -403,7 +403,7 @@ public class AnalysisTests
 
 		// A skipped or disabled test runs no check, so only the tests that passed or failed count.
 		await Assert.That(analysis.Problems).IsEmpty();
-		await Assert.That(string.Join(" ", analysis.Unchecked.Single().Tests)).IsEqualTo("A B");
+		await Assert.That(analysis.Unchecked.Single().Tests).IsSequenceEqualTo(["A", "B"]);
 		await Assert.That(report).Contains("## Unchecked (2)\n");
 		await Assert.That(report).Contains("| `new-session` | 2 | No name. |\n");
 		await Assert.That(report).Contains("<details><summary><code>new-session</code> (2)</summary>\n\n- `A`\n- `B`\n");

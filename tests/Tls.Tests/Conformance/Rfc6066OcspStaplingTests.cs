@@ -65,9 +65,9 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 			// The client takes the Certificate without them and completes, also through the HelloRetryRequest of the DTLS cookie exchange, whose second ClientHello asks again.
 			List<(byte[] Certificate, List<Extension> Extensions)> entries = HandshakeEdits.ReadEntries13(certificates.Single());
 			await Assert.That(entries).Count().IsEqualTo(2);
-			await Assert.That(Hex(entries[0].Certificate)).IsEqualTo(Hex(leaf.RawData));
+			await Assert.That(entries[0].Certificate).IsSequenceEqualTo(leaf.RawData);
 			await Assert.That(entries[0].Extensions).HasSingleItem();
-			await Assert.That(Hex(Extension.Find(entries[0].Extensions, ExtensionType.StatusRequest))).IsEqualTo(Hex(Status(response)));
+			await Assert.That(Extension.Find(entries[0].Extensions, ExtensionType.StatusRequest)).IsSequenceEqualTo(Status(response));
 			await Assert.That(entries[1].Extensions).IsEmpty();
 			await AssertRoundTripAsync(peers);
 		}
@@ -79,11 +79,10 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 	[Covers("6066-8-6")]
 	[Covers("6066-8-C1")]
 	[Covers("9325-7.5-2")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	public async Task Server12_SendsACertificateStatusAfterTheCertificate_ForAClientThatAsks(TestProtocol protocol, bool clientCertificateRequested)
+	[MatrixDataSource]
+	public async Task Server12_SendsACertificateStatusAfterTheCertificate_ForAClientThatAsks(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
+		[Matrix] bool clientCertificateRequested)
 	{
 		TlsCertificateContext context = TestCredentials.Context(Cert);
 		context.UpdateOcspResponse(_response);
@@ -108,12 +107,13 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		await Assert.That(Refusal(peers, peers.Client)).IsEqualTo(TlsAlertDescription.UnsupportedExtension);
 
 		// 6066-8-C1: the CertificateStatus follows the Certificate at once, before the ServerKeyExchange and the CertificateRequest; 6066-8-6: the ServerHello announces it with an empty status_request; 6066-8-4: it carries the response as a CertificateStatus of the ocsp type.
-		await Assert.That(string.Join(",", sent.Select(static message => message.Type))).IsEqualTo(clientCertificateRequested
-			? "ServerHello,Certificate,CertificateStatus,ServerKeyExchange,CertificateRequest,ServerHelloDone"
-			: "ServerHello,Certificate,CertificateStatus,ServerKeyExchange,ServerHelloDone");
-		await Assert.That(Hex(Extension.Find(ServerHello.Parse(sent[0].Body).Extensions, ExtensionType.StatusRequest))).IsEqualTo("");
+		HandshakeType[] expected = clientCertificateRequested
+			? [HandshakeType.ServerHello, HandshakeType.Certificate, HandshakeType.CertificateStatus, HandshakeType.ServerKeyExchange, HandshakeType.CertificateRequest, HandshakeType.ServerHelloDone]
+			: [HandshakeType.ServerHello, HandshakeType.Certificate, HandshakeType.CertificateStatus, HandshakeType.ServerKeyExchange, HandshakeType.ServerHelloDone];
+		await Assert.That(sent.Select(static message => message.Type)).IsSequenceEqualTo(expected);
+		await Assert.That(Extension.Find(ServerHello.Parse(sent[0].Body).Extensions, ExtensionType.StatusRequest)).IsNotNull().And.IsEmpty();
 		byte[] status = sent[2].Body;
-		await Assert.That(Hex(status)).IsEqualTo(Hex(Status(_response)));
+		await Assert.That(status).IsSequenceEqualTo(Status(_response));
 		// 6066-1.1-1: the CertificateStatus goes into the transcript that Finished hashes, right after the Certificate, with the handshake header of the protocol.
 		int header = protocol.IsStream ? 4 : 12;
 		await Assert.That(transcript).IsNotNull();
@@ -217,8 +217,8 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		byte[]? none = StapledResponse13(protocol, server);
 
 		// Each handshake staples the response that the context held when it chose the certificate, in the configuration that holds it from before; an empty response stops the stapling.
-		await Assert.That(Hex(first)).IsEqualTo(Hex(Status(_response)));
-		await Assert.That(Hex(next)).IsEqualTo(Hex(Status(second)));
+		await Assert.That(first).IsSequenceEqualTo(Status(_response));
+		await Assert.That(next).IsSequenceEqualTo(Status(second));
 		await Assert.That(none).IsNull();
 	}
 
@@ -237,7 +237,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		byte[]? stapled = StapledResponse13(protocol, server);
 
 		// The extensions of an entry are a vector of at most 2^16-1 bytes (RFC 9846, Section 4.5.1): the type and length of status_request, the status type and the length of the response take 8 of them, and the response the rest, so that one byte more does not fit.
-		await Assert.That(Hex(stapled)).IsEqualTo(Hex(Status(longest)));
+		await Assert.That(stapled).IsSequenceEqualTo(Status(longest));
 		await Assert.That(stapled?.Length).IsEqualTo(ushort.MaxValue - Extension.HeaderSize);
 		await Assert.That(() => CertificateMessage.Encode13([], [Cert.RawData], new byte[TlsCertificateContext.MaxOcspResponseLength + 1])).Throws<EncodingLimitException>();
 	}
@@ -264,8 +264,8 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		// The whole Certificate is compressed, the stapled response with it.
 		byte[] certificate = HandshakeEdits.Single(sent, HandshakeType.Certificate);
 		byte[] compressed = HandshakeEdits.Single(sent, HandshakeType.CompressedCertificate);
-		await Assert.That(Hex(CertificateCompression.Decompress(compressed, CertificateCompression.DefaultAlgorithms, 1 << 16))).IsEqualTo(Hex(certificate));
-		await Assert.That(Hex(Extension.Find(HandshakeEdits.ReadEntries13(certificate)[0].Extensions, ExtensionType.StatusRequest))).IsEqualTo(Hex(Status(response)));
+		await Assert.That(CertificateCompression.Decompress(compressed, CertificateCompression.DefaultAlgorithms, 1 << 16)).IsSequenceEqualTo(certificate);
+		await Assert.That(Extension.Find(HandshakeEdits.ReadEntries13(certificate)[0].Extensions, ExtensionType.StatusRequest)).IsSequenceEqualTo(Status(response));
 	}
 
 	[Test]
@@ -365,15 +365,15 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 
 		// The clock of the server's engine decides, at the handshake: a response is current up to its nextUpdate (RFC 6960, Section 4.2.2.1), and the server stops 5 minutes before, so that a client whose clock runs ahead by as much, and which allows no skew, still takes it.
 		await Assert.That(expiration).IsEqualTo(new DateTimeOffset(nextUpdate.Ticks - (nextUpdate.Ticks % TimeSpan.TicksPerSecond), TimeSpan.Zero) - TimeSpan.FromMinutes(5));
-		await Assert.That(Hex(atExpiration)).IsEqualTo(Hex(Status(response)));
+		await Assert.That(atExpiration).IsSequenceEqualTo(Status(response));
 		await Assert.That(afterExpiration).IsNull();
-		await Assert.That(Hex(unchecked13)).IsEqualTo(Hex(Status(response)));
+		await Assert.That(unchecked13).IsSequenceEqualTo(Status(response));
 	}
 
 	[Test]
 	[Covers("6066-8-4")]
 	[MatrixDataSource]
-	public async Task Server_StaplesAResponseAheadOfItsClock_OnceItIsCurrent([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool delegated)
+	public async Task Server_StaplesAResponseAheadOfItsClock_OnceItIsCurrent([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool delegated)
 	{
 		TlsCertificateContext context = TestCredentials.Context(Cert);
 		ManualTimeProvider time = new();
@@ -394,7 +394,7 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 
 		// The context takes the response within the 5 minutes that it allows for the responder's clock, but a client whose clock agrees with the server's would refuse it as yet to come, so the server staples it only once it is current by the clock of its engine.
 		await Assert.That(before).IsNull();
-		await Assert.That(Hex(once)).IsEqualTo(Hex(Status(response)));
+		await Assert.That(once).IsSequenceEqualTo(Status(response));
 	}
 
 	[Test]
@@ -409,9 +409,9 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		response[0] ^= 1;
 
 		// The context keeps a copy, which the caller's array does not change, and a response too long leaves it as it was.
-		await Assert.That(Hex(context.OcspResponse.ToArray())).IsEqualTo(Hex(_response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(_response);
 		await Assert.That(() => context.UpdateOcspResponse(new byte[TlsCertificateContext.MaxOcspResponseLength + 1])).Throws<ArgumentException>();
-		await Assert.That(Hex(context.OcspResponse.ToArray())).IsEqualTo(Hex(_response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(_response);
 
 		context.UpdateOcspResponse([]);
 

@@ -9,7 +9,7 @@ public class RfcTextTests
 	[Test]
 	public async Task Sections_StartAtHeadingsInTheFirstColumn()
 	{
-		await Assert.That(string.Join(" ", Text.Sections)).IsEqualTo("1 4 4.2.1 A A.1");
+		await Assert.That(Text.Sections).IsSequenceEqualTo(["1", "4", "4.2.1", "A", "A.1"]);
 	}
 
 	[Test]

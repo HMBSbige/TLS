@@ -62,7 +62,7 @@ public class QuoteMatcherTests
 
 		List<(int Start, int End)> spans = QuoteMatcher.Find("\"A MUST ... x.\"", text);
 
-		await Assert.That(string.Join(" | ", spans.Select(span => text[span.Start..span.End]))).IsEqualTo("A MUST | x. | A MUST | x.");
+		await Assert.That(spans.Select(span => text[span.Start..span.End])).IsSequenceEqualTo(["A MUST", "x.", "A MUST", "x."]);
 		await Assert.That(spans[2].Start).IsEqualTo(15);
 	}
 

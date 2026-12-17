@@ -100,7 +100,7 @@ public class ClientHelloPaddingTests : ProtocolTestBase
 
 		// RFC 9846, Section 4.2.2 allows the client to adjust padding after a HelloRetryRequest.
 		List<ClientHello> hellos = ClientHellos(protocol, sent);
-		await Assert.That(string.Join(",", hellos.Select(ClientHelloFingerprint.MessageLength))).IsEqualTo("2600,2600");
+		await Assert.That(hellos.Select(ClientHelloFingerprint.MessageLength)).IsSequenceEqualTo([2600, 2600]);
 		await Assert.That(hellos[1].FindExtension(ExtensionType.Padding)?.Length).IsNotEqualTo(hellos[0].FindExtension(ExtensionType.Padding)?.Length);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
@@ -120,7 +120,7 @@ public class ClientHelloPaddingTests : ProtocolTestBase
 		ClientHello second = hellos[1];
 		await Assert.That(ClientHelloFingerprint.MessageLength(second)).IsEqualTo(600 + second.Cookie.Length);
 		second.Cookie = [];
-		await Assert.That(Convert.ToHexString(second.Encode())).IsEqualTo(Convert.ToHexString(hellos[0].Encode()));
+		await Assert.That(second.Encode()).IsSequenceEqualTo(hellos[0].Encode());
 	}
 
 	[Test]
@@ -281,7 +281,8 @@ public class ClientHelloPaddingEchTests : EncryptedClientHelloTestBase
 	{
 		// The server asks in TLS for another key share and in DTLS for a cookie, so a second ClientHelloOuter, sealed with the same HPKE context, answers.
 		DtlsClientOptions options = ClientOptions(ConfigList, protocol);
-		options.ClientHelloLayout = new TlsClientHelloLayout { PaddedLength = protocol.IsStream ? 2600 : 1100 };
+		int length = protocol.IsStream ? 2600 : 1100;
+		options.ClientHelloLayout = new TlsClientHelloLayout { PaddedLength = length };
 		using ProtocolPeers peers = Peers(protocol, options, SharedServerOptions(RetryGroups(protocol), [Key]));
 		List<(HandshakeType Type, byte[] Body)> sent = RecordMessages(peers.Client);
 
@@ -289,7 +290,7 @@ public class ClientHelloPaddingEchTests : EncryptedClientHelloTestBase
 
 		// RFC 9846, Section 4.2.2 lets the second ClientHello change the length of the padding, and the server opened it with ClientHelloOuterAAD, which holds the new padding (RFC 9849, Section 5.2).
 		List<ClientHello> hellos = ClientHellos(protocol, sent);
-		await Assert.That(string.Join(",", hellos.Select(ClientHelloFingerprint.MessageLength))).IsEqualTo(protocol.IsStream ? "2600,2600" : "1100,1100");
+		await Assert.That(hellos.Select(ClientHelloFingerprint.MessageLength)).IsSequenceEqualTo([length, length]);
 		await Assert.That(hellos[1].FindExtension(ExtensionType.Padding)?.Length).IsNotEqualTo(hellos[0].FindExtension(ExtensionType.Padding)?.Length);
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
 	}
@@ -300,8 +301,8 @@ public class ClientHelloPaddingEchTests : EncryptedClientHelloTestBase
 	[MatrixDataSource]
 	public async Task PermutedAndPaddedClientHellos_AnswerACookie_WithEchAndAResumptionOrNot(
 		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix(false, true)] bool ech,
-		[Matrix(false, true)] bool resumes)
+		[Matrix] bool ech,
+		[Matrix] bool resumes)
 	{
 		// The DTLS HelloRetryRequest asks only for a cookie.
 		// The TLS retry requests both a cookie and a secp256r1 share, which disabling RememberKeyExchangeGroups keeps out of the initial resumption offer.
@@ -358,9 +359,9 @@ public class ClientHelloPaddingEchTests : EncryptedClientHelloTestBase
 
 		// Both take the length, and the server went on with the second up to the point where the client, which authenticated the public name, aborts with ech_required (RFC 9849, Section 6.1.6).
 		List<ClientHello> hellos = ClientHellos(protocol, sent);
-		await Assert.That(string.Join(",", hellos.Select(ClientHelloFingerprint.MessageLength))).IsEqualTo($"{length},{length}");
+		await Assert.That(hellos.Select(ClientHelloFingerprint.MessageLength)).IsSequenceEqualTo([length, length]);
 		await Assert.That(hellos[1].FindExtension(ExtensionType.Cookie)).IsNotNull();
-		await Assert.That(Convert.ToHexString(hellos[1].FindExtension(ExtensionType.EncryptedClientHello) ?? [])).IsEqualTo(Convert.ToHexString(hellos[0].FindExtension(ExtensionType.EncryptedClientHello) ?? []));
+		await Assert.That(hellos[1].FindExtension(ExtensionType.EncryptedClientHello) ?? []).IsSequenceEqualTo(hellos[0].FindExtension(ExtensionType.EncryptedClientHello) ?? []);
 		await Assert.That((clientFailure as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.EchRequired);
 	}
 }

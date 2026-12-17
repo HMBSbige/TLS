@@ -6,7 +6,6 @@ using Tls.Connections;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -48,7 +47,7 @@ public class SessionStoreTests : DtlsTestBase
 		await Assert.That(store.Count).IsEqualTo(1);
 		await Assert.That(client.IsResumed).IsTrue();
 		await Assert.That(server.IsResumed).IsTrue();
-		await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsSequenceEqualTo(given);
 		await Assert.That(client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(Cert.Thumbprint);
 		await AssertRoundTripAsync(client, server);
 	}
@@ -85,7 +84,7 @@ public class SessionStoreTests : DtlsTestBase
 		// A clock failure while opening the stored record becomes the session failure, preserved for subsequent calls and reported to the peer as internal_error.
 		await Assert.That(failure).IsSameReferenceAs(thrown);
 		await Assert.That(server.Core.Failure).IsSameReferenceAs(thrown);
-		await Assert.That(string.Join(",", (server.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description))).IsEqualTo("InternalError");
+		await Assert.That((server.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description)).IsSequenceEqualTo([TlsAlertDescription.InternalError]);
 	}
 
 	[Test]
@@ -146,8 +145,8 @@ public class SessionStoreTests : DtlsTestBase
 
 		// The store replaces the local cache and keeps, under the scope and the session ID, a record of its marker, the key's name and what that key sealed, for at most the ticket lifetime.
 		await Assert.That(cached).IsFalse();
-		await Assert.That(key).IsEquivalentTo((byte[])[(byte)Scope.Length, .. Scope, .. sessionId], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(record.AsMemory(0, 2)).IsEquivalentTo((byte[])[0xd7, 0x17], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(key).IsSequenceEqualTo((byte[])[(byte)Scope.Length, .. Scope, .. sessionId]);
+		await Assert.That(record.AsMemory(0, 2)).IsSequenceEqualTo((byte[])[0xd7, 0x17]);
 		await Assert.That(record.AsSpan().IndexOf(sessionId) < 0).IsTrue();
 		await Assert.That(expiresAt).IsLessThanOrEqualTo(time.GetUtcNow() + TimeSpan.FromHours(2));
 	}
@@ -984,18 +983,18 @@ public class SessionStoreTests : DtlsTestBase
 		DateTimeOffset expiry = time.GetUtcNow() + TimeSpan.FromHours(1);
 		await store.CreateAsync(key, new byte[] { 10 }, expiry, default);
 		await store.CreateAsync(key, new byte[] { 11 }, expiry, default);
-		byte[]? first = (await store.GetAsync(key, default))?.ToArray();
+		ReadOnlyMemory<byte>? first = await store.GetAsync(key, default);
 		await store.InvalidateAsync(key, expiry, default);
 		await store.CreateAsync(key, new byte[] { 12 }, expiry + TimeSpan.FromHours(1), default);
 		bool invalidated = await store.GetAsync(key, default) is null;
 		time.Advance(TimeSpan.FromHours(1));
 		await store.CreateAsync(key, new byte[] { 13 }, time.GetUtcNow() + TimeSpan.FromHours(1), default);
-		byte[]? afterExpiry = (await store.GetAsync(key, default))?.ToArray();
+		ReadOnlyMemory<byte>? afterExpiry = await store.GetAsync(key, default);
 
 		// A key keeps its first record; an invalidation keeps any record out until the expiry it was given, then the key is free again.
-		await Assert.That(first is [10]).IsTrue();
+		await Assert.That(first is { Span: [10] }).IsTrue();
 		await Assert.That(invalidated).IsTrue();
-		await Assert.That(afterExpiry is [13]).IsTrue();
+		await Assert.That(afterExpiry is { Span: [13] }).IsTrue();
 	}
 
 	[Test]

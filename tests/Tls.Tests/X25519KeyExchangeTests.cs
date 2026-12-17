@@ -33,8 +33,8 @@ public class X25519KeyExchangeTests : DtlsTestBase
 
 		// RFC 9846, Section 4.3.8.2: the key_exchange of X25519 is the 32-byte public value of RFC 7748, Section 6.1.
 		// 9846-2-1 and 9846-4.3.8-18: the server's share is "in the same group as the KeyShareEntry value offered by the client", the X25519 one.
-		await Assert.That(Describe(ClientShares(clientSent[HandshakeType.ClientHello][^1], protocol.IsStream))).IsEqualTo("X25519:32");
-		await Assert.That(Describe([ExtensionCodec.ParseServerKeyShare(serverHello.FindExtension(ExtensionType.KeyShare) ?? [])])).IsEqualTo("X25519:32");
+		await Assert.That(ClientShare(clientSent[HandshakeType.ClientHello][^1], protocol.IsStream)).IsEqualTo((TlsKeyExchangeGroup.X25519, 32));
+		await Assert.That(ServerShare(serverHello)).IsEqualTo((TlsKeyExchangeGroup.X25519, 32));
 		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X25519);
 		await Assert.That(peers.Server.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X25519);
 		await AssertRoundTripAsync(peers);
@@ -84,7 +84,7 @@ public class X25519KeyExchangeTests : DtlsTestBase
 	[Covers("7748-6.1-2")]
 	[Covers("9846-7.4.2-3")]
 	[MatrixDataSource]
-	public async Task LowOrderX25519KeyShareOf13_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(true, false)] bool fromServer, [Matrix(ZeroPoint, OrderEightPoint)] string point)
+	public async Task LowOrderX25519KeyShareOf13_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool fromServer, [Matrix(ZeroPoint, OrderEightPoint)] string point)
 	{
 		TlsAlertDescription? alert = LowOrderKeyShareRefusal(ClientOptions(protocol), ServerOptions(), protocol, TlsKeyExchangeGroup.X25519, fromServer, Convert.FromHexString(point));
 
@@ -97,7 +97,7 @@ public class X25519KeyExchangeTests : DtlsTestBase
 	[Covers("8422-5.10-2")]
 	[Covers("8422-5.11-3")]
 	[MatrixDataSource]
-	public async Task LowOrderX25519PointOf12_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(true, false)] bool fromServer, [Matrix(ZeroPoint, OrderEightPoint)] string point)
+	public async Task LowOrderX25519PointOf12_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool fromServer, [Matrix(ZeroPoint, OrderEightPoint)] string point)
 	{
 		TlsAlertDescription? alert = LowOrderPointRefusal(protocol, TlsKeyExchangeGroup.X25519, fromServer, Convert.FromHexString(point));
 
@@ -122,8 +122,8 @@ public class X25519KeyExchangeTests : DtlsTestBase
 		ServerHello serverHello = ServerHello.Parse(serverSent[HandshakeType.ServerHello].Single());
 
 		// RFC 10024, Sections 4.1 and 4.2: 1184 + 32 bytes from the client and 1088 + 32 from the server, after a single ClientHello.
-		await Assert.That(Describe(ClientShares(clientSent[HandshakeType.ClientHello].Single()))).IsEqualTo("X25519MLKEM768:1216");
-		await Assert.That(Describe([ExtensionCodec.ParseServerKeyShare(serverHello.FindExtension(ExtensionType.KeyShare) ?? [])])).IsEqualTo("X25519MLKEM768:1120");
+		await Assert.That(ClientShare(clientSent[HandshakeType.ClientHello].Single())).IsEqualTo((TlsKeyExchangeGroup.X25519MLKEM768, 1216));
+		await Assert.That(ServerShare(serverHello)).IsEqualTo((TlsKeyExchangeGroup.X25519MLKEM768, 1120));
 		await Assert.That(client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X25519MLKEM768);
 		await Assert.That(server.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X25519MLKEM768);
 		await AssertRoundTripAsync(client, server);
@@ -163,7 +163,7 @@ public class X25519KeyExchangeTests : DtlsTestBase
 		// RFC 9846, Section 4.3.8: the key share is a prediction, so the server asks for the first group in its own list.
 		await Assert.That(retry.IsHelloRetryRequest).IsTrue();
 		await Assert.That(Convert.ToHexString(retry.FindExtension(ExtensionType.KeyShare) ?? [])).IsEqualTo("11EC");
-		await Assert.That(string.Join(" then ", clientSent[HandshakeType.ClientHello].Select(body => Describe(ClientShares(body, protocol.IsStream))))).IsEqualTo("X25519:32 then X25519MLKEM768:1216");
+		await Assert.That(clientSent[HandshakeType.ClientHello].Select(body => ClientShare(body, protocol.IsStream))).IsSequenceEqualTo([(TlsKeyExchangeGroup.X25519, 32), (TlsKeyExchangeGroup.X25519MLKEM768, 1216)]);
 		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X25519MLKEM768);
 		await Assert.That(peers.Server.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.X25519MLKEM768);
 		await AssertRoundTripAsync(peers);
@@ -287,16 +287,17 @@ public class X25519KeyExchangeTests : DtlsTestBase
 		return sent;
 	}
 
-	/// <summary>The key shares of a ClientHello body, a TLS one when <paramref name="stream" /> says so.</summary>
-	internal static List<KeyShareEntry> ClientShares(byte[] clientHello, bool stream = false)
+	internal static (TlsKeyExchangeGroup Group, int Length) ClientShare(byte[] clientHello, bool stream = false)
 	{
-		return ExtensionCodec.ParseClientKeyShares(ClientHello.Parse(clientHello, stream).FindExtension(ExtensionType.KeyShare) ?? []);
+		byte[] shares = ClientHello.Parse(clientHello, stream).FindExtension(ExtensionType.KeyShare) ?? [];
+		KeyShareEntry share = ExtensionCodec.ParseClientKeyShares(shares).Single();
+		return ((TlsKeyExchangeGroup)share.Group, share.KeyExchange.Length);
 	}
 
-	/// <summary>Names each key share by its group and the length of its key_exchange.</summary>
-	internal static string Describe(IEnumerable<KeyShareEntry> shares)
+	internal static (TlsKeyExchangeGroup Group, int Length) ServerShare(ServerHello serverHello)
 	{
-		return string.Join(",", shares.Select(static share => $"{(TlsKeyExchangeGroup)share.Group}:{share.KeyExchange.Length}"));
+		KeyShareEntry share = ExtensionCodec.ParseServerKeyShare(serverHello.FindExtension(ExtensionType.KeyShare) ?? []);
+		return ((TlsKeyExchangeGroup)share.Group, share.KeyExchange.Length);
 	}
 
 	/// <summary>A ServerHello with the server's key share replaced by a public key of <paramref name="group" />.</summary>

@@ -68,7 +68,7 @@ public class Rfc5246FatalAlertTests : DtlsTestBase
 
 		// 5246-7.2.2-C1: unexpected_message and decode_error are "always fatal": the level of the alert is fatal (2), and the peer goes no further.
 		await Assert.That(alert).IsEqualTo(expected);
-		await Assert.That(string.Join(",", UnprotectedAlerts(protocol, peers.Drain(refusing)).Select(static alert => Convert.ToHexString(alert.Payload)))).IsEqualTo($"02{(byte)expected:X2}");
+		await AssertFatalAlert(protocol, peers.Drain(refusing), expected);
 		await Assert.That(refusing.Core.IsFaulted).IsTrue();
 	}
 

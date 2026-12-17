@@ -107,10 +107,8 @@ public class Rfc9849EchPaddingTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9846-5.4-1")]
-	[Arguments(Loss.NextToLastDatagram)]
-	[Arguments(Loss.LastDatagram)]
-	[Arguments(Loss.WholeFlight)]
-	public async Task ResentRecords_ArePaddedAsTheFirstOnesWere(Loss loss)
+	[MatrixDataSource]
+	public async Task ResentRecords_ArePaddedAsTheFirstOnesWere([Matrix] Loss loss)
 	{
 		ManualTimeProvider time = new();
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(ClientOptions(ConfigList));
@@ -156,15 +154,11 @@ public class Rfc9849EchPaddingTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9846-5.4-1")]
-	[Arguments(TestProtocol.Tls, false, true)]
-	[Arguments(TestProtocol.Tls, true, true)]
-	[Arguments(TestProtocol.Tls, false, false)]
-	[Arguments(TestProtocol.Tls, true, false)]
-	[Arguments(TestProtocol.Dtls, false, true)]
-	[Arguments(TestProtocol.Dtls, true, true)]
-	[Arguments(TestProtocol.Dtls, false, false)]
-	[Arguments(TestProtocol.Dtls, true, false)]
-	public async Task ClientFlight_IsPaddedWithACertificateAndNotWithFinishedAlone(TestProtocol protocol, bool grease, bool certificateRequested)
+	[MatrixDataSource]
+	public async Task ClientFlight_IsPaddedWithACertificateAndNotWithFinishedAlone(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix] bool grease,
+		[Matrix] bool certificateRequested)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 
@@ -237,7 +231,7 @@ public class Rfc9849EchPaddingTests : EncryptedClientHelloTestBase
 		if (protocol.IsStream)
 		{
 			List<TlsRecord> records = ConformanceHandshake.TlsRecords(flight);
-			await Assert.That(string.Join(",", records.Select(static record => record.Type))).IsEqualTo("Handshake,ChangeCipherSpec,ApplicationData");
+			await Assert.That(records.Select(static record => record.Type)).IsSequenceEqualTo([ContentType.Handshake, ContentType.ChangeCipherSpec, ContentType.ApplicationData]);
 			await Assert.That(records[0].Payload.Length).IsEqualTo(serverHello);
 			await Assert.That(records[2].Payload.Length).IsEqualTo(fragments - serverHello + 1 + TagSize);
 		}

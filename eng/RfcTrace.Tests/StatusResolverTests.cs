@@ -4,6 +4,8 @@ namespace RfcTrace.Tests;
 
 public class StatusResolverTests
 {
+	private static readonly Dictionary<string, RequirementStatus> StatusByName = Enum.GetValues<RequirementStatus>().ToDictionary(Names.Of);
+
 	[Test]
 	[Arguments("", null)]
 	[Arguments("conforming", "conforming")]
@@ -19,8 +21,7 @@ public class StatusResolverTests
 	[Arguments("superseded not-applicable", "not-applicable")]
 	public async Task Rollup(string children, string? expected)
 	{
-		Dictionary<string, RequirementStatus> byName = Enum.GetValues<RequirementStatus>().ToDictionary(Names.Of);
-		RequirementStatus? status = StatusResolver.Rollup(children.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(name => byName[name]));
+		RequirementStatus? status = StatusResolver.Rollup(children.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(static name => StatusByName[name]));
 
 		await Assert.That(status is RequirementStatus value ? Names.Of(value) : null).IsEqualTo(expected);
 	}
@@ -106,7 +107,7 @@ public class StatusResolverTests
 		await Assert.That(resolver.Resolve(Locate(requirement), Protocol.Dtls)).IsEqualTo(new DerivedStatus(RequirementStatus.Partial, StatusSource.Written));
 		await Assert.That(requirement.AssessmentFor(Protocol.Tls).Severity).IsNull();
 		await Assert.That(requirement.AssessmentFor(Protocol.Tls).Reason).IsNull();
-		await Assert.That(string.Join(" ", requirement.AssessmentFor(Protocol.Tls).Note ?? [])).IsEqualTo("Shared.");
+		await Assert.That(requirement.AssessmentFor(Protocol.Tls).Note ?? []).IsSequenceEqualTo(["Shared."]);
 		await Assert.That(ReferenceEquals(requirement.AssessmentFor(Protocol.Dtls), requirement)).IsTrue();
 	}
 
@@ -119,7 +120,7 @@ public class StatusResolverTests
 
 		await Assert.That(resolver.Resolve(Locate(requirement), Protocol.Tls)).IsEqualTo(new DerivedStatus(RequirementStatus.Conforming, StatusSource.Anchor));
 		await Assert.That(resolver.Resolve(Locate(requirement), Protocol.Dtls).Status).IsEqualTo(RequirementStatus.NotApplicable);
-		await Assert.That(string.Join(" ", requirement.AssessmentFor(Protocol.Tls).Note ?? [])).IsEqualTo("Its own note.");
+		await Assert.That(requirement.AssessmentFor(Protocol.Tls).Note ?? []).IsSequenceEqualTo(["Its own note."]);
 	}
 
 	[Test]
@@ -135,7 +136,7 @@ public class StatusResolverTests
 		await Assert.That(Protocols.Display(Locate(tls).Protocols)).IsEqualTo("TLS");
 		await Assert.That(Protocols.Display(new LocatedRequirement(new LoadedFile("rfc/rfc9999.json", dtlsFile), both).Protocols)).IsEqualTo("DTLS");
 		await Assert.That(resolver.Resolve(Locate(tls), Protocol.Dtls).Problem).IsEqualTo("Undetermined: the requirement does not concern DTLS.");
-		await Assert.That(string.Join(" ", resolver.ResolveAll(Locate(tls)).Select(status => status.Protocol))).IsEqualTo("Tls");
+		await Assert.That(resolver.ResolveAll(Locate(tls)).Single().Protocol).IsEqualTo(Protocol.Tls);
 	}
 
 	[Test]

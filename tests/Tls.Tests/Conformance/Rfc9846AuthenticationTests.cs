@@ -100,9 +100,9 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 
 		// 9846-4.4.2-7: "Clients MUST ignore unrecognized extensions.", in the request of Section 4.7.2 as in that of the handshake: the client answers with its certificate under the request's context.
 		await Assert.That(peers.Client.Core.IsFaulted).IsFalse();
-		await Assert.That(string.Join(",", answer.Select(static message => message.Type))).IsEqualTo("Certificate,CertificateVerify,Finished");
-		await Assert.That(Convert.ToHexString(answer[0].Body.AsSpan(0, 2))).IsEqualTo("012A");
-		await Assert.That(answer[0].Body.Length).IsGreaterThan(_clientCertificate.RawData.Length);
+		await Assert.That(answer.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.Certificate, HandshakeType.CertificateVerify, HandshakeType.Finished]);
+		await Assert.That(answer[0].Body.AsMemory(0, 2)).IsSequenceEqualTo([(byte)1, (byte)0x2a]);
+		await Assert.That(answer[0].Body.Length).IsGreaterThan(_clientCertificate.RawDataMemory.Length);
 	}
 
 	[Test]
@@ -131,7 +131,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	[Test]
 	[Covers("9846-4.4.2-10")]
 	[MatrixDataSource]
-	public async Task ServerAskingForClientCertificates_AuthenticatesAnExternalPskClientByThePskAlone([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool required)
+	public async Task ServerAskingForClientCertificates_AuthenticatesAnExternalPskClientByThePskAlone([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool required)
 	{
 		DtlsServerOptions serverOptions = PskServerOptions();
 		serverOptions.ServerCertificateContexts = [TestCredentials.Context(Cert)];
@@ -212,7 +212,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	[Test]
 	[Covers("9846-4.5.1-12")]
 	[MatrixDataSource]
-	public async Task ChainWithExtraneousCertificatesInAnyOrder_IsAccepted([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(true, false)] bool fromServer)
+	public async Task ChainWithExtraneousCertificatesInAnyOrder_IsAccepted([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool fromServer)
 	{
 		using X509Certificate2 unrelated = TestCertificateFactory.CreateEcdsaSelfSigned();
 		(X509Certificate2 root, X509Certificate2 upper, X509Certificate2 lower, X509Certificate2 leaf) = IssueChainOfTwoIntermediates();
@@ -306,11 +306,8 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	[Test]
 	[Covers("9846-4.5.3-1")]
 	[Covers("9846-4.5.3-2")]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	public async Task FinishedThatDoesNotVerify_IsRefusedWithDecryptError(TestProtocol protocol, bool fromServer)
+	[MatrixDataSource]
+	public async Task FinishedThatDoesNotVerify_IsRefusedWithDecryptError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool fromServer)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
 		(fromServer ? peers.Server : peers.Client).Core.OutgoingMessageFilter = static (message, body) => message is HandshakeType.Finished ? [(byte)(body[0] ^ 1), .. body.AsSpan(1)] : body;
@@ -354,9 +351,9 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 		await Assert.That(ticketRecords).All(static record => record.Type is ContentType.ApplicationData);
 		await Assert.That(StreamReadKeys(peers.Client).Epoch).IsEqualTo(3UL);
 		await Assert.That(ConformanceHandshake.TlsRecords([ping, pong])).All(static record => record.Type is ContentType.ApplicationData);
-		await Assert.That(peers.Read(peers.Server, ping)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Read(peers.Server, ping)).IsSequenceEqualTo("ping"u8.ToArray());
 		await Assert.That(StreamReadKeys(peers.Server).Epoch).IsEqualTo(3UL);
-		await Assert.That(peers.Read(peers.Client, pong)).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Read(peers.Client, pong)).IsSequenceEqualTo("pong"u8.ToArray());
 		await Assert.That(StreamReadKeys(peers.Client).Epoch).IsEqualTo(3UL);
 	}
 
@@ -376,9 +373,9 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 		peers.DeliverTo(peers.Client, peers.Drain(peers.Server));
 
 		// 9846-4.7.2-4: a client that declines "MUST send a Certificate message containing no certificates followed by Finished."
-		await Assert.That(string.Join(",", answer.Select(static message => message.Type))).IsEqualTo("Certificate,Finished");
+		await Assert.That(answer.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.Certificate, HandshakeType.Finished]);
 		(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(answer[0].Body);
-		await Assert.That(context).IsEquivalentTo((byte[])[1, 2, 3, 4, 5, 6, 7, 8], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(context).IsSequenceEqualTo((byte[])[1, 2, 3, 4, 5, 6, 7, 8]);
 		await Assert.That(chain).IsEmpty();
 	}
 

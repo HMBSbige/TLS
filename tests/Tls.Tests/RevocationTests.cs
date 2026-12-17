@@ -35,7 +35,7 @@ public class RevocationTests : DtlsTestBase
 		issuerServer.Start();
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 leaf = IssueNamingTheIssuerAt(root, $"http://127.0.0.1:{((IPEndPoint)issuerServer.LocalEndpoint).Port}/issuer.cer");
-		CertificateValidationContext context = new([Certificate.Decode(leaf.RawData)], CertificateUsage.ServerAuthentication) { Deadline = DateTimeOffset.UtcNow.AddSeconds(5) };
+		CertificateValidationContext context = new([TestCredentials.Decode(leaf)], CertificateUsage.ServerAuthentication) { Deadline = DateTimeOffset.UtcNow.AddSeconds(5) };
 
 		CertificateValidationResult result = await CertificateValidation.DefaultValidator.ValidateAsync(context, cancellationToken);
 

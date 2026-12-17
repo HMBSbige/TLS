@@ -181,7 +181,7 @@ public class CipherSuiteConformanceTests : DtlsTestBase
 	[Covers("7925-9-1")]
 	[Covers("9325-7.4-2")]
 	[MatrixDataSource]
-	public async Task EphemeralKeys_AreNewInEveryHandshake([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool fromServer)
+	public async Task EphemeralKeys_AreNewInEveryHandshake([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool fromServer)
 	{
 		using TlsConfigurationBase serverConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions());
 		List<string> keys = [];

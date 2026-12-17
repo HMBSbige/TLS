@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -165,8 +164,8 @@ public abstract class DtlsTestBase : ProtocolTestBase
 	/// <summary>Sends a message each way between two sessions and checks that it arrives intact.</summary>
 	protected static async Task AssertRoundTripAsync(DtlsEngine client, DtlsEngine server)
 	{
-		await Assert.That(SessionPump.Read(server, client.WriteRecord("ping"u8))).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, server.WriteRecord("pong"u8))).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, client.WriteRecord("ping"u8))).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("pong"u8))).IsSequenceEqualTo("pong"u8.ToArray());
 	}
 
 	/// <summary>Sends a message each way and checks that it arrives intact.</summary>
@@ -175,9 +174,9 @@ public abstract class DtlsTestBase : ProtocolTestBase
 		byte[] buffer = new byte[DtlsEngine.MaxPlaintextRecordSize];
 		await client.SendAsync("ping"u8.ToArray(), cancellationToken);
 		int received = await server.ReceiveAsync(buffer, cancellationToken);
-		await Assert.That(buffer.AsMemory(0, received)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(buffer.AsMemory(0, received)).IsSequenceEqualTo("ping"u8.ToArray());
 		await server.SendAsync("pong"u8.ToArray(), cancellationToken);
 		received = await client.ReceiveAsync(buffer, cancellationToken);
-		await Assert.That(buffer.AsMemory(0, received)).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(buffer.AsMemory(0, received)).IsSequenceEqualTo("pong"u8.ToArray());
 	}
 }

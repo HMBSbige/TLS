@@ -23,7 +23,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 
 		// RFC 9849, Section 6.1: the extensions that the ClientHelloOuter repeats for ech_outer_extensions to reference come in the order of the ClientHelloInner, which ech_outer_extensions lists them in.
 		await Assert.That(referenced).Count().IsGreaterThanOrEqualTo(2);
-		await Assert.That(string.Join(",", outer.Extensions.Select(static extension => extension.Type).Where(referenced.Contains))).IsEqualTo(string.Join(",", referenced));
+		await Assert.That(outer.Extensions.Select(static extension => extension.Type).Where(referenced.Contains)).IsSequenceEqualTo(referenced);
 	}
 
 	[Test]
@@ -40,7 +40,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 
 		await Assert.That(encodedHello.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation)).IsNull();
 		await Assert.That(EchClientHello.ParseOuterExtensions(encodedHello.FindExtension(ExtensionType.EchOuterExtensions) ?? [])).Contains((ushort)ExtensionType.ApplicationLayerProtocolNegotiation);
-		await Assert.That(Convert.ToHexString(outer.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? [])).IsEqualTo(Convert.ToHexString(inner.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? []));
+		await Assert.That(outer.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? []).IsSequenceEqualTo(inner.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? []);
 	}
 
 	[Test]
@@ -117,7 +117,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 
 		// RFC 9849, Section 6.2.1: GREASE ECH has the length of the ClientHelloInner that the client would encrypt, padded as Section 6.1.3 pads it, so that an observer cannot tell it from real ECH (Section 10.10.4).
 		// The test names straddle 32-byte padding boundaries.
-		await Assert.That(string.Join("; ", differences)).IsEqualTo("");
+		await Assert.That(differences).IsEmpty();
 
 		int PayloadLength(string name, ReadOnlyMemory<byte> configs)
 		{
@@ -131,7 +131,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9846-4.7.1-2")]
 	[MatrixDataSource]
-	public async Task TicketThatLeavesEchNoRoom_IsNotOffered([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(EchRoom.ClientHelloInner, EchRoom.Payload, EchRoom.ClientHello)] EchRoom room)
+	public async Task TicketThatLeavesEchNoRoom_IsNotOffered([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] EchRoom room)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(ConfigList, protocol);
 		clientOptions.EncryptedClientHelloLongestApplicationProtocols = ResumptionTests.EchRoomLongestApplicationProtocols(room);
@@ -177,7 +177,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		await Assert.That(Types(outer)).IsEqualTo(Types(plain));
 		foreach (ExtensionType type in (ExtensionType[])[ExtensionType.SupportedGroups, ExtensionType.KeyShare, ExtensionType.SignatureAlgorithmsCert, ExtensionType.ApplicationLayerProtocolNegotiation])
 		{
-			await Assert.That(Convert.ToHexString(outer.FindExtension(type) ?? [])).IsEqualTo(Convert.ToHexString(inner.FindExtension(type) ?? []));
+			await Assert.That(outer.FindExtension(type) ?? []).IsSequenceEqualTo(inner.FindExtension(type) ?? []);
 		}
 
 		await Assert.That(outer.FindExtension(ExtensionType.ExtendedMasterSecret)).IsNotNull();
@@ -203,8 +203,8 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		(ClientHello outer, ClientHello inner, _) = FirstClientHello(protocol, options);
 
 		// A validator that checks a stapled response has the client ask for OCSP in the ClientHelloInner, and alike in the ClientHelloOuter: a server that rejects ECH authenticates as the public name with a certificate too, and a ClientHelloOuter without the request would stand out.
-		await Assert.That(Convert.ToHexString(inner.FindExtension(ExtensionType.StatusRequest) ?? [])).IsEqualTo("0100000000");
-		await Assert.That(Convert.ToHexString(outer.FindExtension(ExtensionType.StatusRequest) ?? [])).IsEqualTo("0100000000");
+		await Assert.That(inner.FindExtension(ExtensionType.StatusRequest)).IsSequenceEqualTo((byte[])[1, 0, 0, 0, 0]);
+		await Assert.That(outer.FindExtension(ExtensionType.StatusRequest)).IsSequenceEqualTo((byte[])[1, 0, 0, 0, 0]);
 	}
 
 	[Test]
@@ -226,9 +226,9 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		Drive(peers, [second]);
 
 		// The ClientHellos that answer the HelloRetryRequest ask for OCSP as the first ones do: the ClientHelloOuter, and the ClientHelloInner, which the server goes on with, and to which it staples the response that reaches the validator.
-		await Assert.That(Convert.ToHexString(ReadClientHelloWithBody(protocol, second).Hello.FindExtension(ExtensionType.StatusRequest) ?? [])).IsEqualTo("0100000000");
+		await Assert.That(ReadClientHelloWithBody(protocol, second).Hello.FindExtension(ExtensionType.StatusRequest)).IsSequenceEqualTo((byte[])[1, 0, 0, 0, 0]);
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
-		await Assert.That(Convert.ToHexString(validator.Contexts.Single().StapledOcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -246,8 +246,8 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		peers.Handshake();
 
 		// RFC 9849, Section 10.5: the key shares do not depend on the true server name, so the ClientHelloOuter carries those of the ClientHelloInner, which the server answers.
-		await Assert.That(Convert.ToHexString(outer.FindExtension(ExtensionType.KeyShare) ?? [])).IsEqualTo(Convert.ToHexString(inner.FindExtension(ExtensionType.KeyShare) ?? []));
-		await Assert.That(string.Join(",", ExtensionCodec.ParseClientKeyShares(inner.FindExtension(ExtensionType.KeyShare) ?? []).Select(static share => (TlsKeyExchangeGroup)share.Group))).IsEqualTo("X25519,Secp256r1");
+		await Assert.That(outer.FindExtension(ExtensionType.KeyShare) ?? []).IsSequenceEqualTo(inner.FindExtension(ExtensionType.KeyShare) ?? []);
+		await Assert.That(ExtensionCodec.ParseClientKeyShares(inner.FindExtension(ExtensionType.KeyShare) ?? []).Select(static share => (TlsKeyExchangeGroup)share.Group)).IsSequenceEqualTo([TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.Secp256r1]);
 		await Assert.That((peers.Client.IsEncryptedClientHelloAccepted, peers.Client.Core.KeyExchangeGroup)).IsEqualTo((true, TlsKeyExchangeGroup.Secp256r1));
 		await Assert.That(ConformanceHandshake.ReadServerHello(protocol, peers.ServerSent[0])?.IsHelloRetryRequest).IsFalse();
 	}
@@ -273,7 +273,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		List<ushort> secretReferenced = EchClientHello.ParseOuterExtensions(ClientHello.Parse(secretEncoded, out _, protocol.IsStream).FindExtension(ExtensionType.EchOuterExtensions) ?? []);
 
 		await Assert.That(referenced).DoesNotContain((ushort)ExtensionType.ServerName);
-		await Assert.That(string.Join(",", referenced)).IsEqualTo(string.Join(",", secretReferenced));
+		await Assert.That(referenced).IsSequenceEqualTo(secretReferenced);
 		await Assert.That(ExtensionCodec.ParseServerName(outer.FindExtension(ExtensionType.ServerName) ?? [])).IsEqualTo(PublicName);
 		await Assert.That(ExtensionCodec.ParseServerName(encodedHello.FindExtension(ExtensionType.ServerName) ?? [])).IsEqualTo(PublicName);
 	}
@@ -326,7 +326,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 
 		// RFC 9849, Section 6.1.5: the cookie of the HelloRetryRequest, which a TLS server sends as a DTLS one does, belongs to the second ClientHelloInner; the client copies it into the ClientHelloOuter and references it from the EncodedClientHelloInner.
 		await Assert.That(outer.FindExtension(ExtensionType.Cookie)).IsNotNull();
-		await Assert.That(Convert.ToHexString(outer.FindExtension(ExtensionType.Cookie) ?? [])).IsEqualTo(Convert.ToHexString(inner.FindExtension(ExtensionType.Cookie) ?? []));
+		await Assert.That(outer.FindExtension(ExtensionType.Cookie) ?? []).IsSequenceEqualTo(inner.FindExtension(ExtensionType.Cookie) ?? []);
 		await Assert.That(encodedHello.FindExtension(ExtensionType.Cookie)).IsNull();
 		await Assert.That(EchClientHello.ParseOuterExtensions(encodedHello.FindExtension(ExtensionType.EchOuterExtensions) ?? [])).Contains((ushort)ExtensionType.Cookie);
 	}
@@ -483,7 +483,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task ClientHelloState_GoesOnceTheHandshakeCompletes([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool grease)
+	public async Task ClientHelloState_GoesOnceTheHandshakeCompletes([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool grease)
 	{
 		// A ticket that the server cannot open, which the ClientHelloInner offers and a GREASE pre_shared_key stands for in the ClientHelloOuter, or which goes beside GREASE ECH.
 		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(grease ? default : ConfigList, protocol));

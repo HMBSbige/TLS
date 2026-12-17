@@ -63,7 +63,7 @@ public partial class ConnectionContractTests
 			received.Add(Encoding.ASCII.GetString(await transports.Server.ReceiveAsync(timeout.Token)));
 		}
 
-		await Assert.That(string.Join("|", received)).IsEqualTo(string.Join("|", messages));
+		await Assert.That(received).IsSequenceEqualTo(messages);
 	}
 
 	[Test]
@@ -73,8 +73,8 @@ public partial class ConnectionContractTests
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
-		DtlsTransport client = transports.Client.Dtls ?? throw new InvalidOperationException("DTLS only.");
-		DtlsTransport server = transports.Server.Dtls ?? throw new InvalidOperationException("DTLS only.");
+		DtlsTransport client = transports.Client.GetConnection<DtlsTransport>();
+		DtlsTransport server = transports.Server.GetConnection<DtlsTransport>();
 		string[] messages = [.. Enumerable.Range(0, 8).Select(static index => $"m{index}")];
 
 		byte[][] buffers = [.. messages.Select(static _ => new byte[16])];
@@ -85,7 +85,7 @@ public partial class ConnectionContractTests
 
 		// The in-memory path preserves send order, so completion order exposes whether pending receives are served FIFO.
 		await Assert.That(allWaited).IsTrue();
-		await Assert.That(string.Join(",", lengths.Select((length, index) => Encoding.ASCII.GetString(buffers[index], 0, length)))).IsEqualTo(string.Join(",", messages));
+		await Assert.That(lengths.Select((length, index) => Encoding.ASCII.GetString(buffers[index], 0, length))).IsSequenceEqualTo(messages);
 	}
 
 	[Test]
@@ -96,12 +96,12 @@ public partial class ConnectionContractTests
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 		InvalidDataException failure = new("The inner transport failed.");
-		Task<Exception?> pending = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> pending = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		transports.Client.FailNextSend(_ => failure);
 
-		Exception? send = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("lost"u8.ToArray(), timeout.Token).AsTask());
+		Exception? send = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("lost"u8.ToArray(), timeout.Token));
 		Exception? receive = await pending.WaitAsync(timeout.Token);
-		Exception? sendAgain = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
+		Exception? sendAgain = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token));
 
 		// The datagram may have gone out in part, so nothing follows it: the connection fails with an IOException that holds what the transport threw, which the send, the receive that waited and every later call throw.
 		await Assert.That(send).IsTypeOf<IOException>();
@@ -119,30 +119,30 @@ public partial class ConnectionContractTests
 		byte[] serverId = [5, 6, 7, 8, 9];
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, new DtlsEngineOptions { ConnectionId = clientId }, serverEngineOptions: new DtlsEngineOptions { ConnectionId = serverId });
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
-		DtlsTransport client = transports.Client.Dtls ?? throw new InvalidOperationException("DTLS only.");
-		DtlsTransport server = transports.Server.Dtls ?? throw new InvalidOperationException("DTLS only.");
+		DtlsTransport client = transports.Client.GetConnection<DtlsTransport>();
+		DtlsTransport server = transports.Server.GetConnection<DtlsTransport>();
 
 		await transports.AssertRoundTripAsync(timeout.Token);
 		byte[] toServer = transports.Client.Sent.Last(IsProtectedRecord);
 		byte[] toClient = transports.Server.Sent.Last(IsProtectedRecord);
 
-		await Assert.That(Convert.ToHexString(client.Info.LocalConnectionId.Span)).IsEqualTo(Convert.ToHexString(clientId));
-		await Assert.That(Convert.ToHexString(client.Info.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(serverId));
-		await Assert.That(Convert.ToHexString(server.Info.LocalConnectionId.Span)).IsEqualTo(Convert.ToHexString(serverId));
-		await Assert.That(Convert.ToHexString(server.Info.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(clientId));
-		await Assert.That(ConnectionIdOf(toServer, serverId.Length)).IsEqualTo(Convert.ToHexString(serverId));
-		await Assert.That(ConnectionIdOf(toClient, clientId.Length)).IsEqualTo(Convert.ToHexString(clientId));
+		await Assert.That(client.Info.LocalConnectionId).IsSequenceEqualTo(clientId);
+		await Assert.That(client.Info.PeerConnectionId).IsSequenceEqualTo(serverId);
+		await Assert.That(server.Info.LocalConnectionId).IsSequenceEqualTo(serverId);
+		await Assert.That(server.Info.PeerConnectionId).IsSequenceEqualTo(clientId);
+		await Assert.That(ConnectionIdOf(toServer, serverId.Length)).IsSequenceEqualTo(serverId);
+		await Assert.That(ConnectionIdOf(toClient, clientId.Length)).IsSequenceEqualTo(clientId);
 
 		bool IsProtectedRecord(byte[] datagram)
 		{
 			return protocol is TestProtocol.Dtls12 ? datagram[0] is (byte)ContentType.Tls12Cid : (datagram[0] & 0b1110_0000) is 0b0010_0000;
 		}
 
-		string ConnectionIdOf(byte[] datagram, int length)
+		ReadOnlyMemory<byte> ConnectionIdOf(byte[] datagram, int length)
 		{
 			// DTLS 1.2: the CID follows the type, version, epoch and sequence number (RFC 9146, Section 4); DTLS 1.3: the first byte of the unified header, whose C bit says it is there (RFC 9147, Section 4).
 			int offset = protocol is TestProtocol.Dtls12 ? 11 : (datagram[0] & 0b0001_0000) is 0 ? -1 : 1;
-			return offset < 0 ? "" : Convert.ToHexString(datagram.AsSpan(offset, length));
+			return offset < 0 ? default : datagram.AsMemory(offset, length);
 		}
 	}
 
@@ -154,18 +154,18 @@ public partial class ConnectionContractTests
 		const int mtu = 400;
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, new DtlsEngineOptions { DatagramMtu = mtu });
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
-		DtlsTransport client = transports.Client.Dtls ?? throw new InvalidOperationException("DTLS only.");
+		DtlsTransport client = transports.Client.GetConnection<DtlsTransport>();
 		int longest = client.MaxApplicationDataSize;
 		byte[] message = RandomNumberGenerator.GetBytes(longest);
 
 		await transports.Client.SendAsync(message, timeout.Token);
 		byte[] received = await transports.Server.ReceiveAsync(timeout.Token);
-		Exception? tooLong = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync(new byte[longest + 1], timeout.Token).AsTask());
+		Exception? tooLong = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync(new byte[longest + 1], timeout.Token));
 
 		await Assert.That(client.DatagramMtu).IsEqualTo(mtu);
 		await Assert.That(longest).IsGreaterThan(0);
 		await Assert.That(longest).IsLessThan(mtu);
-		await Assert.That(received.AsSpan().SequenceEqual(message)).IsTrue();
+		await Assert.That(received).IsSequenceEqualTo(message);
 		await Assert.That(transports.Client.Sent.Concat(transports.Server.Sent).Max(static datagram => datagram.Length)).IsLessThanOrEqualTo(mtu);
 		await Assert.That(tooLong).IsAssignableTo<ArgumentException>();
 		await transports.AssertRoundTripAsync(timeout.Token);
@@ -178,7 +178,7 @@ public partial class ConnectionContractTests
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
-		DtlsTransport client = transports.Client.Dtls ?? throw new InvalidOperationException("DTLS only.");
+		DtlsTransport client = transports.Client.GetConnection<DtlsTransport>();
 		int before = client.MaxApplicationDataSize;
 
 		client.DatagramMtu = 500;
@@ -204,7 +204,7 @@ public partial class ConnectionContractTests
 		IPEndPoint closed = ClosedLoopbackPort();
 		DtlsEngineOptions options = new() { HandshakeTimeout = TimeSpan.FromSeconds(3), InitialRetransmissionTimeout = TimeSpan.FromMilliseconds(200) };
 
-		Exception? error = await ProtocolTransports.CaptureAsync(DtlsTransport.ConnectAsync(closed, clientContext, options, cancellationToken).AsTask());
+		Exception? error = await ProtocolTransports.CaptureAsync(DtlsTransport.ConnectAsync(closed, clientContext, options, cancellationToken));
 
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.HandshakeTimeout);
 		await Assert.That((error?.InnerException as SocketException)?.SocketErrorCode).IsEqualTo(OperatingSystem.IsWindows() ? SocketError.ConnectionReset : SocketError.ConnectionRefused);

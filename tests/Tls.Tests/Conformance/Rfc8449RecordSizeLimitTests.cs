@@ -78,11 +78,8 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 
 	[Test]
 	[Covers("8449-4-1")]
-	[Arguments(DtlsProtocols.Dtls12, 64)]
-	[Arguments(DtlsProtocols.Dtls13, 64)]
-	[Arguments(DtlsProtocols.Dtls12, 200)]
-	[Arguments(DtlsProtocols.Dtls13, 200)]
-	public async Task ProtectedRecords_StayWithinThePeersLimit(DtlsProtocols protocol, int limit)
+	[MatrixDataSource]
+	public async Task ProtectedRecords_StayWithinThePeersLimit([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(64, 200)] int limit)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
@@ -204,11 +201,10 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 	[Test]
 	[Covers("8449-4-6")]
 	[Covers("8449-4-7")]
-	[Arguments(TestProtocol.Tls13, 16385)]
-	[Arguments(TestProtocol.Tls13, 100)]
-	[Arguments(TestProtocol.Dtls13, 16385)]
-	[Arguments(TestProtocol.Dtls13, 100)]
-	public async Task RecordsOpenedBeforeTheEncryptedExtensions_AreHeldToTheLimitThatTheyAnswer(TestProtocol protocol, int serverRecordLimit)
+	[MatrixDataSource]
+	public async Task RecordsOpenedBeforeTheEncryptedExtensions_AreHeldToTheLimitThatTheyAnswer(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix(16385, 100)] int serverRecordLimit)
 	{
 		using ProtocolEndpoints endpoints = new(protocol, LongApplicationProtocolClientOptions(protocol), LongApplicationProtocolServerOptions());
 		LeaveATicket(endpoints);

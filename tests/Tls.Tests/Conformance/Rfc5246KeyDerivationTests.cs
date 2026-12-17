@@ -32,8 +32,8 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		Message clientFinished = oracle.OpenFinished(fromClient: true);
 		Message serverFinished = oracle.OpenFinished(fromClient: false);
 		List<Message> transcript = oracle.TranscriptBeforeClientFinished;
-		byte[] expectedClient = oracle.Prf("client finished", oracle.Hash(transcript), 12);
-		byte[] expectedServer = oracle.Prf("server finished", oracle.Hash([.. transcript, clientFinished, .. oracle.ServerMessagesAfterClientFinished]), 12);
+		byte[] expectedClient = oracle.Prf("client finished"u8, oracle.Hash(transcript), 12);
+		byte[] expectedServer = oracle.Prf("server finished"u8, oracle.Hash([.. transcript, clientFinished, .. oracle.ServerMessagesAfterClientFinished]), 12);
 
 		// 5246-7.4.9-2: verify_data = PRF(master_secret, finished_label, Hash(handshake_messages)), where "For the PRF defined in Section 5, the Hash MUST be the Hash used as the basis for the PRF": SHA-384 for the SHA-384 suite, SHA-256 for the others.
 		// 5246-7.4.9-5: its length "MUST be at least 12 bytes", 12 for these suites.
@@ -42,8 +42,8 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		await Assert.That(protocol.IsStream || oracle.ClientKeyExchangeFragments > 1).IsTrue();
 		await Assert.That(clientFinished.Type).IsEqualTo(HandshakeType.Finished);
 		await Assert.That(serverFinished.Type).IsEqualTo(HandshakeType.Finished);
-		await Assert.That(Convert.ToHexString(clientFinished.Body)).IsEqualTo(Convert.ToHexString(expectedClient));
-		await Assert.That(Convert.ToHexString(serverFinished.Body)).IsEqualTo(Convert.ToHexString(expectedServer));
+		await Assert.That(clientFinished.Body).IsSequenceEqualTo(expectedClient);
+		await Assert.That(serverFinished.Body).IsSequenceEqualTo(expectedServer);
 	}
 
 	[Test]
@@ -139,7 +139,7 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 			ServerMessagesAfterClientFinished = [.. server.Where(static message => message.Type is HandshakeType.NewSessionTicket)];
 
 			// RFC 4279, Section 2: other_secret is as many zero bytes as the PSK has; RFC 7627, Section 4: the extended master secret; RFC 5246, Section 6.3: client_write_key, server_write_key, client_write_IV, server_write_IV.
-			byte[] premaster = [(byte)(psk.Length >> 8), (byte)psk.Length, .. new byte[psk.Length], (byte)(psk.Length >> 8), (byte)psk.Length, .. psk];
+			byte[] premaster = Tls12KeyDerivation.PskPremaster(psk);
 			MasterSecret = Tls12KeyDerivation.Prf(_hash, premaster, "extended master secret"u8, Hash(TranscriptBeforeClientFinished), 48);
 			byte[] keyBlock = Tls12KeyDerivation.Prf(_hash, MasterSecret, "key expansion"u8, [.. serverFlight[0].Body.AsSpan(2, 32), .. clientHello.Body.AsSpan(2, 32)], 2 * (keyLength + FixedIvLength));
 			_clientKey = keyBlock[..keyLength];
@@ -161,9 +161,9 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		public List<Message> ServerMessagesAfterClientFinished { get; }
 
 		/// <summary>PRF(master_secret, label, seed)[length] of the suite (RFC 5246, Section 5).</summary>
-		public byte[] Prf(string label, byte[] seed, int length)
+		public byte[] Prf(ReadOnlySpan<byte> label, byte[] seed, int length)
 		{
-			return Tls12KeyDerivation.Prf(_hash, MasterSecret, Encoding.ASCII.GetBytes(label), seed, length);
+			return Tls12KeyDerivation.Prf(_hash, MasterSecret, label, seed, length);
 		}
 
 		/// <summary>The hash of the suite's PRF over handshake messages, each with its header: four bytes in TLS (RFC 5246, Section 7.4), and in DTLS twelve, as one fragment (RFC 6347, Section 4.2.6).</summary>
@@ -172,8 +172,7 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 			using IncrementalHash hash = IncrementalHash.CreateHash(_hash);
 			foreach (Message message in messages)
 			{
-				hash.AppendData(Header(message));
-				hash.AppendData(message.Body);
+				Tls12KeyDerivation.AppendMessage(hash, _protocol, message.Type, message.Sequence, message.Body);
 			}
 
 			return hash.GetHashAndReset();
@@ -339,11 +338,6 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 			}
 
 			return (messages, messages.Count(static message => message.Type is HandshakeType.ClientKeyExchange));
-		}
-
-		private byte[] Header(Message message)
-		{
-			return Tls12KeyDerivation.TranscriptHeader(_protocol.IsStream, message.Type, message.Sequence, message.Body.Length);
 		}
 	}
 

@@ -3,7 +3,6 @@ using CryptoBase.X509;
 using System.Net.Security;
 using Tls.Crypto;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -50,9 +49,8 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 	[Covers("8998-3.3.1.1-2")]
 	[Covers("8998-3.3.1.1-3")]
 	[Covers("8998-3.3.1.1-4")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task ClientHelloWithASuiteOfRfc8998_CarriesWhatItsProfileRequires(bool prefersShangMi)
+	[MatrixDataSource]
+	public async Task ClientHelloWithASuiteOfRfc8998_CarriesWhatItsProfileRequires([Matrix] bool prefersShangMi)
 	{
 		// RFC 8998, Section 3.3.1.1: curveSM2 in supported_groups, sm2sig_sm3 in signature_algorithms, a key share for curveSM2, and sm2sig_sm3 in signature_algorithms_cert "if present".
 		// The defaults add them, ahead of the library's own when a suite of RFC 8998 leads the suites and after them otherwise.
@@ -65,12 +63,16 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		ushort[] expectedSchemes = prefersShangMi ? [Sm2SigSm3, .. SignatureSchemes.Codes13] : [.. SignatureSchemes.Codes13, Sm2SigSm3];
 		ushort[] expectedCertificateSchemes = prefersShangMi ? [Sm2SigSm3, .. SignatureSchemes.CertificateCodes] : [.. SignatureSchemes.CertificateCodes, Sm2SigSm3];
 
-		await Assert.That(string.Join(",", hello.CipherSuites.Select(static suite => $"{suite:X4}"))).IsEqualTo(prefersShangMi ? "00C6,00C7,1301" : "1301,00C7");
+		ushort[] expectedSuites = prefersShangMi ? [0x00C6, 0x00C7, 0x1301] : [0x1301, 0x00C7];
+		await Assert.That(hello.CipherSuites).IsSequenceEqualTo(expectedSuites);
 		await Assert.That(groups.IndexOf(CurveSM2)).IsEqualTo(prefersShangMi ? 0 : groups.Count - 1);
-		await Assert.That(schemes).IsEquivalentTo(expectedSchemes, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
-		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsEquivalentTo(expectedCertificateSchemes, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(schemes).IsSequenceEqualTo(expectedSchemes);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo(expectedCertificateSchemes);
 		// The key shares keep the order of supported_groups (RFC 9846, Section 4.3.8): that of curveSM2, and those that a TLS client sends anyway.
-		await Assert.That(string.Join(",", shares)).IsEqualTo(prefersShangMi ? $"{CurveSM2},{(ushort)TlsKeyExchangeGroup.X25519MLKEM768}" : $"{(ushort)TlsKeyExchangeGroup.X25519MLKEM768},{(ushort)TlsKeyExchangeGroup.X25519},{CurveSM2}");
+		ushort[] expectedShares = prefersShangMi
+			? [CurveSM2, (ushort)TlsKeyExchangeGroup.X25519MLKEM768]
+			: [(ushort)TlsKeyExchangeGroup.X25519MLKEM768, (ushort)TlsKeyExchangeGroup.X25519, CurveSM2];
+		await Assert.That(shares).IsSequenceEqualTo(expectedShares);
 	}
 
 	[Test]
@@ -82,8 +84,8 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		options.CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256, TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256];
 		ClientHello hello = FirstClientHello(TestProtocol.Tls, options);
 
-		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsEquivalentTo([.. SignatureSchemes.Codes12, Sm2SigSm3], EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
-		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsEquivalentTo([.. SignatureSchemes.CertificateCodes, Sm2SigSm3], EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo([.. SignatureSchemes.Codes12, Sm2SigSm3]);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo([.. SignatureSchemes.CertificateCodes, Sm2SigSm3]);
 	}
 
 	[Test]
@@ -119,14 +121,14 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 			_ => null
 		};
 
-		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsEquivalentTo(expectedSchemes, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo(expectedSchemes);
 		if (expectedCertificateSchemes is null)
 		{
 			await Assert.That(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert)).IsNull();
 		}
 		else
 		{
-			await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsEquivalentTo(expectedCertificateSchemes, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+			await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo(expectedCertificateSchemes);
 		}
 	}
 
@@ -150,7 +152,7 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		second.Handshake();
 
 		await Assert.That(clientMessages.Count(static message => message.Type is HandshakeType.ClientHello)).IsEqualTo(1);
-		await Assert.That(string.Join(",", KeyShareGroups(ClientHello.Parse(clientMessages[0].Body, stream: true)))).IsEqualTo($"{(ushort)TlsKeyExchangeGroup.Secp384r1},{CurveSM2}");
+		await Assert.That(KeyShareGroups(ClientHello.Parse(clientMessages[0].Body, stream: true))).IsSequenceEqualTo([(ushort)TlsKeyExchangeGroup.Secp384r1, CurveSM2]);
 	}
 
 	[Test]
@@ -212,10 +214,10 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		options.CertificateSignatureAlgorithms = [TlsSignatureScheme.Sm2SigSm3];
 		ClientHello hello = FirstClientHello(TestProtocol.Tls13, options);
 
-		await Assert.That(string.Join(",", Values(hello, ExtensionType.SupportedGroups))).IsEqualTo($"{(ushort)TlsKeyExchangeGroup.X25519},{CurveSM2}");
-		await Assert.That(string.Join(",", KeyShareGroups(hello))).IsEqualTo($"{CurveSM2}");
-		await Assert.That(Ed25519SignatureTests.Codes(Values(hello, ExtensionType.SignatureAlgorithms))).IsEqualTo("0708");
-		await Assert.That(Ed25519SignatureTests.Codes(Values(hello, ExtensionType.SignatureAlgorithmsCert))).IsEqualTo("0708");
+		await Assert.That(Values(hello, ExtensionType.SupportedGroups)).IsSequenceEqualTo([(ushort)TlsKeyExchangeGroup.X25519, CurveSM2]);
+		await Assert.That(KeyShareGroups(hello)).IsSequenceEqualTo([CurveSM2]);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo([(ushort)0x0708]);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo([(ushort)0x0708]);
 	}
 
 	[Test]
@@ -390,7 +392,7 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 
 		await Assert.That(refusal?.ParamName).IsEqualTo(nameof(TlsClientOptions.CipherSuites));
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_256_GCM_SHA384);
-		await Assert.That(peers.Server.PskIdentity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Server.PskIdentity).IsSequenceEqualTo("device-1"u8.ToArray());
 	}
 
 	private DtlsServerOptions ShangMiServer()

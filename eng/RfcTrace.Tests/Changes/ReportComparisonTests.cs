@@ -72,7 +72,7 @@ public class ReportComparisonTests
 		ReportComparison comparison = ReportComparison.Compare(before, after);
 		string markdown = ReportComparisonMarkdown.Write(comparison, before, after, "the base", "the working tree");
 
-		await Assert.That(string.Join(" ", comparison.Changed.Single().Fields)).IsEqualTo("untestable note");
+		await Assert.That(comparison.Changed.Single().Fields).IsSequenceEqualTo(["untestable", "note"]);
 		await Assert.That(markdown).Contains("- 9999-1-1: declared untestable: \"Takes 2^48 steps.\"; field note changed\n");
 	}
 

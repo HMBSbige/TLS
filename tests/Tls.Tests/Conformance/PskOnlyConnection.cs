@@ -13,6 +13,29 @@ internal abstract class PskOnlySecrets(string labelPrefix)
 {
 	public static readonly byte[] Psk = "an external PSK of 32 bytes ...."u8.ToArray();
 
+	protected static DtlsClientOptions ClientOptions(bool clientOffers12 = false)
+	{
+		return new DtlsClientOptions
+		{
+			EnabledProtocols = clientOffers12 ? DtlsProtocols.Dtls12 | DtlsProtocols.Dtls13 : DtlsProtocols.Dtls13,
+			PskIdentity = "psk-only"u8.ToArray(),
+			PskKey = Psk,
+			UsePskWithoutForwardSecrecy = true,
+			CipherSuites = clientOffers12 ? [TlsCipherSuite.TLS_AES_128_GCM_SHA256, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256] : [TlsCipherSuite.TLS_AES_128_GCM_SHA256]
+		};
+	}
+
+	protected static DtlsServerOptions ServerOptions()
+	{
+		return new DtlsServerOptions
+		{
+			EnabledProtocols = DtlsProtocols.Dtls13,
+			PskKeyResolver = static (_, _) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(Psk),
+			AllowPskWithoutForwardSecrecy = true,
+			CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256]
+		};
+	}
+
 	public abstract List<(HandshakeType Type, byte[] Body)> ClientMessages { get; }
 
 	public abstract List<(HandshakeType Type, byte[] Body)> ServerMessages { get; }
@@ -41,44 +64,25 @@ internal abstract class PskOnlySecrets(string labelPrefix)
 	private byte[] ServerFinishedTranscript => TranscriptHash([ClientMessages[0], .. ServerMessages.Take(3)]);
 
 	/// <summary>HKDF-Expand-Label (RFC 9846, Section 7.1) with a label prefix: "tls13 ", or the "dtls13" of RFC 9147, Section 5.9.</summary>
-	protected static byte[] ExpandLabel(string prefix, byte[] secret, string label, ReadOnlySpan<byte> context, int length)
+	internal static byte[] ExpandLabel(string prefix, byte[] secret, string label, ReadOnlySpan<byte> context, int length)
 	{
 		byte[] fullLabel = Encoding.ASCII.GetBytes(prefix + label);
 		byte[] info = [(byte)(length >> 8), (byte)length, (byte)fullLabel.Length, .. fullLabel, (byte)context.Length, .. context];
 		return HKDF.Expand(HashAlgorithmName.SHA256, secret, length, info);
 	}
 
-	/// <summary>The nonce of a record: its 64-bit sequence number, left-padded to the IV length, XORed with the IV (RFC 9846, Section 5.3).</summary>
-	public static byte[] Nonce(byte[] iv, ulong sequence)
+	public byte[] ExpandLabel(byte[] secret, string label, ReadOnlySpan<byte> context, int length)
 	{
-		byte[] nonce = (byte[])iv.Clone();
-		for (int i = 0; i < 8; ++i)
-		{
-			nonce[nonce.Length - 1 - i] ^= (byte)(sequence >> (8 * i));
-		}
-
-		return nonce;
-	}
-
-	/// <summary>The type and content of a TLSInnerPlaintext, whose type is its last non-zero byte (RFC 9846, Section 5.4); null for zeros alone.</summary>
-	public static (ContentType Type, byte[] Content)? SplitInnerPlaintext(byte[] inner)
-	{
-		int end = inner.Length;
-		while (end > 0 && inner[end - 1] is 0)
-		{
-			--end;
-		}
-
-		return end is 0 ? null : ((ContentType)inner[end - 1], inner.AsSpan(0, end - 1).ToArray());
+		return ExpandLabel(labelPrefix, secret, label, context, length);
 	}
 
 	private byte[] DeriveSecret(byte[] secret, string label, byte[] transcriptHash)
 	{
-		return ExpandLabel(labelPrefix, secret, label, transcriptHash, 32);
+		return ExpandLabel(secret, label, transcriptHash, 32);
 	}
 
 	/// <summary>The hash of handshake messages with 4-byte headers (RFC 9846, Section 4.1), as DTLS 1.3 hashes them too (RFC 9147, Section 5.2).</summary>
-	private static byte[] TranscriptHash(IEnumerable<(HandshakeType Type, byte[] Body)> messages)
+	public static byte[] TranscriptHash(ReadOnlySpan<(HandshakeType Type, byte[] Body)> messages)
 	{
 		using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 		foreach ((HandshakeType type, byte[] body) in messages)
@@ -96,31 +100,20 @@ internal abstract class PskOnlySecrets(string labelPrefix)
 /// </summary>
 internal sealed class PskOnlyConnection : PskOnlySecrets, IDisposable
 {
+	internal const string LabelPrefix = "dtls13";
+
 	private readonly DtlsConfiguration _clientContext;
 	private readonly DtlsConfiguration _serverContext;
 
 	public PskOnlyConnection(DtlsEngineOptions? clientOptions = null, DtlsEngineOptions? serverOptions = null, Action<DtlsClientOptions>? configureClient = null, Action<DtlsServerOptions>? configureServer = null)
-		: base("dtls13")
+		: base(LabelPrefix)
 	{
-		DtlsClientOptions client = new()
-		{
-			EnabledProtocols = DtlsProtocols.Dtls13,
-			PskIdentity = "psk-only"u8.ToArray(),
-			PskKey = Psk,
-			UsePskWithoutForwardSecrecy = true,
-			CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256]
-		};
+		DtlsClientOptions client = ClientOptions();
 		configureClient?.Invoke(client);
 		_clientContext = DtlsConfiguration.CreateClient(client);
-		DtlsServerOptions options = new()
-		{
-			EnabledProtocols = DtlsProtocols.Dtls13,
-			PskKeyResolver = static (_, _) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(Psk),
-			AllowPskWithoutForwardSecrecy = true,
-			// A HelloRetryRequest would put a message_hash in the transcript; the client's empty key share needs none.
-			CookieRequired = false,
-			CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256]
-		};
+		DtlsServerOptions options = ServerOptions();
+		// A HelloRetryRequest would put a message_hash in the transcript; the client's empty key share needs none.
+		options.CookieRequired = false;
 		configureServer?.Invoke(options);
 		_serverContext = DtlsConfiguration.CreateServer(options);
 		Client = new DtlsEngine(_clientContext, clientOptions);
@@ -155,12 +148,6 @@ internal sealed class PskOnlyConnection : PskOnlySecrets, IDisposable
 		return pump;
 	}
 
-	/// <summary>HKDF-Expand-Label with the "dtls13" prefix of RFC 9147, Section 5.9.</summary>
-	public static byte[] ExpandLabel(byte[] secret, string label, ReadOnlySpan<byte> context, int length)
-	{
-		return ExpandLabel("dtls13", secret, label, context, length);
-	}
-
 	public void Dispose()
 	{
 		Client.Dispose();
@@ -170,19 +157,67 @@ internal sealed class PskOnlyConnection : PskOnlySecrets, IDisposable
 	}
 }
 
-/// <summary>The AES-128-GCM keys of one DTLS 1.3 epoch, derived and applied as RFC 9147, Sections 4 and 4.2.3 define them.</summary>
-internal sealed class TrafficKeys(byte[] secret, ulong epoch)
+/// <summary>The shared AES-128-GCM record protection of the two PSK-only tests (RFC 9846, Sections 5.2 to 5.4).</summary>
+internal abstract class PskTrafficKeys(string prefix, byte[] secret)
 {
-	private readonly byte[] _key = PskOnlyConnection.ExpandLabel(secret, "key", [], 16);
-	private readonly byte[] _iv = PskOnlyConnection.ExpandLabel(secret, "iv", [], 12);
-	private readonly byte[] _snKey = PskOnlyConnection.ExpandLabel(secret, "sn", [], 16);
+	protected const int TagLength = 16;
+
+	private readonly byte[] _key = PskOnlySecrets.ExpandLabel(prefix, secret, "key", [], 16);
+	private readonly byte[] _iv = PskOnlySecrets.ExpandLabel(prefix, secret, "iv", [], 12);
+
+	protected byte[] NextSecret()
+	{
+		return PskOnlySecrets.ExpandLabel(prefix, secret, "traffic upd", [], 32);
+	}
+
+	protected void Encrypt(ContentType type, ReadOnlySpan<byte> content, ulong sequence, ReadOnlySpan<byte> header, Span<byte> ciphertext)
+	{
+		byte[] inner = [.. content, (byte)type];
+		using AesGcm aes = new(_key, TagLength);
+		aes.Encrypt(Nonce(sequence), inner, ciphertext.Slice(0, inner.Length), ciphertext.Slice(inner.Length), header);
+	}
+
+	protected (ContentType Type, byte[] Content)? TryDecrypt(ulong sequence, ReadOnlySpan<byte> header, ReadOnlySpan<byte> ciphertext)
+	{
+		byte[] inner = new byte[ciphertext.Length - TagLength];
+		try
+		{
+			using AesGcm aes = new(_key, TagLength);
+			aes.Decrypt(Nonce(sequence), ciphertext.Slice(0, inner.Length), ciphertext.Slice(inner.Length), inner, header);
+		}
+		catch (AuthenticationTagMismatchException)
+		{
+			return null;
+		}
+
+		int end = inner.AsSpan().LastIndexOfAnyExcept((byte)0);
+		return end < 0 ? null : ((ContentType)inner[end], inner[..end]);
+	}
+
+	/// <summary>The sequence number, left-padded to the IV length, XORed with the IV (RFC 9846, Section 5.3).</summary>
+	private byte[] Nonce(ulong sequence)
+	{
+		byte[] nonce = [.. _iv];
+		for (int i = 0; i < 8; ++i)
+		{
+			nonce[^(i + 1)] ^= (byte)(sequence >> (8 * i));
+		}
+
+		return nonce;
+	}
+}
+
+/// <summary>The AES-128-GCM keys of one DTLS 1.3 epoch, derived and applied as RFC 9147, Sections 4 and 4.2.3 define them.</summary>
+internal sealed class TrafficKeys(byte[] secret, ulong epoch) : PskTrafficKeys(PskOnlyConnection.LabelPrefix, secret)
+{
+	private readonly byte[] _snKey = PskOnlySecrets.ExpandLabel(PskOnlyConnection.LabelPrefix, secret, "sn", [], 16);
 
 	public ulong Epoch { get; } = epoch;
 
 	/// <summary>The keys of the next epoch, after a KeyUpdate (RFC 9846, Section 7.2).</summary>
 	public TrafficKeys Next()
 	{
-		return new TrafficKeys(PskOnlyConnection.ExpandLabel(secret, "traffic upd", [], 32), Epoch + 1);
+		return new TrafficKeys(NextSecret(), Epoch + 1);
 	}
 
 	/// <summary>Protects one record with a unified header (RFC 9147, Section 4).</summary>
@@ -193,40 +228,33 @@ internal sealed class TrafficKeys(byte[] secret, ulong epoch)
 	/// </remarks>
 	public byte[] Seal(ContentType type, ReadOnlySpan<byte> content, ulong sequence, bool withLength = true, byte[]? connectionId = null, bool shortSequence = false)
 	{
-		byte[] inner = [.. content, (byte)type];
+		int length = content.Length + 1 + TagLength;
 		int cid = connectionId?.Length ?? 0;
 		int sequenceLength = shortSequence ? 1 : 2;
-		byte[] header = new byte[1 + cid + sequenceLength + (withLength ? 2 : 0)];
+		int headerLength = 1 + cid + sequenceLength + (withLength ? 2 : 0);
+		byte[] record = new byte[headerLength + length];
+		Span<byte> header = record.AsSpan(0, headerLength);
 		// 001 C S L, then the low epoch bits.
 		header[0] = (byte)(0x20 | (connectionId is null ? 0 : 0x10) | (shortSequence ? 0 : 0x08) | (withLength ? 0x04 : 0) | (int)(Epoch & 3));
-		connectionId?.CopyTo(header, 1);
+		connectionId.AsSpan().CopyTo(header.Slice(1));
 		if (shortSequence)
 		{
 			header[1 + cid] = (byte)sequence;
 		}
 		else
 		{
-			BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(1 + cid), (ushort)sequence);
+			BinaryPrimitives.WriteUInt16BigEndian(header.Slice(1 + cid), (ushort)sequence);
 		}
 
 		if (withLength)
 		{
-			BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(1 + cid + sequenceLength), (ushort)(inner.Length + 16));
+			BinaryPrimitives.WriteUInt16BigEndian(header.Slice(1 + cid + sequenceLength), (ushort)length);
 		}
 
-		byte[] ciphertext = new byte[inner.Length + 16];
-		using (AesGcm aes = new(_key, 16))
-		{
-			aes.Encrypt(PskOnlySecrets.Nonce(_iv, sequence), inner, ciphertext.AsSpan(0, inner.Length), ciphertext.AsSpan(inner.Length), header);
-		}
-
-		byte[] mask = Mask(ciphertext);
-		for (int i = 0; i < sequenceLength; ++i)
-		{
-			header[1 + cid + i] ^= mask[i];
-		}
-
-		return [.. header, .. ciphertext];
+		Span<byte> ciphertext = record.AsSpan(headerLength);
+		Encrypt(type, content, sequence, header, ciphertext);
+		MaskSequence(header.Slice(1 + cid, sequenceLength), ciphertext);
+		return record;
 	}
 
 	/// <summary>
@@ -247,43 +275,26 @@ internal sealed class TrafficKeys(byte[] secret, ulong epoch)
 		int headerLength = 1 + cid + sequenceLength + (hasLength ? 2 : 0);
 		int length = hasLength ? BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(1 + cid + sequenceLength)) : datagram.Length - headerLength;
 		byte[] header = datagram.Slice(0, headerLength).ToArray();
-		byte[] ciphertext = datagram.Slice(headerLength, length).ToArray();
-		byte[] mask = Mask(ciphertext);
-		ulong sequence = 0;
-		for (int i = 0; i < sequenceLength; ++i)
-		{
-			header[1 + cid + i] ^= mask[i];
-			sequence = sequence << 8 | header[1 + cid + i];
-		}
-
-		sequence |= sequenceHigh;
-		byte[] inner = new byte[ciphertext.Length - 16];
-		try
-		{
-			using AesGcm aes = new(_key, 16);
-			aes.Decrypt(PskOnlySecrets.Nonce(_iv, sequence), ciphertext.AsSpan(0, inner.Length), ciphertext.AsSpan(inner.Length), inner, header);
-		}
-		catch (AuthenticationTagMismatchException)
-		{
-			return null;
-		}
-
-		return PskOnlySecrets.SplitInnerPlaintext(inner) is var (type, content) ? new OpenedRecord(type, content, sequence, headerLength + length) : null;
+		ReadOnlySpan<byte> ciphertext = datagram.Slice(headerLength, length);
+		Span<byte> encoded = header.AsSpan(1 + cid, sequenceLength);
+		MaskSequence(encoded, ciphertext);
+		ulong sequence = sequenceHigh | (sequenceLength is 1 ? encoded[0] : BinaryPrimitives.ReadUInt16BigEndian(encoded));
+		return TryDecrypt(sequence, header, ciphertext) is var (type, content) ? new OpenedRecord(type, content, sequence, headerLength + length) : null;
 	}
 
 	/// <summary>The record numbers listed in an ACK (RFC 9147, Section 7).</summary>
-	public static List<(ulong Epoch, ulong Sequence)> ParseAck(byte[] content)
+	public static List<(ulong Epoch, ulong Sequence)> ParseAck(ReadOnlySpan<byte> content)
 	{
 		List<(ulong, ulong)> numbers = [];
 		for (int offset = 2; offset + 16 <= content.Length; offset += 16)
 		{
-			numbers.Add((BinaryPrimitives.ReadUInt64BigEndian(content.AsSpan(offset)), BinaryPrimitives.ReadUInt64BigEndian(content.AsSpan(offset + 8))));
+			numbers.Add((BinaryPrimitives.ReadUInt64BigEndian(content.Slice(offset)), BinaryPrimitives.ReadUInt64BigEndian(content.Slice(offset + 8))));
 		}
 
 		return numbers;
 	}
 
-	public static byte[] Ack(params (ulong Epoch, ulong Sequence)[] numbers)
+	public static byte[] Ack(params ReadOnlySpan<(ulong Epoch, ulong Sequence)> numbers)
 	{
 		byte[] content = new byte[2 + 16 * numbers.Length];
 		BinaryPrimitives.WriteUInt16BigEndian(content, (ushort)(16 * numbers.Length));
@@ -302,7 +313,7 @@ internal sealed class TrafficKeys(byte[] secret, ulong epoch)
 		List<byte[]> fragments = [];
 		for (int offset = 0; offset + 12 <= content.Length;)
 		{
-			int length = 12 + (content[offset + 9] << 16 | content[offset + 10] << 8 | content[offset + 11]);
+			int length = 12 + ConformanceHandshake.ReadUInt24(content.AsSpan(offset + 9));
 			fragments.Add(content.AsSpan(offset, length).ToArray());
 			offset += length;
 		}
@@ -329,11 +340,16 @@ internal sealed class TrafficKeys(byte[] secret, ulong epoch)
 	}
 
 	// RFC 9147, Section 4.2.3: Mask = AES-ECB(sn_key, Ciphertext[0..15]).
-	private byte[] Mask(byte[] ciphertext)
+	private void MaskSequence(Span<byte> sequence, ReadOnlySpan<byte> ciphertext)
 	{
 		using Aes aes = Aes.Create();
 		aes.Key = _snKey;
-		return aes.EncryptEcb(ciphertext.AsSpan(0, 16), PaddingMode.None);
+		Span<byte> mask = stackalloc byte[16];
+		aes.EncryptEcb(ciphertext.Slice(0, 16), mask, PaddingMode.None);
+		for (int i = 0; i < sequence.Length; ++i)
+		{
+			sequence[i] ^= mask[i];
+		}
 	}
 }
 

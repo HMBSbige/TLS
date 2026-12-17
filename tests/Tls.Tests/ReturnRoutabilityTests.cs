@@ -4,7 +4,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -74,7 +73,7 @@ public class ReturnRoutabilityTests : DtlsTestBase
 	[Covers("9853-5.4-1")]
 	[Covers("9853-5.4-2")]
 	[MatrixDataSource]
-	public async Task PathChallenge_IsAnsweredWithItsCookie([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(false, true)] bool newPath)
+	public async Task PathChallenge_IsAnsweredWithItsCookie([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool newPath)
 	{
 		(DtlsEngine client, DtlsEngine server) = Connect(protocol, new DtlsEngineOptions { ConnectionId = ServerId });
 		using (client)
@@ -311,7 +310,7 @@ public class ReturnRoutabilityTests : DtlsTestBase
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		int received = await server.ReceiveAsync(buffer, timeout.Token);
 		await Assert.That(settled).IsTrue();
-		await Assert.That(buffer.AsMemory(0, received)).IsEquivalentTo("still here"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(buffer.AsMemory(0, received)).IsSequenceEqualTo("still here"u8.ToArray());
 	}
 
 	/// <summary>What the server sends to another address than the client's, which the path to that address refuses as too big.</summary>
@@ -440,7 +439,7 @@ public class ReturnRoutabilityTests : DtlsTestBase
 
 			// The record's data arrives, but nothing goes to the address: no answer, and no challenge of a check, which no record from there starts.
 			await Assert.That(settled).IsTrue();
-			await Assert.That(buffer.AsMemory(0, received)).IsEquivalentTo("moved"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(buffer.AsMemory(0, received)).IsSequenceEqualTo("moved"u8.ToArray());
 			await Assert.That(serverSide.Refused).IsEqualTo(0);
 			await Assert.That(server.RemoteEndPoint?.ToString()).IsEqualTo("127.0.0.1:50001");
 		}

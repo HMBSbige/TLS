@@ -181,10 +181,10 @@ public class ListenerTests : DtlsTestBase
 
 		await client.HandshakeAsync(cancellationToken);
 		await using DtlsTransport server = await listener.AcceptAsync(cancellationToken);
-		byte[] received = server.ConnectionInfo?.ClientHello.ToArray() ?? [];
+		ReadOnlyMemory<byte> received = server.ConnectionInfo?.ClientHello ?? default;
 
 		// The listener answers the first ClientHello without its connection, whose session reads the ClientHello that the listener reassembled and checked, as the client sent it.
-		await Assert.That(Convert.ToHexString(received)).IsEqualTo(Convert.ToHexString(sent));
+		await Assert.That(received).IsSequenceEqualTo(sent);
 	}
 
 	[Test]
@@ -438,7 +438,16 @@ public class ListenerTests : DtlsTestBase
 
 		// Someone who can send from the client's address but not receive there starts over with another random: without a cookie, or with the one the client returned, which is bound to the client's random.
 		// Retransmissions count as one ClientHello.
-		List<byte[]> hellos = [.. recording.Sent.Where(static datagram => ClientHelloVerifier.TryParse(datagram) is not null).DistinctBy(static datagram => Convert.ToHexString(ClientHelloVerifier.TryParse(datagram)?.Body ?? []))];
+		List<byte[]> hellos = [];
+		HashSet<string> seen = [];
+		foreach (byte[] datagram in recording.Sent)
+		{
+			if (ClientHelloVerifier.TryParse(datagram) is { } hello && seen.Add(Convert.ToHexString(hello.Body)))
+			{
+				hellos.Add(datagram);
+			}
+		}
+
 		byte[] forged = Conformance.HandshakeEdits.EditClientHello(withTheClientsCookie ? hellos[^1] : hellos[0], hello => Conformance.HandshakeEdits.With(hello, random: RandomNumberGenerator.GetBytes(32)));
 		DtlsClientHelloStatus verdict = serverContext.VerifyClientHello(forged, local.Serialize(), new byte[1500], out _);
 		await udp.SendAsync(forged, listener.LocalEndPoint, cancellationToken);

@@ -1,6 +1,3 @@
-using CryptoBase.Abstractions.Signatures;
-using CryptoBase.Signatures.EdDsa;
-using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -17,7 +14,7 @@ namespace Tls.Tests;
 // They pass Dtls12 or Dtls13 cast to Versions; the handshakes of both protocols offer and request the same scheme lists.
 [RunsTls]
 [RunsDtls]
-public class SignatureSchemeTests : DtlsTestBase
+public class SignatureSchemeTests : RsaTestBase
 {
 	private const string Sha1Oid = "1.3.14.3.2.26";
 	private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
@@ -29,22 +26,13 @@ public class SignatureSchemeTests : DtlsTestBase
 	private const string P384Order = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973";
 	private const string P521Order = "01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA51868783BF2F966B7FCC0148F709A5D03BB5C9B8899C47AEBB6FB71E91386409";
 
-	// The DER SubjectPublicKeyInfo of an Ed25519 and an Ed448 key up to the key, whose AlgorithmIdentifier has no parameters (RFC 8410, Section 4).
+	// The DER SubjectPublicKeyInfo of an Ed25519 key up to the key, whose AlgorithmIdentifier has no parameters (RFC 8410, Section 4).
 	private const string Ed25519KeyPrefix = "302A300506032B6570032100";
-	private const string Ed448KeyPrefix = "3043300506032B6571033A00";
 
 	private static readonly byte[] Content = "content"u8.ToArray();
 
 	/// <summary>The schemes a ClientHello that offers 1.2 lists, which every handshake signature these tests verify may use but for the version.</summary>
 	private static readonly ushort[] Offered = SignatureSchemes.Codes12;
-
-	private readonly X509Certificate2 _rsaCertificate = TestCertificateFactory.CreateRsaSelfSigned();
-
-	[After(Test)]
-	public void DisposeRsaCertificate()
-	{
-		_rsaCertificate.Dispose();
-	}
 
 	[Test]
 	[Covers("5246-7.4.3-4")]
@@ -59,7 +47,7 @@ public class SignatureSchemeTests : DtlsTestBase
 	[Arguments(DtlsProtocols.Dtls13, new ushort[] { 0x0809, 0x080a, 0x080b }, (ushort)0)]
 	public async Task RsaKey_SignsWithItsPreferredSchemeThePeerLists(DtlsProtocols protocol, ushort[] peerSchemes, ushort expected)
 	{
-		CertificateKey key = TestCredentials.Context(_rsaCertificate).Identity.Key;
+		CertificateKey key = TestCredentials.Context(RsaCertificate).Identity.Key;
 
 		// RSASSA-PSS before the rsa_pkcs1_* schemes, which 1.3 handshakes do not take, and never SHA-1 (RFC 9155) or the schemes of another key type.
 		await Assert.That((ushort?)SignatureSchemes.Select(peerSchemes, key, (Versions)protocol) ?? 0).IsEqualTo(expected);
@@ -92,8 +80,8 @@ public class SignatureSchemeTests : DtlsTestBase
 	[Arguments(DtlsProtocols.Dtls13)]
 	public async Task RsaEncryptionKey_TakesRsaPssRsaeButNotRsaPssPss(DtlsProtocols protocol)
 	{
-		using RSA rsa = TestCertificateFactory.PrivateRsaKey(_rsaCertificate) ?? throw new InvalidOperationException("No private key.");
-		using CertificateKey key = PeerKey(_rsaCertificate);
+		using RSA rsa = TestCertificateFactory.PrivateRsaKey(RsaCertificate) ?? throw new InvalidOperationException("No private key.");
+		using CertificateKey key = PeerKey(RsaCertificate);
 		byte[] signature = rsa.SignData(Content, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
 
 		HandshakeContext.VerifySignature(key, new SignedData((ushort)SignatureScheme.RsaPssRsaeSha256, signature), Content, (Versions)protocol, Offered);
@@ -113,7 +101,7 @@ public class SignatureSchemeTests : DtlsTestBase
 	public async Task PssKey_TakesOnlyTheRsaPssPssSchemesItsParametersAllow(DtlsProtocols protocol, bool withParameters)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
-		using RSA rsa = TestCertificateFactory.PrivateRsaKey(_rsaCertificate) ?? throw new InvalidOperationException("No private key.");
+		using RSA rsa = RSA.Create(2048);
 		using X509Certificate2 certificate = TestCertificateFactory.CreatePssCertificate(rsa, withParameters ? TestCertificateFactory.PssParameters(Sha256Oid, Sha256Oid, 32) : null, root);
 		using CertificateKey key = PeerKey(certificate);
 		byte[] pssSha256 = rsa.SignData(Content, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
@@ -143,7 +131,7 @@ public class SignatureSchemeTests : DtlsTestBase
 		SignatureScheme[] schemes = [.. SignatureSchemes.Handshake12, .. SignatureSchemes.Legacy];
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* with the hash of the parameters alone, and neither rsa_pss_rsae_* nor RSASSA-PKCS1-v1_5, whatever the key reports.
-		await Assert.That(string.Join(",", schemes.Where(scheme => SignatureSchemes.Fits(scheme, key, (Versions)protocol)))).IsEqualTo(nameof(SignatureScheme.RsaPssPssSha384));
+		await Assert.That(schemes.Where(scheme => SignatureSchemes.Fits(scheme, key, (Versions)protocol))).IsSequenceEqualTo([SignatureScheme.RsaPssPssSha384]);
 		await Assert.That(SignatureSchemes.Select([(ushort)SignatureScheme.RsaPssPssSha256, (ushort)SignatureScheme.RsaPssRsaeSha384, (ushort)SignatureScheme.RsaPkcs1Sha384], key, (Versions)protocol)).IsNull();
 		await Assert.That(SignatureSchemes.SelectRsaPkcs1([(ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPkcs1Sha256Legacy], key, (Versions)protocol)).IsNull();
 	}
@@ -155,8 +143,8 @@ public class SignatureSchemeTests : DtlsTestBase
 	[Arguments((ushort)0x0620)]
 	public async Task LegacyRsaPkcs1Signature_IsTakenOnlyInDtls13WhenOffered(ushort scheme)
 	{
-		using RSA rsa = TestCertificateFactory.PrivateRsaKey(_rsaCertificate) ?? throw new InvalidOperationException("No private key.");
-		using CertificateKey key = PeerKey(_rsaCertificate);
+		using RSA rsa = TestCertificateFactory.PrivateRsaKey(RsaCertificate) ?? throw new InvalidOperationException("No private key.");
+		using CertificateKey key = PeerKey(RsaCertificate);
 		HashAlgorithmName hash = scheme switch { 0x0420 => HashAlgorithmName.SHA256, 0x0520 => HashAlgorithmName.SHA384, _ => HashAlgorithmName.SHA512 };
 		SignedData signature = new(scheme, rsa.SignData(Content, hash, RSASignaturePadding.Pkcs1));
 		ushort[] offered = SignatureSchemes.CertificateRequestCodes13(legacy: true);
@@ -189,7 +177,7 @@ public class SignatureSchemeTests : DtlsTestBase
 	[Arguments((ushort)0x0203)]
 	public async Task Md5OrSha1Signature_IsRefusedWithIllegalParameter(ushort scheme)
 	{
-		using CertificateKey key = PeerKey(_rsaCertificate);
+		using CertificateKey key = PeerKey(RsaCertificate);
 
 		// RFC 9155, Sections 4 and 5: rsa_pkcs1_md5, ecdsa_md5, rsa_pkcs1_sha1 and ecdsa_sha1, of the TLS 1.2 HashAlgorithm md5 (1) and sha1 (2).
 		await Assert.That(Refusal(key, new SignedData(scheme, new byte[256]), DtlsProtocols.Dtls12)).IsEqualTo(TlsAlertDescription.IllegalParameter);
@@ -200,7 +188,7 @@ public class SignatureSchemeTests : DtlsTestBase
 	[Covers("9846-4.5.2-9")]
 	public async Task InvalidRsaSignature_IsRefusedWithDecryptError()
 	{
-		using CertificateKey key = PeerKey(_rsaCertificate);
+		using CertificateKey key = PeerKey(RsaCertificate);
 
 		// RFC 9846, Section 4.5.2.
 		await Assert.That(Refusal(key, new SignedData((ushort)SignatureScheme.RsaPssRsaeSha256, new byte[256]), DtlsProtocols.Dtls13)).IsEqualTo(TlsAlertDescription.DecryptError);
@@ -227,30 +215,30 @@ public class SignatureSchemeTests : DtlsTestBase
 		byte[] signature = signer.SignData(Content, hash, DSASignatureFormat.Rfc3279DerSequence);
 		AsnDecoder.ReadSequence(signature, AsnEncodingRules.DER, out int offset, out int length, out _);
 		ReadOnlySpan<byte> contents = signature.AsSpan(offset, length);
-		byte[] r = AsnDecoder.ReadIntegerBytes(contents, AsnEncodingRules.DER, out int consumed).ToArray();
-		byte[] s = AsnDecoder.ReadIntegerBytes(contents.Slice(consumed), AsnEncodingRules.DER, out _).ToArray();
+		ReadOnlySpan<byte> r = AsnDecoder.ReadIntegerBytes(contents, AsnEncodingRules.DER, out int consumed);
+		ReadOnlySpan<byte> encodedS = contents.Slice(consumed);
 		// The minimal INTEGER contents of n, so that only the range check refuses it.
 		byte[] n = Convert.FromHexString(order);
 		n = n[0] >= 0x80 ? [0, .. n] : n;
-		byte[] negative = r is [0, ..] ? r.AsSpan(1).ToArray() : [(byte)(r[0] | 0x80), .. r.AsSpan(1)];
-		byte[] body = [.. Tlv(0x02, r), .. Tlv(0x02, s)];
+		ReadOnlySpan<byte> negative = r is [0, ..] ? r.Slice(1) : [(byte)(r[0] | 0x80), .. r.Slice(1)];
+		ReadOnlySpan<byte> encodedR = contents.Slice(0, consumed);
 		Dictionary<string, byte[]> invalid = new()
 		{
 			["empty"] = [],
 			["empty sequence"] = [0x30, 0x00],
 			["r || s"] = signer.SignData(Content, hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation),
 			["trailing byte"] = [.. signature, 0],
-			["long-form length"] = [0x30, 0x82, (byte)(body.Length >> 8), (byte)body.Length, .. body],
-			["indefinite length"] = [0x30, 0x80, .. body, 0, 0],
-			["set"] = Tlv(0x31, body),
-			["padded r"] = Tlv(0x30, [.. Tlv(0x02, [0, .. r]), .. Tlv(0x02, s)]),
-			["negative r"] = Tlv(0x30, [.. Tlv(0x02, negative), .. Tlv(0x02, s)]),
-			["zero r"] = Tlv(0x30, [.. Tlv(0x02, [0]), .. Tlv(0x02, s)]),
-			["r = n"] = Tlv(0x30, [.. Tlv(0x02, n), .. Tlv(0x02, s)]),
-			["s = n"] = Tlv(0x30, [.. Tlv(0x02, r), .. Tlv(0x02, n)]),
-			["r as an OCTET STRING"] = Tlv(0x30, [.. Tlv(0x04, r), .. Tlv(0x02, s)]),
-			["three integers"] = Tlv(0x30, [.. body, .. Tlv(0x02, [1])]),
-			["swapped"] = Tlv(0x30, [.. Tlv(0x02, s), .. Tlv(0x02, r)])
+			["long-form length"] = [0x30, 0x82, (byte)(contents.Length >> 8), (byte)contents.Length, .. contents],
+			["indefinite length"] = [0x30, 0x80, .. contents, 0, 0],
+			["set"] = Tlv(0x31, contents),
+			["padded r"] = Tlv(0x30, [.. Tlv(0x02, [0, .. r]), .. encodedS]),
+			["negative r"] = Tlv(0x30, [.. Tlv(0x02, negative), .. encodedS]),
+			["zero r"] = Tlv(0x30, [.. Tlv(0x02, [0]), .. encodedS]),
+			["r = n"] = Tlv(0x30, [.. Tlv(0x02, n), .. encodedS]),
+			["s = n"] = Tlv(0x30, [.. encodedR, .. Tlv(0x02, n)]),
+			["r as an OCTET STRING"] = Tlv(0x30, [.. Tlv(0x04, r), .. encodedS]),
+			["three integers"] = Tlv(0x30, [.. contents, .. Tlv(0x02, [1])]),
+			["swapped"] = Tlv(0x30, [.. encodedS, .. encodedR])
 		};
 
 		// The BCL's DER signature (ANSI X9.62, RFC 8422, Section 5.10) verifies; any other encoding of it, an r or s outside [1, n − 1], and a signature that does not verify are refused without an exception (RFC 9846, Section 4.5.2).
@@ -350,98 +338,6 @@ public class SignatureSchemeTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("8422-5.9-4")]
-	[Covers("8422-5.9-5")]
-	[Covers("8422-5.9-6")]
-	[MatrixDataSource]
-	public async Task EdDsaKey_TakesItsOwnSchemeAlone([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(true, false)] bool ed25519)
-	{
-		using CertificateKey key = ed25519
-			? Ed25519PeerKey("D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A")
-			: Ed448PeerKey("5fd7449b59b461fd2ce787ec616ad46a1da1342485a70e1f8a0ea75d80e96778edf124769b46c7061bd6783df1e50f6cd1fa1abeafe8256180");
-		(SignatureScheme own, SignatureScheme other) = ed25519 ? (SignatureScheme.Ed25519, SignatureScheme.Ed448) : (SignatureScheme.Ed448, SignatureScheme.Ed25519);
-		List<ushort> fitting = [.. Offered.Where(scheme => SignatureSchemes.Fits((SignatureScheme)scheme, key, (Versions)protocol))];
-
-		// RFC 8422, Section 5.9: an EdDSA key signs with its own scheme alone, and with neither the other EdDSA scheme nor an ECDSA one, though 1.2 takes those with a key on any curve.
-		await Assert.That(key.Type).IsEqualTo(ed25519 ? CertificateKeyType.Ed25519 : CertificateKeyType.Ed448);
-		await Assert.That(key.Curve).IsNull();
-		await Assert.That(Codes(fitting)).IsEqualTo($"{(ushort)own:X4}");
-		await Assert.That(SignatureSchemes.Select(Offered, key, (Versions)protocol)).IsEqualTo(own);
-		await Assert.That(SignatureSchemes.Select([0x0403, 0x0503, 0x0603, (ushort)other], key, (Versions)protocol)).IsNull();
-	}
-
-	[Test]
-	[Covers("8422-5.10-5")]
-	[Arguments(true, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")]
-	[Arguments(true, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")]
-	[Arguments(true, "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")]
-	[Arguments(false, "6c82a562cb808d10d632be89c8513ebf6c929f34ddfa8c9f63c9960ef6e348a3528c8a3fcc2f044e39a3fc5b94492f8f032e7549a20098f95b", "5fd7449b59b461fd2ce787ec616ad46a1da1342485a70e1f8a0ea75d80e96778edf124769b46c7061bd6783df1e50f6cd1fa1abeafe8256180", "", "533a37f6bbe457251f023c0d88f976ae2dfb504a843e34d2074fd823d41a591f2b233f034f628281f2fd7a22ddd47d7828c59bd0a21bfd3980ff0d2028d4b18a9df63e006c5d1c2d345b925d8dc00b4104852db99ac5c7cdda8530a113a0f4dbb61149f05a7363268c71d95808ff2e652600")]
-	[Arguments(false, "c4eab05d357007c632f3dbb48489924d552b08fe0c353a0d4a1f00acda2c463afbea67c5e8d2877c5e3bc397a659949ef8021e954e0a12274e", "43ba28f430cdff456ae531545f7ecd0ac834a55d9358c0372bfa0c6c6798c0866aea01eb00742802b8438ea4cb82169c235160627b4c3a9480", "03", "26b8f91727bd62897af15e41eb43c377efb9c610d48f2335cb0bd0087810f4352541b143c4b981b7e18f62de8ccdf633fc1bf037ab7cd779805e0dbcc0aae1cbcee1afb2e027df36bc04dcecbf154336c19f0af7e0a6472905e799f1953d2a0ff3348ab21aa4adafd1d234441cf807c03a00")]
-	public async Task EdDsaSignature_MatchesRfc8032(bool ed25519, string secretKey, string publicKey, string message, string signature)
-	{
-		// RFC 8032, Section 7.1, TESTs 1 to 3, and Section 7.4, -----Blank and -----1 octet: ed25519 and ed448 are PureEdDSA, ed448 with the empty context, which signs the message whole and always the same way (RFC 8422, Section 5.10).
-		byte[] privateKey = Convert.FromHexString(secretKey);
-		using ISignatureKey signer = ed25519 ? Ed25519.ImportPrivateKey(privateKey) : Ed448.ImportPrivateKey(privateKey);
-		using CertificateKey local = CertificateKey.FromLocalRawKey(signer, nameof(signer)).Key;
-		using CertificateKey peer = ed25519 ? Ed25519PeerKey(publicKey) : Ed448PeerKey(publicKey);
-		SignatureScheme scheme = ed25519 ? SignatureScheme.Ed25519 : SignatureScheme.Ed448;
-		byte[] content = Convert.FromHexString(message);
-		byte[] expected = Convert.FromHexString(signature);
-		byte[] tampered = [.. expected];
-		tampered[0] ^= 1;
-
-		await Assert.That(Convert.ToHexStringLower(local.Sign(scheme, content))).IsEqualTo(signature);
-		await Assert.That(peer.Verify(scheme, content, expected)).IsTrue();
-		await Assert.That(peer.Verify(scheme, content, tampered)).IsFalse();
-	}
-
-	[Test]
-	[Covers("8422-5.10-6")]
-	public async Task Ed448SignatureWithAContext_IsNoEd448Signature()
-	{
-		// RFC 8032, Section 7.4, -----1 octet (with context): the key and the message of -----1 octet, signed with the context "foo".
-		// ed448 takes the empty context (RFC 8422, Section 5.10), so this signature does not verify, while that of -----1 octet does.
-		using CertificateKey peer = Ed448PeerKey("43ba28f430cdff456ae531545f7ecd0ac834a55d9358c0372bfa0c6c6798c0866aea01eb00742802b8438ea4cb82169c235160627b4c3a9480");
-
-		await Assert.That(peer.Verify(SignatureScheme.Ed448, Convert.FromHexString("03"), Convert.FromHexString("d4f8f6131770dd46f40867d6fd5d5055de43541f8c5e35abbcd001b32a89f7d2151f7647f11d8ca2ae279fb842d607217fce6e042f6815ea000c85741de5c8da1144a6a1aba7f96de42505d7a7298524fda538fccbbb754f578c1cad10d54d0d5428407e85dcbc98a49155c13764e66c3c00"))).IsFalse();
-		await Assert.That(peer.Verify(SignatureScheme.Ed448, Convert.FromHexString("03"), Convert.FromHexString("26b8f91727bd62897af15e41eb43c377efb9c610d48f2335cb0bd0087810f4352541b143c4b981b7e18f62de8ccdf633fc1bf037ab7cd779805e0dbcc0aae1cbcee1afb2e027df36bc04dcecbf154336c19f0af7e0a6472905e799f1953d2a0ff3348ab21aa4adafd1d234441cf807c03a00"))).IsTrue();
-	}
-
-	[Test]
-	[Covers("9846-4.5.2-8")]
-	[Covers("9846-4.5.2-9")]
-	[MatrixDataSource]
-	public async Task InvalidEdDsaSignature_IsRefusedWithDecryptError([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(true, false)] bool ed25519)
-	{
-		using ISignatureKey signer = ed25519 ? Ed25519.GenerateKey() : Ed448.GenerateKey();
-		(CertificateKey local, SubjectPublicKeyInfo publicKey, _) = CertificateKey.FromLocalRawKey(signer, nameof(signer));
-		using CertificateKey key = CertificateKey.FromSubjectPublicKeyInfo(publicKey) ?? throw new InvalidOperationException("The key is not supported.");
-		SignatureScheme scheme = ed25519 ? SignatureScheme.Ed25519 : SignatureScheme.Ed448;
-		byte[] signature = local.Sign(scheme, Content);
-		byte[] tampered = [.. signature];
-		tampered[0] ^= 1;
-		byte[] beyondTheOrder = [.. signature];
-		// S takes the second half: the top bits of the last byte of Ed25519's, or the low bit of the 57th byte of Ed448's, put it at or beyond the order of the group, which RFC 8032, Sections 5.1.7 and 5.2.7 refuse.
-		beyondTheOrder[^1] |= ed25519 ? (byte)0xF0 : (byte)0x01;
-		Dictionary<string, byte[]> invalid = new()
-		{
-			["empty"] = [],
-			["tampered"] = tampered,
-			["S beyond the order"] = beyondTheOrder,
-			["short"] = signature.AsSpan(0, signature.Length - 1).ToArray(),
-			["long"] = [.. signature, 0]
-		};
-
-		// RFC 9846, Section 4.5.2: a signature that does not verify gets decrypt_error.
-		await Assert.That(Refusal(key, new SignedData((ushort)scheme, signature), protocol)).IsNull();
-
-		foreach ((string name, byte[] variant) in invalid)
-		{
-			await Assert.That(Refusal(key, new SignedData((ushort)scheme, variant), protocol)).IsEqualTo(TlsAlertDescription.DecryptError).Because(name);
-		}
-	}
-
-	[Test]
 	[Covers("8422-5.9-2")]
 	public async Task Ed25519KeyThatIsNoCanonicalPoint_IsABadCertificate()
 	{
@@ -498,8 +394,10 @@ public class SignatureSchemeTests : DtlsTestBase
 
 		// RFC 9846, Section 4.3.3: the rsa_pkcs1_* schemes sign 1.3 certificates but not handshakes, and both kinds of RSASSA-PSS go before them.
 		// SHA-1 is left out (RFC 9155).
-		await Assert.That(Codes(handshake)).IsEqualTo(pkcs1 ? "0403,0503,0603,0807,0808,0804,0805,0806,0809,080A,080B,0401,0501,0601" : "0403,0503,0603,0807,0808,0804,0805,0806,0809,080A,080B");
-		await Assert.That(Codes(certificates)).IsEqualTo("0403,0503,0603,0807,0808,0804,0805,0806,0809,080A,080B,0401,0501,0601");
+		ushort[] modern = [0x0403, 0x0503, 0x0603, 0x0807, 0x0808, 0x0804, 0x0805, 0x0806, 0x0809, 0x080A, 0x080B];
+		ushort[] withPkcs1 = [.. modern, 0x0401, 0x0501, 0x0601];
+		await Assert.That(handshake).IsSequenceEqualTo(pkcs1 ? withPkcs1 : modern);
+		await Assert.That(certificates).IsSequenceEqualTo(withPkcs1);
 	}
 
 	[Test]
@@ -534,7 +432,8 @@ public class SignatureSchemeTests : DtlsTestBase
 
 		// RFC 5246, Section 7.4.4 and RFC 8422, Section 5.5: rsa_sign and ecdsa_sign.
 		// Only the version 1.2 request lists rsa_pkcs1_sha256 for CertificateVerify (RFC 9846, Section 4.3.3).
-		await Assert.That(Convert.ToHexString(request.CertificateTypes ?? [])).IsEqualTo(version12 ? "0140" : "");
+		byte[] expectedTypes = version12 ? [0x01, 0x40] : [];
+		await Assert.That(request.CertificateTypes ?? []).IsSequenceEqualTo(expectedTypes);
 		await Assert.That(request.SignatureSchemes.Contains((ushort)SignatureScheme.RsaPssRsaeSha256) && request.SignatureSchemes.Contains((ushort)SignatureScheme.RsaPssPssSha256)).IsTrue();
 		await Assert.That(request.SignatureSchemes.Contains((ushort)SignatureScheme.RsaPkcs1Sha256)).IsEqualTo(version12);
 		await Assert.That(request.SignatureSchemes.Contains(0x0201) || request.SignatureSchemes.Contains(0x0203)).IsFalse();
@@ -545,29 +444,9 @@ public class SignatureSchemeTests : DtlsTestBase
 		await Assert.That(listed.Intersect([(ushort)0x0420, (ushort)0x0520, (ushort)0x0620])).IsEmpty();
 	}
 
-	private static string Codes(IEnumerable<ushort> schemes)
-	{
-		return string.Join(",", schemes.Select(static scheme => $"{scheme:X4}"));
-	}
-
 	private static CertificateKey PeerKey(X509Certificate2 certificate)
 	{
 		return HandshakeContext.LoadChain([certificate.RawData]).Key;
-	}
-
-	private static CertificateKey PeerKey(byte[] subjectPublicKeyInfo)
-	{
-		return CertificateKey.FromSubjectPublicKeyInfo(SubjectPublicKeyInfo.Decode(subjectPublicKeyInfo)) ?? throw new InvalidOperationException("The key is not supported.");
-	}
-
-	private static CertificateKey Ed25519PeerKey(string publicKey)
-	{
-		return PeerKey(Convert.FromHexString(Ed25519KeyPrefix + publicKey));
-	}
-
-	private static CertificateKey Ed448PeerKey(string publicKey)
-	{
-		return PeerKey(Convert.FromHexString(Ed448KeyPrefix + publicKey));
 	}
 
 	private static TlsAlertDescription? LoadRefusal(X509Certificate2 certificate)

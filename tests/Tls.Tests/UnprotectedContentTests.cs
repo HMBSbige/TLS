@@ -26,7 +26,7 @@ public class UnprotectedContentTests : DtlsTestBase
 	[Covers("9147-4.5.2-1")]
 	[Covers("9147-5.5-7")]
 	[MatrixDataSource]
-	public async Task FaultyUnprotectedFragmentsOfTheServer_EndTheClientsHandshake([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(false, true)] bool serverHello, [Matrix(HeaderCutShort, FragmentCutShort, OtherType, OtherLength, ChangedByte)] string fault)
+	public async Task FaultyUnprotectedFragmentsOfTheServer_EndTheClientsHandshake([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool serverHello, [Matrix(HeaderCutShort, FragmentCutShort, OtherType, OtherLength, ChangedByte)] string fault)
 	{
 		using DtlsEngine client = ClientEngine(P256ClientOptions(protocol));
 		using DtlsEngine server = ServerEngine();
@@ -105,7 +105,7 @@ public class UnprotectedContentTests : DtlsTestBase
 	[Covers("9147-4.5.2-1")]
 	[Covers("9846-5.4-4")]
 	[MatrixDataSource]
-	public async Task EmptyUnprotectedHandshakeOrAlertRecord_EndsTheHandshakeWithUnexpectedMessage([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(false, true)] bool alert, [Matrix(false, true)] bool toServer)
+	public async Task EmptyUnprotectedHandshakeOrAlertRecord_EndsTheHandshakeWithUnexpectedMessage([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool alert, [Matrix] bool toServer)
 	{
 		using DtlsEngine client = ClientEngine(protocol);
 		using DtlsEngine server = ServerEngine(protocol);

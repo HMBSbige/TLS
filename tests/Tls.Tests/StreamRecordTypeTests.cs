@@ -83,7 +83,7 @@ public class StreamRecordTypeTests : ProtocolTestBase
 		await Assert.That(records).Count().IsEqualTo(4);
 		if (protocol is TestProtocol.Tls12)
 		{
-			await Assert.That(string.Join(",", records.Select(static record => record.Type))).IsEqualTo("ApplicationData,Alert,Handshake,ApplicationData");
+			await Assert.That(records.Select(static record => record.Type)).IsSequenceEqualTo([ContentType.ApplicationData, ContentType.Alert, ContentType.Handshake, ContentType.ApplicationData]);
 		}
 
 		await Assert.That(Encoding.ASCII.GetString(first)).IsEqualTo("one");
@@ -94,6 +94,6 @@ public class StreamRecordTypeTests : ProtocolTestBase
 			expected.Add(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.NoRenegotiation, false));
 		}
 
-		await Assert.That(string.Join(", ", alerts)).IsEqualTo(string.Join(", ", expected));
+		await Assert.That(alerts).IsSequenceEqualTo(expected);
 	}
 }

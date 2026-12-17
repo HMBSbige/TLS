@@ -87,7 +87,7 @@ public class LossMatrixTests : DtlsTestBase
 		await Assert.That(lossless.Completed).IsTrue();
 		await Assert.That(lossless.Resumed).IsEqualTo((resumed, resumed));
 		await Assert.That(cases).IsGreaterThan(flights.Count);
-		await Assert.That(string.Join("\n", failures)).IsEqualTo("");
+		await Assert.That(failures).IsEmpty();
 	}
 
 	/// <summary>Whether <paramref name="live" />, the side whose clock alone moves, must recover the loss of a datagram of <paramref name="flight" />.</summary>

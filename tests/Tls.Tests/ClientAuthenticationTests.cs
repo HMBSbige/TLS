@@ -5,7 +5,6 @@ using System.Security.Cryptography.X509Certificates;
 using Tls.Crypto;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -214,7 +213,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 	[Covers("9846-4.3.4-3")]
 	[Covers("9846-4.5.1.2-5")]
 	[MatrixDataSource]
-	public async Task ClientCertificateIssuers_AreTheAuthoritiesThatGuideTheClient([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool namesIt)
+	public async Task ClientCertificateIssuers_AreTheAuthoritiesThatGuideTheClient([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool namesIt)
 	{
 		X500DistinguishedName another = new("CN=Another CA");
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: true);
@@ -226,9 +225,9 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// RFC 9846, Section 4.3.4: "The server MAY send it in the CertificateRequest message"; RFC 5246, Section 7.4.4: certificate_authorities.
 		// The names go in the order given, as their DER encodings.
-		await Assert.That(string.Join(",", requests.Select(request => Authorities(protocol.Versions, request)))).IsEqualTo(namesIt ? $"{Hex(another)} {Hex(_clientCertificate.IssuerName)}" : Hex(another));
+		await Assert.That(Authorities(protocol.Versions, requests.Single())).IsEqualTo(namesIt ? $"{Hex(another)} {Hex(_clientCertificate.IssuerName)}" : Hex(another));
 		// The client goes by them (RFC 9846, Section 4.5.1.2; RFC 5246, Section 7.4.6): a certificate that no CA listed issued suits no request, and without a suitable one the client sends an empty Certificate (RFC 9846, Section 4.5.1), which this server refuses, as it requires one.
-		await Assert.That(string.Join(",", sentChains)).IsEqualTo(namesIt ? "1" : "0");
+		await Assert.That(sentChains).IsSequenceEqualTo([namesIt ? 1 : 0]);
 		await Assert.That(alert).IsEqualTo(namesIt ? null : protocol.Versions is DtlsProtocols.Dtls12 ? TlsAlertDescription.HandshakeFailure : TlsAlertDescription.CertificateRequired);
 	}
 
@@ -236,11 +235,11 @@ public class ClientAuthenticationTests : DtlsTestBase
 	[Covers("5246-7.4.6-9")]
 	[Covers("9846-4.5.1.2-5")]
 	[MatrixDataSource]
-	public async Task AcceptableIssuersOfAClient_AreThoseOfTheCertificateRequest_WithoutACopyForEachCall([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool listed)
+	public async Task AcceptableIssuersOfAClient_AreThoseOfTheCertificateRequest_WithoutACopyForEachCall([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool listed)
 	{
 		X500DistinguishedName first = new("CN=Example Root, O=Example");
 		X500DistinguishedName second = new("CN=Other Root, O=Example");
-		string expected = listed ? $"{Hex(first)},{Hex(second)}" : "none";
+		byte[][] expected = listed ? [first.RawData, second.RawData] : [];
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
 		serverOptions.ClientCertificateRequested = true;
 		if (listed)
@@ -250,47 +249,17 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// The client has no certificate of its own, so it reports CertificateRequested and sends none.
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
-		string before = Names(peers.Client.GetAcceptableIssuers());
+		await Assert.That(peers.Client.GetAcceptableIssuers()).IsNull();
 		peers.Handshake();
-		IReadOnlyList<ReadOnlyMemory<byte>>? issuers = peers.Client.GetAcceptableIssuers();
-		string names = Names(issuers);
-		long allocated = AllocatedByCalls(peers.Client);
-		// What a caller does through the list, which it may keep, leaves the names that the session gives.
-		if (issuers is IList<ReadOnlyMemory<byte>> { Count: not 0 } list)
-		{
-			try
-			{
-				list[0] = default;
-			}
-			catch (NotSupportedException)
-			{
-			}
-		}
 
 		// RFC 9846, Section 4.5.1.2 and RFC 5246, Section 7.4.6: the names of the server's CertificateRequest, which the application chooses a certificate by at CertificateRequested; the session keeps them, and gives the same list on each call.
-		await Assert.That(before).IsEqualTo("none");
-		await Assert.That(names).IsEqualTo(expected);
-		await Assert.That(allocated).IsLessThan(AllocationMeasurement.CollectionSlack);
-		await Assert.That(Names(peers.Client.GetAcceptableIssuers())).IsEqualTo(expected);
-		await Assert.That(ReferenceEquals(peers.Client.GetAcceptableIssuers(), issuers)).IsTrue();
-
-		// Allocating a two-name list costs about 90 bytes per call, so a thousand copies exceed the allowance.
-		static long AllocatedByCalls(TlsEngineBase client)
-		{
-			long before = GC.GetAllocatedBytesForCurrentThread();
-			for (int call = 0; call < 1000; ++call)
-			{
-				_ = client.GetAcceptableIssuers();
-			}
-
-			return GC.GetAllocatedBytesForCurrentThread() - before;
-		}
+		await AssertStableIssuersAsync(peers.Client, expected);
 	}
 
 	[Test]
 	[Covers("9846-4.3.4-1")]
 	[MatrixDataSource]
-	public async Task AcceptableIssuersOfAClient_AreThoseOfTheLatestCertificateRequest_OneAfterTheHandshakeIncluded([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool requestedInTheHandshake)
+	public async Task AcceptableIssuersOfAClient_AreThoseOfTheLatestCertificateRequest_OneAfterTheHandshakeIncluded([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool requestedInTheHandshake)
 	{
 		X500DistinguishedName named = new("CN=Example Root, O=Example");
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
@@ -301,7 +270,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 		// Without a request in the handshake, the request after it names the CA; after a request in the handshake that names it, the request after it names none.
 		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateRequest && requestedInTheHandshake && peers.Server.IsHandshakeComplete ? WithoutAuthorities(body) : body;
 		peers.Handshake();
-		string afterHandshake = Names(peers.Client.GetAcceptableIssuers());
+		await AssertIssuerNamesAsync(peers.Client.GetAcceptableIssuers(), requestedInTheHandshake ? [named.RawData] : []);
 
 		peers.Server.RequestClientCertificate();
 		// The request goes to the client alone: the server would not take the answer to a request that it did not send so.
@@ -309,9 +278,8 @@ public class ClientAuthenticationTests : DtlsTestBase
 		IReadOnlyList<ReadOnlyMemory<byte>>? issuers = peers.Client.GetAcceptableIssuers();
 
 		// The names of the server's latest CertificateRequest (RFC 9846, Section 4.3.4), which one after the handshake replaces as it comes, whether it adds names or takes them away.
-		await Assert.That(afterHandshake).IsEqualTo(requestedInTheHandshake ? Hex(named) : "none");
-		await Assert.That(Names(issuers)).IsEqualTo(requestedInTheHandshake ? "none" : Hex(named));
-		await Assert.That(ReferenceEquals(peers.Client.GetAcceptableIssuers(), issuers)).IsTrue();
+		await AssertIssuerNamesAsync(issuers, requestedInTheHandshake ? [] : [named.RawData]);
+		await Assert.That(peers.Client.GetAcceptableIssuers()).IsSameReferenceAs(issuers);
 
 		static byte[] WithoutAuthorities(byte[] body)
 		{
@@ -335,7 +303,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 	{
 		X500DistinguishedName first = new("CN=Example Root, O=Example");
 		X500DistinguishedName second = new("CN=Other Root, O=Example");
-		string expected = listed ? $"{Hex(first)},{Hex(second)}" : "none";
+		byte[][] expected = listed ? [first.RawData, second.RawData] : [];
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
 		serverOptions.ClientCertificateRequested = true;
 		if (listed)
@@ -345,15 +313,14 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// A client without a certificate of its own, whose transport answers the request of the handshake with none.
 		await using ProtocolTransports transports = new(protocol, ClientOptions(protocol), serverOptions);
-		string before = Names(transports.Client.AcceptableIssuers);
+		await Assert.That(transports.Client.AcceptableIssuers).IsNull();
 		await transports.HandshakeAsync(cancellationToken);
 		IReadOnlyList<ReadOnlyMemory<byte>>? issuers = transports.Client.AcceptableIssuers;
 		bool same = ReferenceEquals(transports.Client.AcceptableIssuers, issuers);
 		await transports.Client.DisposeAsync();
 
 		// RFC 9846, Section 4.3.4: the transport gives the names of the server's CertificateRequest as the engine does, the same list on each read, which stays as it was, its names included, once the transport is disposed.
-		await Assert.That(before).IsEqualTo("none");
-		await Assert.That(Names(issuers)).IsEqualTo(expected);
+		await AssertIssuerNamesAsync(issuers, expected);
 		await Assert.That(same).IsTrue();
 		await Assert.That(transports.Client.AcceptableIssuers).IsSameReferenceAs(issuers);
 	}
@@ -372,15 +339,13 @@ public class ClientAuthenticationTests : DtlsTestBase
 		// A client with a certificate, which offers post_handshake_auth, and a server that asks for one only after the handshake.
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions, cancellationToken);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
-		string afterHandshake = Names(transports.Client.AcceptableIssuers);
+		await Assert.That(transports.Client.AcceptableIssuers).IsNull();
 		// A TLS client takes the request as it reads, which a DtlsTransport does in the background.
 		_ = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(timeout.Token));
 		await transports.Server.NegotiateClientCertificateAsync(timeout.Token);
-		string afterRequest = Names(transports.Client.AcceptableIssuers);
 
 		// RFC 9846, Section 4.3.4: the names of the server's latest request, which the client took, and answered with its certificate, before the server's negotiation completed.
-		await Assert.That(afterHandshake).IsEqualTo("none");
-		await Assert.That(afterRequest).IsEqualTo(Hex(named));
+		await AssertIssuerNamesAsync(transports.Client.AcceptableIssuers, named.RawData);
 		await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}
 
@@ -410,7 +375,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 	[Test]
 	[Covers("9846-4.3.4-3")]
 	[MatrixDataSource]
-	public async Task PostHandshakeCertificateRequest_ListsTheClientCertificateIssuers([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool namesIt)
+	public async Task PostHandshakeCertificateRequest_ListsTheClientCertificateIssuers([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool namesIt)
 	{
 		X500DistinguishedName another = new("CN=Another CA");
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
@@ -432,7 +397,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// The request after the handshake lists them as the one in it does (RFC 9846, Section 4.3.4), and the client answers by them.
 		await Assert.That(Authorities(DtlsProtocols.Dtls13, requests.Single())).IsEqualTo(Hex(namesIt ? _clientCertificate.IssuerName : another));
-		await Assert.That(string.Join(",", sentChains)).IsEqualTo(namesIt ? "1" : "0");
+		await Assert.That(sentChains).IsSequenceEqualTo([namesIt ? 1 : 0]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(namesIt ? _clientCertificate.Thumbprint : null);
 	}
 
@@ -486,7 +451,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// The request of the handshake and the one after it each carry every name, and the client answers both with its certificate, which a CA that they name issued.
 		await Assert.That(requests.Count).IsEqualTo(2);
-		await Assert.That(requests.TrueForAll(request => CertificateRequestMessage.Parse13(request).CertificateAuthorities.Count == filling.Count)).IsTrue();
+		await Assert.That(requests).All(request => CertificateRequestMessage.Parse13(request).CertificateAuthorities.Count == filling.Count);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 		await Assert.That(peers.Server.Core.IsFaulted).IsFalse();
 
@@ -559,7 +524,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// RFC 9846, Appendix F.1 forbids combining external PSKs with certificate authentication, so the client signs nothing for a server that took its external PSK, which any holder of the PSK may be.
 		// It ends the connection with unexpected_message, as for a request that it did not invite (Section 4.7.2).
-		await Assert.That(peers.Server.PskIdentity.ToArray()).IsEquivalentTo(clientOptions.PskIdentity.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Server.PskIdentity.Span.SequenceEqual(clientOptions.PskIdentity.Span)).IsTrue();
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
 		await Assert.That(answered).IsEmpty();
@@ -662,12 +627,6 @@ public class ClientAuthenticationTests : DtlsTestBase
 	private static string Hex(X500DistinguishedName name)
 	{
 		return Convert.ToHexString(name.RawData);
-	}
-
-	/// <summary>Acceptable issuers as comma-separated hex DER names, or none.</summary>
-	private static string Names(IReadOnlyList<ReadOnlyMemory<byte>>? names)
-	{
-		return names is null ? "none" : string.Join(",", names.Select(static name => Convert.ToHexString(name.Span)));
 	}
 
 	/// <summary>Records how many certificates each Certificate message of <paramref name="client" /> carries.</summary>
@@ -795,7 +754,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// The request comes before the close_notify by its record number, so the client reads it (RFC 9147, Section 5.10), and answers it (RFC 9846, Section 4.7.2), as the server still reads.
 		// The client takes nothing that the server sends after its close_notify, ACKs included, so the answer goes out again on its timer until the deadline of a flight, and then ends without failing the connection, which the server closed anyway.
-		await Assert.That(string.Join(",", answered.Select(static message => message.Type).Where(static type => type is not HandshakeType.CompressedCertificate))).IsEqualTo("Certificate,CertificateVerify,Finished");
+		await Assert.That(answered.Select(static message => message.Type).Where(static type => type is not HandshakeType.CompressedCertificate)).IsSequenceEqualTo([HandshakeType.Certificate, HandshakeType.CertificateVerify, HandshakeType.Finished]);
 		await Assert.That(server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 		await Assert.That(resent).Count().IsGreaterThanOrEqualTo(2);
 		await Assert.That(resent).All(after => after < options.HandshakeTimeout);
@@ -853,7 +812,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 		SessionPump.Receive(client, request);
 
 		// No post-handshake message follows a KeyUpdate in its epoch (draft-ietf-tls-rfc9147bis-02, Section 8), and the client's keys would change only once the server acknowledges the KeyUpdate (RFC 9147, Section 8), which it does no more: no answer goes out, now or later.
-		await Assert.That(string.Join(",", answered.Select(static message => message.Type))).IsEqualTo(nameof(HandshakeType.KeyUpdate));
+		await Assert.That(answered.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.KeyUpdate]);
 		TimesSentOnTheTimers(client, time);
 		await Assert.That(answered).HasSingleItem();
 		await Assert.That(client.Core.WaitingFlightCount).IsEqualTo(0);
@@ -919,7 +878,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 		await Assert.That(reading).IsSameReferenceAs(thrown);
 		await Assert.That(client.Core.Failure).IsSameReferenceAs(thrown);
 		await Assert.That(sent).HasSingleItem();
-		await Assert.That(string.Join(",", (client.DequeueAlerts() ?? []).Select(static alert => $"{alert.Description}:{alert.IsReceived}"))).IsEqualTo("InternalError:False");
+		await Assert.That(client.DequeueAlerts() is [{ Description: TlsAlertDescription.InternalError, IsReceived: false }]).IsTrue();
 	}
 
 	[Test]
@@ -1246,7 +1205,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 				byte[] buffer = new byte[16];
 				int received = await client.ReceiveAsync(buffer, cancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
 
-				await Assert.That(buffer.AsMemory(0, received)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+				await Assert.That(buffer.AsMemory(0, received)).IsSequenceEqualTo("ping"u8.ToArray());
 			}
 			finally
 			{

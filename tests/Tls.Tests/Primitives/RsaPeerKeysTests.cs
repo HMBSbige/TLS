@@ -29,10 +29,12 @@ public class RsaPeerKeysTests
 	private const string Sha512Oid = "2.16.840.1.101.3.4.2.3";
 	private const string Sha1Oid = "1.3.14.3.2.26";
 	private const string Mgf1Oid = "1.2.840.113549.1.1.8";
+	private static ReadOnlySpan<byte> Message => "message"u8;
+	private static readonly byte[] DerNull = [0x05, 0x00];
 
 	private static readonly SignatureAlgorithm[] PssAlgorithms = [SignatureAlgorithm.RsaPssSha256, SignatureAlgorithm.RsaPssSha384, SignatureAlgorithm.RsaPssSha512];
 	private static readonly SignatureAlgorithm[] RsaAlgorithms = [SignatureAlgorithm.RsaPkcs1Sha256, SignatureAlgorithm.RsaPkcs1Sha384, SignatureAlgorithm.RsaPkcs1Sha512, .. PssAlgorithms];
-	private static readonly byte[] Pkcs8 = CreatePkcs8(2048);
+	private static readonly byte[] Pkcs8 = CreatePkcs8();
 
 	public static IEnumerable<Func<PssParametersCase>> PssParameterCases()
 	{
@@ -42,9 +44,9 @@ public class RsaPeerKeysTests
 		yield return () => new PssParametersCase("SHA-256", sha256.Encode(), [SignatureAlgorithm.RsaPssSha256]);
 		yield return () => new PssParametersCase("SHA-384", new PssParameters(Sha384Oid, Sha384Oid, 48).Encode(), [SignatureAlgorithm.RsaPssSha384]);
 		yield return () => new PssParametersCase("SHA-512", new PssParameters(Sha512Oid, Sha512Oid, 64).Encode(), [SignatureAlgorithm.RsaPssSha512]);
-		yield return () => new PssParametersCase("hashes without NULL", (sha256 with { NullHashParameters = false }).Encode(), [SignatureAlgorithm.RsaPssSha256]);
+		yield return () => new PssParametersCase("hashes without NULL", (sha256 with { HashParameters = null }).Encode(), [SignatureAlgorithm.RsaPssSha256]);
 		yield return () => new PssParametersCase("explicit trailer field 1", (sha256 with { TrailerField = 1 }).Encode(), [SignatureAlgorithm.RsaPssSha256]);
-		yield return () => new PssParametersCase("NULL", [0x05, 0x00], null);
+		yield return static () => new PssParametersCase("NULL", DerNull, null);
 		yield return () => new PssParametersCase("all defaults, which name SHA-1", new PssParameters(null, null, null).Encode(), null);
 		yield return () => new PssParametersCase("SHA-1", new PssParameters(Sha1Oid, Sha1Oid, 20).Encode(), null);
 		yield return () => new PssParametersCase("SHA-224", new PssParameters("2.16.840.1.101.3.4.2.4", "2.16.840.1.101.3.4.2.4", 28).Encode(), null);
@@ -57,10 +59,10 @@ public class RsaPeerKeysTests
 		yield return () => new PssParametersCase("no salt length", (sha256 with { SaltLength = null }).Encode(), null);
 		yield return () => new PssParametersCase("trailer field 2", (sha256 with { TrailerField = 2 }).Encode(), null);
 		yield return () => new PssParametersCase("another mask generation function", (sha256 with { Mgf = "1.2.840.113549.1.1.9" }).Encode(), null);
-		yield return () => new PssParametersCase("hash with an INTEGER parameter", (sha256 with { IntegerHashParameter = true }).Encode(), null);
+		yield return () => new PssParametersCase("hash with an INTEGER parameter", (sha256 with { HashParameters = [0x02, 0x01, 0x00] }).Encode(), null);
 		yield return () => new PssParametersCase("fields out of order", (sha256 with { MgfFirst = true }).Encode(), null);
 		yield return () => new PssParametersCase("extra field", (sha256 with { ExtraField = true }).Encode(), null);
-		yield return () => new PssParametersCase("trailing data", [.. sha256.Encode(), 0x05, 0x00], null);
+		yield return () => new PssParametersCase("trailing data", [.. sha256.Encode(), .. DerNull], null);
 	}
 
 	[Test]
@@ -68,8 +70,7 @@ public class RsaPeerKeysTests
 	[MethodDataSource(nameof(PssParameterCases))]
 	public async Task PssKey_IsTakenOnlyWithTheParametersThatTlsAllows(PssParametersCase parameters)
 	{
-		using RSA bcl = RSA.Create();
-		bcl.ImportPkcs8PrivateKey(Pkcs8, out _);
+		using RSA bcl = TestCertificateFactory.ImportPrivateKey(RSA.Create(), Pkcs8);
 		byte[] subjectPublicKeyInfo = SubjectPublicKeyInfo(PssAlgorithmIdentifier(parameters.Parameters), bcl.ExportRSAPublicKey());
 
 		if (parameters.Supported is not { } supported)
@@ -80,28 +81,33 @@ public class RsaPeerKeysTests
 
 		using RsaKey key = Import(subjectPublicKeyInfo);
 
-		await Assert.That(Supported(key)).IsEqualTo(Names(supported));
-		await Assert.That(Convert.ToHexString(ExportSubjectPublicKeyInfo(key))).IsEqualTo(Convert.ToHexString(subjectPublicKeyInfo));
+		await Assert.That(RsaAlgorithms.Where(key.Supports)).IsEquivalentTo(supported, EqualityComparer<SignatureAlgorithm>.Default);
+		await Assert.That(ExportSubjectPublicKeyInfo(key)).IsSequenceEqualTo(subjectPublicKeyInfo);
 
 		foreach (SignatureAlgorithm algorithm in supported)
 		{
-			(HashAlgorithmName hash, RSASignaturePadding padding) = ToBcl(algorithm);
+			HashAlgorithmName hash = algorithm switch
+			{
+				SignatureAlgorithm.RsaPssSha256 => HashAlgorithmName.SHA256,
+				SignatureAlgorithm.RsaPssSha384 => HashAlgorithmName.SHA384,
+				SignatureAlgorithm.RsaPssSha512 => HashAlgorithmName.SHA512,
+				_ => throw new InvalidOperationException()
+			};
 
-			await Assert.That(key.Verify(algorithm, [1], bcl.SignData((byte[])[1], hash, padding))).IsTrue();
+			await Assert.That(key.Verify(algorithm, Message, bcl.SignData(Message, hash, RSASignaturePadding.Pss))).IsTrue();
 		}
 	}
 
 	[Test]
 	public async Task Import_RefusesWhatTlsDoesNotAllow()
 	{
-		using RSA bcl = RSA.Create();
-		bcl.ImportPkcs8PrivateKey(Pkcs8, out _);
+		using RSA bcl = TestCertificateFactory.ImportPrivateKey(RSA.Create(), Pkcs8);
 		byte[] rsaPublicKey = bcl.ExportRSAPublicKey();
 		using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 		byte[] absentParameters = [0x30, 0x0B, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
 		byte[] shortModulus = new byte[48];
 		shortModulus.AsSpan().Fill(0xC3);
-		List<byte[]> invalid =
+		byte[][] invalid =
 		[
 			[],
 			ecdsa.ExportSubjectPublicKeyInfo(),
@@ -122,71 +128,56 @@ public class RsaPeerKeysTests
 	public async Task VerifyPkcs1WithNullParameters_RejectsMalformedSignaturesWithoutThrowing()
 	{
 		using RsaKey key = RsaKey.ImportPkcs8PrivateKey(Pkcs8);
-		byte[] message = "message"u8.ToArray();
-		byte[] pkcs1 = Sign(key, SignatureAlgorithm.RsaPkcs1Sha256, message);
-		byte[] ones = new byte[256];
+		byte[] pkcs1 = Sign(key, SignatureAlgorithm.RsaPkcs1Sha256);
+		byte[] ones = new byte[pkcs1.Length];
 		ones.AsSpan().Fill(0xFF);
-		using RSA bcl = RSA.Create();
-		bcl.ImportPkcs8PrivateKey(Pkcs8, out _);
-		byte[] modulus = bcl.ExportParameters(false).Modulus ?? [];
-		Dictionary<string, (SignatureAlgorithm Algorithm, byte[] Signature)> invalid = new()
-		{
-			["empty"] = (SignatureAlgorithm.RsaPkcs1Sha256, []),
-			["one byte short"] = (SignatureAlgorithm.RsaPkcs1Sha256, pkcs1.AsSpan(1).ToArray()),
-			["one byte long"] = (SignatureAlgorithm.RsaPkcs1Sha256, [0, .. pkcs1]),
-			["zero"] = (SignatureAlgorithm.RsaPkcs1Sha256, new byte[256]),
-			["all ones, above the modulus"] = (SignatureAlgorithm.RsaPkcs1Sha256, ones),
-			["the modulus"] = (SignatureAlgorithm.RsaPkcs1Sha256, modulus),
-			["RSASSA-PSS"] = (SignatureAlgorithm.RsaPkcs1Sha256, Sign(key, SignatureAlgorithm.RsaPssSha256, message)),
-			["another hash"] = (SignatureAlgorithm.RsaPkcs1Sha384, pkcs1)
-		};
+		using RSA bcl = TestCertificateFactory.ImportPrivateKey(RSA.Create(), Pkcs8);
+		byte[] modulus = bcl.ExportParameters(false).Modulus ?? throw new InvalidOperationException("No modulus.");
+		(string Name, byte[] Signature)[] invalid =
+		[
+			("empty", []),
+			("one byte short", pkcs1[1..]),
+			("one byte long", [0, .. pkcs1]),
+			("zero", new byte[pkcs1.Length]),
+			("all ones, above the modulus", ones),
+			("the modulus", modulus),
+			("RSASSA-PSS", Sign(key, SignatureAlgorithm.RsaPssSha256))
+		];
 
-		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(key, SignatureAlgorithm.RsaPkcs1Sha256, message, pkcs1)).IsTrue();
-
-		foreach ((string name, (SignatureAlgorithm algorithm, byte[] signature)) in invalid)
+		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(key, SignatureAlgorithm.RsaPkcs1Sha256, Message, pkcs1)).IsTrue();
+		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(key, SignatureAlgorithm.RsaPkcs1Sha384, Message, pkcs1)).IsFalse();
+		foreach ((string name, byte[] signature) in invalid)
 		{
-			await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(key, algorithm, message, signature)).IsFalse().Because(name);
+			await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(key, SignatureAlgorithm.RsaPkcs1Sha256, Message, signature)).IsFalse().Because(name);
 		}
 	}
 
-	// RFC 5246, Section 4.7 requires accepting the DigestInfo with and without the NULL parameters.
-	// RsaKey verifies both, which CryptoBase tests; this pins what TLS asks of it, should it come to take the encoding with NULL alone.
 	[Test]
 	[Covers("5246-4.7-3")]
-	[Arguments(SignatureAlgorithm.RsaPkcs1Sha256)]
-	[Arguments(SignatureAlgorithm.RsaPkcs1Sha384)]
-	[Arguments(SignatureAlgorithm.RsaPkcs1Sha512)]
-	public async Task Pkcs1Signature_VerifiesWithTheDigestInfoWithOrWithoutNullParameters(SignatureAlgorithm algorithm)
-	{
-		using RsaKey key = RsaKey.ImportPkcs8PrivateKey(Pkcs8);
-		using RsaKey peer = Import(ExportSubjectPublicKeyInfo(key));
-		byte[] message = "message"u8.ToArray();
-		byte[] withNull = SignWithDigestInfo(algorithm, message, nullParameters: true);
-		byte[] withoutNull = SignWithDigestInfo(algorithm, message, nullParameters: false);
-
-		await Assert.That(Convert.ToHexString(withNull)).IsEqualTo(Convert.ToHexString(Sign(key, algorithm, message)));
-		await Assert.That(peer.Verify(algorithm, message, withNull)).IsTrue();
-		await Assert.That(peer.Verify(algorithm, message, withoutNull)).IsTrue();
-		await Assert.That(peer.Verify(algorithm, "massage"u8, withoutNull)).IsFalse();
-	}
-
-	// RFC 9963, Section 4: the legacy code points of 1.3 take only the DigestInfo with the NULL parameters, so a signature without them fails.
-	[Test]
 	[Covers("9963-4-1")]
 	[Covers("9963-4-3")]
 	[Arguments(SignatureAlgorithm.RsaPkcs1Sha256)]
 	[Arguments(SignatureAlgorithm.RsaPkcs1Sha384)]
 	[Arguments(SignatureAlgorithm.RsaPkcs1Sha512)]
-	public async Task VerifyPkcs1WithNullParameters_TakesTheDigestInfoWithNullParametersAlone(SignatureAlgorithm algorithm)
+	public async Task Pkcs1Signature_RequiresNullDigestInfoParametersOnlyInTls13(SignatureAlgorithm algorithm)
 	{
 		using RsaKey key = RsaKey.ImportPkcs8PrivateKey(Pkcs8);
 		using RsaKey peer = Import(ExportSubjectPublicKeyInfo(key));
-		byte[] message = "message"u8.ToArray();
-		byte[] withNull = SignWithDigestInfo(algorithm, message, nullParameters: true);
+		using RSA bcl = TestCertificateFactory.ImportPrivateKey(RSA.Create(), Pkcs8);
+		RSAParameters parameters = bcl.ExportParameters(true);
+		byte[] withNull = SignWithDigestInfo(parameters, algorithm, DerNull);
+		byte[] withoutNull = SignWithDigestInfo(parameters, algorithm, null);
 
-		await Assert.That(Convert.ToHexString(withNull)).IsEqualTo(Convert.ToHexString(Sign(key, algorithm, message)));
-		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(peer, algorithm, message, withNull)).IsTrue();
-		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(peer, algorithm, message, SignWithDigestInfo(algorithm, message, nullParameters: false))).IsFalse();
+		await Assert.That(withNull).IsSequenceEqualTo(Sign(key, algorithm));
+
+		// RFC 5246, Section 4.7 accepts both encodings.
+		await Assert.That(peer.Verify(algorithm, Message, withNull)).IsTrue();
+		await Assert.That(peer.Verify(algorithm, Message, withoutNull)).IsTrue();
+		await Assert.That(peer.Verify(algorithm, "massage"u8, withoutNull)).IsFalse();
+
+		// RFC 9963, Section 4 requires NULL for the legacy code points in TLS 1.3.
+		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(peer, algorithm, Message, withNull)).IsTrue();
+		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(peer, algorithm, Message, withoutNull)).IsFalse();
 		await Assert.That(RsaPeerKeys.VerifyPkcs1WithNullParameters(peer, algorithm, "massage"u8, withNull)).IsFalse();
 	}
 
@@ -195,9 +186,9 @@ public class RsaPeerKeysTests
 	public async Task VerifyPkcs1WithNullParameters_TakesRsaPkcs1Alone()
 	{
 		using RsaKey key = RsaKey.ImportPkcs8PrivateKey(Pkcs8);
-		byte[] message = "message"u8.ToArray();
+		byte[] signature = Sign(key, SignatureAlgorithm.RsaPssSha256);
 
-		await Assert.That(() => RsaPeerKeys.VerifyPkcs1WithNullParameters(key, SignatureAlgorithm.RsaPssSha256, message, Sign(key, SignatureAlgorithm.RsaPssSha256, message))).Throws<ArgumentException>();
+		await Assert.That(() => RsaPeerKeys.VerifyPkcs1WithNullParameters(key, SignatureAlgorithm.RsaPssSha256, Message, signature)).Throws<ArgumentException>();
 	}
 
 	private static RsaKey Import(byte[] subjectPublicKeyInfo)
@@ -209,69 +200,60 @@ public class RsaPeerKeysTests
 	/// Builds an RSASSA-PKCS1-v1_5 signature using <see cref="Pkcs8" /> so the DigestInfo AlgorithmIdentifier can be tested with and without its NULL parameters (RFC 8017, Sections 8.2.1 and 9.2, Note 1).
 	/// With the NULL, the signature is the one that RsaKey makes, which the tests check, so the encoding without it differs from a right one in the parameters alone.
 	/// </summary>
-	private static byte[] SignWithDigestInfo(SignatureAlgorithm algorithm, ReadOnlySpan<byte> message, bool nullParameters)
+	private static byte[] SignWithDigestInfo(in RSAParameters parameters, SignatureAlgorithm algorithm, byte[]? hashParameters)
 	{
-		(HashAlgorithmName hash, byte hashNode) = algorithm switch
+		(HashAlgorithmName hash, string oid) = algorithm switch
 		{
-			SignatureAlgorithm.RsaPkcs1Sha256 => (HashAlgorithmName.SHA256, (byte)0x01),
-			SignatureAlgorithm.RsaPkcs1Sha384 => (HashAlgorithmName.SHA384, (byte)0x02),
-			_ => (HashAlgorithmName.SHA512, (byte)0x03)
+			SignatureAlgorithm.RsaPkcs1Sha256 => (HashAlgorithmName.SHA256, Sha256Oid),
+			SignatureAlgorithm.RsaPkcs1Sha384 => (HashAlgorithmName.SHA384, Sha384Oid),
+			SignatureAlgorithm.RsaPkcs1Sha512 => (HashAlgorithmName.SHA512, Sha512Oid),
+			_ => throw new ArgumentOutOfRangeException(nameof(algorithm))
 		};
-		byte[] digest = CryptographicOperations.HashData(hash, message);
-		byte[] hashOid = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, hashNode];
-		byte[] algorithmIdentifier = nullParameters ? [0x30, 0x0D, .. hashOid, 0x05, 0x00] : [0x30, 0x0B, .. hashOid];
-		byte[] digestInfo = [0x30, (byte)(algorithmIdentifier.Length + 2 + digest.Length), .. algorithmIdentifier, 0x04, (byte)digest.Length, .. digest];
+		AsnWriter digestInfo = new(AsnEncodingRules.DER);
+		using (digestInfo.PushSequence())
+		{
+			WriteHashAlgorithm(digestInfo, oid, hashParameters);
+			digestInfo.WriteOctetString(CryptographicOperations.HashData(hash, Message));
+		}
 
-		using RSA bcl = RSA.Create();
-		bcl.ImportPkcs8PrivateKey(Pkcs8, out _);
-		RSAParameters parameters = bcl.ExportParameters(true);
 		byte[] modulus = parameters.Modulus ?? throw new InvalidOperationException("No modulus.");
 		byte[] privateExponent = parameters.D ?? throw new InvalidOperationException("No private exponent.");
 
 		// EM = 0x00 || 0x01 || PS || 0x00 || T, with PS all 0xFF (RFC 8017, Section 9.2).
 		byte[] encoded = new byte[modulus.Length];
 		encoded[1] = 0x01;
-		encoded.AsSpan(2, encoded.Length - digestInfo.Length - 3).Fill(0xFF);
-		digestInfo.CopyTo(encoded.AsSpan(encoded.Length - digestInfo.Length));
+		int offset = encoded.Length - digestInfo.GetEncodedLength();
+		encoded.AsSpan(2, offset - 3).Fill(0xFF);
+		digestInfo.Encode(encoded.AsSpan(offset));
 		BigInteger representative = BigInteger.ModPow(new BigInteger(encoded, isUnsigned: true, isBigEndian: true), new BigInteger(privateExponent, isUnsigned: true, isBigEndian: true), new BigInteger(modulus, isUnsigned: true, isBigEndian: true));
 		byte[] signature = new byte[modulus.Length];
 		representative.TryWriteBytes(signature.AsSpan(signature.Length - representative.GetByteCount(isUnsigned: true)), out _, isUnsigned: true, isBigEndian: true);
 		return signature;
 	}
 
-	private static byte[] CreatePkcs8(int keySizeInBits)
+	private static byte[] CreatePkcs8()
 	{
-		using RSA rsa = RSA.Create(keySizeInBits);
+		using RSA rsa = RSA.Create(2048);
 		return rsa.ExportPkcs8PrivateKey();
 	}
 
-	private static string Supported(ISignatureKey key)
+	private static void WriteHashAlgorithm(AsnWriter writer, string oid, byte[]? parameters)
 	{
-		return Names(RsaAlgorithms.Where(key.Supports));
-	}
-
-	private static string Names(IEnumerable<SignatureAlgorithm> algorithms)
-	{
-		return string.Join(", ", algorithms.Order());
-	}
-
-	private static (HashAlgorithmName Hash, RSASignaturePadding Padding) ToBcl(SignatureAlgorithm algorithm)
-	{
-		return algorithm switch
+		using (writer.PushSequence())
 		{
-			SignatureAlgorithm.RsaPkcs1Sha256 => (HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
-			SignatureAlgorithm.RsaPkcs1Sha384 => (HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1),
-			SignatureAlgorithm.RsaPkcs1Sha512 => (HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1),
-			SignatureAlgorithm.RsaPssSha256 => (HashAlgorithmName.SHA256, RSASignaturePadding.Pss),
-			SignatureAlgorithm.RsaPssSha384 => (HashAlgorithmName.SHA384, RSASignaturePadding.Pss),
-			_ => (HashAlgorithmName.SHA512, RSASignaturePadding.Pss)
-		};
+			writer.WriteObjectIdentifier(oid);
+			if (parameters is not null)
+			{
+				writer.WriteEncodedValue(parameters);
+			}
+		}
 	}
 
-	private static byte[] Sign(ISignatureKey key, SignatureAlgorithm algorithm, ReadOnlySpan<byte> message)
+	private static byte[] Sign(RsaKey key, SignatureAlgorithm algorithm)
 	{
 		byte[] signature = new byte[key.GetMaxSignatureLength(algorithm)];
-		return signature.AsSpan(0, key.Sign(algorithm, message, signature)).ToArray();
+		int length = key.Sign(algorithm, Message, signature);
+		return length == signature.Length ? signature : signature[..length];
 	}
 
 	private static byte[] ExportSubjectPublicKeyInfo(ISignatureKey key)
@@ -325,9 +307,7 @@ public class RsaPeerKeysTests
 	{
 		public int? TrailerField { get; init; }
 
-		public bool NullHashParameters { get; init; } = true;
-
-		public bool IntegerHashParameter { get; init; }
+		public byte[]? HashParameters { get; init; } = DerNull;
 
 		public string Mgf { get; init; } = Mgf1Oid;
 
@@ -382,7 +362,7 @@ public class RsaPeerKeysTests
 
 			using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
 			{
-				WriteHashAlgorithm(writer, Hash);
+				WriteHashAlgorithm(writer, Hash, HashParameters);
 			}
 		}
 
@@ -398,24 +378,7 @@ public class RsaPeerKeysTests
 				using (writer.PushSequence())
 				{
 					writer.WriteObjectIdentifier(Mgf);
-					WriteHashAlgorithm(writer, MgfHash);
-				}
-			}
-		}
-
-		private void WriteHashAlgorithm(AsnWriter writer, string oid)
-		{
-			using (writer.PushSequence())
-			{
-				writer.WriteObjectIdentifier(oid);
-
-				if (IntegerHashParameter)
-				{
-					writer.WriteInteger(0);
-				}
-				else if (NullHashParameters)
-				{
-					writer.WriteNull();
+					WriteHashAlgorithm(writer, MgfHash, HashParameters);
 				}
 			}
 		}

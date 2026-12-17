@@ -63,7 +63,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		// The issuing CA signs the response and identifies itself by subject name or public key hash (RFC 6960, Section 4.2.2.2).
 		// Stapling stops five minutes before nextUpdate to allow for client clock skew.
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 		await Assert.That(context.OcspResponseExpiration).IsEqualTo(Seconds(template.NextUpdate) - FiveMinutes);
 	}
 
@@ -81,7 +81,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		// RFC 6960, Section 4.2.2.2: a responder whose certificate the CA issued with id-kp-OCSPSigning signs for it, and the response carries that certificate, here after one that has nothing to do with it.
 		// A client refuses the response once that certificate has expired, which here comes before the nextUpdate, so the server stops stapling it 5 minutes before then.
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 		await Assert.That(context.OcspResponseExpiration).IsEqualTo(new DateTimeOffset(responder.NotAfter.ToUniversalTime()) - FiveMinutes);
 	}
 
@@ -99,7 +99,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 		context.UpdateOcspResponse(response);
 
 		// The issuer signs this response with sha256WithRSAEncryption.
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 		await Assert.That(() => context.UpdateOcspResponse(new TestOcspResponse { BadSignature = true }.Encode(leaf, root, root, rootKey))).Throws<ArgumentException>().WithMessageContaining("not signed by an authorized responder");
 	}
 
@@ -116,7 +116,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponseUnchecked(response);
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 		await Assert.That(context.OcspResponseExpiration).IsNull();
 	}
 
@@ -134,7 +134,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponse(withinSkew, timeProvider: time);
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(withinSkew));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(withinSkew);
 		await Assert.That(context.OcspResponseExpiration).IsEqualTo(now.AddHours(1) - FiveMinutes);
 	}
 
@@ -174,7 +174,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponse(taken, timeProvider: time);
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(taken));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(taken);
 	}
 
 	[Test]
@@ -263,7 +263,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		// A client that asked for the response would fail the handshake over each of these (RFC 6066, Section 8), so the context refuses them, says why, and keeps stapling the response it had.
 		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining(message);
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(before));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(before);
 
 		byte[] SignedBy(X509Certificate2 responder)
 		{
@@ -313,7 +313,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 		// The context processes no response extension itself, so it refuses every critical one and says where it is.
 		// The revocation of the certificate is told first, as the application has to learn of it whatever else the response holds.
 		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining(message);
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(before));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(before);
 	}
 
 	[Test]
@@ -329,7 +329,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 		context.UpdateOcspResponse(response);
 
 		// A client ignores an extension that it does not recognize unless it is critical (RFC 6960, Sections 4.1.2 and 4.4), so a nonce and an extension that the library does not know, each non-critical, leave the response one that it takes.
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -363,7 +363,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 		// RFC 6960, Section 4.2.2.2: a delegation counts "only if the delegation certificate and the certificate being checked for revocation were signed by the same key", and the CA's own response answers for what it signed.
 		// A client takes the CA whose key verifies the leaf, whose CertID is not this one.
 		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining("did not sign the certificate");
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(before));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(before);
 	}
 
 	[Test]
@@ -387,7 +387,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 		context.UpdateOcspResponse(response);
 
 		// The CA's ML-DSA key signs certificates, among them the responder's, but no handshake, and a client's validator verifies with any key that CryptoBase takes.
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -400,7 +400,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		// A client that asks for signed certificate timestamps refuses a response whose list for its certificate does not decode (RFC 6962, Section 3.3; RFC 6066, Section 8), even with timestamps from elsewhere.
 		await Assert.That(() => context.UpdateOcspResponse(response)).Throws<ArgumentException>().WithParameterName("ocspResponse").And.WithMessageContaining("signed certificate timestamps");
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(before));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(before);
 	}
 
 	[Test]
@@ -466,7 +466,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 		context.UpdateOcspResponse(response);
 
 		// RFC 5280, Section 4.2: the critical extensions are the key usage and the extended key usage, which the check reads, basic constraints, which ask nothing of a certificate that issues none, a subject alternative name, of whose names the check uses none, and id-pkix-ocsp-nocheck, which asks what the check does anyway: not to check the revocation of the responder.
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -493,7 +493,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponse(response, TestCredentials.Decode(_root));
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -512,7 +512,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponse(response, TestCredentials.Decode(_root));
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -541,7 +541,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponse(response);
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
 	[Test]
@@ -553,16 +553,16 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponseUnchecked(expired);
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(expired));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(expired);
 		await Assert.That(context.OcspResponseExpiration).IsNull();
 
 		byte[] given = [.. random];
 		context.UpdateOcspResponseUnchecked(given);
 		given[0] ^= 1;
 
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(random));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(random);
 		await Assert.That(() => context.UpdateOcspResponseUnchecked(new byte[TlsCertificateContext.MaxOcspResponseLength + 1])).Throws<ArgumentException>().WithParameterName("ocspResponse");
-		await Assert.That(Convert.ToHexString(context.OcspResponse.Span)).IsEqualTo(Convert.ToHexString(random));
+		await Assert.That(context.OcspResponse).IsSequenceEqualTo(random);
 
 		context.UpdateOcspResponseUnchecked([]);
 

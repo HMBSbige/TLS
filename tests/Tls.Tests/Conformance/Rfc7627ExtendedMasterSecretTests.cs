@@ -60,12 +60,12 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		peers.Server.ExportKeyingMaterial("EXPORTER-Test-Label"u8, fromServer);
 
 		// The master secret computed here as RFC 7627, Section 4 has it, PRF(pre_master_secret, "extended master secret", session_hash) with the session hash of the messages on the wire up to the ClientKeyExchange, Certificate and ServerKeyExchange included, yields the keys that both sides export (RFC 5705, Section 4).
-		byte[] expected = Rfc5705ExporterTests.ExpectedExport(peers, suite is TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA256, premaster ?? throw new InvalidOperationException("No premaster secret."), "EXPORTER-Test-Label"u8.ToArray(), null, 64);
+		byte[] expected = Rfc5705ExporterTests.ExpectedExport(peers, suite is TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA256, premaster ?? throw new InvalidOperationException("No premaster secret."), "EXPORTER-Test-Label"u8, null, 64);
 
 		// 7627-5.1-1: "both client and server MUST use the extended master secret derivation algorithm, as defined in Section 4".
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
-		await Assert.That(Convert.ToHexString(fromClient)).IsEqualTo(Convert.ToHexString(expected));
-		await Assert.That(Convert.ToHexString(fromServer)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(fromClient).IsSequenceEqualTo(expected);
+		await Assert.That(fromServer).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -124,8 +124,8 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task HelloWithoutExtendedMasterSecret_IsRefusedWithHandshakeFailure(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
-		[Matrix(false, true)] bool fromServer,
-		[Matrix(false, true)] bool resuming)
+		[Matrix] bool fromServer,
+		[Matrix] bool resuming)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		// An abbreviated handshake aborts even where a full one may go on without the extension, which the default forbids.
@@ -208,7 +208,7 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		byte[] expected = Tls12KeyDerivation.Prf(HashAlgorithmName.SHA256, masterSecret, "client finished"u8, handshakeHash, 12);
 
 		// 7627-5.2-6: "they MUST use the standard master secret derivation for the new session".
-		await Assert.That(Convert.ToHexString(verifyData)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(verifyData).IsSequenceEqualTo(expected);
 		await Assert.That(peers.Client.UsesExtendedMainSecret).IsFalse();
 		// 7627-5.4-1, 7627-5.4-2: such a session "MUST NOT export any key material" and "MUST disable [RFC5705]".
 		await Assert.That(() => peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, new byte[32])).Throws<InvalidOperationException>();
@@ -264,17 +264,11 @@ public class Rfc7627ExtendedMasterSecretTests : DtlsTestBase
 		// Each sends that alert alone, and its handshake ends there.
 		await Assert.That(serverVersion).IsNull();
 		await Assert.That(serverAlert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
-		await Assert.That(SentAlerts(answer)).IsEqualTo($"02{(byte)TlsAlertDescription.ProtocolVersion:X2}");
+		await AssertFatalAlert(protocol, answer, TlsAlertDescription.ProtocolVersion);
 		await Assert.That(server.Server.Core.IsFaulted).IsTrue();
 		await Assert.That(clientAlert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
-		await Assert.That(SentAlerts(clientAnswer)).IsEqualTo($"02{(byte)TlsAlertDescription.ProtocolVersion:X2}");
+		await AssertFatalAlert(protocol, clientAnswer, TlsAlertDescription.ProtocolVersion);
 		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
-
-		// The level and description of each unprotected alert in what a peer sent, as "0246".
-		string SentAlerts(List<byte[]> sent)
-		{
-			return string.Join(",", UnprotectedAlerts(protocol, sent).Select(static alert => Convert.ToHexString(alert.Payload)));
-		}
 	}
 
 	/// <summary>Has a server of the library act as one without the extension: its ServerHello leaves it out, and it derives the master secret that RFC 5246, Section 8.1 has.</summary>

@@ -25,17 +25,16 @@ public class CookieProtectorTests
 	[RunsDtls]
 	public async Task RotatingKeys_AreRetiredAtTheEndOfTheirPeriodWithoutUse()
 	{
-		int[] retired = [0];
-		using RotatingKeys<object> keys = new(200, static () => new object(), _ => Interlocked.Increment(ref retired[0]), new Lock());
+		ManualTimeProvider time = new();
+		List<object> retired = [];
+		using RotatingKeys<object> keys = new(200, static () => new object(), retired.Add, new Lock(), time);
+		keys.GetKeys(out object current, out object previous);
 
-		// Nothing issues or opens anything with the keys meanwhile.
-		for (int attempt = 0; attempt < 150 && Volatile.Read(ref retired[0]) is 0; ++attempt)
-		{
-			await Task.Delay(20);
-		}
-
-		// RFC 9325, Section 3.4: old ticket-encryption keys are destroyed at the end of their validity, not at their next use.
-		await Assert.That(Volatile.Read(ref retired[0])).IsGreaterThan(0);
+		// RFC 9325, Section 3.4: keys expire even if nobody uses them again.
+		time.Advance(TimeSpan.FromMilliseconds(300));
+		await Assert.That(retired.Single()).IsSameReferenceAs(previous);
+		time.Advance(TimeSpan.FromMilliseconds(200));
+		await Assert.That(retired[1]).IsSameReferenceAs(current);
 	}
 
 	[Test]
@@ -145,8 +144,8 @@ public class CookieProtectorTests
 		tampered[^20] ^= 1;
 
 		await Assert.That(first.AsSpan().IndexOf(payload.AsSpan(0, 8)) < 0).IsTrue();
-		await Assert.That(Convert.ToHexString(other, PayloadOffset, payload.Length)).IsNotEqualTo(Convert.ToHexString(first, PayloadOffset, payload.Length));
-		await Assert.That(Convert.ToHexString(cookies.Verify(first, random, scope, peer) ?? [])).IsEqualTo(Convert.ToHexString(payload));
+		await Assert.That(other.AsSpan(PayloadOffset, payload.Length).SequenceEqual(first.AsSpan(PayloadOffset, payload.Length))).IsFalse();
+		await Assert.That(cookies.Verify(first, random, scope, peer) ?? []).IsSequenceEqualTo(payload);
 		await Assert.That(cookies.Verify(tampered, random, scope, peer)).IsNull();
 	}
 
@@ -160,7 +159,7 @@ public class CookieProtectorTests
 
 		// A retransmitted ClientHello brings the same payload, fields and peer, so it gets the same cookie, and the same HelloRetryRequest (RFC 9147, Section 5.5).
 		// These cases vary the payload, ClientHello random, peer address and scope independently to check that each affects nonce derivation, so no two payloads share a keystream.
-		await Assert.That(Convert.ToHexString(cookies.Create([7, 8], random, CookieScope.Address, Address))).IsEqualTo(Convert.ToHexString(cookie));
+		await Assert.That(cookies.Create([7, 8], random, CookieScope.Address, Address)).IsSequenceEqualTo(cookie);
 		string[] nonces =
 		[
 			Nonce(cookie),
@@ -182,14 +181,14 @@ public class CookieProtectorTests
 		ManualTimeProvider time = new();
 		using CookieProtector cookies = new(time);
 		byte[] hello = RandomNumberGenerator.GetBytes(200);
-		string bytes = Convert.ToHexString(cookies.DeriveRejectedEchConfirmation(hello));
+		byte[] bytes = cookies.DeriveRejectedEchConfirmation(hello);
 
 		// RFC 9849, Section 7.1: eight bytes, random to observers, that stand where an accepting server puts its confirmation, which a retransmission of the ClientHello gets again; another ClientHello, or the next key period, gets others.
-		await Assert.That(bytes.Length).IsEqualTo(2 * EchClientHello.ConfirmationLength);
-		await Assert.That(Convert.ToHexString(cookies.DeriveRejectedEchConfirmation(hello))).IsEqualTo(bytes);
-		await Assert.That(Convert.ToHexString(cookies.DeriveRejectedEchConfirmation(RandomNumberGenerator.GetBytes(200)))).IsNotEqualTo(bytes);
+		await Assert.That(bytes.Length).IsEqualTo(EchClientHello.ConfirmationLength);
+		await Assert.That(cookies.DeriveRejectedEchConfirmation(hello)).IsSequenceEqualTo(bytes);
+		await Assert.That(cookies.DeriveRejectedEchConfirmation(RandomNumberGenerator.GetBytes(200)).AsSpan().SequenceEqual(bytes)).IsFalse();
 		time.Advance(TimeSpan.FromSeconds(30));
-		await Assert.That(Convert.ToHexString(cookies.DeriveRejectedEchConfirmation(hello))).IsNotEqualTo(bytes);
+		await Assert.That(cookies.DeriveRejectedEchConfirmation(hello).AsSpan().SequenceEqual(bytes)).IsFalse();
 	}
 
 	[Test]
@@ -229,8 +228,8 @@ public class CookieProtectorTests
 
 		// Keys that the rotation zeroed would seal the payload in a keystream and under a MAC that anyone can compute.
 		byte[] zeroKeyPayload = [.. ZeroKeyKeystream(cookie.AsSpan(PayloadOffset - 16, 16)).Select(static value => (byte)(value ^ 0x55))];
-		await Assert.That(Convert.ToHexString(cookie, cookie.Length - MacLength, MacLength)).IsNotEqualTo(Convert.ToHexString(ZeroKeyMac(cookie.AsSpan(0, cookie.Length - MacLength), random)));
-		await Assert.That(Convert.ToHexString(cookie, PayloadOffset, 32)).IsNotEqualTo(Convert.ToHexString(zeroKeyPayload));
+		await Assert.That(cookie.AsSpan(cookie.Length - MacLength).SequenceEqual(ZeroKeyMac(cookie.AsSpan(0, cookie.Length - MacLength), random))).IsFalse();
+		await Assert.That(cookie.AsSpan(PayloadOffset, 32).SequenceEqual(zeroKeyPayload)).IsFalse();
 	}
 
 	[Test]
@@ -247,7 +246,7 @@ public class CookieProtectorTests
 		byte[] bytes = cookies.DeriveRejectedEchConfirmation(hello);
 
 		// RFC 9849, Section 7.1: the eight bytes are random to observers, which bytes computed under a zeroed key are not.
-		await Assert.That(Convert.ToHexString(bytes)).IsNotEqualTo(Convert.ToHexString(HMACSHA256.HashData(new byte[32], hello), 0, EchClientHello.ConfirmationLength));
+		await Assert.That(bytes.AsSpan().SequenceEqual(HMACSHA256.HashData(new byte[32], hello).AsSpan(0, EchClientHello.ConfirmationLength))).IsFalse();
 	}
 
 	/// <summary>Has the next operation that takes keys rotate them by <paramref name="advance" />, once it holds them and has left the lock.</summary>

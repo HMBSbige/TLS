@@ -1,5 +1,6 @@
 using RfcTrace.Checking;
 using RfcTrace.Model;
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
@@ -19,9 +20,9 @@ public class SchemaTests
 		return definition is null ? schema : schema["$defs"]?[definition] ?? throw new InvalidOperationException($"No $defs/{definition}.");
 	}
 
-	private static string Describe(IEnumerable<string> names)
+	private static IEnumerable<string> Strings(JsonNode schema, string property)
 	{
-		return string.Join(" ", names.Order(StringComparer.Ordinal));
+		return schema[property]?.AsArray().Select(static value => value?.GetValue<string>() ?? "") ?? [];
 	}
 
 	[Test]
@@ -40,27 +41,39 @@ public class SchemaTests
 	{
 		JsonNode schema = Find(Load(file), definition);
 		JsonTypeInfo info = RfcJsonContext.Default.GetTypeInfo(type) ?? throw new InvalidOperationException(type.Name);
-		IEnumerable<string> properties = schema["properties"]?.AsObject().Select(property => property.Key) ?? [];
-		IEnumerable<string> required = schema["required"]?.AsArray().Select(name => name?.GetValue<string>() ?? "") ?? [];
+		IEnumerable<string> properties = schema["properties"]?.AsObject().Select(static property => property.Key) ?? [];
 
-		await Assert.That(Describe(properties)).IsEqualTo(Describe(info.Properties.Select(property => property.Name)));
-		await Assert.That(Describe(required)).IsEqualTo(Describe(info.Properties.Where(property => property.IsRequired).Select(property => property.Name)));
-		await Assert.That(schema["additionalProperties"]?.GetValue<bool>() is false).IsTrue();
+		await Assert.That(properties).IsEquivalentTo(info.Properties.Select(static property => property.Name), StringComparer.Ordinal);
+		await Assert.That(Strings(schema, "required")).IsEquivalentTo(info.Properties.Where(static property => property.IsRequired).Select(static property => property.Name), StringComparer.Ordinal);
+		await Assert.That(schema["additionalProperties"]?.GetValue<bool>()).IsFalse();
+	}
+
+	public static IEnumerable<(string? Definition, string Property, ImmutableArray<string> Values)> Enums()
+	{
+		RfcJsonContext context = RfcJsonContext.Default;
+		yield return ("requirement", "kind", Values(context.RequirementKind));
+		yield return ("requirement", "applies", Values(context.Applicability));
+		yield return (null, "status", Values(context.RequirementStatus));
+		yield return (null, "severity", Values(context.Severity));
+		yield return (null, "protocol", Values(context.Protocol));
+
+		static ImmutableArray<string> Values<T>(JsonTypeInfo<T> info) where T : struct, Enum
+		{
+			return [.. Enum.GetValues<T>().Select(value => JsonSerializer.Serialize(value, info).Trim('"'))];
+		}
 	}
 
 	[Test]
-	[Arguments("requirement", "kind", typeof(RequirementKind))]
-	[Arguments("requirement", "applies", typeof(Applicability))]
-	[Arguments(null, "status", typeof(RequirementStatus))]
-	[Arguments(null, "severity", typeof(Severity))]
-	[Arguments(null, "protocol", typeof(Protocol))]
-	public async Task Enums_MatchTheModel(string? definition, string property, Type type)
+	[MethodDataSource(nameof(Enums))]
+	public async Task Enums_MatchTheModel(string? definition, string property, ImmutableArray<string> values)
 	{
-		JsonNode schema = definition is null ? Find(Load("requirements.schema.json"), property) : Find(Load("requirements.schema.json"), definition)["properties"]?[property] ?? throw new InvalidOperationException(property);
-		JsonTypeInfo info = RfcJsonContext.Default.GetTypeInfo(type) ?? throw new InvalidOperationException(type.Name);
-		IEnumerable<string> values = Enum.GetValuesAsUnderlyingType(type).Cast<object>().Select(value => JsonSerializer.Serialize(Enum.ToObject(type, value), info).Trim('"'));
+		JsonNode schema = Find(Load("requirements.schema.json"), definition ?? property);
+		if (definition is not null)
+		{
+			schema = schema["properties"]?[property] ?? throw new InvalidOperationException(property);
+		}
 
-		await Assert.That(Describe(schema["enum"]?.AsArray().Select(value => value?.GetValue<string>() ?? "") ?? [])).IsEqualTo(Describe(values));
+		await Assert.That(Strings(schema, "enum")).IsEquivalentTo(values, StringComparer.Ordinal);
 	}
 
 	[Test]
@@ -75,11 +88,12 @@ public class SchemaTests
 	public async Task SharedDefinitions_AreReferenced(string? definition, string property)
 	{
 		JsonNode schema = Load("requirements.schema.json");
-		JsonNode properties = (definition is null ? schema : Find(schema, definition))["properties"] ?? throw new InvalidOperationException(property);
+		JsonNode properties = Find(schema, definition)["properties"] ?? throw new InvalidOperationException(property);
 		string reference = properties[property]?["$ref"]?.GetValue<string>() ?? "";
 
-		await Assert.That(schema["$defs"]?[reference.Replace("#/$defs/", "", StringComparison.Ordinal)] is not null).IsTrue();
-		await Assert.That(reference).StartsWith("#/$defs/");
+		const string prefix = "#/$defs/";
+		await Assert.That(reference).StartsWith(prefix);
+		await Assert.That(schema["$defs"]?[reference[prefix.Length..]]).IsNotNull();
 	}
 
 	[Test]
@@ -87,6 +101,6 @@ public class SchemaTests
 	{
 		JsonNode schema = Find(Load("requirements.schema.json"), "requirement")["properties"]?["level"] ?? throw new InvalidOperationException("level");
 
-		await Assert.That(Describe(schema["enum"]?.AsArray().Select(value => value?.GetValue<string>() ?? "") ?? [])).IsEqualTo(Describe(Checker.Levels));
+		await Assert.That(Strings(schema, "enum")).IsEquivalentTo(Checker.Levels, StringComparer.Ordinal);
 	}
 }

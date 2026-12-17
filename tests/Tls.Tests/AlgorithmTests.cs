@@ -7,7 +7,6 @@ using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -101,7 +100,7 @@ public class AlgorithmTests : DtlsTestBase
 	{
 		List<ushort> offered = [.. FirstClientHello(protocol, PskClientOptions(protocol)).CipherSuites, .. FirstClientHello(protocol, ClientOptions(protocol)).CipherSuites];
 
-		await Assert.That(offered.Where(static id => CipherSuiteInfo.Find(id) is { IsDefault: false }).ToList()).IsEmpty();
+		await Assert.That(offered).DoesNotContain(static id => CipherSuiteInfo.Find(id) is { IsDefault: false });
 		await Assert.That(offered).Contains((ushort)TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256);
 	}
 
@@ -139,7 +138,7 @@ public class AlgorithmTests : DtlsTestBase
 		DtlsClientOptions options = PskClientOptions(protocol);
 		options.PskKey = PskKey.AsMemory(0, keyLength);
 		options.CipherSuites = suites;
-		List<CipherSuiteInfo> offeredSuites = [.. FirstClientHello(protocol, options).CipherSuites.Select(static id => CipherSuiteInfo.Find(id)).OfType<CipherSuiteInfo>()];
+		List<CipherSuiteInfo> offeredSuites = [.. OfferedSuites(protocol, options)];
 		int aes256 = CipherSuiteInfo.All.Count(static suite => suite is { UsesPsk: true, UsesAes256: true });
 
 		// RFC 8442, Section 5: an AES-256 suite needs a PSK of at least 192-bit security; the others go out with any key the context takes.
@@ -245,7 +244,7 @@ public class AlgorithmTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls)]
 	public async Task DefaultClient_ProposesEcdheRsaWithAes128GcmFirstIn12(TestProtocol protocol)
 	{
-		List<CipherSuiteInfo> offered = [.. FirstClientHello(protocol, ClientOptions(protocol)).CipherSuites.Select(static id => CipherSuiteInfo.Find(id)).OfType<CipherSuiteInfo>()];
+		List<CipherSuiteInfo> offered = [.. OfferedSuites(protocol, ClientOptions(protocol))];
 		int first12 = offered.FindIndex(static suite => suite.Protocol is Versions.V12);
 
 		// RFC 9325, Section 4.2.1: clients SHOULD propose TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 first; the 1.3 suites still go before it.
@@ -253,7 +252,7 @@ public class AlgorithmTests : DtlsTestBase
 		await Assert.That(offered.Take(first12)).All(static suite => suite.Protocol is Versions.V13);
 		await Assert.That(offered.Count(static suite => suite.Protocol is Versions.V13)).IsEqualTo(protocol.Versions is AllProtocols ? 4 : 0);
 		IEnumerable<CipherSuiteInfo> others = CipherSuiteInfo.All.Where(static suite => suite is { IsDefault: true, Protocol: Versions.V12, UsesCertificate: true, Id: not TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 });
-		await Assert.That(string.Join(",", offered.Skip(first12 + 1).Select(static suite => suite.Id))).IsEqualTo(string.Join(",", others.Select(static suite => suite.Id)));
+		await Assert.That(offered.Skip(first12 + 1).Select(static suite => suite.Id)).IsSequenceEqualTo(others.Select(static suite => suite.Id));
 	}
 
 	[Test]
@@ -263,14 +262,14 @@ public class AlgorithmTests : DtlsTestBase
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.CipherSuites = [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256];
-		List<ushort> offered = [.. FirstClientHello(protocol, clientOptions).CipherSuites.Where(static id => CipherSuiteInfo.Find(id) is not null)];
+		IEnumerable<TlsCipherSuite> offered = OfferedSuites(protocol, clientOptions).Select(static suite => suite.Id);
 
-		await Assert.That(string.Join(",", offered)).IsEqualTo(string.Join(",", clientOptions.CipherSuites.Select(static id => (ushort)id)));
+		await Assert.That(offered).IsSequenceEqualTo(clientOptions.CipherSuites);
 	}
 
 	[Test]
 	[MatrixDataSource]
-	public async Task DefaultServer_TakesAes256GcmFromADefault12Client([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool rsa)
+	public async Task DefaultServer_TakesAes256GcmFromADefault12Client([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rsa)
 	{
 		using X509Certificate2 certificate = rsa ? TestCertificateFactory.CreateRsaSelfSigned() : TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
@@ -377,7 +376,7 @@ public class AlgorithmTests : DtlsTestBase
 	[Test]
 	[Covers("9846-4.3.11-7")]
 	[MatrixDataSource]
-	public async Task ServerWithACertificateAndAPskKeyResolver_TakesThePskWhenTheResolverReturnsItsKey([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(true, false)] bool known)
+	public async Task ServerWithACertificateAndAPskKeyResolver_TakesThePskWhenTheResolverReturnsItsKey([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool known)
 	{
 		DtlsClientOptions clientOptions = ClientOptionsWithPsk(protocol, pskKeOnly: false);
 		DtlsServerOptions serverOptions = CertificateServerOptionsWithPsk();
@@ -395,14 +394,15 @@ public class AlgorithmTests : DtlsTestBase
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(known ? null : Cert.Thumbprint);
 		// The server's PskIdentity is that of the PSK that authenticated the handshake, and none after the fallback, which no PSK authenticated: the client never proved that it has the PSK of the identity it offered.
 		// The client's is the identity that it is configured with either way.
-		await Assert.That(Convert.ToHexString(peers.Server.Core.PskIdentity.Span)).IsEqualTo(known ? Convert.ToHexString("device-1"u8) : "");
-		await Assert.That(Convert.ToHexString(peers.Client.Core.PskIdentity.Span)).IsEqualTo(Convert.ToHexString("device-1"u8));
+		byte[] identity = "device-1"u8.ToArray();
+		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(known ? identity : []);
+		await Assert.That(peers.Client.Core.PskIdentity).IsSequenceEqualTo(identity);
 		await AssertRoundTripAsync(peers);
 	}
 
 	[Test]
 	[MatrixDataSource]
-	public async Task Server12WithACertificateAndAPsk_TakesTheFirstSuiteOfItsOrderThatTheClientOffers([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool pskFirst)
+	public async Task Server12WithACertificateAndAPsk_TakesTheFirstSuiteOfItsOrderThatTheClientOffers([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool pskFirst)
 	{
 		DtlsServerOptions serverOptions = CertificateServerOptionsWithPsk(protocol.Versions);
 		serverOptions.CipherSuites = pskFirst ? [TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256] : null;
@@ -440,10 +440,10 @@ public class AlgorithmTests : DtlsTestBase
 	[Test]
 	[Covers("4279-2-C1")]
 	[MatrixDataSource]
-	public async Task Client12WithAPsk_OffersOnlyPskSuites([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12, TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(true, false)] bool withPsk)
+	public async Task Client12WithAPsk_OffersOnlyPskSuites([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12, TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool withPsk)
 	{
 		DtlsClientOptions options = withPsk ? ClientOptionsWithPsk(protocol, pskKeOnly: false) : ClientOptions(protocol);
-		List<KeyExchangeKind> offered12 = [.. FirstClientHello(protocol, options).CipherSuites.Select(static id => CipherSuiteInfo.Find(id)).OfType<CipherSuiteInfo>().Where(static suite => suite.Protocol is Versions.V12).Select(static suite => suite.KeyExchange)];
+		List<KeyExchangeKind> offered12 = [.. OfferedSuites(protocol, options).Where(static suite => suite.Protocol is Versions.V12).Select(static suite => suite.KeyExchange)];
 
 		// A 1.2 server selects the suite before learning the PSK identity (RFC 4279, Section 2), so a client with a PSK offers only PSK suites for 1.2 even when it also offers 1.3, and one without a PSK offers only certificate suites.
 		await Assert.That(offered12).IsNotEmpty();
@@ -467,7 +467,7 @@ public class AlgorithmTests : DtlsTestBase
 	[Covers("8422-5.3-4")]
 	[Covers("8422-5.3-5")]
 	[MatrixDataSource]
-	public async Task Certificate_OnACurveThe12ClientDoesNotList_IsNotUsed([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool withP384Certificate)
+	public async Task Certificate_OnACurveThe12ClientDoesNotList_IsNotUsed([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool withP384Certificate)
 	{
 		using ECDsa p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
 		using X509Certificate2 p384Certificate = TestCertificateFactory.CreateEcdsaSelfSigned(p384, "CN=P-384 localhost");
@@ -489,8 +489,8 @@ public class AlgorithmTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task Server12Key_IsRefusedWithIllegalParameterUnlessTheClientListsItsCurve(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
-		[Matrix(false, true)] bool rawPublicKey,
-		[Matrix(false, true)] bool listed)
+		[Matrix] bool rawPublicKey,
+		[Matrix] bool listed)
 	{
 		// The server's key is on P-256, and its ECDHE group is P-384.
 		// The ClientHello lists both curves where the server reads it, so that the server takes the key, and only the client knows whether it listed P-256 itself.
@@ -620,7 +620,7 @@ public class AlgorithmTests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 9257, Section 6.1.2: only an identity that opens as a ticket is taken for a resumption PSK.
-		await Assert.That(peers.Server.Core.PskIdentity).IsEquivalentTo(ticketLike, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(ticketLike);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -769,7 +769,8 @@ public class AlgorithmTests : DtlsTestBase
 		// X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, x25519, secp256r1, x448, secp384r1 and secp521r1.
 		// The DTLS share is the first group that is not a hybrid, which keeps the ClientHello in one datagram; TLS, which no datagram limits, shares the first hybrid too, in the order of supported_groups.
 		await Assert.That(Convert.ToHexString(hello.FindExtension(ExtensionType.SupportedGroups) ?? [])).IsEqualTo("001011EC11EB11ED001D0017001E00180019");
-		await Assert.That(string.Join(",", shares.Select(static share => $"{(TlsKeyExchangeGroup)share.Group}:{share.KeyExchange.Length}"))).IsEqualTo(protocol.IsStream ? "X25519MLKEM768:1216,X25519:32" : "X25519:32");
+		(TlsKeyExchangeGroup, int)[] expected = protocol.IsStream ? [(TlsKeyExchangeGroup.X25519MLKEM768, 1216), (TlsKeyExchangeGroup.X25519, 32)] : [(TlsKeyExchangeGroup.X25519, 32)];
+		await Assert.That(shares.Select(static share => ((TlsKeyExchangeGroup)share.Group, share.KeyExchange.Length))).IsSequenceEqualTo(expected);
 		// In DTLS, the ClientHello is whole in the first record of a single datagram, which TryParse alone takes.
 		await Assert.That(protocol.IsStream || flight is [var datagram] && ClientHelloVerifier.TryParse(datagram) is not null).IsTrue();
 	}
@@ -876,7 +877,8 @@ public class AlgorithmTests : DtlsTestBase
 		List<KeyShareEntry> shares = ExtensionCodec.ParseClientKeyShares(hello.FindExtension(ExtensionType.KeyShare) ?? []);
 
 		// In DTLS the secp521r1 share keeps the first ClientHello small, and the server then asks for the hybrid both sides list; in TLS the hybrid share goes beside it, in the order of supported_groups, and the server takes it at once.
-		await Assert.That(string.Join(",", shares.Select(static share => (TlsKeyExchangeGroup)share.Group))).IsEqualTo(protocol.IsStream ? "SecP384r1MLKEM1024,Secp521r1" : nameof(TlsKeyExchangeGroup.Secp521r1));
+		TlsKeyExchangeGroup[] expected = protocol.IsStream ? [TlsKeyExchangeGroup.SecP384r1MLKEM1024, TlsKeyExchangeGroup.Secp521r1] : [TlsKeyExchangeGroup.Secp521r1];
+		await Assert.That(shares.Select(static share => (TlsKeyExchangeGroup)share.Group)).IsSequenceEqualTo(expected);
 		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.SecP384r1MLKEM1024);
 		await AssertRoundTripAsync(peers);
 	}
@@ -904,7 +906,7 @@ public class AlgorithmTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task Version12ClientHello_WithoutSupportedGroups_GetsSecp256r1AndAnyCertificateCurve(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
-		[Matrix(false, true)] bool serverHasSecp256r1)
+		[Matrix] bool serverHasSecp256r1)
 	{
 		// The server's certificate is on P-384, and its first group is secp384r1.
 		using ECDsa p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
@@ -966,6 +968,11 @@ public class AlgorithmTests : DtlsTestBase
 		await Assert.That(() => ProtocolPeers.CreateClientConfiguration(protocol, clientHybridsWith12)).Throws<ArgumentException>();
 		using TlsConfigurationBase hybridsOnlyConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, hybridsOnly);
 		using TlsConfigurationBase x25519Configuration = ProtocolPeers.CreateServerConfiguration(protocol, x25519With12);
+	}
+
+	private static IEnumerable<CipherSuiteInfo> OfferedSuites(TestProtocol protocol, DtlsClientOptions options)
+	{
+		return FirstClientHello(protocol, options).CipherSuites.Select(CipherSuiteInfo.Find).OfType<CipherSuiteInfo>();
 	}
 
 	/// <summary>Reads the extensions of an EncryptedExtensions body.</summary>

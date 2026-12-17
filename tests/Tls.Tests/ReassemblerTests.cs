@@ -148,7 +148,7 @@ public class ReassemblerTests
 		reassembler.AddRecord(Fragment(HandshakeType.EncryptedExtensions, 1, [5, 6, 7, 8]), 2);
 
 		await Assert.That(buffered).IsEqualTo(0);
-		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? message) ? (message.Epoch, Convert.ToHexString(message.Body)) : default).IsEqualTo((2UL, "05060708"));
+		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? message) && message is { Epoch: 2, Body: [5, 6, 7, 8] }).IsTrue();
 	}
 
 	[Test]
@@ -168,7 +168,7 @@ public class ReassemblerTests
 
 		await Assert.That(answer.Acknowledgeable).IsTrue();
 		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? hello) ? hello.Type : default).IsEqualTo(HandshakeType.ServerHello);
-		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? next) ? (next.Type, Convert.ToHexString(next.Body)) : default).IsEqualTo((HandshakeType.Certificate, "010203"));
+		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? next) && next is { Type: HandshakeType.Certificate, Body: [1, 2, 3] }).IsTrue();
 	}
 
 	[Test]
@@ -185,7 +185,7 @@ public class ReassemblerTests
 
 		await Assert.That(other.Acknowledgeable).IsFalse();
 		await Assert.That(reassembler.TryDequeue(out _)).IsTrue();
-		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? next) ? (next.Type, Convert.ToHexString(next.Body)) : default).IsEqualTo((HandshakeType.Certificate, "01020304"));
+		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? next) && next is { Type: HandshakeType.Certificate, Body: [1, 2, 3, 4] }).IsTrue();
 	}
 
 	[Test]
@@ -348,7 +348,7 @@ public class ReassemblerTests
 		reassembler.AddRecord(Fragment(HandshakeType.Certificate, 0, [3, 4, 5, 6], length: 8, offset: 2), 2);
 		reassembler.AddRecord(Fragment(HandshakeType.Certificate, 0, [6, 7, 8], length: 8, offset: 5), 2);
 
-		await Assert.That(Convert.ToHexString(reassembler.TryDequeue(out HandshakeMessage? message) ? message.Body : [])).IsEqualTo("0102030405060708");
+		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? message) && message.Body is [1, 2, 3, 4, 5, 6, 7, 8]).IsTrue();
 	}
 
 	[Test]
@@ -410,7 +410,7 @@ public class ReassemblerTests
 		await Assert.That(changed.Acknowledgeable).IsFalse();
 		await Assert.That(rest.Acknowledgeable).IsTrue();
 		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? message)).IsTrue();
-		await Assert.That(Convert.ToHexString(message?.Body ?? [])).IsEqualTo("010203040506");
+		await Assert.That(message?.Body ?? []).IsSequenceEqualTo((byte[])[1, 2, 3, 4, 5, 6]);
 		await Assert.That(message?.Provisional).IsFalse();
 	}
 
@@ -435,7 +435,7 @@ public class ReassemblerTests
 		await Assert.That(wholeBefore).IsFalse();
 		await Assert.That(replaced.Acknowledgeable).IsTrue();
 		await Assert.That(reassembler.TryPeek(out HandshakeMessage? message)).IsTrue();
-		await Assert.That(Convert.ToHexString(message?.Body ?? [])).IsEqualTo("010203040506");
+		await Assert.That(message?.Body ?? []).IsSequenceEqualTo((byte[])[1, 2, 3, 4, 5, 6]);
 		await Assert.That(message?.Provisional).IsTrue();
 	}
 
@@ -462,7 +462,7 @@ public class ReassemblerTests
 		await Assert.That(afterDrop).IsEqualTo(4);
 		await Assert.That(taken).IsTrue();
 		await Assert.That(second?.Provisional).IsFalse();
-		await Assert.That(Convert.ToHexString(second?.Body ?? [])).IsEqualTo("040506");
+		await Assert.That(second?.Body ?? []).IsSequenceEqualTo((byte[])[4, 5, 6]);
 		await Assert.That(reassembler.NextSequence).IsEqualTo(5);
 		await Assert.That(reassembler.BufferedBytes).IsEqualTo(0);
 	}
@@ -529,28 +529,20 @@ public class ReassemblerTests
 		byte[] body = Body(size);
 		Reassembler reassembler = new(size);
 		// One byte in every two, which leaves a gap after each, as a forger would send them to make the most of what it sends.
-		List<byte[]> sparse = Records(HandshakeType.Certificate, 0, body, Enumerable.Range(0, size / 2).Select(index => (index * 2, 1)));
+		List<byte[]> sparse = SparseRecords(0, body);
 		List<byte[]> repeated = Records(HandshakeType.Certificate, 0, body, Chop(size, 1000));
 		// The first run on a thread may load types and compile code, which allocates too, so the measured run is a second one.
-		Reassembler warmUp = new(size);
-		foreach (byte[] record in sparse)
-		{
-			warmUp.AddRecord(record, 2);
-		}
+		AddRecords(new Reassembler(size), sparse, 2);
 
 		long before = GC.GetAllocatedBytesForCurrentThread();
-		foreach (byte[] record in sparse)
-		{
-			reassembler.AddRecord(record, 2);
-		}
-
+		AddRecords(reassembler, sparse, 2);
 		long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-		bool repeatedAcknowledgeable = repeated.Aggregate(true, (all, record) => reassembler.AddRecord(record, 2).Acknowledgeable && all);
+		int dropped = AddRecords(reassembler, repeated, 2);
 
 		// RFC 9147, Section 11: half the bytes, one at a time, must not take more memory than the whole message; RFC 9147, Section 5.5: the fragments of the next expected message are kept, so the repeated message completes it.
 		await Assert.That(allocated).IsLessThan(Reassembler.MemoryFor(size) * 9L / 8 + AllocationMeasurement.CollectionSlack);
 		await Assert.That(reassembler.BufferedBytes).IsEqualTo(Reassembler.MemoryFor(size));
-		await Assert.That(repeatedAcknowledgeable).IsTrue();
+		await Assert.That(dropped).IsEqualTo(0);
 		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? message) && message.Body.AsSpan().SequenceEqual(body)).IsTrue();
 	}
 
@@ -565,17 +557,16 @@ public class ReassemblerTests
 		List<byte[]> forged = [];
 		for (ushort sequence = 1; sequence <= 3; ++sequence)
 		{
-			forged.AddRange(Records(HandshakeType.Certificate, sequence, body, Enumerable.Range(0, size / 2).Select(index => (index * 2, 1))));
+			forged.AddRange(SparseRecords(sequence, body));
 		}
 
 		// The first run on a thread may load types and compile code, which allocates too, so the measured run is a second one.
-		Reassembler warmUp = new(size);
-		_ = forged.Count(record => !warmUp.AddRecord(record, 0).Acknowledgeable);
+		AddRecords(new Reassembler(size), forged, 0);
 
 		long before = GC.GetAllocatedBytesForCurrentThread();
-		int dropped = forged.Count(record => !reassembler.AddRecord(record, 0).Acknowledgeable);
+		int dropped = AddRecords(reassembler, forged, 0);
 		long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-		bool nextAcknowledgeable = Records(HandshakeType.ServerHello, 0, body, [(0, size)]).Aggregate(true, (all, record) => reassembler.AddRecord(record, 0).Acknowledgeable && all);
+		bool nextAcknowledgeable = reassembler.AddRecord(Fragment(HandshakeType.ServerHello, 0, body), 0).Acknowledgeable;
 
 		// RFC 9147, Section 11: the later messages share the memory of one message of the largest size; RFC 9147, Section 7: what is not buffered is not acknowledged; RFC 9147, Section 5.5: the next expected message still has its room.
 		await Assert.That(allocated).IsLessThan(Reassembler.MemoryFor(size) * 9L / 8 + AllocationMeasurement.CollectionSlack);
@@ -594,11 +585,11 @@ public class ReassemblerTests
 		// The record of the next message is lost, and the later one arrives in fragments for a small MTU that do not line up with the chunks.
 		List<byte[]> later = Records(HandshakeType.Certificate, 1, body, Chop(size, 500), fragmentsPerRecord: 1);
 
-		bool laterAcknowledgeable = later.Aggregate(true, (all, record) => reassembler.AddRecord(record, 2).Acknowledgeable && all);
+		int dropped = AddRecords(reassembler, later, 2);
 		reassembler.AddRecord(Fragment(HandshakeType.EncryptedExtensions, 0, new byte[100]), 2);
 
 		// RFC 9147, Section 5.2: a message of any size up to the limit is queued until the ones before it arrive.
-		await Assert.That(laterAcknowledgeable).IsTrue();
+		await Assert.That(dropped).IsEqualTo(0);
 		await Assert.That(reassembler.TryDequeue(out _)).IsTrue();
 		await Assert.That(reassembler.TryDequeue(out HandshakeMessage? message) && message.Body.AsSpan().SequenceEqual(body)).IsTrue();
 	}
@@ -632,7 +623,11 @@ public class ReassemblerTests
 		// RFC 9147, Section 5.5: overlapping fragment ranges, in any order, make up each message.
 		await Assert.That(acknowledgeable).IsTrue();
 		await Assert.That(messages).Count().IsEqualTo(bodies.Length);
-		await Assert.That(string.Join(",", messages.Select(message => Convert.ToHexString(message.Body)))).IsEqualTo(string.Join(",", bodies.Select(Convert.ToHexString)));
+		for (int index = 0; index < bodies.Length; ++index)
+		{
+			await Assert.That(messages[index].Body).IsSequenceEqualTo(bodies[index]);
+		}
+
 		await Assert.That(reassembler.BufferedBytes).IsEqualTo(0);
 	}
 
@@ -666,6 +661,25 @@ public class ReassemblerTests
 		return body;
 	}
 
+	private static int AddRecords(Reassembler reassembler, List<byte[]> records, ulong epoch)
+	{
+		int dropped = 0;
+		foreach (byte[] record in records)
+		{
+			if (!reassembler.AddRecord(record, epoch).Acknowledgeable)
+			{
+				++dropped;
+			}
+		}
+
+		return dropped;
+	}
+
+	private static List<byte[]> SparseRecords(ushort sequence, byte[] body)
+	{
+		return Records(HandshakeType.Certificate, sequence, body, Enumerable.Range(0, body.Length / 2).Select(static index => (index * 2, 1)));
+	}
+
 	private static IEnumerable<(int Offset, int Count)> Chop(int length, int size)
 	{
 		for (int offset = 0; offset < length; offset += size)
@@ -677,14 +691,29 @@ public class ReassemblerTests
 	/// <summary>Records of the given fragments of a message, up to <paramref name="fragmentsPerRecord" /> fragments each.</summary>
 	private static List<byte[]> Records(HandshakeType type, ushort sequence, byte[] body, IEnumerable<(int Offset, int Count)> fragments, int fragmentsPerRecord = 1000)
 	{
-		return [.. fragments.Chunk(fragmentsPerRecord).Select(chunk => chunk.SelectMany(fragment => Fragment(type, sequence, body[fragment.Offset..(fragment.Offset + fragment.Count)], body.Length, fragment.Offset)).ToArray())];
+		List<byte[]> records = [];
+		foreach ((int Offset, int Count)[] chunk in fragments.Chunk(fragmentsPerRecord))
+		{
+			byte[] record = new byte[chunk.Sum(static part => HandshakeMessage.HeaderSize + part.Count)];
+			Span<byte> remaining = record;
+			foreach ((int offset, int count) in chunk)
+			{
+				HandshakeMessage.WriteHeader(remaining, type, body.Length, sequence, offset, count);
+				body.AsSpan(offset, count).CopyTo(remaining.Slice(HandshakeMessage.HeaderSize));
+				remaining = remaining.Slice(HandshakeMessage.HeaderSize + count);
+			}
+
+			records.Add(record);
+		}
+
+		return records;
 	}
 
-	private static byte[] Fragment(HandshakeType type, ushort sequence, byte[] body, int? length = null, int offset = 0)
+	private static byte[] Fragment(HandshakeType type, ushort sequence, ReadOnlySpan<byte> body, int? length = null, int offset = 0)
 	{
 		byte[] record = new byte[HandshakeMessage.HeaderSize + body.Length];
 		HandshakeMessage.WriteHeader(record, type, length ?? body.Length, sequence, offset, body.Length);
-		body.CopyTo(record, HandshakeMessage.HeaderSize);
+		body.CopyTo(record.AsSpan(HandshakeMessage.HeaderSize));
 		return record;
 	}
 }

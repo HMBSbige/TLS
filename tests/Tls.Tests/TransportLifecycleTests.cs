@@ -13,7 +13,6 @@ using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -115,11 +114,11 @@ public class TransportLifecycleTests : DtlsTestBase
 
 			// RFC 5246, Section 6.2.1: records reach the network in the order the record layer protected them.
 			// The connection may send the queued record again as a retransmission, but not ahead of its first copy.
-			byte[][] sent = recorder.Sent.AsSpan(before).ToArray();
-			int ping = Array.FindIndex(sent, static datagram => datagram[0] == (byte)ContentType.ApplicationData);
-			await Assert.That(ping).IsGreaterThan(0);
-			await Assert.That(sent[0][0]).IsEqualTo((byte)ContentType.Handshake);
-			await Assert.That(ReadSequence12(sent[0])).IsLessThan(ReadSequence12(sent[ping]));
+			byte[][] sent = recorder.Sent;
+			int ping = Array.FindIndex(sent, before, static datagram => datagram[0] == (byte)ContentType.ApplicationData);
+			await Assert.That(ping).IsGreaterThan(before);
+			await Assert.That(sent[before][0]).IsEqualTo((byte)ContentType.Handshake);
+			await Assert.That(ReadSequence12(sent[before])).IsLessThan(ReadSequence12(sent[ping]));
 		}
 	}
 
@@ -149,8 +148,8 @@ public class TransportLifecycleTests : DtlsTestBase
 			expected.Add(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false));
 		}
 
-		await Assert.That(Describe(received)).IsEqualTo(Describe(expected));
-		await Assert.That(Describe(sent)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]));
+		await Assert.That(received).IsSequenceEqualTo(expected);
+		await Assert.That(sent).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]);
 	}
 
 	[Test]
@@ -202,7 +201,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		TlsStream? stream = transports.Client.Tls;
 		Exception? error = blocking && stream is not null
 			? await ProtocolTransports.CaptureAsync(Task.Run(() => stream.Write(data), cancellationToken))
-			: await ProtocolTransports.CaptureAsync(transports.Client.SendAsync(data, cancellationToken).AsTask());
+			: await ProtocolTransports.CaptureAsync(transports.Client.SendAsync(data, cancellationToken));
 		List<TlsAlert> sentBeforeTheWriteReturned = [.. sent];
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		int received = 0;
@@ -216,7 +215,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// RFC 9846, Section 5.5: the keys end the connection at their limit with close_notify in their last record.
 		// The write that meets the limit queues it before it throws, after the records that it protected before, whose numbers come first, which raises AlertSent before the write returns; the server then reads the end of the data without the client's next read or disposing.
 		await Assert.That((error as TlsException)?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
-		await Assert.That(Describe(sentBeforeTheWriteReturned)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]));
+		await Assert.That(sentBeforeTheWriteReturned).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]);
 		await Assert.That(received).IsEqualTo(data.Length - 1);
 	}
 
@@ -233,17 +232,17 @@ public class TransportLifecycleTests : DtlsTestBase
 		transports.Client.AlertSent += (_, alert) => sent.Enqueue(alert);
 		// The client's first read takes the tickets that the server sent after the handshake, whose time of receipt it reads from its clock.
 		time.Fails = true;
-		Exception? failure = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? failure = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		time.Fails = false;
 		TlsAlert[] raised = [.. sent];
-		Exception? writing = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
-		Exception? reading = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? writing = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token));
+		Exception? reading = await ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
 		Exception? shuttingDown = await ProtocolTransports.CaptureAsync(transports.Client.ShutdownAsync(timeout.Token));
-		Exception? atServer = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? atServer = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token));
 
 		// RFC 9846, Section 6.2: the engine, which the clock left halfway through the records, fails with internal_error, whose alert it raises before the read throws what the clock threw, as it is, which the writes, the reads and the shutdown after it throw too.
 		await Assert.That(failure).IsTypeOf<ClockFailure>();
-		await Assert.That(Describe(raised)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.InternalError, false)]));
+		await Assert.That(raised).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.InternalError, false)]);
 		await Assert.That(writing).IsSameReferenceAs(failure);
 		await Assert.That(reading).IsSameReferenceAs(failure);
 		await Assert.That(shuttingDown).IsSameReferenceAs(failure);
@@ -264,14 +263,14 @@ public class TransportLifecycleTests : DtlsTestBase
 		// The write reads the clock of the client's engine to size its first record, before anything of it is sealed, and nothing else reads it before.
 		ClockFailure failure = new();
 		time.BeforeNextReading = () => throw failure;
-		Exception? writing = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("data"u8.ToArray(), timeout.Token).AsTask());
+		Exception? writing = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("data"u8.ToArray(), timeout.Token));
 		TlsAlert[] raised = [.. sent];
-		Exception? next = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
-		Exception? atServer = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? next = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("after"u8.ToArray(), timeout.Token));
+		Exception? atServer = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token));
 
 		// RFC 9846, Section 6.2: what the clock throws as the stream or the pipe reads it for itself fails the session with internal_error, as within a call of the engine's, whose alert it raises before the write throws it as it is, as the session's failure, which the write after it throws too.
 		await Assert.That(writing).IsSameReferenceAs(failure);
-		await Assert.That(Describe(raised)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.InternalError, false)]));
+		await Assert.That(raised).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Fatal, TlsAlertDescription.InternalError, false)]);
 		await Assert.That(next).IsSameReferenceAs(failure);
 		await Assert.That((atServer as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 	}
@@ -291,7 +290,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			caller.Cancel();
 			throw stopped;
 		};
-		Exception? writing = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("data"u8.ToArray(), caller.Token).AsTask());
+		Exception? writing = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("data"u8.ToArray(), caller.Token));
 		Exception? failure = null;
 		transports.Client.WithCore(core => failure = core.Failure);
 
@@ -314,8 +313,8 @@ public class TransportLifecycleTests : DtlsTestBase
 		await using DtlsTransport client = new(clientInner, clientContext, new DtlsEngineOptions { TimeProvider = time });
 		await using DtlsTransport server = new(new RecordingTransport(serverInner) { Sending = () => time.FailsToSetTimers = true }, serverContext);
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
-		Task<Exception?> atServer = ProtocolTransports.CaptureAsync(server.HandshakeAsync(timeout.Token).AsTask());
-		Exception? atClient = await ProtocolTransports.CaptureAsync(client.HandshakeAsync(timeout.Token).AsTask());
+		Task<Exception?> atServer = ProtocolTransports.CaptureAsync(server.HandshakeAsync(timeout.Token));
+		Exception? atClient = await ProtocolTransports.CaptureAsync(client.HandshakeAsync(timeout.Token));
 		Exception? serverFailure = await atServer;
 
 		// RFC 9846, Section 6.2: what the clock throws as the transport arms its timer fails the session with internal_error, as within a call of the engine's, whose alert goes out, and the handshake throws it as it is.
@@ -337,9 +336,9 @@ public class TransportLifecycleTests : DtlsTestBase
 		await Task.WhenAll(client.HandshakeAsync(timeout.Token).AsTask(), server.HandshakeAsync(timeout.Token).AsTask());
 
 		// The client asks for spare connection IDs once its handshake completed, which the server's inbound pump answers with connection IDs of the generator's.
-		Exception? atServer = await ProtocolTransports.CaptureAsync(server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
-		Exception? sending = await ProtocolTransports.CaptureAsync(server.SendAsync("after"u8.ToArray(), timeout.Token).AsTask());
-		Exception? atClient = await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? atServer = await ProtocolTransports.CaptureAsync(server.ReceiveAsync(new byte[16], timeout.Token));
+		Exception? sending = await ProtocolTransports.CaptureAsync(server.SendAsync("after"u8.ToArray(), timeout.Token));
+		Exception? atClient = await ProtocolTransports.CaptureAsync(client.ReceiveAsync(new byte[16], timeout.Token));
 
 		// RFC 9846, Section 6.2: the engine fails with internal_error for what the generator threw as it handled the request, whose alert reaches the client, as for any failure of the session, and ReceiveAsync and the sends throw the generator's exception as it is.
 		await Assert.That(atServer).IsSameReferenceAs(failure);
@@ -355,7 +354,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	public async Task Disposing_AfterAShutdown_LeavesTheStreamHoldingNoBuffer(TestProtocol protocol, bool blocking, CancellationToken cancellationToken)
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
-		TlsStream stream = transports.Client.Tls ?? throw new InvalidOperationException("No TlsStream.");
+		TlsStream stream = transports.Client.GetConnection<TlsStream>();
 		await stream.ShutdownAsync(cancellationToken);
 
 		if (blocking)
@@ -473,7 +472,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// RFC 9846, Section 6.1: the peer's close_notify closes only its write side.
 		// The write that brings the server's keys to half their limit sends a KeyUpdate after its record (RFC 9325, Section 4.4), whose new keys the next write takes, and the client, which closed its write side alone, reads both.
 		await Assert.That(end).IsEqualTo(-1);
-		await Assert.That(received.ToArray()).IsEquivalentTo("reaches half, new keys"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo("reaches half, new keys"u8.ToArray());
 		await Assert.That(serverEpoch).IsEqualTo(4UL);
 		await Assert.That(clientEpoch).IsEqualTo(4UL);
 	}
@@ -522,7 +521,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// RFC 9846, Section 6: the data has ended all the same.
 		// A blocking read of a whole record decrypts into the caller's buffer, by a path of its own.
 		int received = blocking
-			? await Task.Run(() => (transports.Server.Tls ?? throw new InvalidOperationException("No TlsStream.")).Read(new byte[TlsEngine.MaxPlaintextRecordSize]), timeout.Token).WaitAsync(timeout.Token)
+			? await Task.Run(() => transports.Server.GetConnection<TlsStream>().Read(new byte[TlsEngine.MaxPlaintextRecordSize]), timeout.Token).WaitAsync(timeout.Token)
 			: await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
 		await Assert.That(received).IsEqualTo(blocking ? 0 : -1);
 	}
@@ -542,7 +541,7 @@ public class TransportLifecycleTests : DtlsTestBase
 
 		// A send that fails, as over a connection that the peer reset, which may leave part of a record behind, after which close_notify would not make sense to the peer.
 		transports.Client.FailSends();
-		Exception? sendError = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync(new byte[100], timeout.Token).AsTask()).WaitAsync(timeout.Token);
+		Exception? sendError = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync(new byte[100], timeout.Token)).WaitAsync(timeout.Token);
 		int sentBefore = transports.Client.Sent.Length;
 		Exception? shutdownError = await ProtocolTransports.CaptureAsync(transports.Client.ShutdownAsync(timeout.Token)).WaitAsync(timeout.Token);
 		int sentAfter = transports.Client.Sent.Length;
@@ -679,7 +678,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		IOException failure = new("The peer reset the connection.");
 		transports.Server.CutNextSend(_ => failure);
-		Exception? send = await ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[32], timeout.Token).AsTask());
+		Exception? send = await ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[32], timeout.Token));
 		int before = transports.Server.Sent.Length;
 
 		// A CertificateRequest following a partial record would corrupt the client's record stream.
@@ -704,7 +703,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	/// <summary>Sends <paramref name="data" /> as the application does: with a blocking write of the TlsStream when <paramref name="blocking" />.</summary>
 	private static Task SendAsync(ProtocolTransport transport, byte[] data, bool blocking, CancellationToken cancellationToken)
 	{
-		return blocking ? Task.Run(() => (transport.Tls ?? throw new InvalidOperationException("No TlsStream.")).Write(data), cancellationToken) : transport.SendAsync(data, cancellationToken).AsTask();
+		return blocking ? Task.Run(() => transport.GetConnection<TlsStream>().Write(data), cancellationToken) : transport.SendAsync(data, cancellationToken).AsTask();
 	}
 
 	[Test]
@@ -737,7 +736,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		await stopWrite.CancelAsync();
 		await ProtocolTransports.CaptureAsync(write);
 
-		await Assert.That(received).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo("ping"u8.ToArray());
 		await Assert.That(answerQueued).IsTrue();
 	}
 
@@ -751,7 +750,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		using CancellationTokenSource stop = Within(TimeSpan.FromSeconds(20), cancellationToken);
 		// The client reads nothing: the server's sends never complete, and one of them holds the write gate.
 		transports.Server.HangSends();
-		Task<Exception?> sending = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[1], stop.Token).AsTask());
+		Task<Exception?> sending = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[1], stop.Token));
 		const int requests = 1000;
 		Task reading = Task.Run(async () =>
 		{
@@ -795,7 +794,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		using CancellationTokenSource stop = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		// The client reads nothing: the server's sends never complete, and one of them holds the write gate.
 		transports.Server.HangSends();
-		Task<Exception?> sending = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[1], stop.Token).AsTask());
+		Task<Exception?> sending = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[1], stop.Token));
 		Task<int> reading = transports.Server.ReceiveAsync(new byte[16], stop.Token).AsTask();
 		try
 		{
@@ -1690,7 +1689,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.Complete);
 		TlsException? error = await Assert.That(() => peers.DeliverTo(peers.Server, [closure.AsSpan(0, written).ToArray()])).Throws<TlsException>();
 		await Assert.That(error?.Alert).IsEqualTo(TlsAlertDescription.CloseNotify);
-		await Assert.That(Describe((peers.Server.DequeueAlerts() ?? []).Where(static alert => alert.IsReceived))).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.UserCanceled, true), new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, true)]));
+		await Assert.That((peers.Server.DequeueAlerts() ?? []).Where(static alert => alert.IsReceived)).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.UserCanceled, true), new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, true)]);
 		await Assert.That(() => peers.Client.Handshake([], out _)).Throws<InvalidOperationException>();
 		await Assert.That(peers.Client.Shutdown(closure, out written)).IsEqualTo(TlsEngineStatus.Closed);
 		await Assert.That(peers.Client.HasPendingOutput).IsFalse();
@@ -1740,7 +1739,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// The send of the ClientHello, which the session handed out, ends with the caller's cancellation before the datagram went out.
 		failing.FailNextSend(new OperationCanceledException(caller.Token), caller.Cancel);
 
-		Exception? error = await ProtocolTransports.CaptureAsync(client.HandshakeAsync(caller.Token).AsTask());
+		Exception? error = await ProtocolTransports.CaptureAsync(client.HandshakeAsync(caller.Token));
 
 		// No datagram of the client's went out, so the server has not heard of it: the handshake ends with no alert, rather than with user_canceled and close_notify as the client's first records.
 		await Assert.That(error is OperationCanceledException canceled && canceled.CancellationToken == caller.Token).IsTrue();
@@ -1786,7 +1785,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			// RFC 9846, Section 6.1: the server learns of it from user_canceled and close_notify at once, rather than at its 30-second deadline in DTLS, or never in TLS, which has none.
 			await Assert.That(clientError?.GetType()).IsEqualTo(givingUp is GivingUp.Cancel ? typeof(OperationCanceledException) : typeof(ObjectDisposedException));
 			await Assert.That((serverError as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.CloseNotify);
-			await Assert.That(Describe(received)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.UserCanceled, true), new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, true)]));
+			await Assert.That(received).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.UserCanceled, true), new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, true)]);
 		}
 		finally
 		{
@@ -1906,7 +1905,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		{
 			GivingUp.Cancel => handshakeToken.CancelAsync(),
 			GivingUp.DisposeAsync => transport.DisposeAsync().AsTask(),
-			_ => Task.Run(() => (transport.Tls ?? throw new InvalidOperationException("No TlsStream.")).Dispose())
+			_ => Task.Run(() => transport.GetConnection<TlsStream>().Dispose())
 		};
 	}
 
@@ -1982,7 +1981,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			}
 		}
 
-		await (givingUp is GivingUp.DisposeAsync ? transports.Server.DisposeAsync().AsTask() : Task.Run(() => (transports.Server.Tls ?? throw new InvalidOperationException("No TlsStream.")).Dispose(), cancellationToken)).WaitAsync(timeout.Token);
+		await (givingUp is GivingUp.DisposeAsync ? transports.Server.DisposeAsync().AsTask() : Task.Run(() => transports.Server.GetConnection<TlsStream>().Dispose(), cancellationToken)).WaitAsync(timeout.Token);
 		Exception? error = await negotiation.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
 		// A TLS client that reads only now answers the request, and then reads the server's close_notify.
 		int end = await (clientEnd ?? transports.Client.ReceiveAsync(new byte[16], timeout.Token).AsTask()).WaitAsync(timeout.Token);
@@ -1990,7 +1989,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// Disposing stops the negotiation where it waits, for the client's answer, which no read of a stream left open would otherwise stop, or for the validator, whose token is canceled; it reports the disposing of the transport or the stream, rather than of a gate that an operation in progress still held, and disposing sends its one close_notify (RFC 9846, Section 6.1), which the client reads as the end of the data.
 		await Assert.That(error?.GetType()).IsEqualTo(typeof(ObjectDisposedException));
 		await Assert.That((error as ObjectDisposedException)?.ObjectName).IsEqualTo((protocol.IsPipe ? typeof(TlsPipe) : protocol.IsStream ? typeof(TlsStream) : typeof(DtlsTransport)).FullName);
-		await Assert.That(Describe(sent)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]));
+		await Assert.That(sent).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]);
 		await Assert.That(end).IsEqualTo(-1);
 		if (duringValidation)
 		{
@@ -2073,7 +2072,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	public async Task TlsStreamOperationDisposed_ThrowsObjectDisposedExceptionForTheStream(bool write, GivingUp givingUp, bool leaveInnerStreamOpen, CancellationToken cancellationToken)
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.Tls13, ClientOptions(TestProtocol.Tls13), ServerOptions(), cancellationToken, leaveInnerStreamsOpen: leaveInnerStreamOpen);
-		TlsStream server = transports.Server.Tls ?? throw new InvalidOperationException("No TlsStream.");
+		TlsStream server = transports.Server.GetConnection<TlsStream>();
 		Task operation;
 		if (write)
 		{
@@ -2107,7 +2106,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		Task<int> receiving = transports.Server.ReceiveAsync(new byte[16], cancellationToken).AsTask();
 		await transports.Server.DisposeAsync();
 		Exception? ended = await ProtocolTransports.CaptureAsync(receiving).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-		Exception? after = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], cancellationToken).AsTask());
+		Exception? after = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], cancellationToken));
 		string? name = (protocol.IsPipe ? typeof(TlsPipe) : protocol.IsStream ? typeof(TlsStream) : typeof(DtlsTransport)).FullName;
 
 		// Both name the type in full, as ObjectDisposedException.ThrowIf does, rather than the one by its full name and the other by its name alone.
@@ -2128,7 +2127,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		ProtocolTransport server = transports.Server;
-		Task<string>? whileDisposing = null;
+		Task<Exception?[]>? whileDisposing = null;
 		// The close_notify that disposing sends is observed once disposing began, before the session is released; the calls run outside the lock that the observer runs under.
 		server.AlertSent += (_, alert) =>
 		{
@@ -2138,56 +2137,24 @@ public class TransportLifecycleTests : DtlsTestBase
 			}
 		};
 		await server.DisposeAsync();
-		string? calledWhileDisposing = whileDisposing is null ? null : await whileDisposing;
-		string afterDisposing = CallsOnTheSession(server);
+		Exception?[] calledWhileDisposing = await (whileDisposing ?? throw new InvalidOperationException("No close_notify was sent."));
+		Exception?[] afterDisposing = CallsOnTheSession(server);
 		string? name = (protocol.IsPipe ? typeof(TlsPipe) : protocol.IsStream ? typeof(TlsStream) : typeof(DtlsTransport)).FullName;
-		string expected = string.Join(", ", Enumerable.Repeat(name, 3));
 
 		// The exporter throws an ObjectDisposedException for the transport from the start of disposing, rather than export from the session until it is released, and throw one for the engine after.
-		await Assert.That(calledWhileDisposing).IsEqualTo(expected);
-		await Assert.That(afterDisposing).IsEqualTo(expected);
+		await Assert.That(calledWhileDisposing).All(error => error is ObjectDisposedException disposed && disposed.ObjectName == name);
+		await Assert.That(afterDisposing).All(error => error is ObjectDisposedException disposed && disposed.ObjectName == name);
 
-		static string CallsOnTheSession(ProtocolTransport transport)
+		static Exception?[] CallsOnTheSession(ProtocolTransport transport)
 		{
 			byte[] destination = new byte[16];
-			return Outcomes(
-				() => Call(() => transport.ExportKeyingMaterial("EXPERIMENTAL test"u8, destination.AsSpan(0, 16))),
-				() => Call(() => transport.ExportKeyingMaterial("EXPERIMENTAL test"u8, "context"u8, destination.AsSpan(0, 16))),
-				() => Call(transport.CompleteKeyingMaterialExport));
+			return
+			[
+				ProtocolTransports.Capture(() => transport.ExportKeyingMaterial("EXPERIMENTAL test"u8, destination)),
+				ProtocolTransports.Capture(() => transport.ExportKeyingMaterial("EXPERIMENTAL test"u8, "context"u8, destination)),
+				ProtocolTransports.Capture(transport.CompleteKeyingMaterialExport)
+			];
 		}
-	}
-
-	/// <summary>
-	/// How each call ended, in order: the name of the object of the <see cref="ObjectDisposedException" /> that it threw, the type of another exception, or "returned".
-	/// </summary>
-	private static string Outcomes(params ReadOnlySpan<Func<object?>> calls)
-	{
-		List<string?> outcomes = [];
-		foreach (Func<object?> call in calls)
-		{
-			try
-			{
-				_ = call();
-				outcomes.Add("returned");
-			}
-			catch (ObjectDisposedException exception)
-			{
-				outcomes.Add(exception.ObjectName);
-			}
-			catch (Exception exception)
-			{
-				outcomes.Add(exception.GetType().Name);
-			}
-		}
-
-		return string.Join(", ", outcomes);
-	}
-
-	/// <summary>Runs <paramref name="action" /> as a call that returns nothing, for <see cref="Outcomes" />.</summary>
-	private static object? Call(Action action)
-	{
-		action();
-		return null;
 	}
 
 	[Test]
@@ -2324,7 +2291,7 @@ public class TransportLifecycleTests : DtlsTestBase
 
 		// What follows the Finished in its datagram belongs to the inbound pump, which ends the data at the close_notify and, in DTLS 1.2, answers it with its own (RFC 5246, Section 7.2.1).
 		await Assert.That(end).IsEqualTo(-1);
-		await Assert.That(Describe(received)).IsEqualTo(Describe([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, true)]));
+		await Assert.That(received).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, true)]);
 	}
 
 	[Test]
@@ -2638,7 +2605,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			// The failed transport stopped reading at DisposeAsync, so the datagram waits for the caller.
 			byte[] buffer = new byte[DatagramPath.MaxDatagramSize];
 			int length = await serverInner.ReceiveAsync(buffer, cancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
-			await Assert.That(buffer.AsSpan(0, length).SequenceEqual(offending[0])).IsTrue();
+			await Assert.That(buffer.AsMemory(0, length)).IsSequenceEqualTo(offending[0]);
 		}
 	}
 
@@ -2662,13 +2629,13 @@ public class TransportLifecycleTests : DtlsTestBase
 		await connection.WaitUntilAsync(() => connection.Inner.Sent > sentBefore, "The server sent no request for another spare.", timeout.Token);
 		byte[] after = [];
 		server.WithSession(session => after = session.PeerConnectionId.ToArray());
-		List<string> ids = [.. connection.Inner.Datagrams.Skip(sentBefore).Select(datagram => DtlsEngine.TryGetConnectionId(datagram, after.Length, out ReadOnlySpan<byte> id) ? Convert.ToHexString(id) : "")];
+		IEnumerable<byte[]> sent = connection.Inner.Datagrams.Skip(sentBefore);
 
 		// 9147-9-9 and 9147-11-8: the request for another spare that the switch brings, which the call sends, is the first datagram on the new path, and carries the new connection ID rather than the one that the old path showed.
 		await Assert.That(switched).IsTrue();
-		await Assert.That(Convert.ToHexString(after)).IsNotEqualTo(Convert.ToHexString(before));
-		await Assert.That(ids).IsNotEmpty();
-		await Assert.That(ids).All(id => id == Convert.ToHexString(after));
+		await Assert.That(after.AsSpan().SequenceEqual(before)).IsFalse();
+		await Assert.That(sent).IsNotEmpty();
+		await Assert.That(sent).All(datagram => DtlsEngine.TryGetConnectionId(datagram, after.Length, out ReadOnlySpan<byte> id) && id.SequenceEqual(after));
 	}
 
 	[Test]
@@ -2752,14 +2719,14 @@ public class TransportLifecycleTests : DtlsTestBase
 		// The clocks stand still, so that neither side sends anything of its own accord.
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken, new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() });
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
-		DtlsTransport server = transports.Server.Dtls ?? throw new InvalidOperationException("No DtlsTransport.");
+		DtlsTransport server = transports.Server.GetConnection<DtlsTransport>();
 		await transports.Client.SendAsync("ping"u8.ToArray(), timeout.Token);
 		bool queued = await WaitForAsync(() => server.QueuedMessageCount is 1, timeout.Token);
 		// The buffer of the receive, memory of a MemoryManager of the application's, throws as the transport reads its span.
 		ObjectDisposedException thrown = new("The buffer of the application's is gone.");
 		ThrowingMemory memory = new(thrown);
 
-		Exception? error = await ProtocolTransports.CaptureAsync(server.ReceiveAsync(memory.Writable(16), timeout.Token).AsTask());
+		Exception? error = await ProtocolTransports.CaptureAsync(server.ReceiveAsync(memory.Writable(16), timeout.Token));
 
 		// What the memory threw goes out as it is, before the call took the message, which stays for the next call, as for a buffer too short for it.
 		await Assert.That(queued).IsTrue();
@@ -2874,12 +2841,12 @@ public class TransportLifecycleTests : DtlsTestBase
 		// Every operation of the old association says so, rather than that the connection closed.
 		Exception?[] calls =
 		[
-			await ProtocolTransports.CaptureAsync(server.SendAsync("stale"u8.ToArray(), timeout.Token).AsTask()),
-			await ProtocolTransports.CaptureAsync(server.ShutdownAsync(timeout.Token).AsTask()),
+			await ProtocolTransports.CaptureAsync(server.SendAsync("stale"u8.ToArray(), timeout.Token)),
+			await ProtocolTransports.CaptureAsync(server.ShutdownAsync(timeout.Token)),
 			ProtocolTransports.Capture(() => server.UseNewPeerConnectionId()),
-			await ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(timeout.Token).AsTask())
+			await ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(timeout.Token))
 		];
-		await Assert.That(string.Join(", ", calls.Select(static call => call is TlsException { Error: var error } ? error.ToString() : call?.GetType().Name ?? "none"))).IsEqualTo("AssociationReplaced, AssociationReplaced, AssociationReplaced, AssociationReplaced");
+		await Assert.That(calls).All(static call => call is TlsException { Error: TlsError.AssociationReplaced });
 
 		// A transport of its own takes no new association, as DtlsListener does: the client's handshake goes unanswered.
 		await second.DisposeAsync();
@@ -3043,7 +3010,7 @@ public class TransportLifecycleTests : DtlsTestBase
 
 		// 9147-5.11-2: what the clock threw fails the check of the datagram alone, which no cookie proved, so that the association goes on, as for a ClientHello without a valid cookie; the transport warns of the clock's first failure, as a DtlsListener does, and logs the next at Debug, as anyone on the path may send such datagrams.
 		await AssertRoundTripAsync(client, server, timeout.Token);
-		await Assert.That(string.Join(", ", failures.Select(static entry => entry.Level))).IsEqualTo("Warning, Debug");
+		await Assert.That(failures.Select(static entry => entry.Level)).IsSequenceEqualTo([LogLevel.Warning, LogLevel.Debug]);
 		await Assert.That(failures[0].Exception).IsSameReferenceAs(thrown[0]);
 		await Assert.That(failures[1].Exception).IsSameReferenceAs(thrown[1]);
 	}
@@ -3315,7 +3282,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		// RFC 8085, Section 5.2 and RFC 6347, Section 4.1.1.1: each report loses a datagram at most, which the path reports through ErrorReported, and the association goes on: the receive that waited takes the datagram after them.
 		SocketError unreachable = OperatingSystem.IsWindows() ? SocketError.ConnectionReset : SocketError.ConnectionRefused;
 		await Assert.That(reports).IsNotEmpty();
-		await Assert.That(string.Join(", ", reports.Select(static report => report.SocketErrorCode).Distinct())).IsEqualTo(unreachable.ToString());
+		await Assert.That(reports).All(report => report.SocketErrorCode == unreachable);
 		await Assert.That(receiving).IsTrue();
 		await Assert.That(pong).IsTrue();
 	}
@@ -3376,7 +3343,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			}
 
 			// RFC 6347, Section 4.1.1.1: the application learns of each error once, in its order, and each lost a datagram at most (RFC 8085, Section 5.2), so the receives go on.
-			await Assert.That(string.Join(", ", raised)).IsEqualTo("ConnectionReset, ConnectionReset, HostUnreachable");
+			await Assert.That(raised).IsSequenceEqualTo([SocketError.ConnectionReset, SocketError.ConnectionReset, SocketError.HostUnreachable]);
 			await Assert.That(pingArrived).IsTrue();
 			await Assert.That(buffer.AsSpan(0, pong).SequenceEqual("pong"u8)).IsTrue();
 		}
@@ -3411,7 +3378,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			}
 
 			await Assert.That(buffer.AsSpan(0, pong).SequenceEqual("pong"u8)).IsTrue();
-			await Assert.That(kept).IsEquivalentTo(Enumerable.Repeat(SocketError.ConnectionReset, 16), EqualityComparer<SocketError>.Default, CollectionOrdering.Matching);
+			await Assert.That(kept).IsSequenceEqualTo(Enumerable.Repeat(SocketError.ConnectionReset, 16));
 			await Assert.That(client.NetworkErrors.Completion.IsCompleted).IsTrue();
 		}
 	}
@@ -3435,7 +3402,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		};
 		await using DtlsTransport client = new(inner, clientContext, new DtlsEngineOptions { TimeProvider = time });
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
-		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(client.HandshakeAsync(timeout.Token).AsTask());
+		Task<Exception?> handshake = ProtocolTransports.CaptureAsync(client.HandshakeAsync(timeout.Token));
 		await lost.Task.WaitAsync(timeout.Token);
 		time.Advance(TimeSpan.FromMinutes(1));
 		Exception? handshaking = await handshake;
@@ -3613,11 +3580,6 @@ public class TransportLifecycleTests : DtlsTestBase
 	internal static bool IsPlaintextAlert(byte[] datagram, TlsAlertDescription description)
 	{
 		return datagram is [(byte)ContentType.Alert, _, _, 0, 0, _, _, _, _, _, _, 0, 2, 2, var alert] && alert == (byte)description;
-	}
-
-	private static string Describe(IEnumerable<TlsAlert> alerts)
-	{
-		return string.Join(", ", alerts);
 	}
 
 	private static void Read(TlsEngineBase peer, byte[] record)

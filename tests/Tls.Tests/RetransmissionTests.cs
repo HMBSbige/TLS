@@ -107,7 +107,7 @@ public class RetransmissionTests : DtlsTestBase
 		}
 
 		// RFC 6347, Section 4.2.4.1 and RFC 9147, Section 5.8.2: one second at first, doubled on each retransmission up to 60 seconds.
-		await Assert.That(string.Join(",", timers)).IsEqualTo("1,2,4,8,16,32,60,60,60");
+		await Assert.That(timers).IsSequenceEqualTo([1d, 2d, 4d, 8d, 16d, 32d, 60d, 60d, 60d]);
 	}
 
 	[Test]
@@ -249,7 +249,8 @@ public class RetransmissionTests : DtlsTestBase
 		await Assert.That(FlightTests.PlaintextRecords(flight.Take(1))[0][0]).IsEqualTo(HandshakeType.ServerHello);
 		await Assert.That(flight).Count().IsGreaterThan(1);
 		await Assert.That(sentEarly).IsFalse();
-		await Assert.That(string.Join(";", resent.Select(static record => string.Join(",", record)))).IsEqualTo("ClientHello");
+		List<HandshakeType> record = await Assert.That(resent).HasSingleItem();
+		await Assert.That(record).IsSequenceEqualTo([HandshakeType.ClientHello]);
 	}
 
 	[Test]
@@ -697,7 +698,7 @@ public class RetransmissionTests : DtlsTestBase
 
 		// RFC 9147, Section 4.2.1 keeps an epoch's keys for the retransmissions of its records, of which none follows close_notify (RFC 9846, Section 6.1).
 		await Assert.That(beforeClosing).Contains(2UL);
-		await Assert.That(string.Join(",", WriteKeyEpochs(client))).IsEqualTo("3");
+		await Assert.That(WriteKeyEpochs(client)).IsSequenceEqualTo([3UL]);
 	}
 
 	[Test]
@@ -718,7 +719,7 @@ public class RetransmissionTests : DtlsTestBase
 		SessionPump.Receive(server, SessionPump.Drain(client));
 
 		// The KeyUpdate ended with the server's close_notify, after which nothing goes out under the new keys; the ACK switches to none.
-		await Assert.That(string.Join(",", WriteKeyEpochs(server))).IsEqualTo("3");
+		await Assert.That(WriteKeyEpochs(server)).IsSequenceEqualTo([3UL]);
 	}
 
 	/// <summary>Runs the timers of a session, moving the clock on to each, until none is armed; returns what the session sends meanwhile.</summary>

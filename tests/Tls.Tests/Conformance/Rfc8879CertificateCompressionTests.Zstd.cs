@@ -2,7 +2,6 @@
 using System.IO.Compression;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests.Conformance;
 
@@ -38,7 +37,7 @@ public partial class Rfc8879CertificateCompressionTests
 
 		// 8879-5-3 limits decoder memory.
 		// The one-shot decoder uses the output buffer as its window, so the 2 GiB window that the frame declares is never allocated, where a streaming decoder would allocate it or refuse the frame.
-		await Assert.That(restored).IsEquivalentTo(certificate, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(restored).IsSequenceEqualTo(certificate);
 	}
 
 	[Test]
@@ -53,7 +52,7 @@ public partial class Rfc8879CertificateCompressionTests
 		byte[] restored = CertificateCompression.Decompress(ZstdMessage(certificate.Length, data), [TlsCertificateCompressionAlgorithm.Zstd], 0xffffff);
 
 		// 8879-4-6: Zstandard data is one or more frames, skippable ones among them (RFC 8878, Section 3), whose outputs follow each other.
-		await Assert.That(restored).IsEquivalentTo(certificate, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(restored).IsSequenceEqualTo(certificate);
 	}
 
 	[Test]
@@ -77,7 +76,7 @@ public partial class Rfc8879CertificateCompressionTests
 
 		// 8879-4-6: other encoders may add the checksum, as the zstd command line does by default, and Content_Checksum_flag (0x04) says so; 8879-4-7: a checksum that does not match the output is bad_certificate.
 		await Assert.That(frame[4] & 0x04).IsEqualTo(0x04);
-		await Assert.That(restored).IsEquivalentTo(certificate, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(restored).IsSequenceEqualTo(certificate);
 		await Assert.That(refusal?.Alert).IsEqualTo(TlsAlertDescription.BadCertificate);
 	}
 

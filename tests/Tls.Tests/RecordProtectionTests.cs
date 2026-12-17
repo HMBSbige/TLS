@@ -66,7 +66,7 @@ public class RecordProtectionTests
 
 		byte[] expected = [.. Header12(protocol, recordNumber, 8 + Payload.Length + tag.Length), .. BigEndian(recordNumber), .. ciphertext, .. tag];
 
-		await Assert.That(Convert.ToHexString(record.AsSpan(0, written).ToArray())).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(record.AsMemory(0, written)).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -101,7 +101,7 @@ public class RecordProtectionTests
 		chacha.Encrypt(nonce, Payload, ciphertext, tag, associatedData);
 		int header = Header12(protocol, recordNumber, 0).Length;
 
-		await Assert.That(Convert.ToHexString(record.AsSpan(header, written - header).ToArray())).IsEqualTo(Convert.ToHexString([.. ciphertext, .. tag]));
+		await Assert.That(record.AsMemory(header, written - header)).IsSequenceEqualTo([.. ciphertext, .. tag]);
 	}
 
 	[Test]
@@ -144,7 +144,7 @@ public class RecordProtectionTests
 		byte[] sent = protocol.IsStream ? header : [header[0], (byte)(0x12 ^ mask[0]), (byte)(0x34 ^ mask[1]), header[3], header[4]];
 		byte[] expected = [.. sent, .. ciphertext, .. tag];
 
-		await Assert.That(Convert.ToHexString(record.AsSpan(0, written).ToArray())).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(record.AsMemory(0, written)).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -175,7 +175,7 @@ public class RecordProtectionTests
 		await Assert.That(framed).IsTrue();
 		await Assert.That(opened).IsTrue();
 		await Assert.That(type).IsEqualTo(ContentType.Handshake);
-		await Assert.That(Convert.ToHexString(plaintext.AsSpan(0, length).ToArray())).IsEqualTo(Convert.ToHexString(Payload));
+		await Assert.That(plaintext.AsMemory(0, length)).IsSequenceEqualTo(Payload);
 		await Assert.That(tamperedOpened).IsFalse();
 	}
 
@@ -204,7 +204,7 @@ public class RecordProtectionTests
 		aes.Encrypt(nonce, inner, ciphertext, tag, associatedData);
 		byte[] expected = [25, 0xfe, 0xfd, .. BigEndian(recordNumber), .. cid, 0x00, (byte)(8 + inner.Length + 16), .. BigEndian(recordNumber), .. ciphertext, .. tag];
 
-		await Assert.That(Convert.ToHexString(record.AsSpan(0, written).ToArray())).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(record.AsMemory(0, written)).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -234,7 +234,7 @@ public class RecordProtectionTests
 		byte[] mask = ecb.EncryptEcb(ciphertext.AsSpan(0, 16), PaddingMode.None);
 		byte[] expected = [header[0], .. cid, mask[0], mask[1], header[5], header[6], .. ciphertext, .. tag];
 
-		await Assert.That(Convert.ToHexString(record.AsSpan(0, written).ToArray())).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(record.AsMemory(0, written)).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -253,16 +253,17 @@ public class RecordProtectionTests
 
 		int written = writer.Seal(ContentType.ApplicationData, [0x42], record);
 		int ciphertextLength = written - RecordProtection.Dtls13HeaderSize;
-		byte[] header = record.AsSpan(0, RecordProtection.Dtls13HeaderSize).ToArray();
-		reader.UnmaskSequence(record.AsSpan(RecordProtection.Dtls13HeaderSize, ciphertextLength), header.AsSpan(1, 2));
+		Span<byte> header = record.AsSpan(0, RecordProtection.Dtls13HeaderSize);
+		ReadOnlySpan<byte> ciphertext = record.AsSpan(RecordProtection.Dtls13HeaderSize, ciphertextLength);
+		reader.UnmaskSequence(ciphertext, header.Slice(1, 2));
 		byte[] plaintext = new byte[ciphertextLength];
-		bool opened = reader.TryOpen13(BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(1)), header, record.AsSpan(RecordProtection.Dtls13HeaderSize, ciphertextLength), plaintext, out ContentType type, out int length);
+		bool opened = reader.TryOpen13(BinaryPrimitives.ReadUInt16BigEndian(header.Slice(1)), header, ciphertext, plaintext, out ContentType type, out int length);
 
 		// RFC 9147, Section 4.2.3: the mask samples 16 bytes of ciphertext, so one byte, its type and padding fill 8 bytes before the 8-byte tag.
 		await Assert.That(ciphertextLength).IsEqualTo(16);
 		await Assert.That(opened).IsTrue();
 		await Assert.That(type).IsEqualTo(ContentType.ApplicationData);
-		await Assert.That(Convert.ToHexString(plaintext.AsSpan(0, length).ToArray())).IsEqualTo("42");
+		await Assert.That(plaintext.AsMemory(0, length)).IsSequenceEqualTo([(byte)0x42]);
 	}
 
 	[Test]

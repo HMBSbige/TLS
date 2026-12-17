@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -18,6 +17,8 @@ public class ExtensionListTests
 	/// A list nearly as long as a key_share of 64 KiB holds, with the values at the ends of the 16-bit range and on either side of a 64-bit word first.
 	/// </summary>
 	private static readonly ushort[] LongList = [0, 63, 64, 65535, .. Enumerable.Range(0x4000, 12000).Select(static value => (ushort)value)];
+
+	private static readonly byte[] OneByteKey = [1];
 
 	/// <summary>The length that stands for all of <see cref="LongList" />.</summary>
 	private const int Longest = -1;
@@ -38,9 +39,9 @@ public class ExtensionListTests
 		// The raw extension parser takes a block without its length prefix, so this case can exercise all 65,536 types.
 		ushort[] values = length is Longest && kind is ListKind.Extensions ? [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(static value => (ushort)value)] : Take(length);
 
-		ushort[] parsed = Parse(kind, values);
+		IEnumerable<ushort> parsed = Parse(kind, values);
 
-		await Assert.That(parsed).IsEquivalentTo(values, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(parsed).IsSequenceEqualTo(values);
 	}
 
 	[Test]
@@ -73,8 +74,8 @@ public class ExtensionListTests
 	public async Task KeyShares_AreCheckedAgainstALongListOfSupportedGroups([Matrix(2, 8, 9)] int count, [Matrix] bool listed)
 	{
 		// Shares of the first groups of the long list and of its last, against supported_groups that lists them all, or all but the last: a few shares, whose groups are looked up in the list one by one, and more, whose groups are marked in a set.
-		ushort[] groups = listed ? LongList : LongList.AsSpan(0, LongList.Length - 1).ToArray();
-		ushort[] shares = [.. LongList.Take(count - 1), LongList[^1]];
+		IEnumerable<ushort> groups = listed ? LongList : LongList.SkipLast(1);
+		ushort[] shares = [.. LongList.AsSpan(0, count - 1), LongList[^1]];
 		ClientHello hello = new()
 		{
 			Random = new byte[ClientHello.RandomLength],
@@ -148,12 +149,12 @@ public class ExtensionListTests
 		return length is Longest ? [.. LongList] : LongList.AsSpan(0, length).ToArray();
 	}
 
-	private static ushort[] Parse(ListKind kind, ushort[] values)
+	private static IEnumerable<ushort> Parse(ListKind kind, ushort[] values)
 	{
 		return kind switch
 		{
-			ListKind.Extensions => [.. Extension.ParseList(EmptyExtensions(values)).Select(static extension => extension.Type)],
-			ListKind.KeyShares => [.. ExtensionCodec.ParseClientKeyShares(KeyShares(values)).Select(static share => share.Group)],
+			ListKind.Extensions => Extension.ParseList(EmptyExtensions(values)).Select(static extension => extension.Type),
+			ListKind.KeyShares => ExtensionCodec.ParseClientKeyShares(KeyShares(values)).Select(static share => share.Group),
 			_ => throw new ArgumentOutOfRangeException(nameof(kind))
 		};
 	}
@@ -173,6 +174,6 @@ public class ExtensionListTests
 	/// <summary>The data of a client's key_share with a one-byte key in each group.</summary>
 	private static byte[] KeyShares(ushort[] groups)
 	{
-		return ExtensionCodec.WriteClientKeyShares(groups.Select(static group => new KeyShareEntry(group, new byte[] { 1 })));
+		return ExtensionCodec.WriteClientKeyShares(groups.Select(static group => new KeyShareEntry(group, OneByteKey)));
 	}
 }

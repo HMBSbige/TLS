@@ -4,7 +4,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipelines;
 using System.Threading.Tasks.Sources;
 using Tls.Connections;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -134,7 +133,7 @@ public class ReentrancyTests : ProtocolTestBase
 
 		await Assert.That(exportComplete).IsFalse();
 		await Assert.That(code is not CodeUnderTheLock.OwnersCodeBetweenTheEnginesCalls || received.AsSpan().SequenceEqual("outer"u8)).IsTrue();
-		await Assert.That(atClient).IsEquivalentTo(atServer, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atClient).IsSequenceEqualTo(atServer);
 	}
 
 	[Test]
@@ -215,7 +214,7 @@ public class ReentrancyTests : ProtocolTestBase
 
 		int length = await server.ReceiveAsync(atServer, timeout.Token);
 		await Assert.That(ended).IsNull();
-		await Assert.That(atServer.AsSpan(0, length).SequenceEqual(toServer)).IsTrue();
+		await Assert.That(atServer.AsMemory(0, length)).IsSequenceEqualTo(toServer);
 		await Assert.That(atClient.AsSpan().StartsWith(toClient)).IsTrue();
 	}
 
@@ -299,7 +298,7 @@ public class ReentrancyTests : ProtocolTestBase
 		}
 		else
 		{
-			await Assert.That(received.AsSpan(0, length).SequenceEqual(message)).IsTrue();
+			await Assert.That(received.AsMemory(0, length)).IsSequenceEqualTo(message);
 		}
 	}
 

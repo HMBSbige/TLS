@@ -84,7 +84,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 		// 9846-4.2.2-19 and -20: a server negotiating a version before TLS 1.3 checks that a valid extensions block has no data following, and otherwise aborts with "decode_error".
 		// 5246-7.4.1.2-12 and -13: the amount of data matches no ClientHello format, so the server sends a "decode_error" alert whose level is fatal (2).
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecodeError);
-		await Assert.That(string.Join(",", UnprotectedAlerts(protocol, answer).Select(static sentAlert => Convert.ToHexString(sentAlert.Payload)))).IsEqualTo($"02{(byte)TlsAlertDescription.DecodeError:X2}");
+		await AssertFatalAlert(protocol, answer, TlsAlertDescription.DecodeError);
 	}
 
 	[Test]
@@ -169,7 +169,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task ClientHelloWhoseLegacyVersionIsNot12_GetsProtocolVersionFromVerifyClientHello(
 		[Matrix(ProtocolVersion.Dtls10, ProtocolVersion.Dtls13, (ushort)0xFE00, ProtocolVersion.Tls12)] ushort version,
-		[Matrix(false, true)] bool withSupportedVersions)
+		[Matrix] bool withSupportedVersions)
 	{
 		// A client of both versions, which offers them in supported_versions, or of DTLS 1.2 alone, which sends no supported_versions, whose ClientHello says DTLS 1.0, a version numerically below DTLS 1.2 and so later, or TLS 1.2 in legacy_version.
 		using DtlsConfiguration serverContext = ServerContext();
@@ -208,7 +208,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 		// 9846-4.2.1-1: "If there is no overlap between the received "supported_groups" and the groups supported by the server, then the server MUST abort the handshake with a "handshake_failure" or an "insufficient_security" alert", here the former, rather than ask for a group in a HelloRetryRequest.
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.HandshakeFailure);
 		await Assert.That(sent.FirstByte).IsEqualTo((byte)ContentType.Alert);
-		await Assert.That(Convert.ToHexString(sent.Payload)).IsEqualTo("02" + ((byte)TlsAlertDescription.HandshakeFailure).ToString("X2"));
+		await Assert.That(sent.Payload).IsSequenceEqualTo([(byte)2, (byte)TlsAlertDescription.HandshakeFailure]);
 	}
 
 	[Test]
@@ -357,7 +357,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	[Covers("9846-4.3.11-9")]
 	[Covers("9846-4.3.11-10")]
 	[MatrixDataSource]
-	public async Task ClientHelloWithAnInvalidBinder_IsRefusedWithDecryptError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool ticket)
+	public async Task ClientHelloWithAnInvalidBinder_IsRefusedWithDecryptError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ticket)
 	{
 		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, ticket ? ClientOptions(protocol) : PskClientOptions(protocol));
 		using TlsConfigurationBase serverConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, ticket ? ServerOptions() : PskServerOptions());
@@ -413,7 +413,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	[Covers("9846-4.3.11-6")]
 	[Covers("9846-4.3.11-12")]
 	[MatrixDataSource]
-	public async Task UnknownIdentityBeforeAKnownOne_IsIgnored([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool certificate)
+	public async Task UnknownIdentityBeforeAKnownOne_IsIgnored([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool certificate)
 	{
 		// A client in the middle of a rotation of its PSK offers the identity that the server no longer knows, then the one it knows, bound with its key.
 		PskIdentity[] identities = [new("rotated-out"u8.ToArray(), 0), new("device-1"u8.ToArray(), 0)];
@@ -422,7 +422,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 
 		// 9846-4.3.11-6: "Any unknown PSKs ... SHOULD simply be ignored", so the server goes on to the next identity rather than fail, or fall back to its certificate, and takes the PSK it knows.
 		await Assert.That(alert).IsNull();
-		await Assert.That(string.Join(",", asked)).IsEqualTo("rotated-out,device-1");
+		await Assert.That(asked).IsSequenceEqualTo(["rotated-out", "device-1"]);
 		await Assert.That(selected).IsEqualTo(1);
 	}
 
@@ -439,14 +439,14 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 
 		// 9846-4.3.11-10: the binder of the PSK the server selected does not validate, so it aborts, rather than fall back to its certificate.
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecryptError);
-		await Assert.That(string.Join(",", asked)).IsEqualTo("rotated-out,device-1");
+		await Assert.That(asked).IsSequenceEqualTo(["rotated-out", "device-1"]);
 		await Assert.That(selected).IsNull();
 	}
 
 	[Test]
 	[Covers("9846-4.3.11-6")]
 	[MatrixDataSource]
-	public async Task KnownIdentityAfterTheEightConsidered_IsIgnored([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool certificate)
+	public async Task KnownIdentityAfterTheEightConsidered_IsIgnored([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool certificate)
 	{
 		// Eight unknown identities, then the known one, bound with its key.
 		// Each identity that the server considers may cost a call of its resolver, so it considers the first eight alone and ignores the others, as unknown PSKs: one with PSKs alone refuses the handshake, one with a certificate falls back to it.
@@ -454,7 +454,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 
 		(int? selected, TlsAlertDescription? alert, List<string> asked) = AnswerToEditedPsk(protocol, certificate, body => RebindPsk(body, identities, 8, PskKey, PskKind.External, HashKind.Sha256, protocol.IsStream));
 
-		await Assert.That(string.Join(",", asked)).IsEqualTo(string.Join(",", Enumerable.Range(0, 8).Select(static index => $"stranger-{index}")));
+		await Assert.That(asked).IsSequenceEqualTo(Enumerable.Range(0, 8).Select(static index => $"stranger-{index}"));
 		await Assert.That(alert).IsEqualTo(certificate ? null : TlsAlertDescription.DecryptError);
 		await Assert.That(selected).IsNull();
 	}

@@ -1,6 +1,5 @@
 using System.IO.Pipelines;
 using System.Security.Cryptography;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -29,8 +28,8 @@ public partial class ConnectionContractTests : DtlsTestBase
 			byte[] message = [.. "message "u8, (byte)('0' + round)];
 			(byte[] atServer, byte[] atClient) = await transports.ExchangeAsync(message, timeout.Token);
 
-			await Assert.That(atServer).IsEquivalentTo(message, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-			await Assert.That(atClient).IsEquivalentTo(message, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(atServer).IsSequenceEqualTo(message);
+			await Assert.That(atClient).IsSequenceEqualTo(message);
 		}
 	}
 
@@ -51,8 +50,8 @@ public partial class ConnectionContractTests : DtlsTestBase
 		(byte[] atServer, byte[] atClient) = await transports.ExchangeAsync(message, timeout.Token);
 
 		// The pump finds its signal set as the step of the handshake starts it, and leaves that step rather than go on within it, where it can enter none of its own.
-		await Assert.That(atServer).IsEquivalentTo(message, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(atClient).IsEquivalentTo(message, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atServer).IsSequenceEqualTo(message);
+		await Assert.That(atClient).IsSequenceEqualTo(message);
 	}
 
 	[Test]
@@ -99,7 +98,7 @@ public partial class ConnectionContractTests : DtlsTestBase
 		int again = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
 
 		// ReceiveAsync of the seam returns -1 for the end of the data: 0 from TlsStream, IsCompleted from TlsPipe.
-		await Assert.That(last).IsEquivalentTo("last"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(last).IsSequenceEqualTo("last"u8.ToArray());
 		await Assert.That(end).IsEqualTo(-1);
 		await Assert.That(again).IsEqualTo(-1);
 	}
@@ -127,7 +126,7 @@ public partial class ConnectionContractTests : DtlsTestBase
 		int again = await transports.Server.ReceiveAsync(new byte[16], timeout.Token);
 
 		// A peer may close its transport once it sent close_notify (RFC 5246, Section 7.2.1), so a send after it, the answer to close_notify in 1.2 or this end's own close_notify in 1.3, often fails: the failure ends the connection, and the data, which ended before it, stays ended.
-		await Assert.That(last).IsEquivalentTo("last"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(last).IsSequenceEqualTo("last"u8.ToArray());
 		await Assert.That(end).IsEqualTo(-1);
 		await Assert.That(failure).IsAssignableTo<IOException>();
 		await Assert.That(again).IsEqualTo(-1);
@@ -152,7 +151,7 @@ public partial class ConnectionContractTests : DtlsTestBase
 
 		transports.Server.EndInnerTransport();
 		Exception? first = await ProtocolTransports.CaptureAsync(waiting ?? transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
-		Exception? later = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? later = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token));
 
 		// A truncation is no end of the data.
 		await Assert.That(first).IsAssignableTo<IOException>();
@@ -174,7 +173,7 @@ public partial class ConnectionContractTests : DtlsTestBase
 		byte[] late = await transports.Client.ReceiveAsync(timeout.Token);
 
 		await Assert.That(end).IsEqualTo(-1);
-		await Assert.That(late).IsEquivalentTo("late"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(late).IsSequenceEqualTo("late"u8.ToArray());
 	}
 
 	[Test]
@@ -188,13 +187,13 @@ public partial class ConnectionContractTests : DtlsTestBase
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
 
 		Task<byte[]> first = transports.Server.ReceiveAsync(timeout.Token);
-		Exception? second = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token).AsTask());
+		Exception? second = await ProtocolTransports.CaptureAsync(transports.Server.ReceiveAsync(new byte[16], timeout.Token));
 		await transports.Client.SendAsync("ping"u8.ToArray(), timeout.Token);
 		byte[] atServer = await first.WaitAsync(timeout.Token);
 
 		// One read at a time: TlsStream refuses another with NotSupportedException, and a PipeReader with InvalidOperationException.
 		await Assert.That(second?.GetType()).IsEqualTo(protocol.IsPipe ? typeof(InvalidOperationException) : typeof(NotSupportedException));
-		await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atServer).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	[Test]
@@ -209,9 +208,9 @@ public partial class ConnectionContractTests : DtlsTestBase
 		transports.Client.HangSends();
 
 		Task first = transports.Client.SendAsync("held"u8.ToArray(), timeout.Token).AsTask();
-		Exception? second = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("next"u8.ToArray(), timeout.Token).AsTask());
+		Exception? second = await ProtocolTransports.CaptureAsync(transports.Client.SendAsync("next"u8.ToArray(), timeout.Token));
 		bool firstWaits = !first.IsCompleted;
-		await DisposeConnectionAsync(transports.Client);
+		await transports.Client.Connection.DisposeAsync();
 		Exception? held = await ProtocolTransports.CaptureAsync(first).WaitAsync(timeout.Token);
 
 		// One write at a time: TlsStream refuses another with NotSupportedException, and a PipeWriter a flush with InvalidOperationException.
@@ -285,7 +284,7 @@ public partial class ConnectionContractTests : DtlsTestBase
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
-		PipeWriter output = (transports.Client.Pipe ?? throw new InvalidOperationException("No TlsPipe.")).Output;
+		PipeWriter output = transports.Client.GetConnection<TlsPipe>().Output;
 		Task closeNotifySealed = CloseNotifySealedAsync(transports.Client);
 		transports.Client.HangSends();
 
@@ -336,10 +335,10 @@ public partial class ConnectionContractTests : DtlsTestBase
 	private async Task<(WeakReference<TlsPipe> Pipe, Exception? Thrown)> CompleteAndDisposeAsync(CancellationToken cancellationToken)
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.TlsPipe13, ClientOptions(TestProtocol.TlsPipe13), ServerOptions(), cancellationToken);
-		TlsPipe pipe = transports.Client.Pipe ?? throw new InvalidOperationException("No TlsPipe.");
+		TlsPipe pipe = transports.Client.GetConnection<TlsPipe>();
 		transports.Client.HangSends();
 		_ = pipe.Output.CompleteAsync();
-		return (new WeakReference<TlsPipe>(pipe), await ProtocolTransports.CaptureAsync(pipe.DisposeAsync().AsTask()));
+		return (new WeakReference<TlsPipe>(pipe), await ProtocolTransports.CaptureAsync(pipe.DisposeAsync()));
 	}
 
 	/// <summary>Completes once <paramref name="end" /> sealed its close_notify, after which only its transport is waited for.</summary>
@@ -398,12 +397,6 @@ public partial class ConnectionContractTests : DtlsTestBase
 		}
 
 		return received;
-	}
-
-	/// <summary>Disposes the stream, the pipe or the transport of an end, without what it runs over.</summary>
-	private static ValueTask DisposeConnectionAsync(ProtocolTransport end)
-	{
-		return end.Dtls is { } dtls ? dtls.DisposeAsync() : end.Pipe is { } pipe ? pipe.DisposeAsync() : (end.Tls ?? throw new InvalidOperationException("No TlsStream.")).DisposeAsync();
 	}
 
 	private static string Describe(IEnumerable<TlsAlert> alerts)

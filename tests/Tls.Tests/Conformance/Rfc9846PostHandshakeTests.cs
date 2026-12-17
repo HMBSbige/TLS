@@ -183,11 +183,8 @@ public class Rfc9846PostHandshakeTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-6-8")]
-	[Arguments(TestProtocol.Tls13, (byte)2)]
-	[Arguments(TestProtocol.Tls13, (byte)1)]
-	[Arguments(TestProtocol.Dtls13, (byte)2)]
-	[Arguments(TestProtocol.Dtls13, (byte)1)]
-	public async Task UnknownAlert_EndsTheConnection(TestProtocol protocol, byte level)
+	[MatrixDataSource]
+	public async Task UnknownAlert_EndsTheConnection([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix((byte)2, (byte)1)] byte level)
 	{
 		// 9846-6-8: "Unknown Alert types MUST be treated as error alerts."
 		// 0xfe is assigned to no alert, and 1.3 ignores the level (Section 6).
@@ -278,7 +275,7 @@ public class Rfc9846PostHandshakeTests : DtlsTestBase
 		{
 			// A protected record, of application_data on the wire (RFC 9846, Section 5.2), after any ChangeCipherSpec of middlebox compatibility mode; the server opens it with the handshake keys of the client, the only ones the client has, and reads the alert.
 			List<TlsRecord> records = ConformanceHandshake.TlsRecords(sent);
-			await Assert.That(string.Join(",", records.Where(static record => record.Type is not ContentType.ChangeCipherSpec).Select(static record => record.Type))).IsEqualTo(nameof(ContentType.ApplicationData));
+			await Assert.That(records.Where(static record => record.Type is not ContentType.ChangeCipherSpec).Select(static record => record.Type)).IsSequenceEqualTo([ContentType.ApplicationData]);
 			await Assert.That(Refusal(() => peers.DeliverTo(peers.Server, sent))).IsEqualTo(TlsAlertDescription.IllegalParameter);
 			return;
 		}

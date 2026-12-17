@@ -20,7 +20,7 @@ public class ApplicationClockTests : DtlsTestBase
 	{
 		using TlsConfigurationBase configuration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
 
-		ArgumentException? refusal = await Assert.That(() => CreateEngine(configuration, new FrequencyClock(frequency)).Dispose()).Throws<ArgumentException>();
+		ArgumentException? refusal = await Assert.That(() => ProtocolPeers.CreateEngine(configuration, new DtlsEngineOptions { TimeProvider = new FrequencyClock(frequency) }).Dispose()).Throws<ArgumentException>();
 
 		// TimeProvider.GetElapsedTime refuses such a frequency at every deadline and duration, so the engine refuses it at once.
 		await Assert.That(refusal?.ParamName).IsEqualTo(nameof(DtlsEngineOptions.TimeProvider));
@@ -34,7 +34,7 @@ public class ApplicationClockTests : DtlsTestBase
 		using TlsConfigurationBase configuration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
 		FailingClock time = new() { FailsFrequency = true };
 
-		await Assert.That(() => CreateEngine(configuration, time).Dispose()).Throws<ClockFailure>();
+		await Assert.That(() => ProtocolPeers.CreateEngine(configuration, new DtlsEngineOptions { TimeProvider = time }).Dispose()).Throws<ClockFailure>();
 	}
 
 	[Test]
@@ -161,7 +161,7 @@ public class ApplicationClockTests : DtlsTestBase
 		await Assert.That(thrown).IsSameReferenceAs(failure);
 		await Assert.That(peers.Client.Core.Failure).IsSameReferenceAs(failure);
 		await Assert.That(reading).IsSameReferenceAs(failure);
-		await Assert.That(DequeuedAlerts(peers.Client)).IsEqualTo("InternalError:False");
+		await Assert.That(DequeuedAlerts(peers.Client)).IsSequenceEqualTo([(TlsAlertDescription.InternalError, false)]);
 	}
 
 	[Test]
@@ -264,7 +264,7 @@ public class ApplicationClockTests : DtlsTestBase
 		// A server has sent nothing as its handshake starts, but it answers the ClientHello it took in with internal_error as its first record, rather than leave the client waiting.
 		await Assert.That(thrown).IsSameReferenceAs(failure);
 		await Assert.That(peers.Server.Core.IsFaulted).IsTrue();
-		await Assert.That(DequeuedAlerts(peers.Server)).IsEqualTo("InternalError:False");
+		await Assert.That(DequeuedAlerts(peers.Server)).IsSequenceEqualTo([(TlsAlertDescription.InternalError, false)]);
 		await Assert.That(answer).HasSingleItem();
 	}
 
@@ -329,7 +329,7 @@ public class ApplicationClockTests : DtlsTestBase
 
 		await Assert.That(thrown).IsSameReferenceAs(failure);
 		await Assert.That(server.Core.Failure).IsSameReferenceAs(failure);
-		await Assert.That(DequeuedAlerts(server)).IsEqualTo("InternalError:False");
+		await Assert.That(DequeuedAlerts(server)).IsSequenceEqualTo([(TlsAlertDescription.InternalError, false)]);
 	}
 
 	[Test]
@@ -354,7 +354,7 @@ public class ApplicationClockTests : DtlsTestBase
 		await Assert.That(thrown).IsSameReferenceAs(failure);
 		await Assert.That(writing).IsSameReferenceAs(failure);
 		await Assert.That(server.Core.Failure).IsSameReferenceAs(failure);
-		await Assert.That(DequeuedAlerts(server)).IsEqualTo("InternalError:False");
+		await Assert.That(DequeuedAlerts(server)).IsSequenceEqualTo([(TlsAlertDescription.InternalError, false)]);
 	}
 
 	[Test]
@@ -388,7 +388,7 @@ public class ApplicationClockTests : DtlsTestBase
 		await Assert.That(again).IsSameReferenceAs(failure);
 		await Assert.That(handshake).IsSameReferenceAs(failure);
 		await Assert.That(client.Core.Failure).IsSameReferenceAs(failure);
-		await Assert.That(string.Join(",", (client.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description))).IsEqualTo("InternalError");
+		await Assert.That(SentAlerts(client)).IsSequenceEqualTo([TlsAlertDescription.InternalError]);
 	}
 
 	[Test]
@@ -541,9 +541,9 @@ public class ApplicationClockTests : DtlsTestBase
 		await Assert.That(client.IsHandshakeComplete).IsTrue();
 	}
 
-	private static string DequeuedAlerts(TlsEngineBase engine)
+	private static IEnumerable<(TlsAlertDescription, bool)> DequeuedAlerts(TlsEngineBase engine)
 	{
-		return string.Join(",", (engine.DequeueAlerts() ?? []).Select(static alert => $"{alert.Description}:{alert.IsReceived}"));
+		return (engine.DequeueAlerts() ?? []).Select(static alert => (alert.Description, alert.IsReceived));
 	}
 
 	private static async Task RoundTripAsync(ProtocolTransports transports, CancellationToken cancellationToken)
@@ -551,18 +551,9 @@ public class ApplicationClockTests : DtlsTestBase
 		byte[] buffer = new byte[16];
 		await transports.Client.SendAsync("ping"u8.ToArray(), cancellationToken);
 		int received = await transports.Server.ReceiveAsync(buffer, cancellationToken);
-		await transports.Server.SendAsync(buffer.AsMemory(0, received).ToArray(), cancellationToken);
+		await transports.Server.SendAsync(buffer.AsMemory(0, received), cancellationToken);
 		_ = await transports.Client.ReceiveAsync(buffer, cancellationToken);
 		await transports.Client.ShutdownAsync(cancellationToken);
-	}
-
-	private static TlsEngineBase CreateEngine(TlsConfigurationBase configuration, TimeProvider time)
-	{
-		return configuration switch
-		{
-			TlsConfiguration tls => new TlsEngine(tls, new TlsEngineOptions { TimeProvider = time }),
-			DtlsConfiguration dtls => new DtlsEngine(dtls, new DtlsEngineOptions { TimeProvider = time })
-		};
 	}
 
 	private sealed class CountingClock : TimeProvider

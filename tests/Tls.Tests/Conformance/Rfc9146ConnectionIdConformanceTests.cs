@@ -1,5 +1,4 @@
 using System.Net.Security;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests.Conformance;
 
@@ -32,6 +31,6 @@ public class Rfc9146ConnectionIdConformanceTests : DtlsTestBase
 		// Discarded before authentication, none of the copies counts as a forgery, and the genuine record is still read.
 		await Assert.That(genuine[0]).IsEqualTo((byte)25);
 		await Assert.That(server.HasPendingOutput).IsFalse();
-		await Assert.That(SessionPump.Read(server, genuine)).IsEquivalentTo("with the connection ID"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, genuine)).IsSequenceEqualTo("with the connection ID"u8.ToArray());
 	}
 }

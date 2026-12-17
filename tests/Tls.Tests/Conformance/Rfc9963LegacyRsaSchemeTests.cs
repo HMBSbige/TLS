@@ -76,7 +76,7 @@ public class Rfc9963LegacyRsaSchemeTests : DtlsTestBase
 	[Test]
 	[Covers("9963-3-6")]
 	[MatrixDataSource]
-	public async Task CertificateRequestListingLegacyCodePoints_GetsNoLegacySignature([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(true, false)] bool withRsaPss)
+	public async Task CertificateRequestListingLegacyCodePoints_GetsNoLegacySignature([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool withRsaPss)
 	{
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_rsaCertificate, required: false);
 		serverOptions.ClientCertificateRequested = true;
@@ -98,13 +98,13 @@ public class Rfc9963LegacyRsaSchemeTests : DtlsTestBase
 		List<(HandshakeType Type, byte[] Body)> answer = HandshakeEdits.RecordMessages(peers.Client);
 
 		peers.Handshake();
-		List<ushort> signedWith = [.. answer.Where(static message => message.Type is HandshakeType.CertificateVerify).Select(static message => SignedData.Parse(message.Body).Scheme)];
+		IEnumerable<ushort> signedWith = answer.Where(static message => message.Type is HandshakeType.CertificateVerify).Select(static message => SignedData.Parse(message.Body).Scheme);
 
 		// 9963-3-6: "Clients SHOULD NOT negotiate the use of these signature algorithms with keys that support RSASSA-PSS".
 		// This key does, so the client signs with RSASSA-PSS when it may, and otherwise answers with an empty Certificate.
 		await Assert.That(requests).IsEqualTo(1);
 		await Assert.That(answer).Any(static message => message.Type is HandshakeType.Certificate or HandshakeType.CompressedCertificate);
-		await Assert.That(string.Join(",", signedWith.Select(static scheme => $"{scheme:X4}"))).IsEqualTo(withRsaPss ? "0804" : "");
+		await Assert.That(signedWith).IsSequenceEqualTo(withRsaPss ? (ushort[])[0x0804] : []);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(withRsaPss ? _rsaCertificate.Thumbprint : null);
 	}
 

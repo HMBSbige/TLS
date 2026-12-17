@@ -120,7 +120,7 @@ public class SessionTests : DtlsTestBase
 		// A 24-bit field encodes 2^24 as zero, leaving the body to be misread as subsequent messages.
 		await Assert.That(() => new BufferWriter().WriteUInt24(MaxUInt24 + 1)).Throws<EncodingLimitException>();
 		await Assert.That(() => BufferWriter.WriteUInt24(destination, MaxUInt24 + 1)).Throws<EncodingLimitException>();
-		await Assert.That(destination).IsEquivalentTo(new byte[3], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(destination).IsSequenceEqualTo(new byte[3]);
 		BufferWriter.WriteUInt24(destination, MaxUInt24);
 		await Assert.That(Convert.ToHexString(destination)).IsEqualTo("FFFFFF");
 	}
@@ -317,12 +317,12 @@ public class SessionTests : DtlsTestBase
 					emptyRecords.Add(hintLength);
 				}
 
-				alone += records.Count(static record => record.Payload.AsSpan().SequenceEqual((byte[])[(byte)HandshakeType.ServerHelloDone, 0, 0, 0]));
+				alone += records.Count(static record => record.Payload is [(byte)HandshakeType.ServerHelloDone, 0, 0, 0]);
 			}
 		}
 
-		await Assert.That(string.Join(",", stalled)).IsEqualTo("");
-		await Assert.That(string.Join(",", emptyRecords)).IsEqualTo("");
+		await Assert.That(stalled).IsEmpty();
+		await Assert.That(emptyRecords).IsEmpty();
 		// Some hint lengths fill the record up to the ServerHelloDone, which then goes in a record of its own.
 		await Assert.That(alone > 0).IsEqualTo(protocol.IsStream);
 	}
@@ -349,8 +349,8 @@ public class SessionTests : DtlsTestBase
 		int serverHello = 4 + messages[0].Body.Length;
 
 		// RFC 5246, Section 6.2.1: the messages of the flight share records, and the ServerKeyExchange, which the first record has no room for whole, goes on in the second, which the ServerHelloDone ends.
-		await Assert.That(string.Join(",", messages.Select(static message => message.Type))).IsEqualTo("ServerHello,ServerKeyExchange,ServerHelloDone");
-		await Assert.That(string.Join(",", records.Select(static record => record.Payload.Length))).IsEqualTo($"512,{serverHello + 4 + messages[1].Body.Length + 4 - 512}");
+		await Assert.That(messages.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ServerHello, HandshakeType.ServerKeyExchange, HandshakeType.ServerHelloDone]);
+		await Assert.That(records.Select(static record => record.Payload.Length)).IsSequenceEqualTo([512, serverHello + 4 + messages[1].Body.Length + 4 - 512]);
 		await Assert.That(records[0].Payload[serverHello]).IsEqualTo((byte)HandshakeType.ServerKeyExchange);
 		await Assert.That(Convert.ToHexString(records[1].Payload.AsSpan(records[1].Payload.Length - 4))).IsEqualTo("0E000000");
 	}
@@ -475,7 +475,7 @@ public class SessionTests : DtlsTestBase
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.Complete);
 		// A 256-byte MTU splits the flight with the certificate across datagrams, and each fits the MTU.
 		await Assert.That(count).IsGreaterThan(1);
-		await Assert.That(lengths.AsSpan(0, count).ToArray()).All(static length => length <= 256);
+		await Assert.That(lengths.Take(count)).All(static length => length <= 256);
 		await Assert.That(offset).IsEqualTo(written);
 		await Assert.That(server.HasPendingOutput).IsFalse();
 		// The client reassembled the flight from the slices up to the certificate check.
@@ -526,7 +526,7 @@ public class SessionTests : DtlsTestBase
 
 		// The client moved between its two ClientHellos, so the cookie does not hold for its new address.
 		DtlsClientHelloStatus status = serverContext.VerifyClientHello(SessionPump.Drain(client).Single(), second, response, out written);
-		TlsException? failure = await Assert.That(() => client.Handshake(response.AsSpan(0, written).ToArray(), out _)).Throws<TlsException>();
+		TlsException? failure = await Assert.That(() => client.Handshake(response.AsSpan(0, written), out _)).Throws<TlsException>();
 
 		// RFC 9147, Section 5.1: the client may start over without the cookie.
 		await Assert.That(status).IsEqualTo(DtlsClientHelloStatus.Rejected);
@@ -592,7 +592,7 @@ public class SessionTests : DtlsTestBase
 		await Assert.That(cookie.Length).IsGreaterThan(2);
 		await Assert.That(hellos).Count().IsEqualTo(2);
 		await Assert.That(hellos[0].FindExtension(ExtensionType.Cookie)).IsNull();
-		await Assert.That(Convert.ToHexString(hellos[1].FindExtension(ExtensionType.Cookie) ?? [])).IsEqualTo(Convert.ToHexString(cookie));
+		await Assert.That(hellos[1].FindExtension(ExtensionType.Cookie) ?? []).IsSequenceEqualTo(cookie);
 	}
 
 	[Test]
@@ -662,8 +662,8 @@ public class SessionTests : DtlsTestBase
 		int refusals = protocol.IsStream ? 2 : 4;
 		await Assert.That(first).Count().IsEqualTo(protocol.IsStream ? 1 : 3);
 		await Assert.That(first.Concat(second)).All(bytes => IsOneAlertRecord(protocol, bytes));
-		await Assert.That(sent).IsEquivalentTo(Enumerable.Repeat(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.NoRenegotiation, IsReceived: false), refusals), EqualityComparer<TlsAlert>.Default, CollectionOrdering.Matching);
-		await Assert.That(received).IsEquivalentTo(Enumerable.Repeat(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.NoRenegotiation, IsReceived: true), refusals), EqualityComparer<TlsAlert>.Default, CollectionOrdering.Matching);
+		await Assert.That(sent).IsSequenceEqualTo(Enumerable.Repeat(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.NoRenegotiation, IsReceived: false), refusals));
+		await Assert.That(received).IsSequenceEqualTo(Enumerable.Repeat(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.NoRenegotiation, IsReceived: true), refusals));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -767,7 +767,7 @@ public class SessionTests : DtlsTestBase
 		await Assert.That(again).IsSameReferenceAs(failure);
 		await Assert.That(peers.Server.Core.IsFaulted).IsTrue();
 		await Assert.That(peers.Drain(peers.Server)).IsNotEmpty();
-		await Assert.That(string.Join(",", (peers.Server.DequeueAlerts() ?? []).Select(static alert => $"{alert.Description}:{alert.IsReceived}"))).IsEqualTo("UnexpectedMessage:False");
+		await Assert.That(peers.Server.DequeueAlerts() is [{ Description: TlsAlertDescription.UnexpectedMessage, IsReceived: false }]).IsTrue();
 		await Assert.That(peers.Server.Core.FailureAlert).IsNull();
 		await Assert.That(heldExporterSecret).IsTrue();
 		await Assert.That(peers.Server.Core.HoldsExporterSecret).IsFalse();
@@ -840,7 +840,7 @@ public class SessionTests : DtlsTestBase
 
 		// RFC 9846, Section 6.2: the engine, which the clock may have left halfway through the input, fails with internal_error, which it queues to send, and with what the clock threw, which the call throws as it is, and every call after it.
 		await Assert.That(failing.Core.Failure).IsSameReferenceAs(failure);
-		await Assert.That(string.Join(",", (failing.DequeueAlerts() ?? []).Select(static alert => $"{alert.Description}:{alert.IsReceived}"))).IsEqualTo("InternalError:False");
+		await Assert.That(failing.DequeueAlerts() is [{ Description: TlsAlertDescription.InternalError, IsReceived: false }]).IsTrue();
 		List<byte[]> alert = peers.Drain(failing);
 		await Assert.That(alert).IsNotEmpty();
 		ClockFailure? reading = await Assert.That(() => failing.Read("data"u8, new byte[TlsEngineBase.MaxPlaintextRecordSize], out _, out _)).Throws<ClockFailure>();
@@ -881,7 +881,7 @@ public class SessionTests : DtlsTestBase
 		// RFC 6066, Section 3: ASCII, with A-labels for U-labels, and no trailing dot, as the one host_name of server_name_list; the client validates the certificate for that name.
 		await Assert.That(peers.Client.TargetHostName).IsEqualTo("xn--bcher-kva.example");
 		await Assert.That(peers.Server.TargetHostName).IsEqualTo("xn--bcher-kva.example");
-		await Assert.That(Convert.ToHexString(serverName)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(serverName).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -895,7 +895,7 @@ public class SessionTests : DtlsTestBase
 		byte[] expected = [0, 14, 0, 0, 11, .. "example.com"u8];
 
 		// IDNA maps the ideographic, full-width and half-width full stops to "." (UTS #46, Section 4), so the name ends in the dot of the root once it is in A-labels, which HostName leaves out as it does an ASCII one (RFC 6066, Section 3).
-		await Assert.That(Convert.ToHexString(serverName)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(serverName).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -909,7 +909,7 @@ public class SessionTests : DtlsTestBase
 		byte[] expected = [0, (byte)(name.Length + 3), 0, 0, (byte)name.Length, .. Encoding.ASCII.GetBytes(name.ToLowerInvariant())];
 
 		// Underscores, which hosts of some networks have and which certificate names are matched with alike, go as other characters of a label do; letters go in lowercase, as host names compare without regard to case (RFC 4343), alike on every platform, whose IDNA lowercases the ASCII letters of a name or not.
-		await Assert.That(Convert.ToHexString(serverName)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(serverName).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -1063,7 +1063,7 @@ public class SessionTests : DtlsTestBase
 			client.ExportKeyingMaterial("E"u8, otherLabel);
 		}
 
-		await Assert.That(clientKeys).IsEquivalentTo(serverKeys, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(clientKeys).IsSequenceEqualTo(serverKeys);
 		await Assert.That(clientKeys).IsNotEquivalentTo(otherLabel, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
 
@@ -1160,7 +1160,7 @@ public class SessionTests : DtlsTestBase
 		client.Handshake([], out _);
 
 		DtlsClientHelloStatus status = serverContext.VerifyClientHello(SessionPump.Drain(client).Single(), address, response, out int written);
-		TlsException? failure = await Assert.That(() => client.Handshake(response.AsSpan(0, written).ToArray(), out _)).Throws<TlsException>();
+		TlsException? failure = await Assert.That(() => client.Handshake(response.AsSpan(0, written), out _)).Throws<TlsException>();
 
 		// RFC 9846, Section 4.2.1 and Appendix E.2: the client learns at once, rather than retransmitting until its handshake times out.
 		await Assert.That(status).IsEqualTo(DtlsClientHelloStatus.Rejected);
@@ -1222,7 +1222,7 @@ public class SessionTests : DtlsTestBase
 		byte[] datagram = ClientHelloVerifier.EncodePlaintextRecord(HandshakeType.ClientHello, initial.MessageSequence, body, initial.RecordSequence);
 
 		DtlsClientHelloStatus status = serverContext.VerifyClientHello(datagram, address, response, out int written);
-		TlsException? received = await Assert.That(() => client.Handshake(response.AsSpan(0, written).ToArray(), out _)).Throws<TlsException>();
+		TlsException? received = await Assert.That(() => client.Handshake(response.AsSpan(0, written), out _)).Throws<TlsException>();
 		TlsException? refused = await Assert.That(() => server.Handshake(datagram, out _)).Throws<TlsException>();
 
 		// RFC 9846, Sections 4.2.2 and 4.3, and RFC 5246, Section 7.4.1.2: the alert a session refuses the same datagram with, rather than silence.
@@ -1395,7 +1395,8 @@ public class SessionTests : DtlsTestBase
 
 		// RFC 6347, Section 4.2.1: the HelloVerifyRequest or HelloRetryRequest and the initial ServerHello take the record number of the ClientHello they answer, that of its last record when it comes in several, unless the server used it already: after the answer to the forgery, those of the client's handshake go on above it, so that the client sees no number twice (Section 4.1.2.6).
 		// A forgery too close to 2^48-1 for the handshake to come gets no answer (RFC 9147, Section 4).
-		await Assert.That(string.Join(",", forgedAnswer)).IsEqualTo(answered ? $"{forgedNumber}" : "");
+		ulong[] expected = answered ? [forgedNumber] : [];
+		await Assert.That(forgedAnswer).IsSequenceEqualTo(expected);
 		await Assert.That(PlaintextRecordNumbers(retry)[0]).IsEqualTo(answered ? forgedNumber + 1 : hello.RecordSequence);
 		await Assert.That(PlaintextRecordNumbers(serverFlight)[0]).IsEqualTo(answered ? forgedNumber + 2 : PlaintextRecordNumbers(secondHello)[^1]);
 	}

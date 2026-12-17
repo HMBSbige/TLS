@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 
 namespace Tls.Tests.Conformance;
@@ -61,20 +60,22 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		byte[]? inServerHello = Extension.Find(ServerHello.Parse(HandshakeEdits.Single(sent, HandshakeType.ServerHello)).Extensions, ExtensionType.SignedCertificateTimestamp);
 		if (protocol.Versions is DtlsProtocols.Dtls12)
 		{
-			await Assert.That(Hex(inServerHello)).IsEqualTo(Hex(list));
+			await Assert.That(inServerHello).IsSequenceEqualTo(list);
 		}
 		else
 		{
 			List<(byte[] Certificate, List<Extension> Extensions)> entries = HandshakeEdits.ReadEntries13(HandshakeEdits.Single(sent, HandshakeType.Certificate));
 			await Assert.That(inServerHello).IsNull();
 			await Assert.That(Extension.Find(HandshakeEdits.ParseEncryptedExtensions(HandshakeEdits.Single(sent, HandshakeType.EncryptedExtensions)), ExtensionType.SignedCertificateTimestamp)).IsNull();
-			await Assert.That(Hex(Extension.Find(entries[0].Extensions, ExtensionType.SignedCertificateTimestamp))).IsEqualTo(Hex(list));
+			await Assert.That(Extension.Find(entries[0].Extensions, ExtensionType.SignedCertificateTimestamp)).IsSequenceEqualTo(list);
 			await Assert.That(entries[1].Extensions).IsEmpty();
 		}
 
 		// 6962-3.3-2: the timestamps of two logs, which the client hands to its callback in their order, and which it verifies with the keys of the logs.
 		IReadOnlyList<SignedCertificateTimestamp> timestamps = received.Single().ExtensionTimestamps;
-		await Assert.That(timestamps.Select(static timestamp => Hex(timestamp.LogId.ToArray()))).IsEquivalentTo([Hex(log.LogId), Hex(other.LogId)], StringComparer.Ordinal, CollectionOrdering.Matching);
+		await Assert.That(timestamps).Count().IsEqualTo(2);
+		await Assert.That(timestamps[0].LogId).IsSequenceEqualTo(log.LogId);
+		await Assert.That(timestamps[1].LogId).IsSequenceEqualTo(other.LogId);
 		await Assert.That(timestamps[0].VerifySignature(log.PublicKey, received[0].Certificate)).IsTrue();
 		await Assert.That(timestamps[1].VerifySignature(other.PublicKey, received[0].Certificate)).IsTrue();
 		await AssertRoundTripAsync(peers);
@@ -164,13 +165,13 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		list[^1] ^= 1;
 
 		// 6962-3.3-2: timestamps of several logs, and one of a later version, which a client skips; the context keeps a copy, which the caller's array does not change.
-		await Assert.That(Hex(context.SignedCertificateTimestampList.ToArray())).IsEqualTo(Hex(taken));
+		await Assert.That(context.SignedCertificateTimestampList).IsSequenceEqualTo(taken);
 
 		// 6962-3.3-1: at least one timestamp, so an empty list is refused, as is one with an empty SerializedSCT, a timestamp of version 1 cut short, bytes after the list, and one longer than an entry carries; each leaves the list as it was.
 		foreach (byte[] refused in (byte[][])[[0, 0], [0, 6, 0, 2, 1, 2, 0, 0], [0, 4, 0, 2, 0, 1], [.. UnknownVersionList, 9], TestLog.List(TestLog.Padded(TlsCertificateContext.MaxSignedCertificateTimestampListLength - 3))])
 		{
 			await Assert.That(() => context.UpdateSignedCertificateTimestampList(refused)).Throws<ArgumentException>().WithParameterName("signedCertificateTimestampList");
-			await Assert.That(Hex(context.SignedCertificateTimestampList.ToArray())).IsEqualTo(Hex(taken));
+			await Assert.That(context.SignedCertificateTimestampList).IsSequenceEqualTo(taken);
 		}
 
 		context.UpdateSignedCertificateTimestampList([]);
@@ -200,7 +201,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		(_, _, byte[] response, byte[]? timestampList) = CertificateMessage.Parse13(certificate, [new Extension(ExtensionType.StatusRequest, [1, 0, 0, 0, 0]), new Extension(ExtensionType.SignedCertificateTimestamp, [])]);
 		await Assert.That(Extension.GetListSize(HandshakeEdits.ReadEntries13(certificate)[0].Extensions)).IsEqualTo(ushort.MaxValue);
 		await Assert.That(response.Length).IsEqualTo(room);
-		await Assert.That(Hex(timestampList)).IsEqualTo(Hex(UnknownVersionList));
+		await Assert.That(timestampList).IsSequenceEqualTo(UnknownVersionList);
 	}
 
 	[Test]
@@ -322,11 +323,11 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 
 		// 6962-3-3, 6962-3.3-5: the server presents the timestamps of all three mechanisms; 6962-3.3-4: the client takes the timestamps that the certificate embeds, those of the extension, and those of the stapled response, which its validator checked.
 		// 6962-5.2-C1, 6962-3-4: the callback verifies each with the key of its log, the embedded one over the precertificate and the key of the issuer, which the validated path gives.
-		await Assert.That(received).IsNotNull();
-		await Assert.That(received!.HostName).IsEqualTo("localhost");
-		await Assert.That(Hex(received.Certificate.Encoded.ToArray())).IsEqualTo(Hex(leaf.RawData));
+		ArgumentNullException.ThrowIfNull(received);
+		await Assert.That(received.HostName).IsEqualTo("localhost");
+		await Assert.That(received.Certificate.Encoded).IsSequenceEqualTo(leaf.RawData);
 		await Assert.That(received.ValidationResult.IsValid).IsTrue();
-		await Assert.That(Hex(received.IssuerKey?.Encoded.ToArray())).IsEqualTo(Hex(TestCredentials.Decode(chain.Root).PublicKeyInfo.Encoded.ToArray()));
+		await Assert.That(received.IssuerKey?.Encoded ?? default).IsSequenceEqualTo(TestCredentials.Decode(chain.Root).PublicKeyInfo.Encoded.ToArray());
 		await Assert.That(received.VerifyTimestamp(received.EmbeddedTimestamps.Single(), embeddedLog.PublicKey)).IsTrue();
 		await Assert.That(received.VerifyTimestamp(received.ExtensionTimestamps.Single(), extensionLog.PublicKey)).IsTrue();
 		await Assert.That(received.VerifyTimestamp(received.OcspResponseTimestamps.Single(), ocspLog.PublicKey)).IsTrue();
@@ -385,7 +386,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 	[Test]
 	[Covers("6962-3-4")]
 	[MatrixDataSource]
-	public async Task Transports_CheckTheTimestampsWithTheValidator([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool accepts, CancellationToken cancellationToken)
+	public async Task Transports_CheckTheTimestampsWithTheValidator([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool accepts, CancellationToken cancellationToken)
 	{
 		using TestLog log = new();
 		DtlsServerOptions serverOptions = ServerOptions();
@@ -417,7 +418,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 	[Test]
 	[Covers("6962-5.2-1")]
 	[MatrixDataSource]
-	public async Task TimestampsInTheFuture_AreLeftOut([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool resultOfTheApplication)
+	public async Task TimestampsInTheFuture_AreLeftOut([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool resultOfTheApplication)
 	{
 		using TestLog log = new();
 		ManualTimeProvider time = new();
@@ -453,7 +454,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		peers.Handshake();
 
 		// 6962-5.2-1: the client rejects the timestamps whose time is ahead of its clock when the certificate arrived, however the validation resolves, and the callback gets the others.
-		await Assert.That(received?.Select(static timestamp => timestamp.Timestamp)).IsEquivalentTo([now.AddMinutes(-1), now], EqualityComparer<DateTimeOffset>.Default, CollectionOrdering.Matching);
+		await Assert.That(received?.Select(static timestamp => timestamp.Timestamp)).IsSequenceEqualTo([now.AddMinutes(-1), now]);
 	}
 
 	[Test]
@@ -469,20 +470,14 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		byte[] response = chain.Response(new TestOcspResponse { SingleExtensions = [new X509Extension(TestLog.OcspExtensionOid, TestLog.ExtensionValue(list), critical: false)] }, issued);
 		Certificate leaf = TestCredentials.Decode(issued);
 		Certificate root = TestCredentials.Decode(chain.Root);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, root], "localhost", SignedCertificateTimestamp.DecodeList(list), response, now);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(CertificateValidationResult.Create([], [leaf, root], CertificatePathEnd.TrustAnchor), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, root], response: response, now: now, extensionTimestamps: SignedCertificateTimestamp.DecodeList(list));
 
 		// 6962-5.2-1: the timestamp a millisecond ahead of the client's clock is left out of the certificate's, the extension's and the response's alike.
 		DateTimeOffset[] past = [now.AddMinutes(-1), now];
-		await Assert.That(received?.EmbeddedTimestamps.Select(static timestamp => timestamp.Timestamp)).IsEquivalentTo(past, EqualityComparer<DateTimeOffset>.Default, CollectionOrdering.Matching);
-		await Assert.That(received?.ExtensionTimestamps.Select(static timestamp => timestamp.Timestamp)).IsEquivalentTo(past, EqualityComparer<DateTimeOffset>.Default, CollectionOrdering.Matching);
-		await Assert.That(received?.OcspResponseTimestamps.Select(static timestamp => timestamp.Timestamp)).IsEquivalentTo(past, EqualityComparer<DateTimeOffset>.Default, CollectionOrdering.Matching);
+		await Assert.That(received.EmbeddedTimestamps.Select(static timestamp => timestamp.Timestamp)).IsSequenceEqualTo(past);
+		await Assert.That(received.ExtensionTimestamps.Select(static timestamp => timestamp.Timestamp)).IsSequenceEqualTo(past);
+		await Assert.That(received.OcspResponseTimestamps.Select(static timestamp => timestamp.Timestamp)).IsSequenceEqualTo(past);
 	}
 
 	[Test]
@@ -530,7 +525,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		byte[]? answered = protocol.Versions is DtlsProtocols.Dtls12
 			? Extension.Find(ServerHello.Parse(HandshakeEdits.Single(sent, HandshakeType.ServerHello)).Extensions, ExtensionType.SignedCertificateTimestamp)
 			: Extension.Find(HandshakeEdits.ReadEntries13(HandshakeEdits.Single(sent, HandshakeType.Certificate))[0].Extensions, ExtensionType.SignedCertificateTimestamp);
-		await Assert.That(Hex(answered)).IsEqualTo(Hex(UnknownVersionList));
+		await Assert.That(answered).IsSequenceEqualTo(UnknownVersionList);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnsupportedExtension);
 	}
 
@@ -672,15 +667,14 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 
 		// A timestamp of a precertificate signs the hash of one encoding of its issuer's key (RFC 6962, Section 3.2), that of the CA's certificate that the log took, so the key goes as the validation found it and as the server encoded it, whatever the parameters of that encoding.
 		await Assert.That(verdict.Alert).IsNull();
-		await Assert.That(Hex(received?.IssuerKey?.Encoded.ToArray())).IsEqualTo(Hex(anchorCertificate.PublicKeyInfo.Encoded.ToArray()));
-		await Assert.That(received?.IssuerKeys.Select(static key => Hex(key.Encoded.ToArray()))).IsEquivalentTo([Hex(anchorCertificate.PublicKeyInfo.Encoded.ToArray()), Hex(presented.PublicKeyInfo.Encoded.ToArray())], StringComparer.Ordinal, CollectionOrdering.Matching);
+		await Assert.That(received?.IssuerKey?.Encoded ?? default).IsSequenceEqualTo(anchorCertificate.PublicKeyInfo.Encoded.ToArray());
+		await AssertIssuerKeys(received, anchorCertificate.PublicKeyInfo, presented.PublicKeyInfo);
 		await Assert.That(received?.VerifyTimestamp(received.ExtensionTimestamps.Single(), log.PublicKey)).IsTrue();
 	}
 
 	[Test]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task PathThroughAnotherEncodingOfTheIssuersKey_GivesBoth_ThoughTheServerSentOne(bool anchorOfANameAndAKey)
+	[MatrixDataSource]
+	public async Task PathThroughAnotherEncodingOfTheIssuersKey_GivesBoth_ThoughTheServerSentOne([Matrix] bool anchorOfANameAndAKey)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateRsaRoot();
 		using RSA rootKey = TestCertificateFactory.PrivateRsaKey(root) ?? throw new InvalidOperationException("No RSA key.");
@@ -691,27 +685,19 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		Certificate leaf = TestCredentials.Decode(issued);
 		Certificate intermediate = TestCredentials.Decode(pss);
 		Certificate anchor = TestCredentials.Decode(root);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, intermediate], "localhost", [], [], DateTimeOffset.UtcNow);
-
 		CertificateValidationResult result = anchorOfANameAndAKey
 			? CertificateValidationResult.Create([], [leaf, intermediate], CertificatePathEnd.TrustAnchor, trustAnchor: new TrustAnchor(anchor.Subject.Span, anchor.PublicKeyInfo))
 			: CertificateValidationResult.Create([], [leaf, intermediate, anchor], CertificatePathEnd.TrustAnchor);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(result, null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, intermediate], result);
 
 		// The path gives the issuer's key as the server sent it, then as the root, of the issuer's name, has it, which the log may have taken (RFC 6962, Section 3.2).
-		await Assert.That(received?.IssuerKeys.Select(static key => Hex(key.Encoded.ToArray()))).IsEquivalentTo([Hex(intermediate.PublicKeyInfo.Encoded.ToArray()), Hex(anchor.PublicKeyInfo.Encoded.ToArray())], StringComparer.Ordinal, CollectionOrdering.Matching);
+		await AssertIssuerKeys(received, intermediate.PublicKeyInfo, anchor.PublicKeyInfo);
 	}
 
 	[Test]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task IssuerKeys_AreTheValidatedKeyInEachEncoding_OrWithoutItEveryKeyOfTheIssuersName(bool pinned)
+	[MatrixDataSource]
+	public async Task IssuerKeys_AreTheValidatedKeyInEachEncoding_OrWithoutItEveryKeyOfTheIssuersName([Matrix] bool pinned)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateRsaRoot();
 		using RSA rootKey = TestCertificateFactory.PrivateRsaKey(root) ?? throw new InvalidOperationException("No RSA key.");
@@ -726,22 +712,16 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		Certificate issuer = TestCredentials.Decode(root);
 		Certificate other = TestCredentials.Decode(namesake);
 		Certificate encoding = TestCredentials.Decode(pss);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, other, encoding, issuer], "localhost", [], [], DateTimeOffset.UtcNow);
 		CertificateValidationResult result = pinned ? TestValidators.TrustItself(leaf) : CertificateValidationResult.Create([], [leaf, issuer], CertificatePathEnd.TrustAnchor);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(result, null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, other, encoding, issuer], result);
 
 		// A path gives the issuer's key, which the server may encode otherwise, as for an RSA key, but not another key of the name; a pin of the leaf alone gives no issuer, so each key of the issuer's name that the server sent may be its issuer's, in the server's order.
-		string?[] expected = pinned
-			? [Hex(other.PublicKeyInfo.Encoded.ToArray()), Hex(encoding.PublicKeyInfo.Encoded.ToArray()), Hex(issuer.PublicKeyInfo.Encoded.ToArray())]
-			: [Hex(issuer.PublicKeyInfo.Encoded.ToArray()), Hex(encoding.PublicKeyInfo.Encoded.ToArray())];
-		await Assert.That(received?.IssuerKey is null).IsEqualTo(pinned);
-		await Assert.That(received?.IssuerKeys.Select(static key => Hex(key.Encoded.ToArray()))).IsEquivalentTo(expected, StringComparer.Ordinal, CollectionOrdering.Matching);
+		SubjectPublicKeyInfo[] expected = pinned
+			? [other.PublicKeyInfo, encoding.PublicKeyInfo, issuer.PublicKeyInfo]
+			: [issuer.PublicKeyInfo, encoding.PublicKeyInfo];
+		await Assert.That(received.IssuerKey is null).IsEqualTo(pinned);
+		await AssertIssuerKeys(received, expected);
 	}
 
 	[Test]
@@ -754,17 +734,11 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		// A certificate of the root's name with an X25519 key of the root's Ed25519 key bits, another key (RFC 8410, Section 3).
 		SubjectPublicKeyInfo x25519 = SubjectPublicKeyInfo.Decode([0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x6E, 0x03, 0x21, 0x00, .. root.PublicKeyInfo.PublicKey.Span]);
 		Certificate namesake = new CertificateBuilder(root.Subject.ToArray()).CreateSigned(root, rootKey, SignatureAlgorithm.Ed25519, x25519, root.NotBefore, root.NotAfter);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, root, namesake], "localhost", [], [], DateTimeOffset.UtcNow);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(CertificateValidationResult.Create([], [leaf, root], CertificatePathEnd.TrustAnchor), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, root, namesake], CertificateValidationResult.Create([], [leaf, root], CertificatePathEnd.TrustAnchor));
 
-		await Assert.That(Hex(x25519.PublicKey.ToArray())).IsEqualTo(Hex(root.PublicKeyInfo.PublicKey.ToArray()));
-		await Assert.That(received?.IssuerKeys.Select(static key => Hex(key.Encoded.ToArray()))).IsEquivalentTo([Hex(root.PublicKeyInfo.Encoded.ToArray())], StringComparer.Ordinal, CollectionOrdering.Matching);
+		await Assert.That(x25519.PublicKey.Span.SequenceEqual(root.PublicKeyInfo.PublicKey.Span)).IsTrue();
+		await AssertIssuerKeys(received, root.PublicKeyInfo);
 	}
 
 	[Test]
@@ -796,7 +770,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		using X509Certificate2 namesake = TestCertificateFactory.Create(root.SubjectName.Name, new PublicKey(otherKey), root.SubjectName, X509SignatureGenerator.CreateForECDsa(otherKey));
 		using X509Certificate2 issued = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, root.SubjectName, X509SignatureGenerator.CreateForECDsa(rootKey));
 		DateTimeOffset now = DateTimeOffset.UtcNow;
-		using X509Certificate2 other = new CertificateRequest("CN=localhost", otherKey, HashAlgorithmName.SHA256).Create(namesake.SubjectName, X509SignatureGenerator.CreateForECDsa(otherKey), now.AddMinutes(-1), now.AddDays(1), issued.SerialNumberBytes.ToArray());
+		using X509Certificate2 other = new CertificateRequest("CN=localhost", otherKey, HashAlgorithmName.SHA256).Create(namesake.SubjectName, X509SignatureGenerator.CreateForECDsa(otherKey), now.AddMinutes(-1), now.AddDays(1), issued.SerialNumberBytes.Span);
 		// Another certificate of the root, of another serial number.
 		using X509Certificate2 sibling = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, root.SubjectName, X509SignatureGenerator.CreateForECDsa(rootKey));
 		byte[] response = new TestOcspResponse
@@ -810,17 +784,11 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		}.Encode(issued, root, root, rootKey);
 		Certificate leaf = TestCredentials.Decode(issued);
 		Certificate issuer = TestCredentials.Decode(root);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, issuer], "localhost", [], response, DateTimeOffset.UtcNow);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(CertificateValidationResult.Create([], [leaf, issuer], CertificatePathEnd.TrustAnchor), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, issuer], response: response);
 
 		// The SingleResponses before the leaf's are of the other CA, with the leaf's serial number and issuer name but the hash of another key, and of the root, with its name and key but another serial number (RFC 6960, Section 4.1.1).
-		await Assert.That(received?.OcspResponseTimestamps.Single().VerifySignature(log.PublicKey, leaf)).IsTrue();
+		await Assert.That(received.OcspResponseTimestamps.Single().VerifySignature(log.PublicKey, leaf)).IsTrue();
 	}
 
 	[Test]
@@ -834,25 +802,18 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		using X509Certificate2 namesake = TestCertificateFactory.Create(root.SubjectName.Name, new PublicKey(otherKey), root.SubjectName, X509SignatureGenerator.CreateForECDsa(otherKey));
 		using X509Certificate2 issued = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, root.SubjectName, X509SignatureGenerator.CreateForECDsa(rootKey));
 		DateTimeOffset now = DateTimeOffset.UtcNow;
-		using X509Certificate2 other = new CertificateRequest("CN=localhost", otherKey, HashAlgorithmName.SHA256).Create(namesake.SubjectName, X509SignatureGenerator.CreateForECDsa(otherKey), now.AddMinutes(-1), now.AddDays(1), issued.SerialNumberBytes.ToArray());
+		using X509Certificate2 other = new CertificateRequest("CN=localhost", otherKey, HashAlgorithmName.SHA256).Create(namesake.SubjectName, X509SignatureGenerator.CreateForECDsa(otherKey), now.AddMinutes(-1), now.AddDays(1), issued.SerialNumberBytes.Span);
 		byte[] response = new TestOcspResponse
 		{
 			SingleExtensions = [new X509Extension(TestLog.OcspExtensionOid, TestLog.ExtensionValue(TestLog.List(log.Sign(issued.RawData))), critical: false)],
 			EarlierResponses = [(other, namesake, [new X509Extension(TestLog.OcspExtensionOid, TestLog.ExtensionValue([0, 0]), critical: false)])]
 		}.Encode(issued, root, root, rootKey);
 		Certificate leaf = TestCredentials.Decode(issued);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf], "localhost", [], response, now);
 
-		CertificateValidation.Verdict verdict = timestamps.Run(new CertificateValidation.Verdict(TestValidators.TrustItself(leaf), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf], TestValidators.TrustItself(leaf), response, now);
 
 		// A pin of the leaf alone and no certificate of its issuer give no key, so the other CA's SingleResponse, which comes first with the leaf's serial number and issuer name, may be another certificate's (RFC 6960, Section 4.2.2.3): its list that does not decode refuses nothing, and the leaf's after it still counts.
-		await Assert.That(verdict.Alert).IsNull();
-		await Assert.That(received?.OcspResponseTimestamps.Single().VerifySignature(log.PublicKey, leaf)).IsTrue();
+		await Assert.That(received.OcspResponseTimestamps.Single().VerifySignature(log.PublicKey, leaf)).IsTrue();
 	}
 
 	[Test]
@@ -873,17 +834,11 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		});
 		Certificate leaf = TestCredentials.Decode(chain.Leaf);
 		Certificate root = TestCredentials.Decode(chain.Root);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, root], "localhost", [], response, DateTimeOffset.UtcNow);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(CertificateValidationResult.Create([], [leaf, root], CertificatePathEnd.TrustAnchor), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, root], response: response);
 
 		// The client computes the hashes of a CertID of SHA-1 or SHA-2, with NULL or absent parameters, and finds by them the leaf's SingleResponse (RFC 6960, Section 4.1.1); one of another hash names no certificate that it can tell.
-		await Assert.That(received?.OcspResponseTimestamps.Count).IsEqualTo(found ? 1 : 0);
+		await Assert.That(received.OcspResponseTimestamps.Count).IsEqualTo(found ? 1 : 0);
 	}
 
 	[Test]
@@ -899,16 +854,10 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		});
 		Certificate leaf = TestCredentials.Decode(chain.Leaf);
 		Certificate root = TestCredentials.Decode(chain.Root);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf, root], "localhost", [], response, DateTimeOffset.UtcNow);
 
-		_ = timestamps.Run(new CertificateValidation.Verdict(CertificateValidationResult.Create([], [leaf, root], CertificatePathEnd.TrustAnchor), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf, root], response: response);
 
-		await Assert.That(received?.OcspResponseTimestamps).IsEmpty();
+		await Assert.That(received.OcspResponseTimestamps).IsEmpty();
 	}
 
 	[Test]
@@ -917,19 +866,12 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		using X509Certificate2 selfSigned = TestCertificateFactory.CreateEcdsaSelfSigned();
 		Certificate leaf = TestCredentials.Decode(selfSigned);
 		byte[] response = new TestOcspResponse { SingleExtensions = [new X509Extension(TestLog.OcspExtensionOid, TestLog.ExtensionValue([0, 0]), critical: false)] }.EncodeSelfIssued(selfSigned);
-		TlsSignedCertificateTimestampContext? received = null;
-		SignedCertificateTimestampCheck timestamps = new(context =>
-		{
-			received = context;
-			return true;
-		}, [leaf], "localhost", [], response, DateTimeOffset.UtcNow);
 
-		CertificateValidation.Verdict verdict = timestamps.Run(new CertificateValidation.Verdict(TestValidators.TrustItself(leaf), null, ""));
+		TlsSignedCertificateTimestampContext received = await CheckTimestamps([leaf], TestValidators.TrustItself(leaf), response);
 
 		// The pin trusts the leaf, not its issuer, so no key names its SingleResponse, whose list that does not decode may be another certificate's and refuses nothing; the leaf, of its issuer's name, may be its own issuer.
-		await Assert.That(verdict.Alert).IsNull();
-		await Assert.That(received?.IssuerKey).IsNull();
-		await Assert.That(received?.IssuerKeys.Select(static key => Hex(key.Encoded.ToArray()))).IsEquivalentTo([Hex(leaf.PublicKeyInfo.Encoded.ToArray())], StringComparer.Ordinal, CollectionOrdering.Matching);
+		await Assert.That(received.IssuerKey).IsNull();
+		await AssertIssuerKeys(received, leaf.PublicKeyInfo);
 	}
 
 	[Test]
@@ -1047,7 +989,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		using ECDsa otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 		DateTimeOffset now = DateTimeOffset.UtcNow;
 		// A certificate of another CA with the leaf's serial number, whose SingleResponse a response may carry too (RFC 6960, Section 4.2.2.3), with a list of its own.
-		using X509Certificate2 other = new CertificateRequest("CN=localhost", otherKey, HashAlgorithmName.SHA256).Create(new X500DistinguishedName("CN=Other CA"), X509SignatureGenerator.CreateForECDsa(otherKey), now.AddMinutes(-1), now.AddDays(1), chain.Leaf.SerialNumberBytes.ToArray());
+		using X509Certificate2 other = new CertificateRequest("CN=localhost", otherKey, HashAlgorithmName.SHA256).Create(new X500DistinguishedName("CN=Other CA"), X509SignatureGenerator.CreateForECDsa(otherKey), now.AddMinutes(-1), now.AddDays(1), chain.Leaf.SerialNumberBytes.Span);
 		TlsCertificateContext context = TestCredentials.Context(chain.Leaf);
 		context.UpdateOcspResponseUnchecked(chain.Response(new TestOcspResponse
 		{
@@ -1073,7 +1015,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 	[Test]
 	[Covers("6962-5.2-C1")]
 	[MatrixDataSource]
-	public async Task PinOfTheLeafAlone_VerifiesTheEmbeddedTimestampWithTheKeyOfTheIssuersCertificateThatTheServerSent([Matrix(TestProtocol.Tls12, TestProtocol.Tls13)] TestProtocol protocol, [Matrix(false, true)] bool namesake)
+	public async Task PinOfTheLeafAlone_VerifiesTheEmbeddedTimestampWithTheKeyOfTheIssuersCertificateThatTheServerSent([Matrix(TestProtocol.Tls12, TestProtocol.Tls13)] TestProtocol protocol, [Matrix] bool namesake)
 	{
 		using TestStaplingChain chain = new();
 		using TestLog log = new();
@@ -1095,7 +1037,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 
 		// A pin of the leaf alone gives no path to its issuer, so the key of the certificate of the issuer's name that the server sent with it may be the issuer's: the log's signature tells whether it is, which that of the root verifies and that of the other key does not.
 		await Assert.That(received?.IssuerKey).IsNull();
-		await Assert.That(Hex(received?.IssuerKeys.Single().Encoded.ToArray())).IsEqualTo(Hex(TestCredentials.Decode(namesake ? impostor : chain.Root).PublicKeyInfo.Encoded.ToArray()));
+		await AssertIssuerKeys(received, TestCredentials.Decode(namesake ? impostor : chain.Root).PublicKeyInfo);
 		await Assert.That(received?.VerifyTimestamp(received.EmbeddedTimestamps.Single(), log.PublicKey)).IsEqualTo(!namesake);
 	}
 
@@ -1130,7 +1072,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 	[Test]
 	[Covers("9846-4.5.1-6")]
 	[MatrixDataSource]
-	public async Task ListOfAnotherEntry_IsReadAndDropped([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool decodes)
+	public async Task ListOfAnotherEntry_IsReadAndDropped([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool decodes)
 	{
 		using TestStaplingChain chain = new();
 		using TestLog log = new();
@@ -1156,6 +1098,33 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		if (decodes)
 		{
 			await Assert.That(received?.Single().VerifySignature(log.PublicKey, TestCredentials.Decode(chain.Leaf))).IsTrue();
+		}
+	}
+
+	private static async Task<TlsSignedCertificateTimestampContext> CheckTimestamps(IReadOnlyList<Certificate> certificates, CertificateValidationResult? result = null,
+		byte[]? response = null, DateTimeOffset? now = null, IReadOnlyList<SignedCertificateTimestamp>? extensionTimestamps = null)
+	{
+		TlsSignedCertificateTimestampContext? received = null;
+		SignedCertificateTimestampCheck timestamps = new(context =>
+		{
+			received = context;
+			return true;
+		}, certificates, "localhost", extensionTimestamps ?? [], response ?? [], now ?? DateTimeOffset.UtcNow);
+
+		CertificateValidationResult validation = result ?? CertificateValidationResult.Create([], certificates, CertificatePathEnd.TrustAnchor);
+		CertificateValidation.Verdict verdict = timestamps.Run(new CertificateValidation.Verdict(validation, null, ""));
+
+		await Assert.That(verdict.Alert).IsNull();
+		return received ?? throw new InvalidOperationException("The timestamp callback was not invoked.");
+	}
+
+	private static async Task AssertIssuerKeys(TlsSignedCertificateTimestampContext? context, params SubjectPublicKeyInfo[] expected)
+	{
+		IReadOnlyList<SubjectPublicKeyInfo> keys = context?.IssuerKeys ?? throw new InvalidOperationException("The timestamp callback was not invoked.");
+		await Assert.That(keys).Count().IsEqualTo(expected.Length);
+		for (int i = 0; i < expected.Length; ++i)
+		{
+			await Assert.That(keys[i].Encoded.Span.SequenceEqual(expected[i].Encoded.Span)).IsTrue();
 		}
 	}
 

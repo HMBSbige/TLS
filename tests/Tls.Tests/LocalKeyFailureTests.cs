@@ -37,13 +37,13 @@ public class LocalKeyFailureTests : DtlsTestBase
 
 		new SessionPump(client, server).Handshake();
 
-		await Assert.That(server.LocalRawPublicKey is { } local && local.Encoded.Span.SequenceEqual(expected)).IsTrue();
+		await Assert.That(server.LocalRawPublicKey?.Encoded ?? default).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
 	[Covers("9846-6.2-2")]
 	[MatrixDataSource]
-	public async Task KeyDisposedBeforeItSigns_FailsTheSessionWithInternalError([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(false, true)] bool clientKey)
+	public async Task KeyDisposedBeforeItSigns_FailsTheSessionWithInternalError([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool clientKey)
 	{
 		FailingKey key = new(TestCredentials.PrivateKey(clientKey ? _clientCertificate : Cert));
 		(DtlsClientOptions clientOptions, DtlsServerOptions serverOptions) = Options(protocol, key, clientKey);
@@ -59,7 +59,7 @@ public class LocalKeyFailureTests : DtlsTestBase
 		await Assert.That((error as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 		await Assert.That(error?.InnerException?.InnerException).IsSameReferenceAs(key.Failure);
 		await Assert.That(signer.Core.IsFaulted).IsTrue();
-		await Assert.That(string.Join(",", SentAlerts(signer))).IsEqualTo(nameof(TlsAlertDescription.InternalError));
+		await Assert.That(SentAlerts(signer)).IsSequenceEqualTo([TlsAlertDescription.InternalError]);
 		// A DTLS 1.3 server that fails while it builds its first flight has sent no ServerHello, so the client has none of its handshake keys, and the alert goes out unprotected.
 		await Assert.That(received?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
 	}
@@ -104,7 +104,7 @@ public class LocalKeyFailureTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task KeyThatQueriesAnotherSessionWhoseClockThrows_GetsWhatTheClockThrewAsItIs([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(false, true)] bool clientKey)
+	public async Task KeyThatQueriesAnotherSessionWhoseClockThrows_GetsWhatTheClockThrewAsItIs([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix] bool clientKey)
 	{
 		// The other session has an active handshake timer and a clock that throws on subsequent reads.
 		ClockFailure thrown = new();
@@ -180,11 +180,6 @@ public class LocalKeyFailureTests : DtlsTestBase
 		{
 			return exception;
 		}
-	}
-
-	private static List<TlsAlertDescription> SentAlerts(DtlsEngine session)
-	{
-		return [.. (session.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description)];
 	}
 
 	/// <summary>Returns the inner exceptions in order, starting with the immediate cause.</summary>

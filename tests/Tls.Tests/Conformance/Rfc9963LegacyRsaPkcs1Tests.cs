@@ -28,7 +28,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 	[Covers("9963-4-1")]
 	[Covers("9963-4-2")]
 	[MatrixDataSource]
-	public async Task Pkcs1OnlyClientKey_AuthenticatesWithTheLegacyCodePoints([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool failsOnlyWhenSigning)
+	public async Task Pkcs1OnlyClientKey_AuthenticatesWithTheLegacyCodePoints([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool failsOnlyWhenSigning)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol, allowed: true, key: LegacyDeviceKey.ForCertificate(_clientCertificate, failsOnlyWhenSigning)), ServerOptions(allowed: true, required: true));
 		List<byte[]> requests = Record(peers.Server, HandshakeType.CertificateRequest);
@@ -40,9 +40,9 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 		// A device that advertises PSS support reveals its restriction only when signing.
 		// A device that rejects PSS up front skips the attempt.
 		CertificateRequestMessage request = CertificateRequestMessage.Parse13(requests.Single());
-		await Assert.That(string.Join(",", request.SignatureSchemes)).IsEqualTo(string.Join(",", [.. SignatureSchemes.Codes13, .. LegacyCodes]));
+		await Assert.That(request.SignatureSchemes).IsSequenceEqualTo([.. SignatureSchemes.Codes13, .. LegacyCodes]);
 		await Assert.That(CertificateSignatureSchemes(requests.Single()).Intersect(LegacyCodes)).IsEmpty();
-		await Assert.That(Schemes(verifies)).IsEqualTo("0x0420");
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo((ushort)0x0420);
 		// RFC 9963, Section 4: "clients MUST include the mandatory NULL parameter in the DigestInfo structure and produce a valid DER [X690] encoding": the encoded message (RFC 8017, Section 9.2) ends in the SHA-256 DigestInfo with NULL parameters and the 32-byte digest.
 		string encoded = Convert.ToHexString(Recover(verifies.Single()));
 		string padding = encoded.Substring(0, encoded.Length - 2 * (19 + 32));
@@ -68,8 +68,8 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 		peers.DeliverPending();
 
 		// The request after the handshake offers them too, and the server takes them as one it listed in that request.
-		await Assert.That(string.Join(",", CertificateRequestMessage.Parse13(requests.Single()).SignatureSchemes.Intersect(LegacyCodes))).IsEqualTo(string.Join(",", LegacyCodes));
-		await Assert.That(Schemes(verifies)).IsEqualTo("0x0420");
+		await Assert.That(CertificateRequestMessage.Parse13(requests.Single()).SignatureSchemes.Intersect(LegacyCodes)).IsSequenceEqualTo(LegacyCodes);
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo((ushort)0x0420);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}
 
@@ -85,7 +85,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 9963, Section 3: "Clients SHOULD NOT negotiate the use of these signature algorithms with keys that support RSASSA-PSS".
-		await Assert.That(Schemes(verifies)).IsEqualTo("0x0804");
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo((ushort)0x0804);
 	}
 
 	[Test]
@@ -130,7 +130,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 
 		// RFC 9963, Section 3: "Clients SHOULD NOT negotiate the use of these signature algorithms with keys that support RSASSA-PSS".
 		// The key fits no scheme the server lists, so the client sends no certificate, and this server goes on without one (RFC 9846, Section 4.5.1.3).
-		await Assert.That(string.Join(",", sentChains)).IsEqualTo("0");
+		await Assert.That(sentChains).IsSequenceEqualTo([0]);
 		await Assert.That(verifies).IsEmpty();
 		await Assert.That(peers.Server.GetRemoteCertificate()).IsNull();
 	}
@@ -157,7 +157,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 	[Covers("9963-3-4")]
 	[Covers("9963-3-7")]
 	[MatrixDataSource]
-	public async Task ServerThatDidNotOfferThem_RefusesThem([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool postHandshake)
+	public async Task ServerThatDidNotOfferThem_RefusesThem([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool postHandshake)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol, allowed: true, key: LegacyDeviceKey.ForCertificate(_clientCertificate, failsOnlyWhenSigning: true)), ServerOptions(allowed: false, required: !postHandshake));
 		if (postHandshake)
@@ -185,7 +185,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 		// RFC 9963, Section 3: "Servers MUST NOT accept these code points if not offered in the CertificateRequest message".
 		// By default the request leaves them out, and the signature, which verifies, is refused for its scheme.
 		await Assert.That(CertificateRequestMessage.Parse13(requests.Single()).SignatureSchemes.Intersect(LegacyCodes)).IsEmpty();
-		await Assert.That(Schemes(verifies)).IsEqualTo("0x0420");
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo((ushort)0x0420);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
 
@@ -202,7 +202,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 
 		// RFC 9963, Section 4: "clients MUST include the mandatory NULL parameter in the DigestInfo structure", and "Servers MUST reject signatures which do not meet these requirements", which 1.2 accepts for rsa_pkcs1_* (RFC 5246, Section 4.7).
 		// A signature that does not verify is decrypt_error (RFC 9846, Section 4.5.2).
-		await Assert.That(Schemes(verifies)).IsEqualTo("0x0420");
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo((ushort)0x0420);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecryptError);
 	}
 
@@ -236,8 +236,8 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 9963, Section 3 defines them for TLS 1.3; 1.2 signs with rsa_pkcs1_* (RFC 5246, Section 7.4.1.4.1), so its request is as before.
-		await Assert.That(string.Join(",", CertificateRequestMessage.Parse12(requests.Single()).SignatureSchemes)).IsEqualTo(string.Join(",", SignatureSchemes.Codes12));
-		await Assert.That(Schemes(verifies)).IsEqualTo("0x0804");
+		await Assert.That(CertificateRequestMessage.Parse12(requests.Single()).SignatureSchemes).IsSequenceEqualTo(SignatureSchemes.Codes12);
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo((ushort)0x0804);
 	}
 
 	/// <summary>
@@ -280,16 +280,10 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 		return bodies;
 	}
 
-	/// <summary>The schemes of CertificateVerify bodies, as hex code points.</summary>
-	private static string Schemes(List<byte[]> verifies)
-	{
-		return string.Join(",", verifies.Select(static body => $"0x{BinaryPrimitives.ReadUInt16BigEndian(body):x4}"));
-	}
-
 	/// <summary>Undoes the signature of a CertificateVerify with the client certificate's public key: s^e mod n (RFC 8017, Section 5.2.2).</summary>
 	private byte[] Recover(byte[] certificateVerify)
 	{
-		byte[] signature = certificateVerify.AsSpan(4, BinaryPrimitives.ReadUInt16BigEndian(certificateVerify.AsSpan(2))).ToArray();
+		ReadOnlySpan<byte> signature = certificateVerify.AsSpan(4, BinaryPrimitives.ReadUInt16BigEndian(certificateVerify.AsSpan(2)));
 		using RSA key = _clientCertificate.GetRSAPublicKey() ?? throw new InvalidOperationException("Not an RSA certificate.");
 		RSAParameters parameters = key.ExportParameters(includePrivateParameters: false);
 		byte[] modulus = parameters.Modulus ?? throw new InvalidOperationException();

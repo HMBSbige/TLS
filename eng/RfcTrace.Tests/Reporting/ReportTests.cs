@@ -450,7 +450,7 @@ public class ReportTests
 			return $"{id}: " + string.Join(", ", requirement.Protocols.Select(pair => $"{pair.Key} {pair.Value.Status} {pair.Value.StatusSource} untested {pair.Value.Untested}"));
 		}
 
-		await Assert.That(string.Join(" ", document.Reports.Single().Protocols)).IsEqualTo("tls dtls");
+		await Assert.That(document.Reports.Single().Protocols).IsSequenceEqualTo(["tls", "dtls"]);
 		await Assert.That(document.Reports.Single().Requirements["tls"]["conforming"]).IsEqualTo(4);
 		await Assert.That(document.Reports.Single().Requirements["dtls"]["conforming"]).IsEqualTo(1);
 		await Assert.That(document.Requirements.Single(requirement => requirement.Id == "9999-4.2.1-1").Requirement.Tls?.Status).IsEqualTo(RequirementStatus.Conforming);
@@ -574,8 +574,9 @@ public class ReportTests
 			9999-4-1: tls -, dtls -; StreamTests.Pads (tls dtls)
 			9999-4.2.1-1: tls over-other-only, dtls -; DatagramTests.Buffers (dtls)
 			""".ReplaceLineEndings("\n"));
-		await Assert.That(string.Join(" ", document.Reports.Single().Tests["tls"].Select(pair => $"{pair.Key}={pair.Value}"))).IsEqualTo("tested=2 testedOverOtherProtocolOnly=1 untested=0 untestable=1");
-		await Assert.That(string.Join(" ", document.Reports.Single().Tests["dtls"].Select(pair => $"{pair.Key}={pair.Value}"))).IsEqualTo("tested=3 testedOverOtherProtocolOnly=1 untested=0 untestable=0");
+		Dictionary<string, Dictionary<string, int>> tests = document.Reports.Single().Tests;
+		await Assert.That(tests["tls"]).IsSequenceEqualTo([KeyValuePair.Create("tested", 2), new("testedOverOtherProtocolOnly", 1), new("untested", 0), new("untestable", 1)]);
+		await Assert.That(tests["dtls"]).IsSequenceEqualTo([KeyValuePair.Create("tested", 3), new("testedOverOtherProtocolOnly", 1), new("untested", 0), new("untestable", 0)]);
 	}
 
 	[Test]
@@ -594,9 +595,9 @@ public class ReportTests
 		await Assert.That(anchored.Protocols["dtls"].StatusSource).IsEqualTo("anchor");
 		await Assert.That(anchored.Report).IsEqualTo("rfc9999");
 		await Assert.That(anchored.Requirement.Note?.Single()).IsEqualTo("See `Session.Run`.");
-		await Assert.That(string.Join(" ", anchored.Implementation)).IsEqualTo("Alpha.Pad Session.Session Session.Run");
-		await Assert.That(string.Join(" ", anchored.IndirectTests.Select(test => $"{test.Name}:{test.Explicit}"))).IsEqualTo("SessionTests.Interop:True SessionTests.Runs:False");
-		await Assert.That(string.Join(" ", tested.Tests.Select(test => test.Name))).IsEqualTo("AlphaTests.Pads SessionTests.Interop SessionTests.Runs");
+		await Assert.That(anchored.Implementation).IsSequenceEqualTo(["Alpha.Pad", "Session.Session", "Session.Run"]);
+		await Assert.That(anchored.IndirectTests.Select(static test => (test.Name, test.Explicit))).IsSequenceEqualTo([("SessionTests.Interop", true), ("SessionTests.Runs", false)]);
+		await Assert.That(tested.Tests.Select(static test => test.Name)).IsSequenceEqualTo(["AlphaTests.Pads", "SessionTests.Interop", "SessionTests.Runs"]);
 		await Assert.That(tested.IndirectTests).IsEmpty();
 	}
 
@@ -705,7 +706,7 @@ public class ReportTests
 			return $"{id}: untested {requirement.Protocols["tls"].Untested}, untestable {requirement.Protocols["tls"].Untestable}";
 		}
 
-		await Assert.That(string.Join(" ", document.Requirements.Single(requirement => requirement.Id == "9999-4-1").Requirement.Untestable ?? [])).IsEqualTo("Padding 2^48 records takes too long. Its size | shape cannot be seen.");
+		await Assert.That(document.Requirements.Single(static requirement => requirement.Id == "9999-4-1").Requirement.Untestable ?? []).IsSequenceEqualTo(["Padding 2^48 records takes too long.", "Its size | shape cannot be seen."]);
 		await Assert.That(string.Join("\n", ((string[])["9999-4-1", "9999-4.2.1-1", "9999-1-1", "9999-1-2"]).Select(Lists))).IsEqualTo("""
 			9999-4-1: untested False, untestable True
 			9999-4.2.1-1: untested True, untestable False

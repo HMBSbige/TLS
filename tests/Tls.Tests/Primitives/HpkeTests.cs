@@ -2,6 +2,7 @@ using CryptoBase.Hpke;
 using System.Security.Cryptography;
 using System.Text;
 using Tls.Protocol;
+using TUnit.Assertions.Enums;
 using Hpke = Tls.Crypto.Hpke;
 using HpkeKem = Tls.Crypto.HpkeKem;
 
@@ -13,11 +14,11 @@ namespace Tls.Tests.Primitives;
 public class HpkeTests
 {
 	// The encryption vectors use this plaintext with the associated data "Count-" followed by the decimal sequence number.
-	private static readonly byte[] Plaintext = Convert.FromHexString("4265617574792069732074727574682c20747275746820626561757479");
+	private static ReadOnlySpan<byte> Plaintext => "Beauty is truth, truth beauty"u8;
 
-	private static readonly byte[] Info = Convert.FromHexString("4f6465206f6e2061204772656369616e2055726e");
+	private static ReadOnlySpan<byte> Info => "Ode on a Grecian Urn"u8;
 
-	private static readonly int[] Sequences = [0, 1, 2, 4, 255, 256];
+	private static readonly ulong[] Sequences = [0, 1, 2, 4, 255, 256];
 
 	// The three exporter contexts of every vector, each exported to 32 bytes.
 	private static readonly byte[][] ExporterContexts = [[], [0x00], "TestContext"u8.ToArray()];
@@ -116,20 +117,21 @@ public class HpkeTests
 		// Only the recipient's side can take the vector's fixed keys: it sets up the context from its private key and the sender's enc, and checks decryption and exported secrets.
 		// The private key is skRm: the big-endian scalar of P-256 and P-521, and for X25519 the unclamped bytes that erratum 7121 clamps; its public key is pkRm.
 		Vector vector = Vectors[section];
-		using HpkeRecipientContext receiver = vector.Kem.SetupBaseRecipient(Hex(vector.Enc), Hex(vector.RecipientPrivateKey), vector.KdfId, vector.AeadId, Info) ?? throw new InvalidOperationException();
+		byte[] privateKey = Convert.FromHexString(vector.RecipientPrivateKey);
+		using HpkeRecipientContext receiver = vector.Kem.SetupBaseRecipient(Convert.FromHexString(vector.Enc), privateKey, vector.KdfId, vector.AeadId, Info) ?? throw new InvalidOperationException();
 
-		await Assert.That(PublicKeyOf(vector.Kem, Hex(vector.RecipientPrivateKey))).IsEqualTo(vector.RecipientPublicKey);
+		await Assert.That(Convert.ToHexStringLower(PublicKeyOf(vector.Kem, privateKey))).IsEqualTo(vector.RecipientPublicKey);
 		for (int i = 0; i < Sequences.Length; ++i)
 		{
-			receiver.SequenceNumber = (ulong)Sequences[i];
+			receiver.SequenceNumber = Sequences[i];
 
-			await Assert.That(OpensToPlaintext(receiver, Count(Sequences[i]), Hex(vector.Ciphertexts[i]))).IsTrue();
-			await Assert.That(receiver.SequenceNumber).IsEqualTo((ulong)Sequences[i] + 1);
+			await Assert.That(OpensToPlaintext(receiver, Count(Sequences[i]), Convert.FromHexString(vector.Ciphertexts[i]))).IsTrue();
+			await Assert.That(receiver.SequenceNumber).IsEqualTo(Sequences[i] + 1);
 		}
 
+		byte[] exported = new byte[32];
 		for (int i = 0; i < ExporterContexts.Length; ++i)
 		{
-			byte[] exported = new byte[32];
 			receiver.Export(ExporterContexts[i], exported);
 
 			await Assert.That(Convert.ToHexStringLower(exported)).IsEqualTo(vector.Exports[i]);
@@ -143,11 +145,11 @@ public class HpkeTests
 	{
 		// The tests that seal what a client would seal set up their own context from the enc, which must seal as the sender of the vector did.
 		Vector vector = Vectors[section];
-		using TestHpkeContext context = TestHpkeContext.Create(Hex(vector.RecipientPrivateKey), Hex(vector.Enc), new EchCipherSuite(vector.KdfId, vector.AeadId), Info) ?? throw new InvalidOperationException();
+		using TestHpkeContext context = TestHpkeContext.Create(Convert.FromHexString(vector.RecipientPrivateKey), Convert.FromHexString(vector.Enc), new EchCipherSuite(vector.KdfId, vector.AeadId), Info) ?? throw new InvalidOperationException();
 
 		for (int i = 0; i < Sequences.Length; ++i)
 		{
-			context.SequenceNumber = (ulong)Sequences[i];
+			context.SequenceNumber = Sequences[i];
 
 			await Assert.That(Convert.ToHexStringLower(context.Seal(Count(Sequences[i]), Plaintext))).IsEqualTo(vector.Ciphertexts[i]);
 		}
@@ -155,37 +157,30 @@ public class HpkeTests
 
 	[Test]
 	[Covers("9180-4.1-1")]
-	[Arguments(TlsHpkeKem.DhKemP256)]
-	[Arguments(TlsHpkeKem.DhKemP384)]
-	[Arguments(TlsHpkeKem.DhKemP521)]
-	[Arguments(TlsHpkeKem.DhKemX25519)]
-	[Arguments(TlsHpkeKem.DhKemX448)]
-	public async Task SenderAndRecipient_AgreeInEveryCipherSuite(TlsHpkeKem id)
+	[MatrixDataSource]
+	public async Task SenderAndRecipient_AgreeInEveryCipherSuite(
+		[Matrix] TlsHpkeKem id,
+		[Matrix(Hpke.HkdfSha256, Hpke.HkdfSha384, Hpke.HkdfSha512)] ushort kdf,
+		[Matrix(Hpke.Aes128Gcm, Hpke.Aes256Gcm, Hpke.ChaCha20Poly1305)] ushort aead)
 	{
 		// Appendix A omits P-384, X448 and some KEM/KDF/AEAD combinations.
 		// Round trips cover every supported combination and check X25519 against an independent context.
 		HpkeKem kem = Kem(id);
 		(byte[] publicKey, byte[] privateKey) = GenerateKeyPair(kem);
-		foreach (ushort kdf in (ushort[])[Hpke.HkdfSha256, Hpke.HkdfSha384, Hpke.HkdfSha512])
+		using HpkeSenderContext sender = kem.SetupBaseSender(publicKey, kdf, aead, Info, out byte[] enc) ?? throw new InvalidOperationException();
+		using HpkeRecipientContext receiver = kem.SetupBaseRecipient(enc, privateKey, kdf, aead, Info) ?? throw new InvalidOperationException();
+		byte[] first = Hpke.Seal(sender, "aad"u8, Plaintext);
+		byte[] second = Hpke.Seal(sender, "aad"u8, Plaintext);
+
+		await Assert.That(enc.Length).IsEqualTo(kem.PublicKeyLength);
+		await Assert.That((sender.Kdf, sender.Aead, receiver.Kdf, receiver.Aead)).IsEqualTo(((HpkeKdfId)kdf, (HpkeAeadId)aead, (HpkeKdfId)kdf, (HpkeAeadId)aead));
+		await Assert.That(OpensToPlaintext(receiver, "aad"u8, first)).IsTrue();
+		await Assert.That(OpensToPlaintext(receiver, "aad"u8, second)).IsTrue();
+		if (id is TlsHpkeKem.DhKemX25519)
 		{
-			foreach (ushort aead in (ushort[])[Hpke.Aes128Gcm, Hpke.Aes256Gcm, Hpke.ChaCha20Poly1305])
-			{
-				using HpkeSenderContext sender = kem.SetupBaseSender(publicKey, kdf, aead, Info, out byte[] enc) ?? throw new InvalidOperationException();
-				using HpkeRecipientContext receiver = kem.SetupBaseRecipient(enc, privateKey, kdf, aead, Info) ?? throw new InvalidOperationException();
-				byte[] first = Hpke.Seal(sender, "aad"u8, Plaintext);
-				byte[] second = Hpke.Seal(sender, "aad"u8, Plaintext);
+			using TestHpkeContext context = TestHpkeContext.Create(privateKey, enc, new EchCipherSuite(kdf, aead), Info) ?? throw new InvalidOperationException();
 
-				await Assert.That(enc.Length).IsEqualTo(kem.PublicKeyLength);
-				await Assert.That((sender.Kdf, sender.Aead, receiver.Kdf, receiver.Aead)).IsEqualTo(((HpkeKdfId)kdf, (HpkeAeadId)aead, (HpkeKdfId)kdf, (HpkeAeadId)aead));
-				await Assert.That(OpensToPlaintext(receiver, "aad"u8, first)).IsTrue();
-				await Assert.That(OpensToPlaintext(receiver, "aad"u8, second)).IsTrue();
-				if (id is TlsHpkeKem.DhKemX25519)
-				{
-					using TestHpkeContext context = TestHpkeContext.Create(privateKey, enc, new EchCipherSuite(kdf, aead), Info) ?? throw new InvalidOperationException();
-
-					await Assert.That(Convert.ToHexString(context.Seal("aad"u8, Plaintext))).IsEqualTo(Convert.ToHexString(first));
-				}
-			}
+			await Assert.That(context.Seal("aad"u8, Plaintext)).IsSequenceEqualTo(first);
 		}
 	}
 
@@ -233,7 +228,7 @@ public class HpkeTests
 		await Assert.That(kem.IsValidPublicKey(smallOrder)).IsFalse();
 		await Assert.That(kem.IsValidPublicKey(publicKey.AsSpan(1))).IsFalse();
 		await Assert.That(kem.SetupBaseSender(smallOrder, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info, out byte[] enc)).IsNull();
-		await Assert.That(enc.Length).IsEqualTo(0);
+		await Assert.That(enc).IsEmpty();
 		await Assert.That(kem.SetupBaseRecipient(smallOrder, privateKey, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info)).IsNull();
 		await Assert.That(kem.SetupBaseRecipient(new byte[kem.PublicKeyLength - 1], privateKey, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info)).IsNull();
 	}
@@ -258,14 +253,14 @@ public class HpkeTests
 		byte[] compressed = [(byte)(2 + (publicKey[^1] & 1)), .. publicKey.AsSpan(1, coordinate)];
 		byte[] beyondThePrime = [.. publicKey];
 		beyondThePrime.AsSpan(1, coordinate).Fill(0xFF);
-		Dictionary<string, byte[]> invalid = new()
-		{
-			["off the curve"] = offCurve,
-			["compressed"] = compressed,
-			["x of p or more"] = beyondThePrime,
-			["zeros"] = new byte[kem.PublicKeyLength],
-			["short"] = publicKey.AsSpan(1).ToArray()
-		};
+		(string Name, byte[] Point)[] invalid =
+		[
+			("off the curve", offCurve),
+			("compressed", compressed),
+			("x of p or more", beyondThePrime),
+			("zeros", new byte[kem.PublicKeyLength]),
+			("short", publicKey[1..])
+		];
 
 		await Assert.That(kem.IsValidPublicKey(publicKey)).IsTrue();
 		foreach ((string name, byte[] point) in invalid)
@@ -323,14 +318,14 @@ public class HpkeTests
 			clamped[^1] |= 128;
 		}
 
-		string clampedPublicKey = PublicKeyOf(kem, clamped);
-		using HpkeSenderContext sender = kem.SetupBaseSender(Convert.FromHexString(clampedPublicKey), Hpke.HkdfSha256, Hpke.Aes128Gcm, Info, out byte[] enc) ?? throw new InvalidOperationException();
+		byte[] clampedPublicKey = PublicKeyOf(kem, clamped);
+		using HpkeSenderContext sender = kem.SetupBaseSender(clampedPublicKey, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info, out byte[] enc) ?? throw new InvalidOperationException();
 		byte[] ciphertext = Hpke.Seal(sender, "aad"u8, Plaintext);
 		using HpkeRecipientContext unclampedReceiver = kem.SetupBaseRecipient(enc, privateKey, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info) ?? throw new InvalidOperationException();
 		using HpkeRecipientContext clampedReceiver = kem.SetupBaseRecipient(enc, clamped, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info) ?? throw new InvalidOperationException();
 
-		await Assert.That(PublicKeyOf(kem, privateKey)).IsEqualTo(clampedPublicKey);
-		await Assert.That(clampedPublicKey).IsEqualTo(Convert.ToHexStringLower(publicKey));
+		await Assert.That(PublicKeyOf(kem, privateKey)).IsSequenceEqualTo(clampedPublicKey);
+		await Assert.That(clampedPublicKey).IsSequenceEqualTo(publicKey);
 		await Assert.That(OpensToPlaintext(unclampedReceiver, "aad"u8, ciphertext)).IsTrue();
 		await Assert.That(OpensToPlaintext(clampedReceiver, "aad"u8, ciphertext)).IsTrue();
 	}
@@ -344,7 +339,7 @@ public class HpkeTests
 		// RFC 9180, Section 7.1.2: a private key equivalent to 0 modulo the order of the group gives the identity as its public key and as every shared secret.
 		// The scalar is clamped (RFC 7748, Section 5) to a multiple of 8 between 2^254 and 2^255, never 0 modulo the order, even for bytes that encode 0 or the order itself, so such a key has a public key that HPKE encapsulates to, and opens what is sealed to it.
 		byte[] key = Convert.FromHexString(privateKey);
-		byte[] publicKey = Convert.FromHexString(PublicKeyOf(HpkeKem.X25519, key));
+		byte[] publicKey = PublicKeyOf(HpkeKem.X25519, key);
 		using HpkeSenderContext sender = HpkeKem.X25519.SetupBaseSender(publicKey, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info, out byte[] enc) ?? throw new InvalidOperationException("The public key is of small order.");
 		using HpkeRecipientContext receiver = HpkeKem.X25519.SetupBaseRecipient(enc, key, Hpke.HkdfSha256, Hpke.Aes128Gcm, Info) ?? throw new InvalidOperationException();
 
@@ -365,8 +360,7 @@ public class HpkeTests
 		// CryptoBase takes a scalar of a NIST curve only within [1, n - 1], so 0 and n are refused, and refuses the X448 keys that clamp to 4L, four times the order, whose public key is all zeros.
 		HpkeKem kem = Kem(id);
 		byte[] key = Convert.FromHexString(privateKey);
-		(byte[] publicKey, _) = GenerateKeyPair(kem);
-		using HpkeSenderContext sender = kem.SetupBaseSender(publicKey, kem.KdfId, Hpke.Aes256Gcm, Info, out byte[] enc) ?? throw new InvalidOperationException();
+		using HpkeSenderContext sender = kem.SetupBaseSender(kem.GeneratePublicKey(), kem.KdfId, Hpke.Aes256Gcm, Info, out byte[] enc) ?? throw new InvalidOperationException();
 
 		await Assert.That(kem.TryGetPublicKey(key, new byte[kem.PublicKeyLength])).IsFalse();
 		await Assert.That(kem.SetupBaseRecipient(enc, key, kem.KdfId, Hpke.Aes256Gcm, Info)).IsNull();
@@ -377,71 +371,70 @@ public class HpkeTests
 	public async Task OnlyTheAeadsOfSection73_AreSupported()
 	{
 		// RFC 9180, Section 9.4: AES-128-GCM, AES-256-GCM and ChaCha20Poly1305, which are IND-CCA2-secure; not the export-only 0xFFFF, nor any other.
-		List<int> supported = [.. Enumerable.Range(0, ushort.MaxValue + 1).Where(static id => Hpke.IsSupportedAead((ushort)id))];
+		IEnumerable<int> supported = Enumerable.Range(0, ushort.MaxValue + 1).Where(static id => Hpke.IsSupportedAead((ushort)id));
 
-		await Assert.That(string.Join(",", supported)).IsEqualTo($"{Hpke.Aes128Gcm},{Hpke.Aes256Gcm},{Hpke.ChaCha20Poly1305}");
+		await Assert.That(supported).IsSequenceEqualTo([(int)Hpke.Aes128Gcm, Hpke.Aes256Gcm, Hpke.ChaCha20Poly1305]);
 	}
 
 	[Test]
 	public async Task Find_TakesTheDhKemsOfRfc9180Alone()
 	{
 		// RFC 9180, Section 7.1: the five DHKEMs, with Npk = Nenc and Nsk; the post-quantum KEMs of drafts, such as ML-KEM-768 (0x0041) and X-Wing (0x647A), and every other identifier are no KEM of the library.
-		List<string> found = [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(static id => HpkeKem.Find((ushort)id)).OfType<HpkeKem>().Select(static kem => $"{kem.Id:X4}:{kem.PublicKeyLength}:{kem.PrivateKeyLength}")];
+		List<(ushort Id, int PublicKeyLength, int PrivateKeyLength)> found = [];
+		for (int id = 0; id <= ushort.MaxValue; ++id)
+		{
+			if (HpkeKem.Find((ushort)id) is { } kem)
+			{
+				await Assert.That(kem.Id).IsEqualTo((ushort)id);
+				found.Add((kem.Id, kem.PublicKeyLength, kem.PrivateKeyLength));
+			}
+		}
 
-		await Assert.That(string.Join(",", found)).IsEqualTo("0010:65:32,0011:97:48,0012:133:66,0020:32:32,0021:56:56");
+		(ushort, int, int)[] expected = [(0x0010, 65, 32), (0x0011, 97, 48), (0x0012, 133, 66), (0x0020, 32, 32), (0x0021, 56, 56)];
+		await Assert.That(found).IsSequenceEqualTo(expected);
 		await Assert.That(found).Count().IsEqualTo(Enum.GetValues<TlsHpkeKem>().Length);
 	}
 
 	[Test]
 	[Covers("9180-9.3-1")]
 	[Covers("9180-9.3-2")]
-	public async Task Kdf_FitsAKem_WithAHashAsLongAsTheKemsOwn()
+	[Arguments(TlsHpkeKem.DhKemX25519, new ushort[] { 1, 2, 3 })]
+	[Arguments(TlsHpkeKem.DhKemP256, new ushort[] { 1, 2, 3 })]
+	[Arguments(TlsHpkeKem.DhKemP384, new ushort[] { 2, 3 })]
+	[Arguments(TlsHpkeKem.DhKemP521, new ushort[] { 3 })]
+	[Arguments(TlsHpkeKem.DhKemX448, new ushort[] { 3 })]
+	public async Task Kdf_FitsAKem_WithAHashAsLongAsTheKemsOwn(TlsHpkeKem id, ushort[] expected)
 	{
 		// RFC 9180, Section 9.3: the KDF has at least the security level of the KEM, which the KDF in the name of each DHKEM gives (Section 7.1).
-		static string Fitting(HpkeKem kem)
-		{
-			return string.Join(",", ((ushort[])[Hpke.HkdfSha256, Hpke.HkdfSha384, Hpke.HkdfSha512, 0x0004]).Where(kem.Fits));
-		}
+		ushort[] candidates = [Hpke.HkdfSha256, Hpke.HkdfSha384, Hpke.HkdfSha512, 0x0004];
 
-		await Assert.That(Fitting(HpkeKem.X25519)).IsEqualTo("1,2,3");
-		await Assert.That(Fitting(HpkeKem.P256)).IsEqualTo("1,2,3");
-		await Assert.That(Fitting(HpkeKem.P384)).IsEqualTo("2,3");
-		await Assert.That(Fitting(HpkeKem.P521)).IsEqualTo("3");
-		await Assert.That(Fitting(HpkeKem.X448)).IsEqualTo("3");
+		await Assert.That(candidates.Where(Kem(id).Fits)).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
 	[Covers("9180-9.2.3-2")]
-	[Arguments(TlsHpkeKem.DhKemP256)]
-	[Arguments(TlsHpkeKem.DhKemP384)]
-	[Arguments(TlsHpkeKem.DhKemP521)]
-	[Arguments(TlsHpkeKem.DhKemX25519)]
-	[Arguments(TlsHpkeKem.DhKemX448)]
-	public async Task SetupBaseSender_EncapsulatesWithAFreshKeyEachTime(TlsHpkeKem id)
+	[MatrixDataSource]
+	public async Task SetupBaseSender_EncapsulatesWithAFreshKeyEachTime([Matrix] TlsHpkeKem id)
 	{
 		// RFC 9180, Section 9.2.3: the randomness of Encap is not reused, so each context has an enc of its own.
 		HpkeKem kem = Kem(id);
-		(byte[] publicKey, _) = GenerateKeyPair(kem);
+		byte[] publicKey = kem.GeneratePublicKey();
 		using HpkeSenderContext first = kem.SetupBaseSender(publicKey, kem.KdfId, Hpke.Aes256Gcm, Info, out byte[] firstEnc) ?? throw new InvalidOperationException();
 		using HpkeSenderContext second = kem.SetupBaseSender(publicKey, kem.KdfId, Hpke.Aes256Gcm, Info, out byte[] secondEnc) ?? throw new InvalidOperationException();
 
-		await Assert.That(Convert.ToHexString(secondEnc)).IsNotEqualTo(Convert.ToHexString(firstEnc));
+		await Assert.That(secondEnc).IsNotEquivalentTo(firstEnc, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
 
 	[Test]
-	[Arguments(TlsHpkeKem.DhKemP256)]
-	[Arguments(TlsHpkeKem.DhKemP384)]
-	[Arguments(TlsHpkeKem.DhKemP521)]
-	[Arguments(TlsHpkeKem.DhKemX25519)]
-	[Arguments(TlsHpkeKem.DhKemX448)]
-	public async Task GeneratedKeyPairs_BelongTogetherAndDiffer(TlsHpkeKem id)
+	[MatrixDataSource]
+	public async Task GeneratedKeyPairs_BelongTogetherAndDiffer([Matrix] TlsHpkeKem id)
 	{
 		HpkeKem kem = Kem(id);
 		(byte[] firstPublicKey, byte[] firstPrivateKey) = GenerateKeyPair(kem);
 		(byte[] secondPublicKey, _) = GenerateKeyPair(kem);
 
-		await Assert.That(PublicKeyOf(kem, firstPrivateKey)).IsEqualTo(Convert.ToHexStringLower(firstPublicKey));
-		await Assert.That(Convert.ToHexString(secondPublicKey)).IsNotEqualTo(Convert.ToHexString(firstPublicKey));
+		await Assert.That(PublicKeyOf(kem, firstPrivateKey)).IsSequenceEqualTo(firstPublicKey);
+		await Assert.That(secondPublicKey).IsNotEquivalentTo(firstPublicKey, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 		await Assert.That(kem.IsValidPublicKey(kem.GeneratePublicKey())).IsTrue();
 	}
 
@@ -464,22 +457,16 @@ public class HpkeTests
 		return (publicKey, privateKey);
 	}
 
-	/// <summary>The public key of a private key, in lowercase hex.</summary>
-	private static string PublicKeyOf(HpkeKem kem, byte[] privateKey)
+	private static byte[] PublicKeyOf(HpkeKem kem, ReadOnlySpan<byte> privateKey)
 	{
 		byte[] publicKey = new byte[kem.PublicKeyLength];
-		return kem.TryGetPublicKey(privateKey, publicKey) ? Convert.ToHexStringLower(publicKey) : throw new InvalidOperationException("Not a private key of the KEM.");
+		return kem.TryGetPublicKey(privateKey, publicKey) ? publicKey : throw new InvalidOperationException("Not a private key of the KEM.");
 	}
 
 	/// <summary>The associated data of the vectors for a sequence number.</summary>
-	private static byte[] Count(int sequence)
+	private static byte[] Count(ulong sequence)
 	{
 		return Encoding.ASCII.GetBytes($"Count-{sequence}");
-	}
-
-	private static byte[] Hex(string value)
-	{
-		return Convert.FromHexString(value);
 	}
 
 	/// <param name="Kem">The KEM of kem_id.</param>

@@ -46,10 +46,10 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 		// The listed extensions that the ClientHello carries come first in the order of the list, the others follow as the library orders them, and the GREASE extensions keep the first and last places (RFC 8701, Section 3.1).
 		// Only the order changes.
 		List<ushort> listed = [.. Listed.Select(static extension => (ushort)extension).Where(library.Contains)];
-		List<ushort> others = [.. library.Skip(1).SkipLast(1).Where(type => !listed.Contains(type))];
+		IEnumerable<ushort> others = library.Skip(1).SkipLast(1).Where(type => !listed.Contains(type));
 		await Assert.That(Grease.IsReserved(types[0]) && Grease.IsReserved(types[^1])).IsTrue();
-		await Assert.That(string.Join(",", types.Skip(1).SkipLast(1))).IsEqualTo(string.Join(",", listed.Concat(others)));
-		await Assert.That(string.Join(",", types.Where(static type => !Grease.IsReserved(type)).Order())).IsEqualTo(string.Join(",", library.Where(static type => !Grease.IsReserved(type)).Order()));
+		await Assert.That(types.Skip(1).SkipLast(1)).IsSequenceEqualTo(listed.Concat(others));
+		await Assert.That(types.Where(static type => !Grease.IsReserved(type)).Order()).IsSequenceEqualTo(library.Where(static type => !Grease.IsReserved(type)).Order());
 		await Assert.That(listed.Contains((ushort)TlsClientHelloExtension.ConnectionId)).IsEqualTo(!protocol.IsStream);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
@@ -57,7 +57,7 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 	[Test]
 	[Covers("9846-4.2.2-2")]
 	[MatrixDataSource]
-	public async Task SecondClientHello_KeepsTheOrder_AndChangesOnlyWhatAHelloRetryRequestAllows([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool permuted)
+	public async Task SecondClientHello_KeepsTheOrder_AndChangesOnlyWhatAHelloRetryRequestAllows([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool permuted)
 	{
 		// The server takes secp256r1 alone, so it asks for its key share, and for a cookie too, which the order puts where it lists it.
 		DtlsServerOptions server = ServerOptions();
@@ -76,20 +76,22 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 			// The order of the rest is that of the first, and the cookie is where the layout puts it: first of what the listed order ranks after it, and at a place of its own when permuted.
 			await Assert.That(hellos).Count().IsEqualTo(2);
 			(ClientHello first, ClientHello second) = (hellos[0], hellos[1]);
-			string[] changed = [nameof(ExtensionType.KeyShare), nameof(ExtensionType.Cookie)];
-			await Assert.That(Unchanged(second, changed)).IsEqualTo(Unchanged(first, changed));
-			await Assert.That(Convert.ToHexString(second.Random)).IsEqualTo(Convert.ToHexString(first.Random));
-			await Assert.That(string.Join(",", second.CipherSuites)).IsEqualTo(string.Join(",", first.CipherSuites));
-			await Assert.That(ClientHelloFingerprint.Order(second).Replace("Cookie,", "", StringComparison.Ordinal)).IsEqualTo(ClientHelloFingerprint.Order(first));
+			await Assert.That(second.Random).IsSequenceEqualTo(first.Random);
+			await Assert.That(second.CipherSuites).IsSequenceEqualTo(first.CipherSuites);
+			IEnumerable<Extension> repeated = second.Extensions.Where(static extension => extension.Type is not (ushort)ExtensionType.Cookie);
+			await Assert.That(repeated.Select(static extension => extension.Type)).IsSequenceEqualTo(first.Extensions.Select(static extension => extension.Type));
+			foreach ((Extension original, Extension retry) in first.Extensions.Zip(repeated))
+			{
+				if (original.Type is not (ushort)ExtensionType.KeyShare)
+				{
+					await Assert.That(retry.Data).IsSequenceEqualTo(original.Data);
+				}
+			}
+
 			if (!permuted && !protocol.IsStream)
 			{
 				await Assert.That(ClientHelloFingerprint.Order(second)).StartsWith("GREASE,RenegotiationInfo,ConnectionId,ServerName,Cookie,KeyShare,SupportedVersions,");
 			}
-		}
-
-		static string Unchanged(ClientHello hello, string[] changed)
-		{
-			return string.Join(";", hello.Extensions.Where(extension => !changed.Contains(ClientHelloFingerprint.Name(extension.Type))).Select(static extension => $"{extension.Type:x4}={Convert.ToHexString(extension.Data)}"));
 		}
 	}
 
@@ -112,7 +114,7 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 		ClientHello second = hellos[1];
 		await Assert.That(second.Cookie.Length).IsGreaterThan(0);
 		second.Cookie = [];
-		await Assert.That(Convert.ToHexString(second.Encode())).IsEqualTo(Convert.ToHexString(hellos[0].Encode()));
+		await Assert.That(second.Encode()).IsSequenceEqualTo(hellos[0].Encode());
 	}
 
 	[Test]
@@ -289,13 +291,13 @@ public class ClientHelloLayoutEchTests : EncryptedClientHelloTestBase
 			// RFC 9849, Section 5.1: the compressed extensions are "ordered contiguously in ClientHelloInner", where ech_outer_extensions stands for them, and "MUST appear in ClientHelloOuter in the same relative order"; the ClientHelloInner puts them last, ahead of pre_shared_key alone.
 			int start = innerTypes.IndexOf(referenced[0]);
 			await Assert.That(referenced).Count().IsGreaterThanOrEqualTo(2);
-			await Assert.That(string.Join(",", innerTypes.Skip(start).Take(referenced.Count))).IsEqualTo(string.Join(",", referenced));
+			await Assert.That(innerTypes.Skip(start).Take(referenced.Count)).IsSequenceEqualTo(referenced);
 			await Assert.That(start + referenced.Count).IsEqualTo(innerTypes.Count);
-			await Assert.That(string.Join(",", outer.Extensions.Select(static extension => extension.Type).Where(referenced.Contains))).IsEqualTo(string.Join(",", referenced));
+			await Assert.That(outer.Extensions.Select(static extension => extension.Type).Where(referenced.Contains)).IsSequenceEqualTo(referenced);
 			// The extensions that the ClientHelloInner carries itself keep the order of the ClientHelloOuter too.
 			List<ushort> outerTypes = ClientHelloFingerprint.ExtensionTypes(outer);
 			List<ushort> own = [.. innerTypes.Take(start).Where(outerTypes.Contains)];
-			await Assert.That(string.Join(",", outerTypes.Where(own.Contains))).IsEqualTo(string.Join(",", own));
+			await Assert.That(outerTypes.Where(own.Contains)).IsSequenceEqualTo(own);
 		}
 
 		using ProtocolPeers peers = Peers(protocol, options, ServerOptions(protocol, cookieRequired: false));
@@ -306,7 +308,7 @@ public class ClientHelloLayoutEchTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task RealAndGreaseEch_ShowTheSameExtensionsInTheSameOrder([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool permuted)
+	public async Task RealAndGreaseEch_ShowTheSameExtensionsInTheSameOrder([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool permuted)
 	{
 		// The ClientHelloOuter of real ECH and a ClientHello with GREASE ECH, of the same layout and the same server name length.
 		DtlsClientOptions echOptions = ClientOptions(ConfigList, protocol);
@@ -319,7 +321,7 @@ public class ClientHelloLayoutEchTests : EncryptedClientHelloTestBase
 		ClientHello plain = ReadClientHelloWithBody(protocol, ProtocolPeers.FirstFlight(protocol, greaseOptions).Single()).Hello;
 
 		// RFC 9849, Section 10.10.4: a fixed layout gives both the same extensions in the same order, of the same lengths; a permuted one gives each a draw of the same orders, and the same extensions.
-		await Assert.That(string.Join(",", ClientHelloFingerprint.ExtensionTypes(outer).Order())).IsEqualTo(string.Join(",", ClientHelloFingerprint.ExtensionTypes(plain).Order()));
+		await Assert.That(ClientHelloFingerprint.ExtensionTypes(outer).Order()).IsSequenceEqualTo(ClientHelloFingerprint.ExtensionTypes(plain).Order());
 		await Assert.That(ClientHelloFingerprint.MessageLength(outer)).IsEqualTo(ClientHelloFingerprint.MessageLength(plain));
 		await Assert.That(outer.FindExtension(ExtensionType.EncryptedClientHello)?.Length).IsEqualTo(plain.FindExtension(ExtensionType.EncryptedClientHello)?.Length);
 		if (!permuted)

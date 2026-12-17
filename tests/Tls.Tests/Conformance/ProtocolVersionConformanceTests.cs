@@ -121,7 +121,7 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 
 		// 8996-5-5: "Any party receiving a Hello message with the protocol version set to {03,02} MUST respond with a "protocol_version" alert message and close the connection."
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
-		await Assert.That(AlertRecords(serverProtocol, peers.Drain(peers.Server))).IsEqualTo($"{ProtocolVersion.Version12(serverProtocol.IsStream):X4}:02{(byte)TlsAlertDescription.ProtocolVersion:X2}");
+		await AssertFatalAlert(serverProtocol, peers.Drain(peers.Server), TlsAlertDescription.ProtocolVersion, ProtocolVersion.Version12(serverProtocol.IsStream));
 	}
 
 	[Test]
@@ -137,7 +137,7 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
 		[Matrix(ProtocolVersion.Ssl30, ProtocolVersion.Tls10, (ushort)0x0302, ProtocolVersion.Tls12, ProtocolVersion.Tls13, (ushort)0x0400, (ushort)0x1234, ProtocolVersion.Dtls10,
 			ProtocolVersion.Dtls12, ProtocolVersion.Dtls13, (ushort)0xFE00, (ushort)0xFDFF)] ushort version,
-		[Matrix(false, true)] bool withSupportedVersions)
+		[Matrix] bool withSupportedVersions)
 	{
 		// The ClientHello of a client of both versions, which offers them in supported_versions, or of one of 1.2 alone, which sends no supported_versions, with legacy_version set to versions below 1.2, 1.2 itself, versions above it, and the 1.2 of the other protocol.
 		TestProtocol clientProtocol = withSupportedVersions ? protocol : protocol.WithVersions(DtlsProtocols.Dtls12);
@@ -148,7 +148,7 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 
 		TlsAlertDescription? alert = Refusal(() => answer = peers.DeliverTo(peers.Server, [EncodePlaintextMessage(protocol, HandshakeType.ClientHello, body)]));
 		answer.AddRange(peers.Drain(peers.Server));
-		List<HandshakeType> messages = [.. PlaintextMessages(protocol, answer).Select(static message => message.Type)];
+		List<WireMessage> messages = PlaintextMessages(protocol, answer);
 
 		await Assert.That(offer.FindExtension(ExtensionType.SupportedVersions) is not null).IsEqualTo(withSupportedVersions);
 		ushort version12 = ProtocolVersion.Version12(protocol.IsStream);
@@ -157,7 +157,7 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 			// 9846-E.2-2 as erratum 9040 has it: "If the "supported_versions" extension is absent and the ClientHello.legacy_version is TLS 1.2, then the server MUST proceed with TLS 1.2"; with it, supported_versions decides.
 			await Assert.That(alert).IsNull();
 			await Assert.That(messages).IsNotEmpty();
-			await Assert.That(messages[0] is HandshakeType.ServerHello or HandshakeType.HelloVerifyRequest).IsTrue();
+			await Assert.That(messages[0].Type is HandshakeType.ServerHello or HandshakeType.HelloVerifyRequest).IsTrue();
 			return;
 		}
 
@@ -165,7 +165,7 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
 		await Assert.That(peers.Server.Core.IsFaulted).IsTrue();
 		await Assert.That(messages).IsEmpty();
-		await Assert.That(AlertRecords(protocol, answer)).IsEqualTo($"{version12:X4}:02{(byte)TlsAlertDescription.ProtocolVersion:X2}");
+		await AssertFatalAlert(protocol, answer, TlsAlertDescription.ProtocolVersion, version12);
 	}
 
 	[Test]
@@ -227,11 +227,11 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 		// 9846-4.2.4-12: the version the HelloRetryRequest selected must be that of the ServerHello, so the server cannot go on with 1.2.
 		// Nor can it answer with a HelloVerifyRequest, which only DTLS has.
 		await Assert.That(sent).IsEqualTo(2);
-		await Assert.That(string.Join(", ", PlaintextMessages(protocol, retry).Select(static message => message.Type))).IsEqualTo(nameof(HandshakeType.ServerHello));
+		await Assert.That(PlaintextMessages(protocol, retry).Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ServerHello]);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 		await Assert.That(peers.Server.Core.IsFaulted).IsTrue();
 		await Assert.That(PlaintextMessages(protocol, answer)).IsEmpty();
-		await Assert.That(AlertRecords(protocol, answer)).IsEqualTo($"{ProtocolVersion.Version12(protocol.IsStream):X4}:02{(byte)TlsAlertDescription.IllegalParameter:X2}");
+		await AssertFatalAlert(protocol, answer, TlsAlertDescription.IllegalParameter, ProtocolVersion.Version12(protocol.IsStream));
 	}
 
 	[Test]
@@ -249,7 +249,7 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 		// 7507-3-2: "The record layer version number for this alert MUST be set to either ClientHello.client_version ... or to the record layer version number used by the client": 1.2, the client_version, here.
 		await Assert.That(hello.LegacyVersion).IsEqualTo(ProtocolVersion.Version12(protocol.IsStream));
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.InappropriateFallback);
-		await Assert.That(AlertRecords(protocol, peers.Drain(peers.Server))).IsEqualTo($"{ProtocolVersion.Version12(protocol.IsStream):X4}:02{(byte)TlsAlertDescription.InappropriateFallback:X2}");
+		await AssertFatalAlert(protocol, peers.Drain(peers.Server), TlsAlertDescription.InappropriateFallback, ProtocolVersion.Version12(protocol.IsStream));
 	}
 
 	[Test]
@@ -276,11 +276,5 @@ public class ProtocolVersionConformanceTests : DtlsTestBase
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.ProtocolVersion);
 		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
 		await Assert.That(PlaintextMessages(protocol, peers.Drain(peers.Client))).IsEmpty();
-	}
-
-	/// <summary>The version and content of each unprotected alert record that a peer sent, as "FEFD:0246".</summary>
-	private static string AlertRecords(TestProtocol protocol, List<byte[]> sent)
-	{
-		return string.Join(",", UnprotectedAlerts(protocol, sent).Select(static alert => $"{alert.Version:X4}:{Convert.ToHexString(alert.Payload)}"));
 	}
 }

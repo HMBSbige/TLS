@@ -7,19 +7,36 @@ namespace Tls.Tests.Conformance;
 /// <summary>Derives TLS 1.2 test keys directly from RFC 5246, independently of the library.</summary>
 internal static class Tls12KeyDerivation
 {
-	/// <summary>RFC 5246, Section 5: PRF(secret, label, seed) = P_hash(secret, label + seed), where A(0) = seed and A(i) = HMAC_hash(secret, A(i-1)).</summary>
-	public static byte[] Prf(HashAlgorithmName hash, byte[] secret, ReadOnlySpan<byte> label, byte[] seed, int length)
+	/// <summary>RFC 4279, Section 2: other_secret is as many zero bytes as the PSK has.</summary>
+	public static byte[] PskPremaster(ReadOnlySpan<byte> psk)
 	{
-		byte[] labelAndSeed = [.. label, .. seed];
+		byte[] premaster = new byte[4 + 2 * psk.Length];
+		BinaryPrimitives.WriteUInt16BigEndian(premaster, (ushort)psk.Length);
+		BinaryPrimitives.WriteUInt16BigEndian(premaster.AsSpan(psk.Length + 2), (ushort)psk.Length);
+		psk.CopyTo(premaster.AsSpan(psk.Length + 4));
+		return premaster;
+	}
+
+	/// <summary>RFC 5246, Section 5: PRF(secret, label, seed) = P_hash(secret, label + seed), where A(0) = seed and A(i) = HMAC_hash(secret, A(i-1)).</summary>
+	public static byte[] Prf(HashAlgorithmName hash, ReadOnlySpan<byte> secret, ReadOnlySpan<byte> label, ReadOnlySpan<byte> seed, int length)
+	{
+		using IncrementalHash hmac = IncrementalHash.CreateHMAC(hash, secret);
 		byte[] output = new byte[length];
-		byte[] a = labelAndSeed;
+		Span<byte> a = stackalloc byte[hmac.HashLengthInBytes];
+		Span<byte> block = stackalloc byte[hmac.HashLengthInBytes];
+		hmac.AppendData(label);
+		hmac.AppendData(seed);
 		for (int written = 0; written < length;)
 		{
-			a = Hmac(hash, secret, a);
-			byte[] block = Hmac(hash, secret, [.. a, .. labelAndSeed]);
+			hmac.GetHashAndReset(a);
+			hmac.AppendData(a);
+			hmac.AppendData(label);
+			hmac.AppendData(seed);
+			hmac.GetHashAndReset(block);
 			int count = Math.Min(block.Length, length - written);
-			block.AsSpan(0, count).CopyTo(output.AsSpan(written));
+			block.Slice(0, count).CopyTo(output.AsSpan(written));
 			written += count;
+			hmac.AppendData(a);
 		}
 
 		return output;
@@ -28,23 +45,20 @@ internal static class Tls12KeyDerivation
 	/// <summary>
 	/// The header a handshake message is hashed into the transcript with: four bytes in TLS (RFC 5246, Section 7.4), twelve in DTLS as one unfragmented fragment (RFC 6347, Section 4.2.6).
 	/// </summary>
-	public static byte[] TranscriptHeader(bool stream, HandshakeType type, ushort sequence, int length)
+	public static void AppendMessage(IncrementalHash hash, TestProtocol protocol, HandshakeType type, ushort sequence, ReadOnlySpan<byte> body)
 	{
-		byte[] header = new byte[stream ? 4 : 12];
+		Span<byte> header = stackalloc byte[protocol.IsStream ? 4 : 12];
 		header[0] = (byte)type;
-		WriteUInt24(header.AsSpan(1), length);
-		if (!stream)
+		WriteUInt24(header.Slice(1), body.Length);
+		if (!protocol.IsStream)
 		{
-			BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), sequence);
-			WriteUInt24(header.AsSpan(9), length);
+			BinaryPrimitives.WriteUInt16BigEndian(header.Slice(4), sequence);
+			WriteUInt24(header.Slice(6), 0);
+			WriteUInt24(header.Slice(9), body.Length);
 		}
 
-		return header;
-	}
-
-	private static byte[] Hmac(HashAlgorithmName hash, byte[] key, byte[] data)
-	{
-		return hash == HashAlgorithmName.SHA384 ? HMACSHA384.HashData(key, data) : HMACSHA256.HashData(key, data);
+		hash.AppendData(header);
+		hash.AppendData(body);
 	}
 
 	private static void WriteUInt24(Span<byte> destination, int value)

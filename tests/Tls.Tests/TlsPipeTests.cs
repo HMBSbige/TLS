@@ -9,7 +9,6 @@ using System.Text;
 using Tls.Connections;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -46,14 +45,16 @@ public class TlsPipeTests : ProtocolTestBase
 		}
 	}
 
-	private static async Task WriteAsync(PipeWriter writer, ReadOnlyMemory<byte> data, bool flush = true)
+	private static void Write(PipeWriter writer, ReadOnlySpan<byte> data)
 	{
-		data.Span.CopyTo(writer.GetSpan(data.Length));
+		data.CopyTo(writer.GetSpan(data.Length));
 		writer.Advance(data.Length);
-		if (flush)
-		{
-			await writer.FlushAsync();
-		}
+	}
+
+	private static async Task WriteAsync(PipeWriter writer, ReadOnlyMemory<byte> data)
+	{
+		Write(writer, data.Span);
+		await writer.FlushAsync();
 	}
 
 	/// <summary>Reads until <paramref name="length" /> bytes arrived, consuming them as they come.</summary>
@@ -126,8 +127,8 @@ public class TlsPipeTests : ProtocolTestBase
 		Task<byte[]> atClient = ReadExactlyAsync(connection.Client.Input, length, timeout.Token);
 		await Task.WhenAll(clientWrites, serverWrites, atServer, atClient).WaitAsync(timeout.Token);
 
-		await Assert.That(Convert.ToHexString(SHA256.HashData(await atServer))).IsEqualTo(Convert.ToHexString(SHA256.HashData(toServer)));
-		await Assert.That(Convert.ToHexString(SHA256.HashData(await atClient))).IsEqualTo(Convert.ToHexString(SHA256.HashData(toClient)));
+		await Assert.That((await atServer).AsSpan().SequenceEqual(toServer)).IsTrue();
+		await Assert.That((await atClient).AsSpan().SequenceEqual(toClient)).IsTrue();
 
 		static async Task WriteInPiecesAsync(PipeWriter writer, byte[] data, int seed)
 		{
@@ -136,8 +137,12 @@ public class TlsPipeTests : ProtocolTestBase
 			while (offset < data.Length)
 			{
 				int length = Math.Min(data.Length - offset, random.Next(4) switch { 0 => random.Next(1, 16), 1 => random.Next(16, 2000), 2 => random.Next(2000, 20_000), _ => random.Next(20_000, 70_000) });
-				await WriteAsync(writer, data.AsMemory(offset, length), flush: random.Next(3) is not 0 || offset + length == data.Length);
+				Write(writer, data.AsSpan(offset, length));
 				offset += length;
+				if (random.Next(3) is not 0 || offset == data.Length)
+				{
+					await writer.FlushAsync();
+				}
 			}
 		}
 	}
@@ -308,7 +313,7 @@ public class TlsPipeTests : ProtocolTestBase
 		input.AdvanceTo(first.Buffer.Start);
 		ValueTask<ReadResult> read = input.ReadAsync(canceled);
 		bool readCanceled = read.IsCanceled;
-		Exception? error = await ProtocolTransports.CaptureAsync(read.AsTask());
+		Exception? error = await ProtocolTransports.CaptureAsync(read);
 		ReadResult next = await input.ReadAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 		string text = Text(next.Buffer);
 		input.AdvanceTo(next.Buffer.End);
@@ -352,7 +357,7 @@ public class TlsPipeTests : ProtocolTestBase
 		connection.ClientTransport.HangWrites();
 
 		// The transport does not take the records, as when its peer stopped reading: the flush waits, which tells the application to stop writing.
-		await WriteAsync(connection.Client.Output, "ping"u8.ToArray(), flush: false);
+		Write(connection.Client.Output, "ping"u8);
 		ValueTask<FlushResult> flush = connection.Client.Output.FlushAsync(cancellationToken);
 		Task<FlushResult> flushing = flush.AsTask();
 		bool waited = !await CompletesWithinAsync(flushing, Pause);
@@ -373,7 +378,7 @@ public class TlsPipeTests : ProtocolTestBase
 		PipeWriter output = connection.Client.Output;
 		transportOutput.Gate();
 
-		await WriteAsync(output, "ping"u8.ToArray(), flush: false);
+		Write(output, "ping"u8);
 		// Lent as the flush commits it, so the block is still the writable one as its bytes are sealed, and stays.
 		output.GetMemory();
 		Task<FlushResult> flushing = output.FlushAsync(cancellationToken).AsTask();
@@ -420,7 +425,7 @@ public class TlsPipeTests : ProtocolTestBase
 		PipeWriter output = connection.Client.Output;
 
 		output.CancelPendingFlush();
-		await WriteAsync(output, "ping"u8.ToArray(), flush: false);
+		Write(output, "ping"u8);
 		FlushResult canceled = await output.FlushAsync(cancellationToken);
 		FlushResult next = await output.FlushAsync(cancellationToken);
 		byte[] received = await ReadExactlyAsync(connection.Server.Input, 4, cancellationToken).WaitAsync(Patience, cancellationToken);
@@ -428,7 +433,7 @@ public class TlsPipeTests : ProtocolTestBase
 		// The canceled flush sent nothing, and the next one sent what it held.
 		await Assert.That(canceled.IsCanceled).IsTrue();
 		await Assert.That(next.IsCanceled).IsFalse();
-		await Assert.That(received).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	[Test]
@@ -436,11 +441,11 @@ public class TlsPipeTests : ProtocolTestBase
 	{
 		await using Connection connection = await ConnectAsync(cancellationToken);
 		PipeWriter output = connection.Client.Output;
-		await WriteAsync(output, "ping"u8.ToArray(), flush: false);
+		Write(output, "ping"u8);
 		int before = connection.ClientTransport.Written.Length;
 
 		// As the flush of a Pipe with a token canceled before it: nothing went to the transport, in part or whole, so the sends go on.
-		Exception? canceled = await ProtocolTransports.CaptureAsync(output.FlushAsync(new CancellationToken(true)).AsTask());
+		Exception? canceled = await ProtocolTransports.CaptureAsync(output.FlushAsync(new CancellationToken(true)));
 		int sent = connection.ClientTransport.Written.Length - before;
 		FlushResult next = await output.FlushAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 		byte[] received = await ReadExactlyAsync(connection.Server.Input, 4, cancellationToken).WaitAsync(Patience, cancellationToken);
@@ -448,7 +453,7 @@ public class TlsPipeTests : ProtocolTestBase
 		await Assert.That(canceled is OperationCanceledException).IsTrue();
 		await Assert.That(sent).IsEqualTo(0);
 		await Assert.That(next.IsCanceled).IsFalse();
-		await Assert.That(received).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	[Test]
@@ -464,7 +469,7 @@ public class TlsPipeTests : ProtocolTestBase
 		List<TlsAlert> sent = [];
 		connection.Client.OnAlertSent(alert => sent.Add(alert));
 		byte[] data = RandomNumberGenerator.GetBytes(200_000);
-		await WriteAsync(connection.Client.Output, data, flush: false);
+		Write(connection.Client.Output, data);
 		if (flushCanceled)
 		{
 			// No flush waits, so the cancellation is for the next flush, which completing the output does not end, as on a Pipe.
@@ -490,7 +495,7 @@ public class TlsPipeTests : ProtocolTestBase
 		// RFC 9846, Section 6.1: the end of the output goes out as close_notify after all the data, never part of it, which the peer reads as the end of the data.
 		await Assert.That(error).IsNull();
 		await Assert.That(received.AsSpan().SequenceEqual(data)).IsTrue();
-		await Assert.That(string.Join(", ", sent)).IsEqualTo(new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false).ToString());
+		await Assert.That(sent).IsSequenceEqualTo([new TlsAlert(TlsAlertLevel.Warning, TlsAlertDescription.CloseNotify, false)]);
 	}
 
 	[Test]
@@ -572,7 +577,7 @@ public class TlsPipeTests : ProtocolTestBase
 			IEnumerable<TlsAlertDescription> alerts = ConformanceHandshake.TlsRecords(clientTransport.Written)
 				.Where(static record => record is { Type: ContentType.Alert, Payload.Length: 2 })
 				.Select(static record => (TlsAlertDescription)record.Payload[1]);
-			await Assert.That(string.Join(", ", alerts)).IsEqualTo("UserCanceled, CloseNotify");
+			await Assert.That(alerts).IsSequenceEqualTo([TlsAlertDescription.UserCanceled, TlsAlertDescription.CloseNotify]);
 		}
 	}
 
@@ -653,7 +658,7 @@ public class TlsPipeTests : ProtocolTestBase
 		await connection.Client.Output.CompleteAsync(new InvalidOperationException("The request failed."));
 		await Task.WhenAll(connection.Client.HandshakeAsync(timeout.Token).AsTask(), connection.Server.HandshakeAsync(timeout.Token).AsTask());
 		await connection.Client.DisposeAsync();
-		Exception? end = await ProtocolTransports.CaptureAsync(connection.Server.Input.ReadAsync(timeout.Token).AsTask());
+		Exception? end = await ProtocolTransports.CaptureAsync(connection.Server.Input.ReadAsync(timeout.Token));
 
 		await Assert.That(sent).IsEmpty();
 		await Assert.That(end).IsTypeOf<IOException>();
@@ -712,12 +717,12 @@ public class TlsPipeTests : ProtocolTestBase
 		await using Connection connection = await ConnectAsync(cancellationToken, pool: pool, clientTransport: transport => new Duplex(transport.Input, hooked = new HookedWriter(transport.Output)));
 		HookedWriter transportOutput = hooked ?? throw new InvalidOperationException("The client has no transport.");
 		transportOutput.ReportsCompleted = true;
-		await WriteAsync(connection.Client.Output, "ping"u8.ToArray(), flush: false);
+		Write(connection.Client.Output, "ping"u8);
 		FlushResult first = await connection.Client.Output.FlushAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 		int before = transportOutput.Flushes;
 
 		// An application that writes on, as a server may until it sees the result: what it writes goes nowhere, as into a pipe whose reader completed, which tells it again rather than throw.
-		await WriteAsync(connection.Client.Output, "late"u8.ToArray(), flush: false);
+		Write(connection.Client.Output, "late"u8);
 		FlushResult second = await connection.Client.Output.FlushAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 		FlushResult empty = await connection.Client.Output.FlushAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 
@@ -741,12 +746,12 @@ public class TlsPipeTests : ProtocolTestBase
 		byte[] start = await ReadExactlyAsync(connection.Server.Input, 5, cancellationToken).WaitAsync(Patience, cancellationToken);
 
 		// A response that failed half way: what was written is dropped, and disposing sends no close_notify, so the transport ends without one.
-		await WriteAsync(connection.Client.Output, "rest of a response that failed"u8.ToArray(), flush: false);
+		Write(connection.Client.Output, "rest of a response that failed"u8);
 		await connection.Client.Output.CompleteAsync(new InvalidOperationException("The response failed."));
 		await connection.Client.DisposeAsync();
 		Exception? end = await ProtocolTransports.CaptureAsync(connection.Server.Input.ReadAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken));
 
-		await Assert.That(start).IsEquivalentTo("start"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(start).IsSequenceEqualTo("start"u8.ToArray());
 		await Assert.That(sent).IsEmpty();
 		await Assert.That(end).IsTypeOf<IOException>();
 	}
@@ -832,7 +837,7 @@ public class TlsPipeTests : ProtocolTestBase
 		}
 
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.TlsPipe13, ClientOptionsWithCertificate(certificate, TestProtocol.TlsPipe13), serverOptions, cancellationToken);
-		TlsPipe server = transports.Server.Pipe ?? throw new InvalidOperationException("The server is no TlsPipe.");
+		TlsPipe server = transports.Server.GetConnection<TlsPipe>();
 		CheckingPool pool = new();
 		server.BlockPool = pool;
 		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
@@ -940,7 +945,7 @@ public class TlsPipeTests : ProtocolTestBase
 		await WriteAsync(connection.Client.Output, "unread"u8.ToArray());
 		ReadResult read = await connection.Server.Input.ReadAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 		connection.Server.Input.AdvanceTo(read.Buffer.Start);
-		await WriteAsync(connection.Server.Output, "unsent"u8.ToArray(), flush: false);
+		Write(connection.Server.Output, "unsent"u8);
 		int held = connection.Server.BlocksHeld;
 
 		// What the transport throws reaches the caller, and none of the steps of disposing is left out for it.
@@ -1019,7 +1024,7 @@ public class TlsPipeTests : ProtocolTestBase
 		CheckingPool pool = new();
 		await using Connection connection = await ConnectAsync(cancellationToken, pool: pool);
 		PipeWriter output = connection.Client.Output;
-		await WriteAsync(output, "ab"u8.ToArray(), flush: false);
+		Write(output, "ab"u8);
 
 		// Memory lent before a flush stays the application's after it, as on a Pipe, until it advances.
 		Memory<byte> lent = output.GetMemory(2);
@@ -1054,16 +1059,16 @@ public class TlsPipeTests : ProtocolTestBase
 			// Writes of a block each, flushed together, the first into what GetMemory lent before the last flush, which the flush left to the application.
 			for (int block = 0; block < blocksPerRound; ++block)
 			{
-				ReadOnlyMemory<byte> part = data.AsMemory(offset, TlsEngine.MaxPlaintextRecordSize);
+				ReadOnlySpan<byte> part = data.AsSpan(offset, TlsEngine.MaxPlaintextRecordSize);
 				if (round > 0 && block is 0)
 				{
-					part.Span.Slice(0, 1).CopyTo(lent.Span);
+					part.Slice(0, 1).CopyTo(lent.Span);
 					output.Advance(1);
 					part = part.Slice(1);
 					offset += 1;
 				}
 
-				await WriteAsync(output, part, flush: false);
+				Write(output, part);
 				offset += part.Length;
 			}
 
@@ -1079,9 +1084,9 @@ public class TlsPipeTests : ProtocolTestBase
 		byte[] received = await reading.WaitAsync(Patience, cancellationToken);
 
 		// Each flush seals all the blocks before the one that was lent, in order, and no block waits once the application is done with what was lent.
-		await Assert.That(Convert.ToHexString(SHA256.HashData(received))).IsEqualTo(Convert.ToHexString(SHA256.HashData(data)));
-		await Assert.That(string.Join(",", beforeFlushes)).IsEqualTo(string.Join(",", Enumerable.Repeat(((long)blocksPerRound * TlsEngine.MaxPlaintextRecordSize, blocksPerRound + 1), rounds)));
-		await Assert.That(string.Join(",", afterFlushes)).IsEqualTo(string.Join(",", Enumerable.Repeat((0L, 1), rounds)));
+		await Assert.That(received.AsSpan().SequenceEqual(data)).IsTrue();
+		await Assert.That(beforeFlushes).IsSequenceEqualTo(Enumerable.Repeat(((long)blocksPerRound * TlsEngine.MaxPlaintextRecordSize, blocksPerRound + 1), rounds));
+		await Assert.That(afterFlushes).IsSequenceEqualTo(Enumerable.Repeat((0L, 1), rounds));
 		await Assert.That(output.UnflushedBytes).IsEqualTo(0);
 		await Assert.That(connection.Client.BlocksHeld).IsEqualTo(0);
 		await Assert.That(pool.ReturnedDirty).IsEqualTo(0);
@@ -1230,7 +1235,7 @@ public class TlsPipeTests : ProtocolTestBase
 		connection.Server.Input.AdvanceTo(end.Buffer.End);
 
 		// RFC 5246, Section 7.2.1: the server answered with a close_notify of its own and discards what it would write, which the flush tells as a pipe whose reader completed does.
-		await WriteAsync(connection.Server.Output, "late"u8.ToArray(), flush: false);
+		Write(connection.Server.Output, "late"u8);
 		FlushResult flushed = await connection.Server.Output.FlushAsync(cancellationToken);
 
 		await Assert.That(end.IsCompleted).IsTrue();
@@ -1252,7 +1257,7 @@ public class TlsPipeTests : ProtocolTestBase
 
 		// In TLS 1.2 the server answered with a close_notify of its own (RFC 5246, Section 7.2.1), so its flushes, with or without data, report that the peer reads no more; in TLS 1.3 the peer's close_notify closes only the peer's write side (RFC 9846, Section 6.1), and the server writes on.
 		FlushResult empty = await connection.Server.Output.FlushAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
-		await WriteAsync(connection.Server.Output, "late"u8.ToArray(), flush: false);
+		Write(connection.Server.Output, "late"u8);
 		FlushResult withData = await connection.Server.Output.FlushAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
 		string late = protocol is TestProtocol.TlsPipe13 ? Text(new ReadOnlySequence<byte>(await ReadExactlyAsync(connection.Client.Input, 4, cancellationToken).WaitAsync(Patience, cancellationToken))) : "";
 
@@ -1273,9 +1278,9 @@ public class TlsPipeTests : ProtocolTestBase
 		Exception? read = await ProtocolTransports.CaptureAsync(connection.Server.Input.ReadAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken));
 
 		// A flush with nothing to seal ends as one with something to seal does, with the engine's failure, rather than as if the connection went on.
-		Exception? empty = await ProtocolTransports.CaptureAsync(connection.Server.Output.FlushAsync(cancellationToken).AsTask());
-		await WriteAsync(connection.Server.Output, "late"u8.ToArray(), flush: false);
-		Exception? withData = await ProtocolTransports.CaptureAsync(connection.Server.Output.FlushAsync(cancellationToken).AsTask());
+		Exception? empty = await ProtocolTransports.CaptureAsync(connection.Server.Output.FlushAsync(cancellationToken));
+		Write(connection.Server.Output, "late"u8);
+		Exception? withData = await ProtocolTransports.CaptureAsync(connection.Server.Output.FlushAsync(cancellationToken));
 
 		await Assert.That((read as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.BadRecordMac);
 		await Assert.That(empty).IsSameReferenceAs(read);
@@ -1312,14 +1317,15 @@ public class TlsPipeTests : ProtocolTestBase
 		int before = connection.ClientTransport.Written.Length;
 
 		// Thirty-two writes of 128 bytes before one flush, as a server that writes the parts of a response.
+		byte[] block = new byte[128];
 		for (int index = 0; index < 32; ++index)
 		{
-			await WriteAsync(connection.Client.Output, new byte[128], flush: false);
+			Write(connection.Client.Output, block);
 		}
 
 		await connection.Client.Output.FlushAsync(cancellationToken);
 		await ReadExactlyAsync(connection.Server.Input, 32 * 128, cancellationToken).WaitAsync(Patience, cancellationToken);
-		byte[][] sends = connection.ClientTransport.Written.AsSpan(before).ToArray();
+		ArraySegment<byte[]> sends = new ArraySegment<byte[]>(connection.ClientTransport.Written).Slice(before);
 		List<TlsRecord> records = ConformanceHandshake.TlsRecords(sends);
 
 		await Assert.That(sends).HasSingleItem();
@@ -1339,7 +1345,7 @@ public class TlsPipeTests : ProtocolTestBase
 		await SendAndReceiveAsync(connection, length, cancellationToken);
 		List<int> lengths = RecordsSince(connection, before);
 
-		await Assert.That(string.Join(",", lengths)).IsEqualTo(string.Join(",", GrowingRecords([length], ApplicationRecordOverhead(connection))));
+		await Assert.That(lengths).IsSequenceEqualTo(GrowingRecords([length], ApplicationRecordOverhead(connection)));
 	}
 
 	[Test]
@@ -1369,7 +1375,7 @@ public class TlsPipeTests : ProtocolTestBase
 		}
 
 		await Assert.That(stalls).IsEqualTo(0);
-		await Assert.That(string.Join(",", RecordsSince(connection, before))).IsEqualTo(string.Join(",", GrowingRecords(lengths, ApplicationRecordOverhead(connection))));
+		await Assert.That(RecordsSince(connection, before)).IsSequenceEqualTo(GrowingRecords(lengths, ApplicationRecordOverhead(connection)));
 	}
 
 	/// <summary>
@@ -1454,7 +1460,7 @@ public class TlsPipeTests : ProtocolTestBase
 		await Assert.That(flushing).IsNull();
 		await Assert.That(next).IsNull();
 		byte[] received = await ReadExactlyAsync(connection.Server.Input, first.Length + second.Length, cancellationToken).WaitAsync(Patience, cancellationToken);
-		await Assert.That(received).IsEquivalentTo((byte[])[.. first, .. second], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo((byte[])[.. first, .. second]);
 	}
 
 	[Test]
@@ -1471,7 +1477,7 @@ public class TlsPipeTests : ProtocolTestBase
 		Exception? flushing = await ProtocolTransports.CaptureAsync(WriteAsync(connection.Client.Output, data));
 		transportOutput.AfterAdvance = null;
 		time.Fails = false;
-		Exception? again = await ProtocolTransports.CaptureAsync(connection.Client.Output.FlushAsync(cancellationToken).AsTask());
+		Exception? again = await ProtocolTransports.CaptureAsync(connection.Client.Output.FlushAsync(cancellationToken));
 		(byte[] received, Exception? end) = await ReadToEndAsync(connection.Server.Input, cancellationToken).WaitAsync(Patience, cancellationToken);
 
 		// The flush throws what the clock threw, which failed the session with internal_error (RFC 9846, Section 6.2), and so does the next; the peer reads each record sealed into the transport once, rather than its plaintext sealed again, and then the alert.
@@ -1522,7 +1528,7 @@ public class TlsPipeTests : ProtocolTestBase
 	/// <summary>The lengths of the records of application data that the client sent since its transport had <paramref name="before" /> sends, without their headers.</summary>
 	private static List<int> RecordsSince(Connection connection, int before)
 	{
-		return [.. ConformanceHandshake.TlsRecords(connection.ClientTransport.Written.AsSpan(before).ToArray()).Where(static record => record.Type is ContentType.ApplicationData).Select(static record => record.Payload.Length)];
+		return [.. ConformanceHandshake.TlsRecords(new ArraySegment<byte[]>(connection.ClientTransport.Written).Slice(before)).Where(static record => record.Type is ContentType.ApplicationData).Select(static record => record.Payload.Length)];
 	}
 
 	/// <summary><paramref name="data" /> as a record of application data under the client's keys, which its pipe does not know of.</summary>
@@ -1564,10 +1570,10 @@ public class TlsPipeTests : ProtocolTestBase
 			transportOutput.BeforeAdvance = Fail;
 		}
 
-		await WriteAsync(connection.Client.Output, "ping"u8.ToArray(), flush: false);
-		Exception? flush = await ProtocolTransports.CaptureAsync(connection.Client.Output.FlushAsync(cancellationToken).AsTask());
-		Exception? again = await ProtocolTransports.CaptureAsync(connection.Client.Output.FlushAsync(cancellationToken).AsTask());
-		Exception? completion = await ProtocolTransports.CaptureAsync(connection.Client.Output.CompleteAsync().AsTask());
+		Write(connection.Client.Output, "ping"u8);
+		Exception? flush = await ProtocolTransports.CaptureAsync(connection.Client.Output.FlushAsync(cancellationToken));
+		Exception? again = await ProtocolTransports.CaptureAsync(connection.Client.Output.FlushAsync(cancellationToken));
+		Exception? completion = await ProtocolTransports.CaptureAsync(connection.Client.Output.CompleteAsync());
 		await connection.Client.DisposeAsync();
 		(byte[] received, Exception? end) = await ReadToEndAsync(connection.Server.Input, cancellationToken).WaitAsync(Patience, cancellationToken);
 
@@ -1780,7 +1786,7 @@ public class TlsPipeTests : ProtocolTestBase
 
 		await Assert.That(authenticated).IsTrue();
 		await Assert.That(Text(new ReadOnlySequence<byte>(received))).IsEqualTo("ping");
-		await Assert.That(atClient).IsEquivalentTo(atServer, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atClient).IsSequenceEqualTo(atServer);
 	}
 
 	/// <summary>Waits until <paramref name="condition" /> holds, for at most <see cref="Patience" />; whether it does.</summary>

@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Crypto;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -91,8 +90,8 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 			Random.Shared.NextBytes(data);
 			byte[] record = peers.Client.WriteRecord(data);
 			await Assert.That(record.Length).IsEqualTo(5 + length + 1 + 16);
-			await Assert.That(peers.Read(peers.Server, record).AsSpan().SequenceEqual(data)).IsTrue();
-			await Assert.That(peers.Read(peers.Client, peers.Server.WriteRecord(data)).AsSpan().SequenceEqual(data)).IsTrue();
+			await Assert.That(peers.Read(peers.Server, record)).IsSequenceEqualTo(data);
+			await Assert.That(peers.Read(peers.Client, peers.Server.WriteRecord(data))).IsSequenceEqualTo(data);
 		}
 	}
 
@@ -103,7 +102,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	[MatrixDataSource]
 	public async Task ClientCertificateOfASuiteOfRfc8998_IsAskedForAndSignedWithSm2SigSm3Alone(
 		[Matrix(TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuites.TLS_SM4_CCM_SM3)] TlsCipherSuite suite,
-		[Matrix(false, true)] bool postHandshake)
+		[Matrix] bool postHandshake)
 	{
 		DtlsClientOptions clientOptions = ShangMiClient(suite);
 		clientOptions.ClientCertificateContexts = [TlsCertificateContext.Create([_clientCertificate], _clientKey)];
@@ -122,9 +121,9 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 		// RFC 8998, Section 3.3.2, in the handshake and after it: the only signature algorithm of the CertificateRequest is sm2sig_sm3, which without signature_algorithms_cert holds for the client's certificate too; Section 3.3.4: the client's CertificateVerify is signed with it.
 		CertificateRequestMessage request = CertificateRequestMessage.Parse13(Single(serverMessages, HandshakeType.CertificateRequest));
-		await Assert.That(Ed25519SignatureTests.Codes(request.SignatureSchemes)).IsEqualTo("0708");
+		await Assert.That(request.SignatureSchemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(request.CertificateSignatureSchemes).IsNull();
-		await Assert.That(Ed25519SignatureTests.Codes(clientSchemes)).IsEqualTo("0708");
+		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 		await AssertRoundTripAsync(peers);
 	}
@@ -210,9 +209,8 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 	[Test]
 	[Covers("8998-3.3.1.2-1")]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task Server_TakesTheFirstSuiteOfItsOwnOrder_WhereverTheClientListsIt(bool serverPrefersShangMi)
+	[MatrixDataSource]
+	public async Task Server_TakesTheFirstSuiteOfItsOwnOrder_WhereverTheClientListsIt([Matrix] bool serverPrefersShangMi)
 	{
 		TlsCipherSuite[] serverOrder = serverPrefersShangMi ? [TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuite.TLS_AES_128_GCM_SHA256] : [TlsCipherSuite.TLS_AES_128_GCM_SHA256, TlsCipherSuites.TLS_SM4_GCM_SM3];
 		using ProtocolPeers peers = new(TestProtocol.Tls13, ShangMiClient(serverOrder[1], serverOrder[0]), MixedServer(serverOrder));
@@ -224,7 +222,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		if (serverPrefersShangMi)
 		{
 			await Assert.That(peers.Client.NegotiatedKeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.CurveSM2);
-			await Assert.That(Ed25519SignatureTests.Codes(schemes)).IsEqualTo("0708");
+			await Assert.That(schemes).IsSequenceEqualTo([(ushort)0x0708]);
 		}
 
 		await AssertRoundTripAsync(peers);
@@ -242,7 +240,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		peers.Handshake();
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuites.TLS_SM4_GCM_SM3);
-		await Assert.That(Ed25519SignatureTests.Codes(schemes)).IsEqualTo("0708");
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_serverCertificate.Thumbprint);
 	}
 
@@ -277,7 +275,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_256_GCM_SHA384);
 		await Assert.That(peers.Client.NegotiatedKeyExchangeGroup).IsNotEqualTo(TlsKeyExchangeGroup.CurveSM2);
-		await Assert.That(Ed25519SignatureTests.Codes(schemes)).IsEqualTo("0403");
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)0x0403]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -311,7 +309,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		peers.Handshake();
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
-		await Assert.That(Ed25519SignatureTests.Codes(schemes)).IsEqualTo("0403");
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)0x0403]);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(Cert.Thumbprint);
 	}
 
@@ -342,9 +340,8 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	[Test]
 	[Covers("8998-3.3.1.1-3")]
 	[Covers("9846-4.3.3-5")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task ClientHelloWithOrWithoutSignatureAlgorithmsCert_IsWithinTheProfile(bool withCertificateSchemes)
+	[MatrixDataSource]
+	public async Task ClientHelloWithOrWithoutSignatureAlgorithmsCert_IsWithinTheProfile([Matrix] bool withCertificateSchemes)
 	{
 		// RFC 8998, Section 3.3.1.1: sm2sig_sm3 is in signature_algorithms_cert "if present".
 		// The default sends the extension with sm2sig_sm3 first, as the client prefers these suites, and an empty CertificateSignatureAlgorithms sends none; the server takes the suite from either.
@@ -542,14 +539,13 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		peers.Handshake();
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite.ToString()).StartsWith("TLS_AES_");
-		await Assert.That(Ed25519SignatureTests.Codes(schemes)).IsEqualTo("0708");
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await AssertRoundTripAsync(peers);
 	}
 
 	[Test]
-	[Arguments(true)]
-	[Arguments(false)]
-	public async Task ServerWithTheSuitesOfRfc8998_ListsSm2SigSm3InTheCertificateRequestOfAnotherSuite(bool prefersShangMi)
+	[MatrixDataSource]
+	public async Task ServerWithTheSuitesOfRfc8998_ListsSm2SigSm3InTheCertificateRequestOfAnotherSuite([Matrix] bool prefersShangMi)
 	{
 		// A server that enables the suites of RFC 8998 takes SM2 client certificates in its other handshakes too: its CertificateRequest lists sm2sig_sm3 beside the library's schemes, first when it prefers those suites, in signature_algorithms and in signature_algorithms_cert.
 		DtlsClientOptions clientOptions = new()
@@ -571,7 +567,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
 		await Assert.That(request.SignatureSchemes.IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes13.Length);
 		await Assert.That((request.CertificateSignatureSchemes ?? []).IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.CertificateCodes.Length);
-		await Assert.That(Ed25519SignatureTests.Codes(clientSchemes)).IsEqualTo("0708");
+		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}
 
@@ -588,7 +584,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		peers.Handshake();
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
-		await Assert.That(peers.Server.PskIdentity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Server.PskIdentity).IsSequenceEqualTo("device-1"u8.ToArray());
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -665,7 +661,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 		await Assert.That(first.AsSpan(5, 32).SequenceEqual(second.AsSpan(5, 32))).IsFalse();
 		await Assert.That(second.AsSpan(5, 32).SequenceEqual(third.AsSpan(5, 32))).IsFalse();
-		await Assert.That(peers.Read(peers.Server, first)).IsEquivalentTo(data, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Read(peers.Server, first)).IsSequenceEqualTo(data);
 		// After reading the first record, the server tries to open the third with the nonce expected for the second.
 		await Assert.That(Refusal(() => peers.Receive(peers.Server, third))).IsEqualTo(TlsAlertDescription.BadRecordMac);
 	}
@@ -711,11 +707,11 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	[Test]
 	[Covers("8998-3.5.1-1")]
 	[Covers("8998-3.5.2-1")]
-	[Arguments(TestProtocol.Tls13, TlsCipherSuites.TLS_SM4_GCM_SM3)]
-	[Arguments(TestProtocol.Tls13, TlsCipherSuites.TLS_SM4_CCM_SM3)]
-	[Arguments(TestProtocol.TlsPipe13, TlsCipherSuites.TLS_SM4_GCM_SM3)]
-	[Arguments(TestProtocol.TlsPipe13, TlsCipherSuites.TLS_SM4_CCM_SM3)]
-	public async Task StreamAndPipe_CarryDataUnderASuiteOfRfc8998(TestProtocol protocol, TlsCipherSuite suite, CancellationToken cancellationToken)
+	[MatrixDataSource]
+	public async Task StreamAndPipe_CarryDataUnderASuiteOfRfc8998(
+		[Matrix(TestProtocol.Tls13, TestProtocol.TlsPipe13)] TestProtocol protocol,
+		[Matrix(TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuites.TLS_SM4_CCM_SM3)] TlsCipherSuite suite,
+		CancellationToken cancellationToken)
 	{
 		// The records of TlsStream and of TlsPipe, each of which seals and opens them in its own buffers, under AEAD_SM4_GCM and AEAD_SM4_CCM.
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ShangMiClient(suite), ShangMiServer(suite), cancellationToken);
@@ -727,8 +723,8 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 		await Assert.That(transports.Client.NegotiatedProtocol).IsEqualTo(protocol);
 		await Assert.That(transports.Client.RemoteCertificate?.Thumbprint).IsEqualTo(_serverCertificate.Thumbprint);
-		await Assert.That(atServer.AsSpan().SequenceEqual(data)).IsTrue();
-		await Assert.That(atClient.AsSpan().SequenceEqual(data)).IsTrue();
+		await Assert.That(atServer).IsSequenceEqualTo(data);
+		await Assert.That(atClient).IsSequenceEqualTo(data);
 	}
 
 	/// <summary>Sends <paramref name="data" />, which takes several records, and returns as many bytes as arrive for it.</summary>

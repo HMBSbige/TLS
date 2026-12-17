@@ -420,11 +420,11 @@ public class AcknowledgementTests : DtlsTestBase
 		TlsException? beforeProgress = LoseFor(server, time, timeout * 3 / 4);
 		// The ACK of one record of the last rounds covers half the ticket, the first progress any ACK makes.
 		(ulong Epoch, ulong Sequence) acknowledged = TicketRecords(server)[0];
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(acknowledged))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(acknowledged))]);
 		long progressAt = time.GetTimestamp();
 		TlsException? afterProgress = LoseFor(server, time, timeout / 2);
 		// A duplicate ACK makes no progress and leaves the deadline unchanged.
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(acknowledged))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(acknowledged))]);
 		TlsException? failure = LoseFor(server, time, TimeSpan.FromMinutes(10));
 
 		// The timeout starts at the first transmission and restarts when an ACK covers new bytes.
@@ -886,10 +886,10 @@ public class AcknowledgementTests : DtlsTestBase
 		SessionPump.Drain(server);
 
 		// The first record of the first round arrives after all, and its ACK has the server send the rest again at once.
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(first[0]))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(first[0]))]);
 		List<byte[]> resent = SessionPump.Drain(server);
 		// A later ACK lists the copy of that record from the second round, whose bytes the first ACK covered.
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(copies[0]))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(copies[0]))]);
 		List<byte[]> afterLateAck = SessionPump.Drain(server);
 
 		// RFC 9147, Section 7.2: an ACK that leaves part of a flight unacknowledged has the rest resent at once.
@@ -916,7 +916,7 @@ public class AcknowledgementTests : DtlsTestBase
 		for (int index = 0; index < ackCount; ++index)
 		{
 			ulong unknown = 1_000_000 + (2 * (ulong)index);
-			acks[index] = client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck((records[0].Epoch, unknown), (records[0].Epoch, unknown + 1)));
+			acks[index] = client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack((records[0].Epoch, unknown), (records[0].Epoch, unknown + 1)));
 		}
 
 		byte[] plaintext = new byte[DtlsEngine.MaxPlaintextRecordSize];
@@ -932,7 +932,7 @@ public class AcknowledgementTests : DtlsTestBase
 
 		// The record numbers are read in place from the ACK, for each flight that awaits its acknowledgement, rather than copied into a list of their own and walked through an enumerator for each flight, which would allocate some 200 bytes for each ACK.
 		await Assert.That(allocated).IsLessThan(AllocationMeasurement.CollectionSlack);
-		await Assert.That(string.Join(",", TicketRecords(server))).IsEqualTo(string.Join(",", records));
+		await Assert.That(TicketRecords(server)).IsSequenceEqualTo(records);
 	}
 
 	[Test]
@@ -952,7 +952,7 @@ public class AcknowledgementTests : DtlsTestBase
 		}
 
 		List<(ulong Epoch, ulong Sequence)> kept = TicketRecords(server);
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck([.. kept]))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. kept]))]);
 		List<(ulong Epoch, ulong Sequence)> afterAck = TicketRecords(server);
 
 		// RFC 9147, Section 7.2: the server notes which bytes each record carried, to omit those an ACK lists; it keeps that for the records of the last two rounds, each the whole ticket, rather than for every round it sent, and forgets it once the flight is acknowledged.
@@ -1167,7 +1167,7 @@ public class AcknowledgementTests : DtlsTestBase
 		SessionPump.Drain(client);
 
 		// An unprotected ACK of the record of the ClientHello, before any ServerHello or HelloRetryRequest.
-		SessionPump.Receive(client, [UnprotectedAck(900, KeyUpdateTests.EncodeAck((0, 0)))]);
+		SessionPump.Receive(client, [UnprotectedAck(900, TrafficKeys.Ack((0UL, 0UL)))]);
 		List<byte[]> atOnce = SessionPump.Drain(client);
 		List<byte[]> resent = FireNextTimer(client, time);
 
@@ -1232,7 +1232,7 @@ public class AcknowledgementTests : DtlsTestBase
 		// RFC 9147, Section 7: the record numbers go in increasing order.
 		// They are sorted in an array of the pool's, and the ACK goes into the caller's buffer.
 		await Assert.That(length).IsEqualTo(2 + 16 * records);
-		await Assert.That(Convert.ToHexString(ack.AsSpan(0, length))).IsEqualTo(Convert.ToHexString(ExpectedAck()));
+		await Assert.That(ack.AsMemory(0, length)).IsSequenceEqualTo(ExpectedAck());
 		await Assert.That(allocated).IsLessThan(AllocationMeasurement.CollectionSlack);
 
 		static byte[] ExpectedAck()
@@ -1270,8 +1270,8 @@ public class AcknowledgementTests : DtlsTestBase
 		// RFC 9147, Section 7.1: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged".
 		// The first ACK lists the newest records; the list keeps the two it left out, making room for record 80 by evicting an acknowledged record.
 		// The next ACK lists those three, and fills the room left with the most recently acknowledged records.
-		await Assert.That(string.Join(",", first)).IsEqualTo(string.Join(",", Enumerable.Range(7, 73)));
-		await Assert.That(string.Join(",", second)).IsEqualTo(string.Join(",", secondExpected));
+		await Assert.That(first).IsSequenceEqualTo(Enumerable.Range(7, 73).Select(static n => (ulong)n));
+		await Assert.That(second).IsSequenceEqualTo(secondExpected.Select(static n => (ulong)n));
 	}
 
 	[Test]
@@ -1293,8 +1293,8 @@ public class AcknowledgementTests : DtlsTestBase
 
 		// RFC 9147, Section 7.1: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged".
 		// The late records go into the next ACK although acknowledged ones have higher numbers, and the most recently acknowledged record fills the room left.
-		await Assert.That(string.Join(",", first)).IsEqualTo("3,4,5");
-		await Assert.That(string.Join(",", second)).IsEqualTo("0,1,5");
+		await Assert.That(first).IsSequenceEqualTo([3UL, 4UL, 5UL]);
+		await Assert.That(second).IsSequenceEqualTo([0UL, 1UL, 5UL]);
 	}
 
 	[Test]
@@ -1318,9 +1318,9 @@ public class AcknowledgementTests : DtlsTestBase
 
 		// RFC 9147, Section 7.1: "if space is limited, implementations SHOULD favor including records which have not yet been acknowledged".
 		// After the eviction records 1, 2, 3 and 6 are unacknowledged: the second ACK lists the newest two, and the third the other two.
-		await Assert.That(string.Join(",", first)).IsEqualTo("4,5");
-		await Assert.That(string.Join(",", second)).IsEqualTo("3,6");
-		await Assert.That(string.Join(",", third)).IsEqualTo("1,2");
+		await Assert.That(first).IsSequenceEqualTo([4UL, 5UL]);
+		await Assert.That(second).IsSequenceEqualTo([3UL, 6UL]);
+		await Assert.That(third).IsSequenceEqualTo([1UL, 2UL]);
 	}
 
 	[Test]
@@ -1338,8 +1338,8 @@ public class AcknowledgementTests : DtlsTestBase
 		List<ulong> second = TakeSequences(acknowledgements, 5);
 
 		// The list keeps acknowledged record 5 and record 6, and the next ACK lists both.
-		await Assert.That(string.Join(",", first)).IsEqualTo("1,2,3,4,5");
-		await Assert.That(string.Join(",", second)).IsEqualTo("5,6");
+		await Assert.That(first).IsSequenceEqualTo([1UL, 2UL, 3UL, 4UL, 5UL]);
+		await Assert.That(second).IsSequenceEqualTo([5UL, 6UL]);
 	}
 
 	/// <summary>Takes the next ACK of <paramref name="acknowledgements" /> and returns the sequence numbers it lists, in its order.</summary>
@@ -1347,7 +1347,7 @@ public class AcknowledgementTests : DtlsTestBase
 	{
 		byte[] ack = new byte[acknowledgements.GetLength(capacity)];
 		int length = acknowledgements.Take(ack, capacity, 0);
-		return [.. TrafficKeys.ParseAck(ack.AsSpan(0, length).ToArray()).Select(static number => number.Sequence)];
+		return TrafficKeys.ParseAck(ack.AsSpan(0, length)).ConvertAll(static number => number.Sequence);
 	}
 
 	private static byte[] UnprotectedAck(ulong sequence, byte[] body)
@@ -1360,7 +1360,7 @@ public class AcknowledgementTests : DtlsTestBase
 
 	private static byte[] AfterFirstRecord(byte[] datagram)
 	{
-		return RecordFramer.TryRead(datagram, 0, out RawRecord record) ? datagram.AsSpan().Slice(record.Length).ToArray() : throw new InvalidOperationException("No record.");
+		return RecordFramer.TryRead(datagram, 0, out RawRecord record) ? datagram[record.Length..] : throw new InvalidOperationException("No record.");
 	}
 
 	/// <summary>Whether the datagram has an unprotected ACK record, as one sent in epoch 0 is.</summary>
@@ -1411,8 +1411,8 @@ public class AcknowledgementTests : DtlsTestBase
 		RunRounds(client, server, 2);
 
 		// Two ACKs under the client's handshake keys, ahead of its Finished: one lists a record of the server's flight, the other a record of epoch 3.
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck((2, 0)), 2)]);
-		TlsException? failure = await Assert.That(() => SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck((3, 0)), 2)])).Throws<TlsException>();
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack((2UL, 0UL)), 2)]);
+		TlsException? failure = await Assert.That(() => SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack((3UL, 0UL)), 2)])).Throws<TlsException>();
 
 		// RFC 9147, Section 7: "During the handshake, ACK records MUST be sent with an epoch which is equal to or higher than the record which is being acknowledged"; draft-ietf-tls-rfc9147bis-02, Section 7.2 (erratum 8108) has the receiver terminate with illegal_parameter.
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.IllegalParameter);

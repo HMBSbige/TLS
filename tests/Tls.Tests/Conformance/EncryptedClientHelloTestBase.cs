@@ -7,7 +7,6 @@ using System.Threading.RateLimiting;
 using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
 namespace Tls.Tests.Conformance;
@@ -218,8 +217,8 @@ public abstract class EncryptedClientHelloTestBase : IDisposable
 	internal static async Task AssertRoundTripAsync(ProtocolPeers peers)
 	{
 		(byte[] atServer, byte[] atClient) = peers.Exchange("ping"u8);
-		await Assert.That(atServer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(atClient).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atServer).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(atClient).IsSequenceEqualTo("ping"u8.ToArray());
 	}
 
 	/// <inheritdoc cref="RunToFailure(ProtocolPeers)" />
@@ -275,8 +274,8 @@ public abstract class EncryptedClientHelloTestBase : IDisposable
 
 	protected static async Task AssertRoundTripAsync(DtlsEngine client, DtlsEngine server)
 	{
-		await Assert.That(SessionPump.Read(server, client.WriteRecord("ping"u8))).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, server.WriteRecord("pong"u8))).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, client.WriteRecord("ping"u8))).IsSequenceEqualTo("ping"u8.ToArray());
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("pong"u8))).IsSequenceEqualTo("pong"u8.ToArray());
 	}
 
 	protected static TlsException? AsDtlsException(Exception? exception)

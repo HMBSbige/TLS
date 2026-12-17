@@ -24,7 +24,7 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 			// The NewSessionTicket goes ahead of the ChangeCipherSpec and the Finished, which fails to verify.
 			first.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.Finished ? [.. body.AsSpan(0, body.Length - 1), (byte)(body[^1] ^ 1)] : body;
 			await Assert.That(Refusal(first, first.Client)).IsEqualTo(TlsAlertDescription.DecryptError);
-			await Assert.That(PlaintextMessages(protocol, first.ServerSent).Select(static message => message.Type)).Contains(HandshakeType.NewSessionTicket);
+			await Assert.That(PlaintextMessages(protocol, first.ServerSent)).Contains(static message => message.Type is HandshakeType.NewSessionTicket);
 		}
 
 		ClientHello hello = ClientHelloIn(protocol, ProtocolPeers.FirstFlight(endpoints.ClientConfiguration));
@@ -57,9 +57,9 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 				flight = second.DeliverTo(second.Server, second.DeliverTo(second.Client, flight));
 			}
 
-			await Assert.That(PlaintextMessages(protocol, flight).Select(static message => message.Type)).Contains(HandshakeType.NewSessionTicket);
+			await Assert.That(PlaintextMessages(protocol, flight)).Contains(static message => message.Type is HandshakeType.NewSessionTicket);
 			await Assert.That(second.Server.IsHandshakeComplete).IsFalse();
-			await Assert.That(Convert.ToHexString(Ticket(LastMessage(protocol, flight, HandshakeType.NewSessionTicket)))).IsNotEqualTo(Convert.ToHexString(firstTicket));
+			await Assert.That(Ticket(LastMessage(protocol, flight, HandshakeType.NewSessionTicket)).AsSpan().SequenceEqual(firstTicket)).IsFalse();
 
 			// 5077-3.3-6: "The server MUST NOT assume that the client actually received the updated ticket until it successfully verifies the client's Finished message", so the ticket it replaces still resumes, as a client that lost the new one offers it.
 			using (ProtocolPeers third = OfferingTicket(endpoints, firstTicket))
@@ -95,7 +95,7 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 		// 5077-3.4-1: "If a server is planning on issuing a session ticket to a client that does not present one, it SHOULD include an empty Session ID in the ServerHello."
 		await Assert.That(hello.FindExtension(ExtensionType.SessionTicket)).IsNotNull().And.IsEmpty();
 		await Assert.That(hello.SessionId).IsEmpty();
-		await Assert.That(PlaintextMessages(protocol, peers.ServerSent).Select(static message => message.Type)).Contains(HandshakeType.NewSessionTicket);
+		await Assert.That(PlaintextMessages(protocol, peers.ServerSent)).Contains(static message => message.Type is HandshakeType.NewSessionTicket);
 	}
 
 	[Test]
@@ -124,8 +124,8 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 		// 5077-3.4-5: "If a ticket is presented by the client, the server MUST NOT attempt to use the Session ID in the ClientHello for stateful session resumption": a full handshake, whose ServerHello does not echo the session ID.
 		await Assert.That(sessionId).IsNotEmpty();
 		await Assert.That(peers.Server.IsResumed).IsFalse();
-		await Assert.That(Convert.ToHexString(serverHello.SessionId)).IsNotEqualTo(Convert.ToHexString(sessionId));
-		await Assert.That(PlaintextMessages(protocol, peers.ServerSent).Select(static message => message.Type)).Contains(HandshakeType.Certificate);
+		await Assert.That(serverHello.SessionId.AsSpan().SequenceEqual(sessionId)).IsFalse();
+		await Assert.That(PlaintextMessages(protocol, peers.ServerSent)).Contains(static message => message.Type is HandshakeType.Certificate);
 	}
 
 	[Test]
@@ -146,7 +146,7 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 		ClientHello hello = ClientHelloIn(protocol, ProtocolPeers.FirstFlight(endpoints.ClientConfiguration));
 
 		// 5077-4-1: "Clients MUST NOT examine the ticket under the assumption that it complies with this document."
-		await Assert.That(Hex(hello.FindExtension(ExtensionType.SessionTicket))).IsEqualTo(Convert.ToHexString(opaque));
+		await Assert.That(hello.FindExtension(ExtensionType.SessionTicket)).IsSequenceEqualTo(opaque);
 	}
 
 	[Test]

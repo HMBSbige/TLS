@@ -1,5 +1,4 @@
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
 namespace Tls.Tests.Conformance;
@@ -37,8 +36,8 @@ public class Rfc9146ConnectionIdRefusalTests : DtlsTestBase
 			await Assert.That(DtlsEngine.TryGetConnectionId(toServer, ServerId.Length, out _)).IsEqualTo(offeredId);
 			await Assert.That(DtlsEngine.TryGetConnectionId(toClient, ClientId.Length, out _)).IsEqualTo(offeredId);
 			await Assert.That(server.LocalConnectionId.IsEmpty).IsEqualTo(!offeredId);
-			await Assert.That(SessionPump.Read(server, toServer)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-			await Assert.That(SessionPump.Read(client, toClient)).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(SessionPump.Read(server, toServer)).IsSequenceEqualTo("ping"u8.ToArray());
+			await Assert.That(SessionPump.Read(client, toClient)).IsSequenceEqualTo("pong"u8.ToArray());
 		}
 	}
 
@@ -65,7 +64,7 @@ public class Rfc9146ConnectionIdRefusalTests : DtlsTestBase
 			await Assert.That(server.PeerConnectionId.IsEmpty).IsEqualTo(!answered);
 			await Assert.That(DtlsEngine.TryGetConnectionId(toServer, ServerId.Length, out _)).IsEqualTo(answered);
 			await Assert.That(server.CanCheckReturnRoutability).IsEqualTo(answered);
-			await Assert.That(SessionPump.Read(server, toServer)).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(SessionPump.Read(server, toServer)).IsSequenceEqualTo("ping"u8.ToArray());
 		}
 	}
 

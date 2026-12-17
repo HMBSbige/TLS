@@ -32,7 +32,7 @@ public class ClientHelloGoldenTests : ProtocolTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task GreaseAndApplicationProtocols([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool allGreaseFields)
+	public async Task GreaseAndApplicationProtocols([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool allGreaseFields)
 	{
 		// TlsGreaseFields.All, which a layout of its own keeps out of a run of permuted ClientHellos, gives the ClientHello of UseGrease alone.
 		DtlsClientOptions options = ClientOptions(protocol);

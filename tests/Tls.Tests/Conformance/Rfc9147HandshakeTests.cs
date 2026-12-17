@@ -5,7 +5,6 @@ using System.Security.Cryptography.X509Certificates;
 using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -25,7 +24,7 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(ClientOptionsWithCertificate(clientCertificate, DtlsProtocols.Dtls13));
 		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptionsTrusting(clientCertificate, required: true));
-		List<byte[]> dtls13 = [];
+		int dtls13 = 0;
 		// A full handshake with a HelloRetryRequest and client authentication, then the resumption of its ticket.
 		for (int handshake = 0; handshake < 2; ++handshake)
 		{
@@ -34,13 +33,13 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 			SessionPump pump = new(client, server);
 			pump.Handshake();
 			await Assert.That(client.IsResumed).IsEqualTo(handshake is 1);
-			dtls13.AddRange([.. pump.ClientDatagrams, .. pump.ServerDatagrams]);
+			dtls13 += ChangeCipherSpecs(pump);
 		}
 
 		using (PskOnlyConnection psk = new())
 		{
 			SessionPump pump = psk.Handshake();
-			dtls13.AddRange([.. pump.ClientDatagrams, .. pump.ServerDatagrams]);
+			dtls13 += ChangeCipherSpecs(pump);
 		}
 
 		using DtlsEngine client12 = ClientEngine(DtlsProtocols.Dtls12);
@@ -49,12 +48,12 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		pump12.Handshake();
 
 		// 9147-5-2: in DTLS 1.3 "endpoints MUST NOT send ChangeCipherSpec messages" (9147-5-C1: no middlebox compatibility mode), where a DTLS 1.2 handshake sends one each way.
-		await Assert.That(ChangeCipherSpecs(dtls13)).IsEqualTo(0);
-		await Assert.That(ChangeCipherSpecs([.. pump12.ClientDatagrams, .. pump12.ServerDatagrams])).IsEqualTo(2);
+		await Assert.That(dtls13).IsEqualTo(0);
+		await Assert.That(ChangeCipherSpecs(pump12)).IsEqualTo(2);
 
-		static int ChangeCipherSpecs(List<byte[]> datagrams)
+		static int ChangeCipherSpecs(SessionPump pump)
 		{
-			return datagrams.SelectMany(static datagram => WireRecord.Split(datagram)).Count(static record => record.FirstByte is (byte)ContentType.ChangeCipherSpec);
+			return pump.ClientDatagrams.Concat(pump.ServerDatagrams).SelectMany(static datagram => WireRecord.Split(datagram)).Count(static record => record.FirstByte is (byte)ContentType.ChangeCipherSpec);
 		}
 	}
 
@@ -117,18 +116,15 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 
 		// 9147-5.3-4: "A DTLS 1.3-only client MUST set the legacy_cookie field to zero length", so it has no use for the cookie of a HelloVerifyRequest, a DTLS 1.2 message it does not expect (RFC 9846, Section 4).
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
-		await Assert.That(ConformanceHandshake.PlaintextMessages(SessionPump.Drain(client)).Where(static message => message.Type is HandshakeType.ClientHello)).IsEmpty();
+		await Assert.That(ConformanceHandshake.PlaintextMessages(SessionPump.Drain(client))).DoesNotContain(static message => message.Type is HandshakeType.ClientHello);
 	}
 
 	[Test]
 	[Covers("9147-5.2-4")]
 	[Covers("9147-5.2-5")]
 	[Covers("9846-E.1-3")]
-	[Arguments(false, false)]
-	[Arguments(false, true)]
-	[Arguments(true, false)]
-	[Arguments(true, true)]
-	public async Task Dtls13AfterAHelloVerifyRequest_IsRefusedWithProtocolVersion(bool withCookie, bool retry)
+	[MatrixDataSource]
+	public async Task Dtls13AfterAHelloVerifyRequest_IsRefusedWithProtocolVersion([Matrix] bool withCookie, [Matrix] bool retry)
 	{
 		// A key share the server takes, so that a DTLS 1.3 server that asks for a cookie answers with a HelloRetryRequest, and one that does not with a ServerHello.
 		DtlsClientOptions clientOptions = ClientOptions();
@@ -144,7 +140,7 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		byte[] cookie = withCookie ? [1, 2, 3, 4] : [];
 		client.Handshake(ClientHelloVerifier.EncodePlaintextRecord(HandshakeType.HelloVerifyRequest, 0, HelloVerifyRequest.Encode(cookie), 0), out _);
 		byte[] secondHello = SessionPump.Drain(client).Single();
-		await Assert.That(ReadClientHello(secondHello).Cookie).IsEquivalentTo(cookie, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(ReadClientHello(secondHello).Cookie).IsSequenceEqualTo(cookie);
 
 		// A DTLS 1.3 server refuses a ClientHello whose legacy_cookie is not empty (9147-5.3-5) and starts no handshake at a later message_seq, so it gets the ClientHello without the cookie at message_seq 0.
 		// Its answer goes to the client at message_seq 1 and in the next record, as that of a server that sent the HelloVerifyRequest and then chose DTLS 1.3.
@@ -220,7 +216,6 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519];
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
 		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(new DtlsServerOptions { ServerCertificateContexts = ServerOptions().ServerCertificateContexts });
-		List<(bool Resumed, byte[]? Offered, byte[]? Echoed)> handshakes = [];
 		for (int i = 0; i < 2; ++i)
 		{
 			using DtlsEngine client = new(clientContext);
@@ -230,15 +225,11 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 			List<ClientHello> hellos = [.. pump.ClientDatagrams.Select(static datagram => ClientHelloVerifier.TryParse(datagram)?.Hello).OfType<ClientHello>()];
 			byte[]? offered = ReadServerHello(pump.ServerDatagrams[0]) is { IsHelloRetryRequest: true } retry && retry.FindExtension(ExtensionType.Cookie) is { } cookie ? ExtensionCodec.ParseCookie(cookie) : null;
 			byte[]? echoed = hellos is [_, var second] && second.FindExtension(ExtensionType.Cookie) is { } echo ? ExtensionCodec.ParseCookie(echo) : null;
-			handshakes.Add((server.IsResumed, offered, echoed));
-		}
 
-		// 9147-5.1-6: "DTLS servers SHOULD perform a cookie exchange whenever a new handshake is being performed": a session with the default options answers the first ClientHello of a full handshake and of a resumption alike with a HelloRetryRequest that carries a cookie, and goes on with the ClientHello that returns it.
-		await Assert.That(string.Join(",", handshakes.Select(static handshake => handshake.Resumed))).IsEqualTo("False,True");
-		foreach ((_, byte[]? offered, byte[]? echoed) in handshakes)
-		{
+			// 9147-5.1-6: "DTLS servers SHOULD perform a cookie exchange whenever a new handshake is being performed": a session with the default options answers the first ClientHello of a full handshake and of a resumption alike with a HelloRetryRequest that carries a cookie, and goes on with the ClientHello that returns it.
+			await Assert.That(server.IsResumed).IsEqualTo(i is 1);
 			await Assert.That(offered).IsNotNull();
-			await Assert.That(ConformanceHandshake.Hex(echoed)).IsEqualTo(ConformanceHandshake.Hex(offered));
+			await Assert.That(echoed).IsSequenceEqualTo(offered ?? []);
 		}
 	}
 
@@ -350,8 +341,8 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		// The client hashes them before its second ClientHello, and the server, which kept no state, restores the same from its cookie before its ServerHello.
 		await Assert.That(clientHelloMessages).Count().IsEqualTo(2);
 		await Assert.That(ServerHello.Parse(serverHelloMessages[0].Body).IsHelloRetryRequest).IsTrue();
-		await Assert.That(Hex(beforeSecondClientHello)).IsEqualTo(Convert.ToHexString(expectedBeforeSecondClientHello));
-		await Assert.That(Hex(beforeServerHello)).IsEqualTo(Convert.ToHexString(expectedBeforeServerHello));
+		await Assert.That(beforeSecondClientHello).IsSequenceEqualTo(expectedBeforeSecondClientHello);
+		await Assert.That(beforeServerHello).IsSequenceEqualTo(expectedBeforeServerHello);
 
 		static byte[] Message(WireMessage message)
 		{
@@ -481,11 +472,10 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 	[Test]
 	[Covers("6347-4.2.4-C1")]
 	[Covers("9147-7.2-5")]
-	[Arguments(DtlsProtocols.Dtls12, false)]
-	[Arguments(DtlsProtocols.Dtls12, true)]
-	[Arguments(DtlsProtocols.Dtls13, false)]
-	[Arguments(DtlsProtocols.Dtls13, true)]
-	public async Task ServerHelloOfAnotherHandshakeAheadOfTheAnswer_LeavesTheClientResendingItsFirstClientHello(DtlsProtocols serverProtocols, bool answerLost)
+	[MatrixDataSource]
+	public async Task ServerHelloOfAnotherHandshakeAheadOfTheAnswer_LeavesTheClientResendingItsFirstClientHello(
+		[Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols serverProtocols,
+		[Matrix] bool answerLost)
 	{
 		ManualTimeProvider time = new();
 		DtlsEngineOptions options = new() { TimeProvider = time };
@@ -514,7 +504,7 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		time.Advance(TimeSpan.FromSeconds(1));
 		client.HandleTimeout();
 		List<byte[]> resent = SessionPump.Drain(client);
-		await Assert.That(ConformanceHandshake.PlaintextMessages(resent).Select(static message => message.Type)).IsEquivalentTo([HandshakeType.ClientHello], EqualityComparer<HandshakeType>.Default, CollectionOrdering.Matching);
+		await Assert.That(ConformanceHandshake.PlaintextMessages(resent).Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ClientHello]);
 		SessionPump.Receive(server, resent);
 		SessionPump pump = new(client, server);
 		pump.Exchange();
@@ -799,6 +789,6 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
 		await Assert.That(completedEarly).IsFalse();
 		await Assert.That(late.IsHandshakeComplete).IsTrue();
-		await Assert.That(SessionPump.Read(late, data)).IsEquivalentTo("early"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(late, data)).IsSequenceEqualTo("early"u8.ToArray());
 	}
 }

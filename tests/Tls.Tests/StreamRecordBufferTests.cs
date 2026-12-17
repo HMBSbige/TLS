@@ -54,12 +54,12 @@ public class StreamRecordBufferTests : DtlsTestBase
 		await Assert.That(outputAtValidation).IsGreaterThan(0);
 		await Assert.That(handshakeAtValidation).IsGreaterThan(0);
 		await Assert.That(endpoints.CachedTickets).IsEqualTo(protocol is TestProtocol.Tls13 ? tickets : 1);
-		await Assert.That(Buffers(peers.Client)).IsEqualTo("0,0");
-		await Assert.That(Buffers(peers.Server)).IsEqualTo("0,0");
+		await Assert.That(Buffers(peers.Client)).IsEqualTo((0, 0));
+		await Assert.That(Buffers(peers.Server)).IsEqualTo((0, 0));
 		// Application data goes through the caller's buffers and takes neither.
 		await AssertRoundTripAsync(peers);
-		await Assert.That(Buffers(peers.Client)).IsEqualTo("0,0");
-		await Assert.That(Buffers(peers.Server)).IsEqualTo("0,0");
+		await Assert.That(Buffers(peers.Client)).IsEqualTo((0, 0));
+		await Assert.That(Buffers(peers.Server)).IsEqualTo((0, 0));
 	}
 
 	[Test]
@@ -77,8 +77,8 @@ public class StreamRecordBufferTests : DtlsTestBase
 		// A resumed handshake of 1.2 ends with the client's Finished, which the server reads with nothing more to send (RFC 5246, Section 7.3); one of 1.3 ends as a full one, with the server's tickets.
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
-		await Assert.That(Buffers(peers.Client)).IsEqualTo("0,0");
-		await Assert.That(Buffers(peers.Server)).IsEqualTo("0,0");
+		await Assert.That(Buffers(peers.Client)).IsEqualTo((0, 0));
+		await Assert.That(Buffers(peers.Server)).IsEqualTo((0, 0));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -88,35 +88,36 @@ public class StreamRecordBufferTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), ServerOptionsTrusting(_clientCertificate, required: false));
 		peers.Handshake();
-		string afterTheHandshake = $"{Buffers(peers.Client)};{Buffers(peers.Server)}";
+		((int, int) Client, (int, int) Server) afterTheHandshake = (Buffers(peers.Client), Buffers(peers.Server));
 
 		// A KeyUpdate of the client that asks for the server's, which the server sends in answer (RFC 9846, Section 4.7.3).
 		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
 		int keyUpdateWaiting = peers.Client.Core.StreamOutputBufferCapacity;
 		List<byte[]> keyUpdate = peers.Drain(peers.Client);
-		string clientOnceDrained = Buffers(peers.Client);
+		(int Output, int Handshake) clientOnceDrained = Buffers(peers.Client);
 		List<byte[]> answer = peers.DeliverTo(peers.Server, keyUpdate);
-		string serverOnceItsAnswerIsDrained = Buffers(peers.Server);
+		(int Output, int Handshake) serverOnceItsAnswerIsDrained = Buffers(peers.Server);
 		peers.DeliverTo(peers.Client, answer);
-		string afterTheKeyUpdates = $"{Buffers(peers.Client)};{Buffers(peers.Server)}";
+		((int, int) Client, (int, int) Server) afterTheKeyUpdates = (Buffers(peers.Client), Buffers(peers.Server));
 
 		// An authentication of the client after the handshake: the server's CertificateRequest, and the client's Certificate, CertificateVerify and Finished (RFC 9846, Section 4.7.2).
 		peers.Server.RequestClientCertificate();
 		int requestWaiting = peers.Server.Core.StreamOutputBufferCapacity;
 		peers.DeliverPending();
-		string afterTheAuthentication = $"{Buffers(peers.Client)};{Buffers(peers.Server)}";
+		((int, int) Client, (int, int) Server) afterTheAuthentication = (Buffers(peers.Client), Buffers(peers.Server));
 
 		// A post-handshake message holds each buffer only until the writer drains it or the reader consumes it.
-		await Assert.That(afterTheHandshake).IsEqualTo("0,0;0,0");
+		await Assert.That(afterTheHandshake).IsDefault();
 		await Assert.That(keyUpdateWaiting).IsGreaterThan(0);
 		await Assert.That(keyUpdate).IsNotEmpty();
-		await Assert.That(clientOnceDrained).IsEqualTo("0,0");
+		await Assert.That(clientOnceDrained).IsEqualTo((0, 0));
 		await Assert.That(answer).IsNotEmpty();
-		await Assert.That(serverOnceItsAnswerIsDrained).IsEqualTo("0,0");
-		await Assert.That(afterTheKeyUpdates).IsEqualTo("0,0;0,0");
-		await Assert.That(string.Join(",", ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch, ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo("4,4,4,4");
+		await Assert.That(serverOnceItsAnswerIsDrained).IsEqualTo((0, 0));
+		await Assert.That(afterTheKeyUpdates).IsDefault();
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, StreamReadKeys(peers.Server).Epoch)).IsEqualTo((4UL, 4UL));
+		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((4UL, 4UL));
 		await Assert.That(requestWaiting).IsGreaterThan(0);
-		await Assert.That(afterTheAuthentication).IsEqualTo("0,0;0,0");
+		await Assert.That(afterTheAuthentication).IsDefault();
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 		await AssertRoundTripAsync(peers);
 	}
@@ -156,8 +157,8 @@ public class StreamRecordBufferTests : DtlsTestBase
 		await Assert.That(second).IsEqualTo(TlsEngineStatus.NeedMoreData);
 		await Assert.That(handshakeOnceWhole).IsEqualTo(0);
 		await Assert.That(outputWithTheAnswer > 0).IsEqualTo(protocol is TestProtocol.Tls12);
-		await Assert.That(Buffers(peers.Client)).IsEqualTo("0,0");
-		await Assert.That(Buffers(peers.Server)).IsEqualTo("0,0");
+		await Assert.That(Buffers(peers.Client)).IsEqualTo((0, 0));
+		await Assert.That(Buffers(peers.Server)).IsEqualTo((0, 0));
 		if (protocol is TestProtocol.Tls13)
 		{
 			await Assert.That(endpoints.CachedTickets).IsEqualTo(ticketsBefore + 1);
@@ -187,8 +188,8 @@ public class StreamRecordBufferTests : DtlsTestBase
 		await Assert.That(atServer).IsEqualTo(TlsEngineStatus.Closed);
 		await Assert.That(answerWaiting > 0).IsEqualTo(protocol is TestProtocol.Tls12);
 		await Assert.That(atClient).IsEqualTo(TlsEngineStatus.Closed);
-		await Assert.That(Buffers(peers.Client)).IsEqualTo("0,0");
-		await Assert.That(Buffers(peers.Server)).IsEqualTo("0,0");
+		await Assert.That(Buffers(peers.Client)).IsEqualTo((0, 0));
+		await Assert.That(Buffers(peers.Server)).IsEqualTo((0, 0));
 	}
 
 	[Test]
@@ -234,7 +235,7 @@ public class StreamRecordBufferTests : DtlsTestBase
 		// Only a content-sized TLS 1.3 destination needs a pooled buffer, which goes back cleared once the content is copied out.
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.Complete);
 		await Assert.That(consumed).IsEqualTo(record.Length);
-		await Assert.That(Convert.ToHexString(destination.AsSpan(0, written))).IsEqualTo(Convert.ToHexString(data));
+		await Assert.That(destination.AsMemory(0, written)).IsSequenceEqualTo(data);
 		await Assert.That(pool.Rented).IsEqualTo(rented);
 		await Assert.That(pool.Returned).IsEqualTo(rented);
 		await Assert.That(pool.ReturnedDirty).IsEqualTo(0);
@@ -257,7 +258,7 @@ public class StreamRecordBufferTests : DtlsTestBase
 		byte[] records = WriteFlight(bodies, padded, key, iv, pool, out long allocated);
 
 		// The records carry the messages back to back, each after its header, sealed a record's piece at a time with no copy of the whole flight.
-		await Assert.That(Convert.ToHexString(Open(records, key, iv))).IsEqualTo(Convert.ToHexString([.. bodies.SelectMany(Message)]));
+		await Assert.That(Open(records, key, iv)).IsSequenceEqualTo(bodies.SelectMany(Message));
 		await Assert.That(allocated).IsLessThan(AllocationMeasurement.CollectionSlack);
 	}
 
@@ -313,9 +314,8 @@ public class StreamRecordBufferTests : DtlsTestBase
 		return [.. content];
 	}
 
-	/// <summary>The bytes of the two buffers of a peer's record layer, as "output,handshake": "0,0" when it holds neither.</summary>
-	private static string Buffers(TlsEngineBase peer)
+	private static (int Output, int Handshake) Buffers(TlsEngineBase peer)
 	{
-		return $"{peer.Core.StreamOutputBufferCapacity},{peer.Core.StreamHandshakeBufferCapacity}";
+		return (peer.Core.StreamOutputBufferCapacity, peer.Core.StreamHandshakeBufferCapacity);
 	}
 }

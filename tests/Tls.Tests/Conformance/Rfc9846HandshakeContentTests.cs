@@ -1,7 +1,6 @@
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
 namespace Tls.Tests.Conformance;
@@ -12,17 +11,14 @@ namespace Tls.Tests.Conformance;
 /// </remarks>
 public class Rfc9846HandshakeContentTests : DtlsTestBase
 {
-	private static ReadOnlySpan<byte> DowngradeSentinel => [0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01];
+	private static readonly byte[] DowngradeSentinel = [0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01];
 
 	[Test]
 	[Covers("9846-4.2.3-3")]
 	[Covers("9846-4.2.3-13")]
 	[Covers("9846-4.2.3-14")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	public async Task ServerHelloOf12FromAServerOf13_EndsWithTheDowngradeSentinel(TestProtocol protocol, bool resumed)
+	[MatrixDataSource]
+	public async Task ServerHelloOf12FromAServerOf13_EndsWithTheDowngradeSentinel([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool resumed)
 	{
 		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
 		if (resumed)
@@ -38,7 +34,7 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		// 9846-4.2.3-3, -13 and -14: "If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of their Random value to the bytes: 44 4F 57 4E 47 52 44 01", in a full handshake and a resumption alike.
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol);
 		await Assert.That(peers.Server.IsResumed).IsEqualTo(resumed);
-		await Assert.That(random.AsMemory(24)).IsEquivalentTo(DowngradeSentinel.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(random.AsMemory(24)).IsSequenceEqualTo(DowngradeSentinel);
 	}
 
 	[Test]
@@ -57,22 +53,19 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		byte[] clientRandom = ConformanceHandshake.ClientHelloIn(protocol, flight).Random;
 		int length = protocol.Versions is DtlsProtocols.Dtls12 ? 24 : 32;
 
-		byte[] first = Answer(protocol, flight).Random.AsSpan(0, length).ToArray();
-		byte[] second = Answer(protocol, flight).Random.AsSpan(0, length).ToArray();
+		ReadOnlyMemory<byte> first = Answer(protocol, flight).Random.AsMemory(0, length);
+		ReadOnlyMemory<byte> second = Answer(protocol, flight).Random.AsMemory(0, length);
 
 		// 9846-4.2.3-4 and -5: the bytes that are not the sentinel "MUST be random", and the Random "MUST be generated independently of the ClientHello.random".
-		await Assert.That(first).IsNotEquivalentTo(second, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(first).IsNotEquivalentTo(clientRandom.AsSpan(0, length).ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(first.AsSpan().ContainsAnyExcept((byte)0)).IsTrue();
+		await Assert.That(first.Span.SequenceEqual(second.Span)).IsFalse();
+		await Assert.That(first.Span.SequenceEqual(clientRandom.AsSpan(0, length))).IsFalse();
+		await Assert.That(first.Span.ContainsAnyExcept((byte)0)).IsTrue();
 	}
 
 	[Test]
 	[Covers("9846-4.2.3-C1")]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task Server13_TakesTheFirstSuiteOfItsOrderThatTheClientOffers(TestProtocol protocol, bool explicitOrder)
+	[MatrixDataSource]
+	public async Task Server13_TakesTheFirstSuiteOfItsOrderThatTheClientOffers([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool explicitOrder)
 	{
 		// The client puts TLS_CHACHA20_POLY1305_SHA256 first, which the default order of the server puts behind TLS_AES_256_GCM_SHA384; the explicit order puts first TLS_AES_256_GCM_SHA384, which the client offers last.
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
@@ -104,19 +97,19 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
 		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
 		List<byte[]> flight = ProtocolPeers.FirstFlight(clientConfiguration);
-		byte[] clientShare = ClientShare(protocol, flight);
-		byte[] otherClientShare = ClientShare(protocol, ProtocolPeers.FirstFlight(clientConfiguration));
+		ReadOnlyMemory<byte> clientShare = ClientShare(protocol, flight);
+		ReadOnlyMemory<byte> otherClientShare = ClientShare(protocol, ProtocolPeers.FirstFlight(clientConfiguration));
 
 		// The same ClientHello to two servers.
-		byte[] serverShare = ServerShare(protocol, flight);
-		byte[] otherServerShare = ServerShare(protocol, flight);
+		ReadOnlyMemory<byte> serverShare = ServerShare(protocol, flight);
+		ReadOnlyMemory<byte> otherServerShare = ServerShare(protocol, flight);
 
 		// 9846-4.3.8-8: "The key_exchange values for each KeyShareEntry MUST be generated independently."
 		// 9846-4.3.8-12: "Clients and Servers MUST NOT reuse a key share for multiple connections."
 		await Assert.That(clientShare).IsNotEmpty();
-		await Assert.That(clientShare).IsNotEquivalentTo(otherClientShare, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(clientShare.Span.SequenceEqual(otherClientShare.Span)).IsFalse();
 		await Assert.That(serverShare).IsNotEmpty();
-		await Assert.That(serverShare).IsNotEquivalentTo(otherServerShare, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(serverShare.Span.SequenceEqual(otherServerShare.Span)).IsFalse();
 	}
 
 	[Test]
@@ -131,7 +124,7 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		List<ushort> groups = ExtensionCodec.ParseUInt16List(ConformanceHandshake.FirstClientHello(protocol, options).FindExtension(ExtensionType.SupportedGroups) ?? []);
 
 		// 9846-4.3.7-1: "The "named_group_list" MUST NOT contain any duplicate entries."
-		await Assert.That(string.Join(",", groups)).IsEqualTo($"{(ushort)TlsKeyExchangeGroup.Secp256r1},{(ushort)TlsKeyExchangeGroup.X25519}");
+		await Assert.That(groups).IsSequenceEqualTo([(ushort)TlsKeyExchangeGroup.Secp256r1, (ushort)TlsKeyExchangeGroup.X25519]);
 	}
 
 	[Test]
@@ -169,13 +162,10 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 	[Covers("9846-4.3.9-6")]
 	[Covers("9846-4.3.10-11")]
 	[Covers("9846-4.5.1.1-3")]
-	[Arguments(TestProtocol.Tls13, "certificate")]
-	[Arguments(TestProtocol.Tls13, "external PSK")]
-	[Arguments(TestProtocol.Tls13, "resumption")]
-	[Arguments(TestProtocol.Dtls13, "certificate")]
-	[Arguments(TestProtocol.Dtls13, "external PSK")]
-	[Arguments(TestProtocol.Dtls13, "resumption")]
-	public async Task Server_SendsNoExtensionThatOnlyClientsSend(TestProtocol protocol, string handshake)
+	[MatrixDataSource]
+	public async Task Server_SendsNoExtensionThatOnlyClientsSend(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("certificate", "external PSK", "resumption")] string handshake)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions clientOptions = handshake is "external PSK" ? PskClientOptions(protocol) : ClientOptionsWithCertificate(clientCertificate, protocol);
@@ -258,12 +248,12 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol);
 		await Assert.That(messages.Select(static message => (byte)message.Type).Intersect([(byte)0, (byte)3, (byte)6, (byte)12, (byte)14, (byte)16, (byte)21, (byte)22, (byte)23])).IsEmpty();
 		await Assert.That(schemes).IsNotEmpty();
-		await Assert.That(schemes.Where(IsReservedScheme)).IsEmpty();
+		await Assert.That(schemes).DoesNotContain(IsReservedScheme);
 		await Assert.That(signedWith).Count().IsEqualTo(2);
-		await Assert.That(signedWith.Where(IsReservedScheme)).IsEmpty();
+		await Assert.That(signedWith).DoesNotContain(IsReservedScheme);
 		await Assert.That(groups).IsNotEmpty();
 		await Assert.That(sharedGroups).IsNotEmpty();
-		await Assert.That(groups.Concat(sharedGroups).Where(static group => group is <= 0x0016 or (>= 0x001a and <= 0x001c) or 0xff01 or 0xff02)).IsEmpty();
+		await Assert.That(groups.Concat(sharedGroups)).DoesNotContain(static group => group is <= 0x0016 or (>= 0x001a and <= 0x001c) or 0xff01 or 0xff02);
 		await Assert.That(listedTypes).IsNotEmpty();
 		await Assert.That(selectedTypes).Count().IsEqualTo(2);
 		await Assert.That(listedTypes.Concat(selectedTypes)).DoesNotContain(1);
@@ -354,7 +344,7 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		ClientHello hello = ConformanceHandshake.FirstClientHello(protocol, ClientOptions(protocol));
 
 		// 5246-7.4.1.2-7: the compression methods "MUST contain ... CompressionMethod.null"; 9846-4.2.2-15: "For every TLS 1.3 ClientHello, this list MUST contain exactly one byte, set to zero".
-		await Assert.That(Convert.ToHexString(hello.CompressionMethods)).IsEqualTo("00");
+		await Assert.That(hello.CompressionMethods).IsSequenceEqualTo([(byte)0]);
 	}
 
 	[Test]
@@ -363,11 +353,8 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 	[Covers("9846-4.2.3-10")]
 	[Covers("9846-4.2.3-11")]
 	[Covers("9846-4.3.1-14")]
-	[Arguments(TestProtocol.Tls, false)]
-	[Arguments(TestProtocol.Tls, true)]
-	[Arguments(TestProtocol.Dtls, false)]
-	[Arguments(TestProtocol.Dtls, true)]
-	public async Task ServerHelloOf13_Says12AndCarriesOnlyTheVersionAndKeyExchange(TestProtocol protocol, bool psk)
+	[MatrixDataSource]
+	public async Task ServerHelloOf13_Says12AndCarriesOnlyTheVersionAndKeyExchange([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool psk)
 	{
 		DtlsClientOptions clientOptions = psk ? PskClientOptions(protocol) : ClientOptions(protocol);
 		DtlsServerOptions serverOptions = psk ? PskServerOptions() : ServerOptions();
@@ -383,7 +370,7 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		// 9846-4.2.3-1 and 9846-4.3.1-14: legacy_version is TLS 1.2, which is {254, 253} in DTLS (RFC 9147, Section 5.4); 9846-4.2.3-11: "All TLS 1.3 ServerHello messages MUST contain the "supported_versions" extension", which selects 1.3, {3, 4} or {254, 252} in DTLS; 9846-4.2.3-8: legacy_compression_method is "A single byte which MUST have the value 0".
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol.WithVersions(DtlsProtocols.Dtls13));
 		await Assert.That(hello.LegacyVersion).IsEqualTo(ProtocolVersion.Version12(protocol.IsStream));
-		await Assert.That(Convert.ToHexString(hello.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo($"{ProtocolVersion.Version13(protocol.IsStream):X4}");
+		await Assert.That(ExtensionCodec.ParseUInt16(hello.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo(ProtocolVersion.Version13(protocol.IsStream));
 		await Assert.That(hello.CompressionMethod).IsEqualTo((byte)0);
 		// 9846-4.2.3-10: "The ServerHello MUST only include extensions which are required to establish the cryptographic context and negotiate the protocol version": supported_versions, key_share and pre_shared_key, and in DTLS connection_id with rrc, which RFC 9146, Section 10.2 and RFC 9853, Section 3 put there.
 		// ALPN, record_size_limit and in DTLS use_srtp, which the server answers too, go in EncryptedExtensions.
@@ -439,14 +426,14 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		ServerHello retry = ConformanceHandshake.ReadServerHello(protocol, peers.ServerSent[0]) ?? throw new InvalidOperationException("No HelloRetryRequest.");
 		List<ushort> offered = [.. ClientHello.Parse(clientSent[0].Body, protocol.IsStream).Extensions.Select(static extension => extension.Type)];
 		ServerHello hello = ServerHello.Parse(Single(serverSent, HandshakeType.ServerHello));
-		string version13 = $"{ProtocolVersion.Version13(protocol.IsStream):X4}";
+		ushort version13 = ProtocolVersion.Version13(protocol.IsStream);
 
 		// 9846-4.2.4-1: "The server's extensions MUST contain "supported_versions""; 9846-4.2.4-3 and 9846-4.3-5: no extension the ClientHello did not offer, but for the cookie; 9846-4.2.4-12: "The value of selected_version in the HelloRetryRequest "supported_versions" extension MUST be retained in the ServerHello".
 		await Assert.That(retry.IsHelloRetryRequest).IsTrue();
-		await Assert.That(Convert.ToHexString(retry.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo(version13);
+		await Assert.That(ExtensionCodec.ParseUInt16(retry.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo(version13);
 		await Assert.That(retry.FindExtension(ExtensionType.KeyShare) is not null).IsEqualTo(groupRequested);
-		await Assert.That(retry.Extensions.Select(static extension => extension.Type).Except([.. offered, (ushort)ExtensionType.Cookie])).IsEmpty();
-		await Assert.That(Convert.ToHexString(hello.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo(version13);
+		await Assert.That(retry.Extensions.Select(static extension => extension.Type).Except(offered.Append((ushort)ExtensionType.Cookie))).IsEmpty();
+		await Assert.That(ExtensionCodec.ParseUInt16(hello.FindExtension(ExtensionType.SupportedVersions) ?? [])).IsEqualTo(version13);
 	}
 
 	[Test]
@@ -482,7 +469,7 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 
 		// 9846-4.2.4-9: "Servers MUST ensure that they negotiate the same cipher suite when receiving a conformant updated ClientHello", though the second ClientHello alone would get AES-256-GCM-SHA384.
 		await Assert.That(first).IsEqualTo(TlsCipherSuite.TLS_AES_256_GCM_SHA384);
-		await Assert.That(string.Join(",", hellos.Select(static hello => hello.FindExtension(ExtensionType.PreSharedKey) is not null))).IsEqualTo("True,False");
+		await Assert.That(hellos.Select(static hello => hello.FindExtension(ExtensionType.PreSharedKey) is not null)).IsSequenceEqualTo([true, false]);
 		await Assert.That(retry.IsHelloRetryRequest).IsTrue();
 		await Assert.That(retry.CipherSuite).IsEqualTo((ushort)TlsCipherSuite.TLS_AES_128_GCM_SHA256);
 		await Assert.That(peers.Server.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
@@ -513,22 +500,15 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 		// The client replies with Certificate, CertificateVerify and Finished.
 		// Tickets follow the handshake (Section 4.7.1).
 		await Assert.That(retry.IsHelloRetryRequest).IsTrue();
-		await Assert.That(string.Join(",", clientSent.Select(static message => message.Type))).IsEqualTo("ClientHello,ClientHello,Certificate,CertificateVerify,Finished");
-		await Assert.That(string.Join(",", serverSent.Select(static message => message.Type).Where(static type => type is not HandshakeType.NewSessionTicket))).IsEqualTo("ServerHello,EncryptedExtensions,CertificateRequest,Certificate,CertificateVerify,Finished");
+		await Assert.That(clientSent.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ClientHello, HandshakeType.ClientHello, HandshakeType.Certificate, HandshakeType.CertificateVerify, HandshakeType.Finished]);
+		await Assert.That(serverSent.Select(static message => message.Type).Where(static type => type is not HandshakeType.NewSessionTicket)).IsSequenceEqualTo([HandshakeType.ServerHello, HandshakeType.EncryptedExtensions, HandshakeType.CertificateRequest, HandshakeType.Certificate, HandshakeType.CertificateVerify, HandshakeType.Finished]);
 		await Assert.That(serverSent.Take(6).Select(static message => message.Type)).DoesNotContain(HandshakeType.NewSessionTicket);
 	}
 
 	[Test]
 	[Covers("9846-4.3-1")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls13, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls13, true)]
-	public async Task Extensions_EndWhereTheirStructureEnds(TestProtocol protocol, bool resumed)
+	[MatrixDataSource]
+	public async Task Extensions_EndWhereTheirStructureEnds([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool resumed)
 	{
 		// Each extension either side sends in a handshake with a HelloRetryRequest in 1.3, client authentication, ALPN, record_size_limit, and in DTLS a cookie, DTLS-SRTP and connection IDs, and in the resumption that follows it.
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
@@ -689,13 +669,13 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 	}
 
 	/// <summary>The key_exchange of the server share that a new server of <paramref name="protocol" />, which needs no cookie, answers a client's first flight with.</summary>
-	private byte[] ServerShare(TestProtocol protocol, List<byte[]> flight)
+	private ReadOnlyMemory<byte> ServerShare(TestProtocol protocol, List<byte[]> flight)
 	{
-		return ExtensionCodec.ParseServerKeyShare(Answer(protocol, flight).FindExtension(ExtensionType.KeyShare) ?? []).KeyExchange.ToArray();
+		return ExtensionCodec.ParseServerKeyShare(Answer(protocol, flight).FindExtension(ExtensionType.KeyShare) ?? []).KeyExchange;
 	}
 
-	private static byte[] ClientShare(TestProtocol protocol, List<byte[]> flight)
+	private static ReadOnlyMemory<byte> ClientShare(TestProtocol protocol, List<byte[]> flight)
 	{
-		return ExtensionCodec.ParseClientKeyShares(ConformanceHandshake.ClientHelloIn(protocol, flight).FindExtension(ExtensionType.KeyShare) ?? []).Single().KeyExchange.ToArray();
+		return ExtensionCodec.ParseClientKeyShares(ConformanceHandshake.ClientHelloIn(protocol, flight).FindExtension(ExtensionType.KeyShare) ?? []).Single().KeyExchange;
 	}
 }

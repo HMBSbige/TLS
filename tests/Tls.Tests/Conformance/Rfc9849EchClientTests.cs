@@ -13,11 +13,8 @@ public class Rfc9849EchClientTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9849-6.1.4-1")]
-	[Arguments(TestProtocol.Tls, 7)]
-	[Arguments(TestProtocol.Tls, 9)]
-	[Arguments(TestProtocol.Dtls, 7)]
-	[Arguments(TestProtocol.Dtls, 9)]
-	public async Task HelloRetryRequestConfirmation_OfAnotherLength_IsRefusedWithDecodeError(TestProtocol protocol, int length)
+	[MatrixDataSource]
+	public async Task HelloRetryRequestConfirmation_OfAnotherLength_IsRefusedWithDecodeError([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(7, 9)] int length)
 	{
 		// RFC 9849, Section 6.1.4: the extension of a HelloRetryRequest holds eight bytes.
 		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), SharedServerOptions(RetryGroups(protocol), [Key]));
@@ -128,7 +125,7 @@ public class Rfc9849EchClientTests : EncryptedClientHelloTestBase
 	[Covers("9849-6.1.6-4")]
 	[Covers("9849-6.2.1-4")]
 	[MatrixDataSource]
-	public async Task MalformedRetryConfigs_AreRefusedWithDecodeError([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool grease)
+	public async Task MalformedRetryConfigs_AreRefusedWithDecodeError([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool grease)
 	{
 		// RFC 9849, Sections 6.1.6 and 6.2.1: a client whose ECH the server rejected checks the syntax of the retry configs, and so does one that sent GREASE ECH, which keeps none.
 		byte[] stale = grease ? [] : TlsEncryptedClientHelloKey.CreateConfigList([TlsEncryptedClientHelloKey.Generate(PublicName, 7)]);
@@ -257,7 +254,7 @@ public class Rfc9849EchClientTests : EncryptedClientHelloTestBase
 		List<EchConfig> configs = EchConfig.ParseList(TlsEncryptedClientHelloKey.CreateConfigList([Key, second]), out int count);
 
 		await Assert.That(count).IsEqualTo(2);
-		await Assert.That(string.Join(",", configs.Select(static config => $"{config.ConfigId}:{config.PublicName}:{config.MaximumNameLength}"))).IsEqualTo("7:public.example:32,8:other.example:0");
+		await Assert.That(configs.Select(static config => (config.ConfigId, config.PublicName, config.MaximumNameLength))).IsSequenceEqualTo([((byte)7, "public.example", (byte)32), ((byte)8, "other.example", (byte)0)]);
 		await Assert.That(configs).All(static config => config.IsUsable && config.CipherSuites.Count is 3);
 	}
 

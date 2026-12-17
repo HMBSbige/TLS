@@ -3,7 +3,6 @@ using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -17,9 +16,8 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 	[Test]
 	[Covers("6347-4.2.1-3")]
 	[Covers("6347-4.2.1-10")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task HelloVerifyRequest_MirrorsTheClientHelloSequenceNumbersAndSaysDtls10(bool stateless)
+	[MatrixDataSource]
+	public async Task HelloVerifyRequest_MirrorsTheClientHelloSequenceNumbersAndSaysDtls10([Matrix] bool stateless)
 	{
 		using DtlsConfiguration serverContext = ServerContext();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls12);
@@ -70,20 +68,13 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 		await Assert.That(third.MessageSequence).IsEqualTo((ushort)2);
 		await Assert.That(Convert.ToHexString(third.Hello.Cookie)).IsEqualTo("0202020202");
 		// The rest of the ClientHello stays that of the first (Section 4.2.1).
-		await Assert.That(Convert.ToHexString(third.Hello.Random)).IsEqualTo(Convert.ToHexString(first.Random));
+		await Assert.That(third.Hello.Random).IsSequenceEqualTo(first.Random);
 	}
 
 	[Test]
 	[Covers("5246-7.4.9-1")]
-	[Arguments(TestProtocol.Tls12, true, false)]
-	[Arguments(TestProtocol.Tls12, false, false)]
-	[Arguments(TestProtocol.Tls12, true, true)]
-	[Arguments(TestProtocol.Tls12, false, true)]
-	[Arguments(TestProtocol.Dtls12, true, false)]
-	[Arguments(TestProtocol.Dtls12, false, false)]
-	[Arguments(TestProtocol.Dtls12, true, true)]
-	[Arguments(TestProtocol.Dtls12, false, true)]
-	public async Task TamperedFinishedOf12_IsRefusedWithDecryptError(TestProtocol protocol, bool serverTampers, bool abbreviated)
+	[MatrixDataSource]
+	public async Task TamperedFinishedOf12_IsRefusedWithDecryptError([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool serverTampers, [Matrix] bool abbreviated)
 	{
 		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
 		if (abbreviated)
@@ -173,11 +164,8 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 
 	[Test]
 	[Covers("5246-7.4.1.2-11")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	public async Task ClientHelloWithoutExtensions_IsReadAndRefusedForTheMissingExtendedMasterSecret(TestProtocol protocol, bool emptyBlock)
+	[MatrixDataSource]
+	public async Task ClientHelloWithoutExtensions_IsReadAndRefusedForTheMissingExtendedMasterSecret([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool emptyBlock)
 	{
 		byte[] body = With(FirstClientHello(protocol, ClientOptions(protocol)), extensions: []).Encode();
 		// Without the block, the ClientHello ends after compression_methods; with it, an empty extensions list follows.
@@ -192,11 +180,8 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 
 	[Test]
 	[Covers("5246-7.4.1.4-3")]
-	[Arguments(TestProtocol.Tls12, false)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Dtls12, false)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	public async Task HelloExtensionsInReverseOrder_AreAccepted(TestProtocol protocol, bool serverHello)
+	[MatrixDataSource]
+	public async Task HelloExtensionsInReverseOrder_AreAccepted([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool serverHello)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
 		EditHelloExtensions(peers, serverHello, static extensions => [.. Enumerable.Reverse(extensions)]);
@@ -271,9 +256,8 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 	[Test]
 	[Covers("5246-7.4.1.4.1-4")]
 	[Covers("9846-4.3.3-19")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task ClientHelloWithoutSignatureAlgorithms_GetsOnlyAPskSuite(bool psk)
+	[MatrixDataSource]
+	public async Task ClientHelloWithoutSignatureAlgorithms_GetsOnlyAPskSuite([Matrix] bool psk)
 	{
 		DtlsServerOptions serverOptions = ServerOptions(DtlsProtocols.Dtls12);
 		serverOptions.PskKeyResolver = PskServerOptions().PskKeyResolver;
@@ -406,7 +390,7 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 			await Assert.That(answer.Single().FirstByte).IsEqualTo((byte)ContentType.Alert);
 			await Assert.That(answer.Single().Epoch).IsEqualTo(1UL);
 			await Assert.That(WireRecord.Split(next).Single().Epoch).IsEqualTo(1UL);
-			await Assert.That(SessionPump.Read(client, next)).IsEquivalentTo("after"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(SessionPump.Read(client, next)).IsSequenceEqualTo("after"u8.ToArray());
 		}
 	}
 

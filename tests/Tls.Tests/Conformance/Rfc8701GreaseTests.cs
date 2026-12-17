@@ -2,7 +2,6 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Protocol;
-using TUnit.Assertions.Enums;
 using static Tls.Tests.Conformance.ConformanceHandshake;
 using static Tls.Tests.Conformance.HandshakeEdits;
 
@@ -59,11 +58,12 @@ public class Rfc8701GreaseTests : DtlsTestBase
 		await Assert.That(Grease.IsReserved(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? [])[0])).IsTrue();
 		// 8701-3.1-8: supported_versions, ahead of 1.3 and 1.2 of the protocol.
 		List<ushort> versions = ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1);
-		await Assert.That((Grease.IsReserved(versions[0]), versions.Skip(1).SequenceEqual([ProtocolVersion.Version13(protocol.IsStream), ProtocolVersion.Version12(protocol.IsStream)]))).IsEqualTo((true, true));
+		await Assert.That(Grease.IsReserved(versions[0])).IsTrue();
+		await Assert.That(versions.Skip(1)).IsSequenceEqualTo([ProtocolVersion.Version13(protocol.IsStream), ProtocolVersion.Version12(protocol.IsStream)]);
 		// 8701-3.1-9: one of the eight reserved PskKeyExchangeModes, ahead of psk_dhe_ke.
 		byte[] modes = ExtensionCodec.ParseByteList(hello.FindExtension(ExtensionType.PskKeyExchangeModes) ?? []);
 		await Assert.That(PskModes).Contains(modes[0]);
-		await Assert.That(Convert.ToHexString(modes.AsSpan(1))).IsEqualTo("01");
+		await Assert.That(modes.AsMemory(1)).IsSequenceEqualTo([(byte)1]);
 		// 8701-3.1-10: a reserved two-byte ALPN identifier, ahead of the configured protocol.
 		List<SslApplicationProtocol> protocols = ExtensionCodec.ParseApplicationProtocols(hello.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) ?? []);
 		await Assert.That((Grease.IsReserved(protocols[0].Protocol.Span), protocols[1])).IsEqualTo((true, Coap));
@@ -216,7 +216,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 		// RFC 9846, Section 4.2.2: the second ClientHello repeats the first, GREASE values in their places included, apart from the cookie and the key share.
 		// A HelloRetryRequest that names a group leaves the one share it asked for, so no GREASE share; one that sends a cookie only leaves key_share as it was.
 		await Assert.That(hellos).Count().IsEqualTo(2);
-		await Assert.That(hellos[1].CipherSuites).IsEquivalentTo(hellos[0].CipherSuites, EqualityComparer<ushort>.Default, CollectionOrdering.Matching);
+		await Assert.That(hellos[1].CipherSuites).IsSequenceEqualTo(hellos[0].CipherSuites);
 		await Assert.That(Unchanged(hellos[1])).IsEqualTo(Unchanged(hellos[0]));
 		await Assert.That(Describe(hellos[1])).IsEqualTo(groupRequested ? "Secp256r1:65" : $"{group:X4}:1,X25519:32");
 		await Assert.That(Grease.IsReserved(group)).IsTrue();
@@ -251,7 +251,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 	[Test]
 	[Covers("8701-3.2-3")]
 	[MatrixDataSource]
-	public async Task GreasedPskClient_CompletesWithThisLibrarysServer([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool withoutForwardSecrecy)
+	public async Task GreasedPskClient_CompletesWithThisLibrarysServer([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool withoutForwardSecrecy)
 	{
 		DtlsClientOptions clientOptions = GreasedPskOptions(protocol);
 		clientOptions.UsePskWithoutForwardSecrecy = withoutForwardSecrecy;
@@ -306,7 +306,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 	[Test]
 	[Covers("8701-3.1-12")]
 	[MatrixDataSource]
-	public async Task HelloSelectingTheReservedVersion_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool retry)
+	public async Task HelloSelectingTheReservedVersion_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool retry)
 	{
 		TlsAlertDescription? alert = RefusalOfEditedHello(protocol, (offered, hello) => hello.IsHelloRetryRequest == retry ? With(hello, extensions: Replace(hello.Extensions, new Extension(ExtensionType.SupportedVersions, ExtensionCodec.WriteUInt16(offered.Version)))) : null);
 
@@ -318,7 +318,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 	[Covers("8701-3.1-14")]
 	[Covers("8701-3.1-15")]
 	[MatrixDataSource]
-	public async Task KeyShareOfTheReservedGroup_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool retry)
+	public async Task KeyShareOfTheReservedGroup_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool retry)
 	{
 		// A HelloRetryRequest asking for the GREASE group, or a ServerHello answering the GREASE share.
 		TlsAlertDescription? alert = RefusalOfEditedHello(protocol, (offered, hello) => hello.IsHelloRetryRequest == retry
@@ -381,7 +381,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 	[Covers("8701-3.1-16")]
 	[Covers("8701-3.1-17")]
 	[MatrixDataSource]
-	public async Task ServerKeyExchangeWithAReservedValue_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool signature)
+	public async Task ServerKeyExchangeWithAReservedValue_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool signature)
 	{
 		// ECParameters: named_curve (3), the group and the point, then the signature's scheme (RFC 8422, Section 5.4; RFC 5246, Section 7.4.1.4.1).
 		TlsAlertDescription? alert = RefusalOfEditedMessage(protocol, (offered, type, body) =>

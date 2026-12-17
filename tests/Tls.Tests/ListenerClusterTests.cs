@@ -42,7 +42,7 @@ public class ListenerClusterTests : DtlsTestBase
 		// The client writes the connection ID of the handshake, which the connection gives as the one it receives, and holds two spares; the generator filled all three, which route to the connection.
 		await Assert.That(spares).IsTrue();
 		await Assert.That(written is [Node, ..]).IsTrue();
-		await Assert.That(Convert.ToHexString(server.Info.LocalConnectionId.Span)).IsEqualTo(Convert.ToHexString(written));
+		await Assert.That(server.Info.LocalConnectionId).IsSequenceEqualTo(written);
 		await Assert.That(generated.Count).IsEqualTo(3);
 		await Assert.That(generated.All(static id => id is [Node, _, _, _, _, _, _, _])).IsTrue();
 		await Assert.That(listener.ConnectionIdCount).IsEqualTo(3);

@@ -3,7 +3,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -151,9 +150,9 @@ public class ProtocolPeersTests : ProtocolTestBase
 
 		// The session cache of the server's configuration keeps the session under the ID it gave, which the client offers again and the server echoes.
 		await Assert.That(given.Length).IsEqualTo(32);
-		await Assert.That(hello.SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(hello.SessionId).IsSequenceEqualTo(given);
 		await Assert.That(hello.FindExtension(ExtensionType.SessionTicket)?.Length ?? 0).IsEqualTo(0);
-		await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsSequenceEqualTo(given);
 		await Assert.That(answered).DoesNotContain(static message => message.Type is HandshakeType.Certificate or HandshakeType.NewSessionTicket);
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
@@ -229,6 +228,6 @@ public class ProtocolPeersTests : ProtocolTestBase
 		// A DTLS 1.3 server packs protected records of unified headers after its ServerHello, which the reader must pass over, not parse.
 		List<WireMessage> messages = ConformanceHandshake.PlaintextMessages(peers.ServerSent);
 
-		await Assert.That(string.Join(", ", messages.Select(static message => message.Type))).IsEqualTo(nameof(HandshakeType.ServerHello));
+		await Assert.That(messages.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ServerHello]);
 	}
 }

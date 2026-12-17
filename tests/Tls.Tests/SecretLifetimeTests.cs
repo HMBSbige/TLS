@@ -158,7 +158,7 @@ public class SecretLifetimeTests : DtlsTestBase
 		await Assert.That(peers.Client.IsKeyingMaterialExportComplete).IsTrue();
 		await Assert.That(peers.Server.IsKeyingMaterialExportComplete).IsFalse();
 		await Assert.That(clientKeys.AsSpan().ContainsAnyExcept((byte)0)).IsTrue();
-		await Assert.That(Convert.ToHexString(clientKeys)).IsEqualTo(Convert.ToHexString(serverKeys));
+		await Assert.That(clientKeys).IsSequenceEqualTo(serverKeys);
 		await Assert.That(() => peers.Client.ExportKeyingMaterial("EXTRACTOR-dtls_srtp"u8, new byte[60])).Throws<InvalidOperationException>();
 		await Assert.That(() => peers.Client.ExportKeyingMaterial("EXTRACTOR-dtls_srtp"u8, "context"u8, new byte[60])).Throws<InvalidOperationException>();
 		await AssertRoundTripAsync(peers);
@@ -199,7 +199,7 @@ public class SecretLifetimeTests : DtlsTestBase
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await Assert.That(peers.Client.IsKeyingMaterialExportComplete).IsFalse();
 		await Assert.That(clientKeys.AsSpan().ContainsAnyExcept((byte)0)).IsTrue();
-		await Assert.That(Convert.ToHexString(clientKeys)).IsEqualTo(Convert.ToHexString(serverKeys));
+		await Assert.That(clientKeys).IsSequenceEqualTo(serverKeys);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -211,9 +211,9 @@ public class SecretLifetimeTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), WithCookie(protocol, ServerOptions(), cookieRequired: false));
 		List<byte[]> serverFlight = FlightWithTheServersFinished(peers);
-		string serverAfterItsFinished = string.Join(",", WriteKeyEpochs(peers.Server));
+		List<ulong> serverAfterItsFinished = WriteKeyEpochs(peers.Server);
 		List<byte[]> clientFlight = peers.DeliverTo(peers.Client, serverFlight);
-		string clientAfterItsFinished = string.Join(",", WriteKeyEpochs(peers.Client));
+		List<ulong> clientAfterItsFinished = WriteKeyEpochs(peers.Client);
 		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, clientFlight));
 		peers.DeliverPending();
 
@@ -221,12 +221,12 @@ public class SecretLifetimeTests : DtlsTestBase
 		// Each side writes under its handshake keys (epoch 2) up to its Finished, and then under its application keys (epoch 3), alerts included (RFC 9846, Section 6).
 		// TLS resends nothing, so it disposes of the handshake write keys as soon as its Finished has gone out, the server's before the client answers it.
 		// DTLS retains them for retransmission until the peer acknowledges the flight (RFC 9147, Section 4.2.1).
-		string expected = protocol.IsStream ? "3" : "2,3";
+		ulong[] expected = protocol.IsStream ? [3] : [2, 3];
 		await Assert.That(peers.Server.IsHandshakeComplete).IsTrue();
-		await Assert.That(serverAfterItsFinished).IsEqualTo(expected);
-		await Assert.That(clientAfterItsFinished).IsEqualTo(expected);
-		await Assert.That(string.Join(",", WriteKeyEpochs(peers.Client))).IsEqualTo("3");
-		await Assert.That(string.Join(",", WriteKeyEpochs(peers.Server))).IsEqualTo("3");
+		await Assert.That(serverAfterItsFinished).IsSequenceEqualTo(expected);
+		await Assert.That(clientAfterItsFinished).IsSequenceEqualTo(expected);
+		await Assert.That(WriteKeyEpochs(peers.Client)).IsSequenceEqualTo([3UL]);
+		await Assert.That(WriteKeyEpochs(peers.Server)).IsSequenceEqualTo([3UL]);
 		// Data and alerts go on under the application keys.
 		await AssertRoundTripAsync(peers);
 		(TlsEngineStatus closed, _) = peers.Receive(peers.Server, peers.Client.Shutdown());
@@ -266,13 +266,13 @@ public class SecretLifetimeTests : DtlsTestBase
 		using DtlsEngine client = new(clientContext, new DtlsEngineOptions { TimeProvider = time });
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time });
 		List<byte[]> finalFlight = ClientsFinalFlight(client, server);
-		string serverBeforeTheFinished = Epochs(server);
-		string clientBeforeTheAck = Epochs(client);
+		List<ulong> serverBeforeTheFinished = WriteKeyEpochs(server);
+		List<ulong> clientBeforeTheAck = WriteKeyEpochs(client);
 		SessionPump.Receive(server, finalFlight);
-		string serverAfterTheFinished = Epochs(server);
+		List<ulong> serverAfterTheFinished = WriteKeyEpochs(server);
 		List<byte[]> answer = SessionPump.Drain(server);
 		SessionPump.Receive(client, answer);
-		string clientAfterTheAck = Epochs(client);
+		List<ulong> clientAfterTheAck = WriteKeyEpochs(client);
 		int tickets = ResumptionTests.CachedTickets(clientContext);
 		time.Advance(client.Core.AckTimeout ?? throw new InvalidOperationException("The client acknowledges no ticket."));
 		client.HandleTimeout();
@@ -281,15 +281,15 @@ public class SecretLifetimeTests : DtlsTestBase
 		// Each side holds its handshake keys (epoch 2) while its flight with the Finished waits for an acknowledgement, which it may resend under them (RFC 9147, Section 4.2.1).
 		// The client's Finished acknowledges the server's flight before the handshake completes on the server (Section 7.2): once its application keys are in place, the handshake keys go, ahead of the ACK and the tickets that follow, which go under the application keys (Section 7: "an epoch which is equal to or higher than the record which is being acknowledged").
 		// The client's go once that ACK arrives.
-		await Assert.That(serverBeforeTheFinished).IsEqualTo("2,3");
-		await Assert.That(clientBeforeTheAck).IsEqualTo("2,3");
+		await Assert.That(serverBeforeTheFinished).IsSequenceEqualTo([2UL, 3UL]);
+		await Assert.That(clientBeforeTheAck).IsSequenceEqualTo([2UL, 3UL]);
 		await Assert.That(server.IsHandshakeComplete).IsTrue();
-		await Assert.That(serverAfterTheFinished).IsEqualTo("3");
+		await Assert.That(serverAfterTheFinished).IsSequenceEqualTo([3UL]);
 		await Assert.That(answer).IsNotEmpty();
-		await Assert.That(RecordEpochs(answer)).IsEqualTo("3");
-		await Assert.That(clientAfterTheAck).IsEqualTo("3");
+		await Assert.That(RecordEpochs(answer)).IsSequenceEqualTo([3UL]);
+		await Assert.That(clientAfterTheAck).IsSequenceEqualTo([3UL]);
 		await Assert.That(tickets).IsGreaterThan(0);
-		await Assert.That(Epochs(server)).IsEqualTo("3");
+		await Assert.That(WriteKeyEpochs(server)).IsSequenceEqualTo([3UL]);
 		await Assert.That(server.HasPendingOutput).IsFalse();
 		await AssertRoundTripAsync(client, server);
 	}
@@ -313,8 +313,8 @@ public class SecretLifetimeTests : DtlsTestBase
 
 		// The keys go when the handshake completes, not when the engine is disposed.
 		await Assert.That(ResumptionTests.CachedTickets(clientContext)).IsEqualTo(0);
-		await Assert.That(Epochs(server)).IsEqualTo("3");
-		await Assert.That(Epochs(client)).IsEqualTo("3");
+		await Assert.That(WriteKeyEpochs(server)).IsSequenceEqualTo([3UL]);
+		await Assert.That(WriteKeyEpochs(client)).IsSequenceEqualTo([3UL]);
 	}
 
 	[Test]
@@ -328,10 +328,10 @@ public class SecretLifetimeTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time });
 		List<byte[]> finalFlight = ClientsFinalFlight(client, server);
 		SessionPump.Receive(server, finalFlight);
-		string serverAfterTheFinished = Epochs(server);
+		List<ulong> serverAfterTheFinished = WriteKeyEpochs(server);
 		// The ACK of the final flight is lost, with the tickets that follow it.
 		SessionPump.Drain(server);
-		string clientWithoutTheAck = Epochs(client);
+		List<ulong> clientWithoutTheAck = WriteKeyEpochs(client);
 		time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
 		client.HandleTimeout();
 		List<byte[]> resent = SessionPump.Drain(client);
@@ -342,14 +342,14 @@ public class SecretLifetimeTests : DtlsTestBase
 		SessionPump.Receive(client, acknowledgement);
 
 		// The client resends its flight under the handshake keys it was first sent under (RFC 9147, Section 4.2.1), and the server, which no longer holds its own, acknowledges it again under its application keys (Section 5.8.1); then the client lets go of its handshake keys.
-		await Assert.That(serverAfterTheFinished).IsEqualTo("3");
-		await Assert.That(clientWithoutTheAck).IsEqualTo("2,3");
+		await Assert.That(serverAfterTheFinished).IsSequenceEqualTo([3UL]);
+		await Assert.That(clientWithoutTheAck).IsSequenceEqualTo([2UL, 3UL]);
 		await Assert.That(resent).IsNotEmpty();
-		await Assert.That(RecordEpochs(resent)).IsEqualTo("2");
+		await Assert.That(RecordEpochs(resent)).IsSequenceEqualTo([2UL]);
 		await Assert.That(acknowledgement).IsNotEmpty();
-		await Assert.That(RecordEpochs(acknowledgement)).IsEqualTo("3");
-		await Assert.That(Epochs(client)).IsEqualTo("3");
-		await Assert.That(Epochs(server)).IsEqualTo("3");
+		await Assert.That(RecordEpochs(acknowledgement)).IsSequenceEqualTo([3UL]);
+		await Assert.That(WriteKeyEpochs(client)).IsSequenceEqualTo([3UL]);
+		await Assert.That(WriteKeyEpochs(server)).IsSequenceEqualTo([3UL]);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -375,22 +375,22 @@ public class SecretLifetimeTests : DtlsTestBase
 
 		// The flight with the server's Finished is lost.
 		List<byte[]> lost = SessionPump.Drain(server);
-		string serverWhileUnacknowledged = Epochs(server);
+		List<ulong> serverWhileUnacknowledged = WriteKeyEpochs(server);
 		time.Advance(server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
 		server.HandleTimeout();
 		List<byte[]> resent = SessionPump.Drain(server);
 		SessionPump.Receive(client, resent);
 		SessionPump.Receive(server, SessionPump.Drain(client));
-		string serverAfterTheFinished = Epochs(server);
+		List<ulong> serverAfterTheFinished = WriteKeyEpochs(server);
 		SessionPump.Receive(client, SessionPump.Drain(server));
 
 		// The ServerHello goes again unprotected, and the rest under the handshake keys (RFC 9147, Section 4.2.1), which the server holds until the client's Finished acknowledges the flight and the handshake completes.
-		await Assert.That(RecordEpochs(lost)).IsEqualTo("0,2");
-		await Assert.That(serverWhileUnacknowledged).IsEqualTo("2,3");
-		await Assert.That(RecordEpochs(resent)).IsEqualTo("0,2");
+		await Assert.That(RecordEpochs(lost)).IsSequenceEqualTo([0UL, 2UL]);
+		await Assert.That(serverWhileUnacknowledged).IsSequenceEqualTo([2UL, 3UL]);
+		await Assert.That(RecordEpochs(resent)).IsSequenceEqualTo([0UL, 2UL]);
 		await Assert.That(server.IsHandshakeComplete).IsTrue();
-		await Assert.That(serverAfterTheFinished).IsEqualTo("3");
-		await Assert.That(Epochs(client)).IsEqualTo("3");
+		await Assert.That(serverAfterTheFinished).IsSequenceEqualTo([3UL]);
+		await Assert.That(WriteKeyEpochs(client)).IsSequenceEqualTo([3UL]);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -415,8 +415,8 @@ public class SecretLifetimeTests : DtlsTestBase
 
 		// The server's ChangeCipherSpec and Finished are lost, so the client resends its flight, which the server answers by resending its own (RFC 6347, Section 4.2.4).
 		SessionPump.Drain(server);
-		string serverAfterItsFinished = Epochs(server);
-		string clientWhileUnanswered = Epochs(client);
+		List<ulong> serverAfterItsFinished = WriteKeyEpochs(server);
+		List<ulong> clientWhileUnanswered = WriteKeyEpochs(client);
 		time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
 		client.HandleTimeout();
 		List<byte[]> resent = SessionPump.Drain(client);
@@ -424,13 +424,13 @@ public class SecretLifetimeTests : DtlsTestBase
 		SessionPump.Receive(client, SessionPump.Drain(server));
 
 		// The ClientKeyExchange and the ChangeCipherSpec go again unprotected and the Finished under epoch 1, as at first; DTLS 1.2 has no other write keys, as epoch 0 has none.
-		await Assert.That(RecordEpochs(toServer)).IsEqualTo("0,1");
-		await Assert.That(RecordEpochs(resent)).IsEqualTo("0,1");
-		await Assert.That(serverAfterItsFinished).IsEqualTo("1");
-		await Assert.That(clientWhileUnanswered).IsEqualTo("1");
+		await Assert.That(RecordEpochs(toServer)).IsSequenceEqualTo([0UL, 1UL]);
+		await Assert.That(RecordEpochs(resent)).IsSequenceEqualTo([0UL, 1UL]);
+		await Assert.That(serverAfterItsFinished).IsSequenceEqualTo([1UL]);
+		await Assert.That(clientWhileUnanswered).IsSequenceEqualTo([1UL]);
 		await Assert.That(client.IsHandshakeComplete).IsTrue();
-		await Assert.That(Epochs(client)).IsEqualTo("1");
-		await Assert.That(Epochs(server)).IsEqualTo("1");
+		await Assert.That(WriteKeyEpochs(client)).IsSequenceEqualTo([1UL]);
+		await Assert.That(WriteKeyEpochs(server)).IsSequenceEqualTo([1UL]);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -449,15 +449,10 @@ public class SecretLifetimeTests : DtlsTestBase
 		return client.IsHandshakeComplete ? toServer : throw new InvalidOperationException("The client did not complete its handshake.");
 	}
 
-	private static string Epochs(DtlsEngine session)
-	{
-		return string.Join(",", WriteKeyEpochs(session));
-	}
-
 	/// <summary>The epochs of the records in the datagrams, in order and once each: the low two bits of the epoch in a DTLS 1.3 unified header.</summary>
-	private static string RecordEpochs(List<byte[]> datagrams)
+	private static IEnumerable<ulong> RecordEpochs(List<byte[]> datagrams)
 	{
-		return string.Join(",", DtlsRecords(datagrams).Select(static record => record.Epoch).Distinct().Order());
+		return DtlsRecords(datagrams).Select(static record => record.Epoch).Distinct().Order();
 	}
 
 	/// <summary>Runs a handshake of 1.3 up to the server's flight with its Finished, past a HelloRetryRequest, and returns that flight.</summary>
@@ -673,7 +668,7 @@ public class SecretLifetimeTests : DtlsTestBase
 		// Less than twice the length leaves room for no second copy.
 		await Assert.That(encoded.Length).IsEqualTo(state.EncodedLength);
 		await Assert.That(allocated).IsLessThan(2L * encoded.Length);
-		await Assert.That(Convert.ToHexString(SessionTicketState.Decode(encoded)?.Secret ?? [])).IsEqualTo(Convert.ToHexString(state.Secret));
+		await Assert.That(SessionTicketState.Decode(encoded)?.Secret ?? []).IsSequenceEqualTo(state.Secret);
 	}
 
 	[Test]
@@ -1031,7 +1026,7 @@ public class SecretLifetimeTests : DtlsTestBase
 
 		// The handshake let go of the PSK that it offered, and erased nothing of it: the configuration, which other handshakes share, still holds it.
 		using ProtocolPeers second = endpoints.Connect();
-		await Assert.That(Convert.ToHexString(second.Server.Core.PskIdentity.Span)).IsEqualTo(Convert.ToHexString("device-1"u8));
+		await Assert.That(second.Server.Core.PskIdentity.Span.SequenceEqual("device-1"u8)).IsTrue();
 		await AssertRoundTripAsync(second);
 	}
 

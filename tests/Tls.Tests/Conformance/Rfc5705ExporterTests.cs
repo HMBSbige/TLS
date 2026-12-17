@@ -50,8 +50,7 @@ public class Rfc5705ExporterTests : DtlsTestBase
 			peers.Server.ExportKeyingMaterial(labelBytes, contextBytes, fromServer);
 		}
 
-		// RFC 4279, Section 2: other_secret is as many zero bytes as the PSK has.
-		byte[] premaster = [(byte)(PskKey.Length >> 8), (byte)PskKey.Length, .. new byte[PskKey.Length], (byte)(PskKey.Length >> 8), (byte)PskKey.Length, .. PskKey];
+		byte[] premaster = Tls12KeyDerivation.PskPremaster(PskKey);
 		byte[] expected = ExpectedExport(peers, suite is TlsCipherSuite.TLS_PSK_WITH_AES_256_GCM_SHA384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA256, premaster, labelBytes, contextBytes, fromClient.Length);
 
 		// RFC 5705, Section 4: PRF(SecurityParameters.master_secret, label, SecurityParameters.client_random + SecurityParameters.server_random [+ context_value_length + context_value])[length].
@@ -60,8 +59,8 @@ public class Rfc5705ExporterTests : DtlsTestBase
 		// The oracle hashes the transcript with the PRF hash of the suite, SHA-256 or SHA-384, and 7627-6.2-1 has MD5 and SHA-1 "NOT RECOMMENDED" for the session hash; in DTLS it starts at the ClientHello with the cookie, as 6347-4.2.6-2 has it: "the initial ClientHello and HelloVerifyRequest MUST NOT be included in the CertificateVerify or Finished MAC computations", whose transcript the session hash is.
 		await Assert.That(protocol.IsStream || PlaintextMessages(peers.ServerSent).Exists(static message => message.Type is HandshakeType.HelloVerifyRequest)).IsTrue();
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
-		await Assert.That(Convert.ToHexString(fromClient)).IsEqualTo(Convert.ToHexString(expected));
-		await Assert.That(Convert.ToHexString(fromServer)).IsEqualTo(Convert.ToHexString(expected));
+		await Assert.That(fromClient).IsSequenceEqualTo(expected);
+		await Assert.That(fromServer).IsSequenceEqualTo(expected);
 	}
 
 	[Test]
@@ -78,7 +77,7 @@ public class Rfc5705ExporterTests : DtlsTestBase
 		peers.Client.ExportKeyingMaterial("EXPORTER-Test-Label"u8, [], emptyContext);
 
 		// 5705-4-4 distinguishes an empty context, encoded with a zero length, from an absent context.
-		await Assert.That(Convert.ToHexString(emptyContext)).IsNotEqualTo(Convert.ToHexString(withoutContext));
+		await Assert.That(emptyContext.AsSpan().SequenceEqual(withoutContext)).IsFalse();
 	}
 
 	[Test]
@@ -96,14 +95,14 @@ public class Rfc5705ExporterTests : DtlsTestBase
 
 		// RFC 9266, Section 2 defines tls-exporter with the label "EXPORTER-Channel-Binding", an empty context and 32 bytes of output.
 		// In 1.3 a missing context hashes as an empty one (RFC 9846, Section 7.5); 1.2 tells them apart, as EmptyContext_DiffersFromNoContext checks.
-		await Assert.That(Convert.ToHexString(fromServer)).IsEqualTo(Convert.ToHexString(fromClient));
-		await Assert.That(Convert.ToHexString(withoutContext)).IsEqualTo(Convert.ToHexString(fromClient));
+		await Assert.That(fromServer).IsSequenceEqualTo(fromClient);
+		await Assert.That(withoutContext).IsSequenceEqualTo(fromClient);
 	}
 
 	/// <summary>
 	/// Recomputes the exporter output of a full 1.2 handshake of <paramref name="peers" /> without client authentication from its messages on the wire and its premaster secret.
 	/// </summary>
-	internal static byte[] ExpectedExport(ProtocolPeers peers, HashAlgorithmName hash, byte[] premaster, byte[] label, byte[]? context, int length)
+	internal static byte[] ExpectedExport(ProtocolPeers peers, HashAlgorithmName hash, byte[] premaster, ReadOnlySpan<byte> label, byte[]? context, int length)
 	{
 		(byte[] randoms, byte[] sessionHash) = WireTranscript(peers, hash);
 		// RFC 7627, Section 4.
@@ -125,8 +124,7 @@ public class Rfc5705ExporterTests : DtlsTestBase
 		using IncrementalHash sessionHash = IncrementalHash.CreateHash(hash);
 		foreach (WireMessage message in transcript)
 		{
-			sessionHash.AppendData(Tls12KeyDerivation.TranscriptHeader(peers.Protocol.IsStream, message.Type, message.MessageSequence, message.Body.Length));
-			sessionHash.AppendData(message.Body);
+			Tls12KeyDerivation.AppendMessage(sessionHash, peers.Protocol, message.Type, message.MessageSequence, message.Body);
 		}
 
 		return ([.. clientHello.Body.AsSpan(2, 32), .. transcript[1].Body.AsSpan(2, 32)], sessionHash.GetHashAndReset());

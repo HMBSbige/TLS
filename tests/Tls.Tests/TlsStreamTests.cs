@@ -8,7 +8,6 @@ using System.Text;
 using Tls.Connections;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -278,7 +277,7 @@ public class TlsStreamTests : IDisposable
 		int firstRecord = await second.WaitAsync(timeout.Token);
 
 		// The client answers the request as it reads, and sends more once the negotiation is done.
-		Task<Exception?> answering = ProtocolTransports.CaptureAsync(connection.Client.ReadAsync(new byte[16], timeout.Token).AsTask());
+		Task<Exception?> answering = ProtocolTransports.CaptureAsync(connection.Client.ReadAsync(new byte[16], timeout.Token));
 		await negotiation.WaitAsync(timeout.Token);
 		byte[] more = RandomNumberGenerator.GetBytes(100);
 		await connection.Client.WriteAsync(more, timeout.Token);
@@ -295,7 +294,7 @@ public class TlsStreamTests : IDisposable
 
 		// The pump received once into what the step prepared, rather than prepare another beside it and leave the step's for later, as a zero-byte read that looks like the end of the inner stream, or into a buffer that went back.
 		await Assert.That(error).IsNull();
-		await Assert.That(rest).IsEquivalentTo((byte[])[.. data.AsSpan(firstRecord), .. more], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(rest).IsSequenceEqualTo((byte[])[.. data.AsSpan(firstRecord), .. more]);
 		await Assert.That(buffer.AsSpan(0, firstRecord).SequenceEqual(data.AsSpan(0, firstRecord))).IsTrue();
 		await Assert.That(answering.IsCompleted).IsFalse();
 	}
@@ -350,7 +349,7 @@ public class TlsStreamTests : IDisposable
 		await Assert.That(whileWaiting).IsEqualTo(zeroByteReadsWait ? 0 : 1);
 		await Assert.That(afterIt).IsEqualTo(1);
 		await Assert.That(next).IsEqualTo(5);
-		await Assert.That(buffer.AsMemory(0, next)).IsEquivalentTo("hello"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(buffer.AsMemory(0, next)).IsSequenceEqualTo("hello"u8.ToArray());
 		await Assert.That(connection.Server.BuffersHeld).IsEqualTo(0);
 	}
 
@@ -404,7 +403,7 @@ public class TlsStreamTests : IDisposable
 		// Refused as it is begun, before it reads or writes anything, as the asynchronous call is, and the connection goes on as if it had not come.
 		await Assert.That(error).IsTypeOf<InvalidOperationException>();
 		await Assert.That(Encoding.ASCII.GetString(buffer, 0, received)).IsEqualTo("pong");
-		await Assert.That(atServer).IsEquivalentTo("next"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(atServer).IsSequenceEqualTo("next"u8.ToArray());
 	}
 
 	[Test]
@@ -526,7 +525,7 @@ public class TlsStreamTests : IDisposable
 
 		// Records grow as in TlsPipe, across the chunks that one write seals.
 		await Assert.That(connection.Client.ConnectionInfo?.Protocol).IsEqualTo(protocol);
-		await Assert.That(string.Join(",", RecordsSince(connection, before))).IsEqualTo(string.Join(",", TlsPipeTests.GrowingRecords([length], overhead)));
+		await Assert.That(RecordsSince(connection, before)).IsSequenceEqualTo(TlsPipeTests.GrowingRecords([length], overhead));
 	}
 
 	[Test]
@@ -660,17 +659,17 @@ public class TlsStreamTests : IDisposable
 		// The clock of the client's engine throws as the inner stream takes the write, whose end the stream then notes for the size of the records that follow.
 		connection.ClientBytes.Writing = () => time.Fails = true;
 		byte[] first = RandomNumberGenerator.GetBytes(1000);
-		Exception? writing = await ProtocolTransports.CaptureAsync(connection.Client.WriteAsync(first, cancellationToken).AsTask());
+		Exception? writing = await ProtocolTransports.CaptureAsync(connection.Client.WriteAsync(first, cancellationToken));
 		connection.ClientBytes.Writing = null;
 		time.Fails = false;
 		byte[] second = RandomNumberGenerator.GetBytes(1000);
-		Exception? next = await ProtocolTransports.CaptureAsync(connection.Client.WriteAsync(second, cancellationToken).AsTask());
+		Exception? next = await ProtocolTransports.CaptureAsync(connection.Client.WriteAsync(second, cancellationToken));
 
 		// The write went through and stands: it returns and the next goes out after it, rather than both throw as for a write that left part of a record behind.
 		await Assert.That(writing).IsNull();
 		await Assert.That(next).IsNull();
 		byte[] received = await ReadExactlyAsync(connection.Server, first.Length + second.Length, cancellationToken).WaitAsync(Patience, cancellationToken);
-		await Assert.That(received).IsEquivalentTo((byte[])[.. first, .. second], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo((byte[])[.. first, .. second]);
 	}
 
 	[Test]
@@ -757,7 +756,7 @@ public class TlsStreamTests : IDisposable
 		// What the inner stream throws reaches the caller, and none of the steps of disposing is left out for it.
 		Exception? error = blocking
 			? await ProtocolTransports.CaptureAsync(Task.Run(server.Dispose, cancellationToken))
-			: await ProtocolTransports.CaptureAsync(server.DisposeAsync().AsTask());
+			: await ProtocolTransports.CaptureAsync(server.DisposeAsync());
 
 		await Assert.That(held).IsEqualTo(1);
 		await Assert.That(error).IsSameReferenceAs(failure);
@@ -814,7 +813,7 @@ public class TlsStreamTests : IDisposable
 		await HandshakeAsync(client, server, cancellationToken);
 		slow.Arm();
 		using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		Task<Exception?> read = ProtocolTransports.CaptureAsync(server.ReadAsync(new byte[16], caller.Token).AsTask());
+		Task<Exception?> read = ProtocolTransports.CaptureAsync(server.ReadAsync(new byte[16], caller.Token));
 		Exception? readError;
 		bool stillBlocking;
 		try
@@ -854,7 +853,7 @@ public class TlsStreamTests : IDisposable
 		await Assert.That(client.ConnectionInfo?.Protocol).IsEqualTo(TlsProtocols.Tls13);
 		await Assert.That(server.ConnectionInfo?.RemoteCertificate).IsNull();
 		await Assert.That(client.ConnectionInfo?.RemoteCertificate?.Thumbprint).IsEqualTo(_cert.Thumbprint);
-		await Assert.That(Convert.ToHexString(response)).IsEqualTo(Convert.ToHexString("hello"u8));
+		await Assert.That(response).IsSequenceEqualTo("hello"u8.ToArray());
 		await Assert.That(end).IsEqualTo(0);
 	}
 
@@ -881,7 +880,7 @@ public class TlsStreamTests : IDisposable
 
 		await write;
 
-		await Assert.That(Convert.ToHexString(SHA256.HashData(received))).IsEqualTo(Convert.ToHexString(SHA256.HashData(data)));
+		await Assert.That(received.AsSpan().SequenceEqual(data)).IsTrue();
 	}
 
 	[Test]
@@ -899,8 +898,8 @@ public class TlsStreamTests : IDisposable
 		Task<byte[]> atClient = ReadExactlyAsync(client, toClient.Length, cancellationToken);
 		await Task.WhenAll(clientWrite, serverWrite, atServer, atClient);
 
-		await Assert.That(Convert.ToHexString(SHA256.HashData(await atServer))).IsEqualTo(Convert.ToHexString(SHA256.HashData(toServer)));
-		await Assert.That(Convert.ToHexString(SHA256.HashData(await atClient))).IsEqualTo(Convert.ToHexString(SHA256.HashData(toClient)));
+		await Assert.That((await atServer).AsSpan().SequenceEqual(toServer)).IsTrue();
+		await Assert.That((await atClient).AsSpan().SequenceEqual(toClient)).IsTrue();
 	}
 
 	[Test]
@@ -950,9 +949,9 @@ public class TlsStreamTests : IDisposable
 		CancellationToken canceled = new(true);
 
 		// As those of a MemoryStream, a NetworkStream or a Pipe: a read though plaintext waits, a write of nothing, and a flush.
-		Exception? read = await ProtocolTransports.CaptureAsync(connection.Server.ReadAsync(new byte[16], canceled).AsTask());
+		Exception? read = await ProtocolTransports.CaptureAsync(connection.Server.ReadAsync(new byte[16], canceled));
 		Exception? readArray = await ProtocolTransports.CaptureAsync(connection.Server.ReadAsync(new byte[16], 0, 16, canceled));
-		Exception? write = await ProtocolTransports.CaptureAsync(connection.Client.WriteAsync(ReadOnlyMemory<byte>.Empty, canceled).AsTask());
+		Exception? write = await ProtocolTransports.CaptureAsync(connection.Client.WriteAsync(ReadOnlyMemory<byte>.Empty, canceled));
 		Exception? flush = await ProtocolTransports.CaptureAsync(connection.Client.FlushAsync(canceled));
 		byte[] rest = new byte[3];
 		await connection.Server.ReadExactlyAsync(rest, cancellationToken).AsTask().WaitAsync(Patience, cancellationToken);
@@ -1008,7 +1007,7 @@ public class TlsStreamTests : IDisposable
 		byte[] received = await ReadExactlyAsync(server, data.Length, cancellationToken);
 		await write.WaitAsync(Patience, cancellationToken);
 
-		await Assert.That(Convert.ToHexString(SHA256.HashData(received))).IsEqualTo(Convert.ToHexString(SHA256.HashData(data)));
+		await Assert.That(received.AsSpan().SequenceEqual(data)).IsTrue();
 	}
 
 	[Test]
@@ -1045,8 +1044,8 @@ public class TlsStreamTests : IDisposable
 		// The flush of the inner stream fails once, as one that a buffered stream ends while it writes what it buffered, part of which may have gone out.
 		IOException failure = new("The connection was reset.");
 		gated.FailNextFlush(failure);
-		Exception? write = await ProtocolTransports.CaptureAsync(client.WriteAsync("ping"u8.ToArray(), cancellationToken).AsTask());
-		Exception? next = await ProtocolTransports.CaptureAsync(client.WriteAsync("pong"u8.ToArray(), cancellationToken).AsTask());
+		Exception? write = await ProtocolTransports.CaptureAsync(client.WriteAsync("ping"u8.ToArray(), cancellationToken));
+		Exception? next = await ProtocolTransports.CaptureAsync(client.WriteAsync("pong"u8.ToArray(), cancellationToken));
 		Exception? shutdown = await ProtocolTransports.CaptureAsync(client.ShutdownAsync(cancellationToken));
 
 		// The write throws what the inner stream threw inside an IOException, the failure of the connection, after which nothing goes out: the next write and the shutdown throw it too.

@@ -110,26 +110,32 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 	/// <summary>Hands datagrams to one engine, resolving suspensions as <see cref="Handshake" /> does, and returns its response, logged but not queued for its peer.</summary>
 	public List<byte[]> DeliverTo(DtlsEngine session, IEnumerable<byte[]> datagrams)
 	{
-		Queue<byte[]> output = new();
 		List<byte[]> log = session == server ? ServerDatagrams : ClientDatagrams;
+		int start = log.Count;
 		foreach (byte[] datagram in datagrams)
 		{
-			Deliver(session, datagram, output, log);
+			Deliver(session, datagram, null, log);
 		}
 
-		return [.. output];
+		return log[start..];
 	}
 
 	public static List<byte[]> Drain(DtlsEngine session)
 	{
+		List<byte[]> datagrams = [];
+		Drain(session, null, datagrams);
+		return datagrams;
+	}
+
+	private static void Drain(DtlsEngine session, Queue<byte[]>? output, List<byte[]> log)
+	{
 		if (!session.HasPendingOutput)
 		{
-			return [];
+			return;
 		}
 
 		using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(EngineCore.MaxDatagramMtu);
 		Span<byte> buffer = owner.Memory.Span;
-		List<byte[]> datagrams = [];
 		while (session.HasPendingOutput)
 		{
 			if (session.DrainPendingOutput(buffer, out int written) is not TlsEngineStatus.Complete)
@@ -137,16 +143,17 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 				throw new InvalidOperationException("The queued datagram exceeds the maximum MTU.");
 			}
 
-			datagrams.Add(buffer.Slice(0, written).ToArray());
+			byte[] datagram = buffer.Slice(0, written).ToArray();
+			output?.Enqueue(datagram);
+			log.Add(datagram);
 		}
-
-		return datagrams;
 	}
 
 	/// <summary>Hands datagrams to an engine, resolving certificate validation with the defaults.</summary>
 	public static void Receive(DtlsEngine session, IEnumerable<byte[]> datagrams)
 	{
-		byte[] message = new byte[DtlsEngine.MaxPlaintextRecordSize];
+		using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(DtlsEngine.MaxPlaintextRecordSize);
+		Span<byte> message = owner.Memory.Span;
 		foreach (byte[] datagram in datagrams)
 		{
 			ReadOnlySpan<byte> rest = datagram;
@@ -166,14 +173,14 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 
 	public static byte[] Read(DtlsEngine session, ReadOnlySpan<byte> datagram)
 	{
-		byte[] message = new byte[DtlsEngine.MaxPlaintextRecordSize];
-		TlsEngineStatus status = session.Read(datagram, message, out _, out int written);
-		return status is TlsEngineStatus.Complete ? message.AsSpan(0, written).ToArray() : throw new InvalidOperationException($"Read returned {status}.");
+		(TlsEngineStatus status, byte[] data) = session.ReadRecord(datagram, out _);
+		return status is TlsEngineStatus.Complete ? data : throw new InvalidOperationException($"Read returned {status}.");
 	}
 
-	private void Deliver(DtlsEngine session, ReadOnlySpan<byte> datagram, Queue<byte[]> output, List<byte[]> log)
+	private void Deliver(DtlsEngine session, ReadOnlySpan<byte> datagram, Queue<byte[]>? output, List<byte[]> log)
 	{
-		byte[] message = new byte[DtlsEngine.MaxPlaintextRecordSize];
+		using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(DtlsEngine.MaxPlaintextRecordSize);
+		Span<byte> message = owner.Memory.Span;
 		while (!datagram.IsEmpty)
 		{
 			TlsEngineStatus status = Process(session, datagram, message, out int consumed);
@@ -189,17 +196,8 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 		RunStoreRequests(session);
 	}
 
-	private static TlsEngineStatus Process(DtlsEngine session, ReadOnlySpan<byte> datagram, byte[] message, out int consumed)
+	private static TlsEngineStatus Process(DtlsEngine session, ReadOnlySpan<byte> datagram, Span<byte> message, out int consumed)
 	{
 		return session.IsHandshakeComplete ? session.Read(datagram, message, out consumed, out _) : session.Handshake(datagram, out consumed);
-	}
-
-	private static void Drain(DtlsEngine session, Queue<byte[]> output, List<byte[]> log)
-	{
-		foreach (byte[] datagram in Drain(session))
-		{
-			output.Enqueue(datagram);
-			log.Add(datagram);
-		}
 	}
 }

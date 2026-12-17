@@ -35,8 +35,8 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 		peers.Handshake();
 
 		// The list goes as it is, in its order and with nothing of the versions offered added or taken out, and signature_algorithms_cert keeps the library's list.
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsEqualTo("0804,0807,0403");
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsEqualTo(string.Join(",", SignatureSchemes.CertificateCodes.Select(static code => $"{code:x4}")));
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo((ushort[])[0x0804, 0x0807, 0x0403]);
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo(SignatureSchemes.CertificateCodes);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -114,7 +114,7 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 
 		// RFC 9846, Section 4.3.3: "Implementations which have the same policy in both cases MAY omit the "signature_algorithms_cert" extension", and the server then holds its certificates to signature_algorithms; its self-signed ECDSA certificate fits the list.
 		await Assert.That(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert)).IsNull();
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsEqualTo("0804,0807,0403");
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo((ushort[])[0x0804, 0x0807, 0x0403]);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -131,8 +131,8 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 		peers.Handshake();
 
 		// signature_algorithms keeps the library's list for the versions offered.
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsEqualTo("0503,0403");
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsEqualTo(string.Join(",", SignatureSchemes.Codes12.Select(static code => $"{code:x4}")));
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo((ushort[])[0x0503, 0x0403]);
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo(SignatureSchemes.Codes12);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -215,10 +215,9 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 		await Assert.That(Refused(protocol, options)).IsEqualTo(refused ? (typeof(ArgumentException), nameof(DtlsClientOptions.SignatureAlgorithms)) : null);
 	}
 
-	/// <summary>The hexadecimal code points of a list extension of the ClientHello, joined with commas.</summary>
-	internal static string Schemes(ClientHello hello, ExtensionType type)
+	internal static List<ushort> Schemes(ClientHello hello, ExtensionType type)
 	{
-		return string.Join(",", ExtensionCodec.ParseUInt16List(hello.FindExtension(type) ?? []).Select(static code => $"{code:x4}"));
+		return ExtensionCodec.ParseUInt16List(hello.FindExtension(type) ?? []);
 	}
 
 	/// <summary>The type and parameter name of what creating a client configuration of <paramref name="protocol" /> throws, or null when it succeeds.</summary>
@@ -254,8 +253,8 @@ public class SignatureAlgorithmOptionEchTests : EncryptedClientHelloTestBase
 
 		peers.Handshake();
 
-		await Assert.That(SignatureAlgorithmOptionTests.Schemes(inner, ExtensionType.SignatureAlgorithms)).IsEqualTo("0403,0401,0804");
-		await Assert.That(SignatureAlgorithmOptionTests.Schemes(outer, ExtensionType.SignatureAlgorithms)).IsEqualTo("0403,0401,0804");
+		await Assert.That(SignatureAlgorithmOptionTests.Schemes(inner, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo((ushort[])[0x0403, 0x0401, 0x0804]);
+		await Assert.That(SignatureAlgorithmOptionTests.Schemes(outer, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo((ushort[])[0x0403, 0x0401, 0x0804]);
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
 	}
 
@@ -263,7 +262,7 @@ public class SignatureAlgorithmOptionEchTests : EncryptedClientHelloTestBase
 	[Covers("9849-5.1-2")]
 	[Covers("9849-10.5-7")]
 	[MatrixDataSource]
-	public async Task DefaultList_IsThatOfTheClientHelloOuterAndCompressed([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(false, true)] bool grease)
+	public async Task DefaultList_IsThatOfTheClientHelloOuterAndCompressed([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool grease)
 	{
 		// By default signature_algorithms goes by the versions that the client offers, not by those of each ClientHello: the ClientHelloInner, which offers (D)TLS 1.3 alone, lists what the ClientHelloOuter lists, RSASSA-PKCS1-v1_5 and the GREASE value included, so ech_outer_extensions references it (RFC 9849, Section 5.1).
 		// The rsa_pkcs1_* schemes still sign no 1.3 handshake message (RFC 9846, Section 4.3.3).
@@ -277,9 +276,10 @@ public class SignatureAlgorithmOptionEchTests : EncryptedClientHelloTestBase
 
 		peers.Handshake();
 
-		List<ushort> innerSchemes = ExtensionCodec.ParseUInt16List(inner.FindExtension(ExtensionType.SignatureAlgorithms) ?? []);
-		await Assert.That(Convert.ToHexString(inner.FindExtension(ExtensionType.SignatureAlgorithms) ?? [])).IsEqualTo(Convert.ToHexString(outer.FindExtension(ExtensionType.SignatureAlgorithms) ?? []));
-		await Assert.That(string.Join(",", innerSchemes.Where(static scheme => !Grease.IsReserved(scheme)))).IsEqualTo(string.Join(",", SignatureSchemes.Codes12));
+		byte[] algorithms = inner.FindExtension(ExtensionType.SignatureAlgorithms) ?? [];
+		List<ushort> innerSchemes = ExtensionCodec.ParseUInt16List(algorithms);
+		await Assert.That(algorithms).IsSequenceEqualTo(outer.FindExtension(ExtensionType.SignatureAlgorithms) ?? []);
+		await Assert.That(innerSchemes.Where(static scheme => !Grease.IsReserved(scheme))).IsSequenceEqualTo(SignatureSchemes.Codes12);
 		await Assert.That(innerSchemes.Exists(static scheme => Grease.IsReserved(scheme))).IsEqualTo(grease);
 		await Assert.That(innerSchemes).Contains((ushort)TlsSignatureScheme.RsaPkcs1Sha256);
 		await Assert.That(innerSchemes).Contains((ushort)TlsSignatureScheme.RsaPkcs1Sha384);
@@ -287,7 +287,7 @@ public class SignatureAlgorithmOptionEchTests : EncryptedClientHelloTestBase
 		await Assert.That(encodedHello.FindExtension(ExtensionType.SignatureAlgorithms)).IsNull();
 		await Assert.That(EchClientHello.ParseOuterExtensions(encodedHello.FindExtension(ExtensionType.EchOuterExtensions) ?? [])).Contains((ushort)ExtensionType.SignatureAlgorithms);
 		List<ushort> innerVersions = ExtensionCodec.ParseUInt16List(inner.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1);
-		await Assert.That(string.Join(",", innerVersions.Where(static version => !Grease.IsReserved(version)))).IsEqualTo($"{ProtocolVersion.Version13(protocol.IsStream)}");
+		await Assert.That(innerVersions.Where(static version => !Grease.IsReserved(version))).IsSequenceEqualTo([ProtocolVersion.Version13(protocol.IsStream)]);
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
 	}
 }

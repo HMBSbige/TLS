@@ -10,17 +10,8 @@ public class Rfc9849EchKemTests : EncryptedClientHelloTestBase
 	[Covers("9849-4-2")]
 	[Covers("9849-6.1-1")]
 	[Covers("9849-7.1.1-3")]
-	[Arguments(TestProtocol.Tls, TlsHpkeKem.DhKemP256)]
-	[Arguments(TestProtocol.Tls, TlsHpkeKem.DhKemP384)]
-	[Arguments(TestProtocol.Tls, TlsHpkeKem.DhKemP521)]
-	[Arguments(TestProtocol.Tls, TlsHpkeKem.DhKemX25519)]
-	[Arguments(TestProtocol.Tls, TlsHpkeKem.DhKemX448)]
-	[Arguments(TestProtocol.Dtls, TlsHpkeKem.DhKemP256)]
-	[Arguments(TestProtocol.Dtls, TlsHpkeKem.DhKemP384)]
-	[Arguments(TestProtocol.Dtls, TlsHpkeKem.DhKemP521)]
-	[Arguments(TestProtocol.Dtls, TlsHpkeKem.DhKemX25519)]
-	[Arguments(TestProtocol.Dtls, TlsHpkeKem.DhKemX448)]
-	public async Task EchOfEachKem_IsAcceptedAcrossAStatelessHelloRetryRequest(TestProtocol protocol, TlsHpkeKem kem)
+	[MatrixDataSource]
+	public async Task EchOfEachKem_IsAcceptedAcrossAStatelessHelloRetryRequest([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] TlsHpkeKem kem)
 	{
 		// The server keeps the enc of the first ClientHelloOuter, as long as the KEM makes it, in the cookie of its HelloRetryRequest, and sets up the same context from it for the second (RFC 9849, Section 7.1.1).
 		// In DTLS that is the path of DtlsListener: VerifyClientHello decrypts the first ClientHelloOuter with the key of the config and answers it, and a session takes the second.
@@ -77,11 +68,8 @@ public class Rfc9849EchKemTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9180-9.3-1")]
 	[Covers("9180-9.3-2")]
-	[Arguments(TestProtocol.Tls, true)]
-	[Arguments(TestProtocol.Tls, false)]
-	[Arguments(TestProtocol.Dtls, true)]
-	[Arguments(TestProtocol.Dtls, false)]
-	public async Task Client_TakesTheFirstCipherSuiteWhoseKdfIsAsStrongAsTheKem(TestProtocol protocol, bool listsOne)
+	[MatrixDataSource]
+	public async Task Client_TakesTheFirstCipherSuiteWhoseKdfIsAsStrongAsTheKem([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool listsOne)
 	{
 		// RFC 9180, Section 9.3: a P-384 config that lists HKDF-SHA256 first and HKDF-SHA384 next gets the second, whose KDF is as strong as the KEM; one that lists HKDF-SHA256 alone still gets it, as the client cannot mend the server's config and the suite still serves.
 		HpkeKem kem = HpkeKem.P384;

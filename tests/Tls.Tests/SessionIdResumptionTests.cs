@@ -4,7 +4,6 @@ using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
@@ -37,8 +36,8 @@ public class SessionIdResumptionTests : DtlsTestBase
 		// The abbreviated handshake echoes the session ID issued by the full handshake (RFC 5246, Section 7.4.1.3).
 		await Assert.That(given.Length).IsEqualTo(SessionCache.SessionIdLength);
 		await Assert.That(first).DoesNotContain(static message => message.Type is HandshakeType.NewSessionTicket);
-		await Assert.That(LastClientHello(protocol, offered).SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(LastClientHello(protocol, offered).SessionId).IsSequenceEqualTo(given);
+		await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsSequenceEqualTo(given);
 		await Assert.That(answered).DoesNotContain(static message => message.Type is HandshakeType.Certificate or HandshakeType.NewSessionTicket);
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
@@ -72,7 +71,7 @@ public class SessionIdResumptionTests : DtlsTestBase
 		// In TLS the cached ID takes precedence over the random middlebox compatibility ID.
 		await Assert.That(hello.FindExtension(ExtensionType.SupportedVersions)).IsNotNull();
 		await Assert.That(hello.SessionId.Length).IsEqualTo(SessionCache.SessionIdLength);
-		await Assert.That(hello.SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(hello.SessionId).IsSequenceEqualTo(given);
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 	}
@@ -117,7 +116,7 @@ public class SessionIdResumptionTests : DtlsTestBase
 		}
 
 		// Repeated resumption requires the server to retain the session and the client to cache it again.
-		await Assert.That(string.Join(",", resumed)).IsEqualTo("False,True,True");
+		await Assert.That(resumed).IsSequenceEqualTo([false, true, true]);
 	}
 
 	[Test]
@@ -382,7 +381,7 @@ public class SessionIdResumptionTests : DtlsTestBase
 		// A handshake given up by either side with user_canceled and close_notify, or timed out, leaves the session to resume, as a connection not closed properly does (RFC 5246, Section 7.2.1).
 		bool fatal = end is AbbreviatedHandshakeEnd.ServerSendsFatalAlert or AbbreviatedHandshakeEnd.ServerReceivesFatalAlert;
 		await Assert.That(ended).IsTrue();
-		await Assert.That(offered.SessionId).IsEquivalentTo(session.SessionId, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(offered.SessionId).IsSequenceEqualTo(session.SessionId);
 		await Assert.That(resumed).IsEqualTo(!fatal);
 	}
 
@@ -463,7 +462,7 @@ public class SessionIdResumptionTests : DtlsTestBase
 
 		// The transports, as the engines, invalidate the session only when a fatal alert ends the connection (RFC 5246, Sections 7.2 and 7.2.2).
 		await Assert.That(ending).IsNotNull();
-		await Assert.That(offered.SessionId).IsEquivalentTo(session.SessionId, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(offered.SessionId).IsSequenceEqualTo(session.SessionId);
 		await Assert.That(resumed).IsEqualTo(end is not (AbbreviatedHandshakeEnd.ServerSendsFatalAlert or AbbreviatedHandshakeEnd.ServerReceivesFatalAlert));
 	}
 

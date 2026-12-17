@@ -106,10 +106,9 @@ internal static class TlsPeers
 
 	public static (TlsEngineStatus Status, byte[] Data) Receive(TlsEngine receiver, TlsWire input)
 	{
-		byte[] destination = new byte[TlsEngine.MaxPlaintextRecordSize];
-		TlsEngineStatus status = receiver.Read(input.Peek(), destination, out int consumed, out int written);
+		(TlsEngineStatus status, byte[] data) = receiver.ReadRecord(input.Peek(), out int consumed);
 		input.Consume(consumed);
-		return (status, destination.AsSpan(0, written).ToArray());
+		return (status, data);
 	}
 
 	/// <summary>Sends <paramref name="data" /> each way and returns what arrived, past post-handshake messages such as tickets.</summary>

@@ -5,6 +5,7 @@ using Tls.Connections;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
+using Tls.Tests.Conformance;
 
 namespace Tls.Tests;
 
@@ -230,7 +231,7 @@ public class PathMtuTests : DtlsTestBase
 		TlsEngineStatus status = server.DrainPendingOutput(datagram, out int written);
 		bool more = server.HasPendingOutput;
 		time.Fails = false;
-		TlsAlertDescription? received = Conformance.ConformanceHandshake.Refusal(() => SessionPump.Receive(client, [datagram.AsSpan(0, written).ToArray()]));
+		TlsAlertDescription? received = ConformanceHandshake.Refusal(() => SessionPump.Receive(client, [datagram.AsSpan(0, written).ToArray()]));
 
 		// RFC 9846, Section 6.2: the session fails with what the clock threw and internal_error, whose alert goes out alone, in a datagram of the new size, which the client reads, as nothing goes out after the failure but the alert.
 		await Assert.That(refused).IsEqualTo(1200);
@@ -496,7 +497,7 @@ public class PathMtuTests : DtlsTestBase
 		client.Core.SendPostHandshakeMessage(HandshakeType.RequestConnectionId, [8]);
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		server.RequestClientCertificate();
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, KeyUpdateTests.EncodeAck(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
 		SessionPump.Drain(server);
 		(ulong Epoch, ulong Sequence)[] connectionIdsBefore = server.Core.GetUnacknowledgedRecords(FlightCategory.NewConnectionId);
 		bool requestSentBefore = server.Core.GetUnacknowledgedRecords(FlightCategory.ClientAuthentication).Length is not 0;

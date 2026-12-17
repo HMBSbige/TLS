@@ -106,21 +106,21 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		// The ClientHelloInner offers 1.3 and its suites alone, carries the inner encrypted_client_hello and the server name, and has a random of its own; the ClientHelloOuter also offers 1.2.
 		ushort version13 = ProtocolVersion.Version13(protocol.IsStream);
 		ushort version12 = ProtocolVersion.Version12(protocol.IsStream);
-		await Assert.That(string.Join(",", ExtensionCodec.ParseUInt16List(inner.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1))).IsEqualTo($"{version13}");
-		await Assert.That(string.Join(",", ExtensionCodec.ParseUInt16List(outer.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1))).IsEqualTo($"{version13},{version12}");
+		await Assert.That(ExtensionCodec.ParseUInt16List(inner.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1)).IsSequenceEqualTo([version13]);
+		await Assert.That(ExtensionCodec.ParseUInt16List(outer.FindExtension(ExtensionType.SupportedVersions) ?? [], lengthSize: 1)).IsSequenceEqualTo([version13, version12]);
 		await Assert.That(inner.CipherSuites).All(static suite => CipherSuiteInfo.Find(suite) is { Protocol: Versions.V13 });
 		await Assert.That(outer.CipherSuites).Any(static suite => CipherSuiteInfo.Find(suite) is { Protocol: Versions.V12 });
-		await Assert.That(Convert.ToHexString(inner.FindExtension(ExtensionType.EncryptedClientHello) ?? [])).IsEqualTo("01");
+		await Assert.That(inner.FindExtension(ExtensionType.EncryptedClientHello)).IsSequenceEqualTo([(byte)1]);
 		await Assert.That(inner.FindExtension(ExtensionType.EchOuterExtensions) is null && outer.FindExtension(ExtensionType.EchOuterExtensions) is null).IsTrue();
 		await Assert.That(ExtensionCodec.ParseServerName(inner.FindExtension(ExtensionType.ServerName) ?? [])).IsEqualTo(SecretName);
 		// The ClientHelloOuter copies the other fields of the ClientHelloInner, but not its random; a TLS client sends the session ID of middlebox compatibility mode in both, and a DTLS client none.
 		await Assert.That(inner.Random).IsNotEquivalentTo(outer.Random, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(inner.SessionId).IsEquivalentTo(outer.SessionId, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(inner.SessionId).IsSequenceEqualTo(outer.SessionId);
 		await Assert.That(outer.SessionId.Length).IsEqualTo(protocol.IsStream ? 32 : 0);
 		await Assert.That(inner.LegacyVersion).IsEqualTo(outer.LegacyVersion);
 		await Assert.That(outer.LegacyVersion).IsEqualTo(version12);
-		await Assert.That(Convert.ToHexString(inner.Cookie)).IsEqualTo(Convert.ToHexString(outer.Cookie));
-		await Assert.That(Convert.ToHexString(inner.CompressionMethods)).IsEqualTo(Convert.ToHexString(outer.CompressionMethods));
+		await Assert.That(inner.Cookie).IsSequenceEqualTo(outer.Cookie);
+		await Assert.That(inner.CompressionMethods).IsSequenceEqualTo(outer.CompressionMethods);
 		// The extensions of 1.2 go in the ClientHelloOuter alone.
 		await Assert.That(inner.FindExtension(ExtensionType.ExtendedMasterSecret)).IsNull();
 		await Assert.That(outer.FindExtension(ExtensionType.ExtendedMasterSecret)).IsNotNull();
@@ -128,7 +128,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		ClientHello encodedHello = ClientHello.Parse(encoded, out int length, protocol.IsStream);
 		await Assert.That(encodedHello.FindExtension(ExtensionType.KeyShare)).IsNull();
 		await Assert.That(EchClientHello.ParseOuterExtensions(encodedHello.FindExtension(ExtensionType.EchOuterExtensions) ?? [])).Contains((ushort)ExtensionType.KeyShare);
-		await Assert.That(Convert.ToHexString(inner.FindExtension(ExtensionType.KeyShare) ?? [])).IsEqualTo(Convert.ToHexString(outer.FindExtension(ExtensionType.KeyShare) ?? []));
+		await Assert.That(inner.FindExtension(ExtensionType.KeyShare) ?? []).IsSequenceEqualTo(outer.FindExtension(ExtensionType.KeyShare) ?? []);
 		// The EncodedClientHelloInner leaves legacy_session_id empty, which the server takes from the ClientHelloOuter (RFC 9849, Section 5.1).
 		await Assert.That(encodedHello.SessionId).IsEmpty();
 		// The name is padded to the 32 bytes of maximum_name_length, then the whole to a multiple of 32 bytes, with zeros.
@@ -170,7 +170,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		// The ticket goes in the ClientHelloInner; the ClientHelloOuter carries a random identity of the same length (RFC 9849, Section 6.1.2).
 		await Assert.That(outerIdentities.Single().Identity.Length).IsEqualTo(innerIdentities.Single().Identity.Length);
 		await Assert.That(outerIdentities.Single().Identity).IsNotEquivalentTo(innerIdentities.Single().Identity, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(Convert.ToHexString(outer.FindExtension(ExtensionType.PskKeyExchangeModes) ?? [])).IsEqualTo(Convert.ToHexString(inner.FindExtension(ExtensionType.PskKeyExchangeModes) ?? []));
+		await Assert.That(outer.FindExtension(ExtensionType.PskKeyExchangeModes) ?? []).IsSequenceEqualTo(inner.FindExtension(ExtensionType.PskKeyExchangeModes) ?? []);
 	}
 
 	[Test]
@@ -192,17 +192,18 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 
 		using ProtocolPeers peers = Peers(protocol, endpoints.ClientConfiguration, endpoints.ServerConfiguration, options);
 		(byte[] firstHello, byte[] secondHello, List<byte[]> secondSent) = AnswerAfter(peers, time, TimeSpan.FromMilliseconds(250));
-		(ClientHello inner, _, TestHpkeContext context) = Open(ClientHello.Parse(firstHello, protocol.IsStream), firstHello);
+		ClientHello firstOuter = ClientHello.Parse(firstHello, protocol.IsStream);
+		(ClientHello inner, _, TestHpkeContext context) = Open(firstOuter, firstHello);
 		context.Dispose();
 		(List<PskIdentity> innerIdentities, _, _) = ExtensionCodec.ParseClientPreSharedKey(inner.FindExtension(ExtensionType.PreSharedKey) ?? []);
-		(List<PskIdentity> firstIdentities, List<byte[]> firstBinders, _) = ExtensionCodec.ParseClientPreSharedKey(ClientHello.Parse(firstHello, protocol.IsStream).FindExtension(ExtensionType.PreSharedKey) ?? []);
+		(List<PskIdentity> firstIdentities, List<byte[]> firstBinders, _) = ExtensionCodec.ParseClientPreSharedKey(firstOuter.FindExtension(ExtensionType.PreSharedKey) ?? []);
 		(List<PskIdentity> secondIdentities, List<byte[]> secondBinders, _) = ExtensionCodec.ParseClientPreSharedKey(ClientHello.Parse(secondHello, protocol.IsStream).FindExtension(ExtensionType.PreSharedKey) ?? []);
 		Drive(peers, secondSent);
 
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
 		await Assert.That(innerIdentities.Single().Identity).IsNotEquivalentTo(firstIdentities.Single().Identity, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(Convert.ToHexString(secondIdentities.Single().Identity)).IsEqualTo(Convert.ToHexString(firstIdentities.Single().Identity));
+		await Assert.That(secondIdentities.Single().Identity).IsSequenceEqualTo(firstIdentities.Single().Identity);
 		await Assert.That(secondIdentities.Single().ObfuscatedTicketAge).IsEqualTo(unchecked(firstIdentities.Single().ObfuscatedTicketAge + 250));
 		await Assert.That(secondBinders.Single()).IsNotEquivalentTo(firstBinders.Single(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
@@ -224,15 +225,18 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		using ProtocolPeers peers = Peers(protocol, clientOptions, RetryingServerOptions(protocol), new DtlsEngineOptions { TimeProvider = time });
 
 		(byte[] firstHello, byte[] secondHello, _) = AnswerAfter(peers, time, TimeSpan.FromMilliseconds(250));
-		(List<PskIdentity> firstIdentities, List<byte[]> firstBinders, _) = ExtensionCodec.ParseClientPreSharedKey(ClientHello.Parse(firstHello, protocol.IsStream).FindExtension(ExtensionType.PreSharedKey) ?? []);
-		(List<PskIdentity> secondIdentities, List<byte[]> secondBinders, _) = ExtensionCodec.ParseClientPreSharedKey(ClientHello.Parse(secondHello, protocol.IsStream).FindExtension(ExtensionType.PreSharedKey) ?? []);
-		int kept = firstIdentities.FindIndex(identity => identity.Identity.AsSpan().SequenceEqual(secondIdentities.Single().Identity));
+		ClientHello firstOuter = ClientHello.Parse(firstHello, protocol.IsStream);
+		ClientHello secondOuter = ClientHello.Parse(secondHello, protocol.IsStream);
+		(List<PskIdentity> firstIdentities, List<byte[]> firstBinders, _) = ExtensionCodec.ParseClientPreSharedKey(firstOuter.FindExtension(ExtensionType.PreSharedKey) ?? []);
+		(List<PskIdentity> secondIdentities, List<byte[]> secondBinders, _) = ExtensionCodec.ParseClientPreSharedKey(secondOuter.FindExtension(ExtensionType.PreSharedKey) ?? []);
+		PskIdentity retained = secondIdentities.Single();
+		int kept = firstIdentities.FindIndex(identity => identity.Identity.AsSpan().SequenceEqual(retained.Identity));
 
 		// The rejection repeats the encrypted_client_hello of the first ClientHelloOuter.
-		await Assert.That(Convert.ToHexString(ClientHello.Parse(secondHello, protocol.IsStream).FindExtension(ExtensionType.EncryptedClientHello) ?? [])).IsEqualTo(Convert.ToHexString(ClientHello.Parse(firstHello, protocol.IsStream).FindExtension(ExtensionType.EncryptedClientHello) ?? []));
+		await Assert.That(secondOuter.FindExtension(ExtensionType.EncryptedClientHello) ?? []).IsSequenceEqualTo(firstOuter.FindExtension(ExtensionType.EncryptedClientHello) ?? []);
 		await Assert.That(firstIdentities).Count().IsEqualTo(2);
 		await Assert.That(kept).IsGreaterThanOrEqualTo(0);
-		await Assert.That(secondIdentities.Single().ObfuscatedTicketAge).IsEqualTo(unchecked(firstIdentities[kept].ObfuscatedTicketAge + 250));
+		await Assert.That(retained.ObfuscatedTicketAge).IsEqualTo(unchecked(firstIdentities[kept].ObfuscatedTicketAge + 250));
 		await Assert.That(secondBinders.Single().Length).IsEqualTo(firstBinders[kept].Length);
 		await Assert.That(secondBinders.Single()).IsNotEquivalentTo(firstBinders[kept], EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
@@ -246,9 +250,9 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 	{
 		// The server prefers a group that the client sends no key share of at first, X25519MLKEM768 in DTLS, whose client sends one of X25519 alone, and secp256r1 in TLS, whose client sends one of X25519MLKEM768 too, and asks for it with a HelloRetryRequest.
 		// A group remembered for the true server name would go into the key share that the ClientHelloOuter shows on the next visit, and tell observers that the client had connected to that name before (RFC 9849, Section 10.5), so a client that offers ECH sends the key shares it is configured with each time.
-		(TlsKeyExchangeGroup preferred, string initial) = protocol.IsStream ? (TlsKeyExchangeGroup.Secp256r1, "X25519MLKEM768,X25519") : (TlsKeyExchangeGroup.X25519MLKEM768, "X25519");
+		TlsKeyExchangeGroup preferred = protocol.IsStream ? TlsKeyExchangeGroup.Secp256r1 : TlsKeyExchangeGroup.X25519MLKEM768;
+		TlsKeyExchangeGroup[] initial = protocol.IsStream ? [TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.X25519] : [TlsKeyExchangeGroup.X25519];
 		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(ConfigList, protocol), ProtocolTestBase.WithCookie(protocol, SharedServerOptions(protocol.IsStream ? [preferred] : null, [Key]), cookieRequired: false));
-		List<string> shares = [];
 		for (int visit = 0; visit < 2; ++visit)
 		{
 			using ProtocolPeers peers = Peers(protocol, endpoints.ClientConfiguration, endpoints.ServerConfiguration);
@@ -257,19 +261,15 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 			await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(preferred);
 			await Assert.That(ConformanceHandshake.ReadServerHello(protocol, peers.ServerSent[0])?.IsHelloRetryRequest).IsTrue();
 			ClientHello outer = ReadClientHelloWithBody(protocol, peers.ClientSent[0]).Hello;
-			shares.Add(string.Join(',', ExtensionCodec.ParseClientKeyShares(outer.FindExtension(ExtensionType.KeyShare) ?? []).Select(static share => (TlsKeyExchangeGroup)share.Group)));
+			List<KeyShareEntry> shares = ExtensionCodec.ParseClientKeyShares(outer.FindExtension(ExtensionType.KeyShare) ?? []);
+			await Assert.That(shares.Select(static share => (TlsKeyExchangeGroup)share.Group)).IsSequenceEqualTo(initial);
 		}
-
-		await Assert.That(string.Join(';', shares)).IsEqualTo($"{initial};{initial}");
 	}
 
 	[Test]
 	[Covers("9849-10.5-5")]
-	[Arguments(TestProtocol.Tls, "")]
-	[Arguments(TestProtocol.Tls, "public-proto")]
-	[Arguments(TestProtocol.Dtls, "")]
-	[Arguments(TestProtocol.Dtls, "public-proto")]
-	public async Task OuterApplicationProtocols_GoInTheClientHelloOuterAlone(TestProtocol protocol, string outer)
+	[MatrixDataSource]
+	public async Task OuterApplicationProtocols_GoInTheClientHelloOuterAlone([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix("", "public-proto")] string outer)
 	{
 		// RFC 9849, Section 10.5: a client that treats its application protocols as sensitive keeps them out of the ClientHelloOuter, which offers other ones or none; the ClientHelloInner then carries its own ALPN rather than referencing the outer one, and the server, which accepts ECH, negotiates from it.
 		DtlsServerOptions serverOptions = SharedServerOptions([TlsKeyExchangeGroup.X25519], [Key]);
@@ -299,11 +299,8 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9849-10.5-5")]
-	[Arguments(TestProtocol.Tls, "")]
-	[Arguments(TestProtocol.Tls, "public-proto")]
-	[Arguments(TestProtocol.Dtls, "")]
-	[Arguments(TestProtocol.Dtls, "public-proto")]
-	public async Task Rejected_NegotiatesTheApplicationProtocolsOfTheClientHelloOuter(TestProtocol protocol, string outer)
+	[MatrixDataSource]
+	public async Task Rejected_NegotiatesTheApplicationProtocolsOfTheClientHelloOuter([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix("", "public-proto")] string outer)
 	{
 		// A server that rejects ECH answers the ClientHelloOuter, selecting from its protocols, if any; the client takes that answer, authenticates the server for the public name and fails as after any rejection.
 		DtlsServerOptions serverOptions = SharedServerOptions([TlsKeyExchangeGroup.X25519], [Key]);
@@ -343,7 +340,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 	[MatrixDataSource]
 	public async Task EchApplicationProtocols_AreCheckedAsApplicationProtocolsAre(
 		[Matrix(nameof(DtlsClientOptions.EncryptedClientHelloOuterApplicationProtocols), nameof(DtlsClientOptions.EncryptedClientHelloLongestApplicationProtocols))] string option,
-		[Matrix(false, true)] bool greased)
+		[Matrix] bool greased)
 	{
 		SslApplicationProtocol invalid = greased ? new SslApplicationProtocol([0x0A, 0x0A]) : default;
 		DtlsClientOptions options = ClientOptions(ConfigList);
@@ -388,7 +385,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		TlsException? rejection = clientFailure as TlsException;
 		await Assert.That(rejection?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
 		await Assert.That(rejection?.Alert).IsEqualTo(TlsAlertDescription.EchRequired);
-		await Assert.That(Convert.ToHexString(rejection?.EncryptedClientHelloRetryConfigList.ToArray() ?? [])).IsEqualTo(Convert.ToHexString(ConfigList));
+		await Assert.That(rejection?.EncryptedClientHelloRetryConfigList ?? default).IsSequenceEqualTo(ConfigList);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(PublicCertificate.Thumbprint);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsFalse();
 		await Assert.That(peers.Server.TargetHostName).IsEqualTo(PublicName);
@@ -407,7 +404,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9849-6.1.7-1")]
 	[MatrixDataSource]
-	public async Task StapledResponseAndTimestamps_AreCheckedForTheNameThatTheServerAuthenticates([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix(true, false)] bool accepted)
+	public async Task StapledResponseAndTimestamps_AreCheckedForTheNameThatTheServerAuthenticates([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool accepted)
 	{
 		// The server's certificate names both, and it staples a response and sends timestamps for it to either ClientHello, both of which ask for them.
 		// A client of a stale config, of a key that the server does not have, has the server go on with the ClientHelloOuter.
@@ -433,7 +430,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 
 		// The validator checks the response, and the callback the timestamps, with the certificate for secret.example once ECH is accepted, and for public.example once it is not (9849-6.1.7-1), after which the client fails with ech_required as it would without them (RFC 9849, Section 6.1.6).
 		await Assert.That(validator.Contexts.Single().HostName).IsEqualTo(accepted ? SecretName : PublicName);
-		await Assert.That(Convert.ToHexString(validator.Contexts.Single().StapledOcspResponse.Span)).IsEqualTo(Convert.ToHexString(response));
+		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsSequenceEqualTo(response);
 		await Assert.That(timestamps?.HostName).IsEqualTo(accepted ? SecretName : PublicName);
 		await Assert.That(timestamps?.ExtensionTimestamps.Single().VerifySignature(log.PublicKey, timestamps.Certificate)).IsTrue();
 		if (accepted)
@@ -517,11 +514,10 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 
 	[Test]
 	[Covers("9849-6.1.7-1")]
-	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)]
-	public async Task Rejected_RefusesA12PskSuite_BeforeTheIdentityGoesOut(TestProtocol serverProtocol, TlsCipherSuite suite)
+	[MatrixDataSource]
+	public async Task Rejected_RefusesA12PskSuite_BeforeTheIdentityGoesOut(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol serverProtocol,
+		[Matrix(TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)] TlsCipherSuite suite)
 	{
 		// A server of 1.2 knows no ECH and takes a 1.2 PSK suite that the ClientHelloOuter offers, as one with a GREASE ECH would.
 		// RFC 9849, Section 6.1.7: the client must then authenticate the server for the public name by its certificate, which a PSK suite never sends, so it refuses the ServerHello before its ClientKeyExchange names the identity in the clear, which only the ClientHelloInner carried, encrypted.
@@ -555,11 +551,10 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
-	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Tls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256)]
-	[Arguments(TestProtocol.Dtls12, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)]
-	public async Task Grease_KeepsThe12PskSuites(TestProtocol serverProtocol, TlsCipherSuite suite)
+	[MatrixDataSource]
+	public async Task Grease_KeepsThe12PskSuites(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol serverProtocol,
+		[Matrix(TlsCipherSuite.TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256, TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)] TlsCipherSuite suite)
 	{
 		// A client that sends GREASE ECH has no server name to hide, and its ClientHello offers what the ClientHelloOuter of real ECH does: a server of 1.2 that takes one of its PSK suites completes the handshake with the PSK.
 		byte[] key = RandomNumberGenerator.GetBytes(32);
@@ -730,7 +725,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		await Assert.That(grease.CipherSuite.IsSupported).IsTrue();
 		await Assert.That(grease.Enc.Length).IsEqualTo(32);
 		await Assert.That((grease.Payload.Length - Hpke.TagLength) % 32).IsEqualTo(0);
-		await Assert.That(Convert.ToHexString(hellos[1].FindExtension(ExtensionType.EncryptedClientHello) ?? [])).IsEqualTo(Convert.ToHexString(hellos[0].FindExtension(ExtensionType.EncryptedClientHello) ?? []));
+		await Assert.That(hellos[1].FindExtension(ExtensionType.EncryptedClientHello) ?? []).IsSequenceEqualTo(hellos[0].FindExtension(ExtensionType.EncryptedClientHello) ?? []);
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsFalse();
 		await Assert.That(peers.Client.EncryptedClientHelloPublicName).IsNull();
 		await Assert.That(peers.Server.TargetHostName).IsEqualTo(SecretName);

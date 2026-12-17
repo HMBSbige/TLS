@@ -8,12 +8,13 @@ using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
 using Tls.Tests.Conformance;
-using TUnit.Assertions.Enums;
 
 namespace Tls.Tests;
 
 public class ResumptionTests : DtlsTestBase
 {
+	private static readonly byte[] DeviceIdentity = "device-1"u8.ToArray();
+
 	[Test]
 	[Covers("5077-3.2-1")]
 	[Covers("5077-3.2-3")]
@@ -74,7 +75,10 @@ public class ResumptionTests : DtlsTestBase
 		// RFC 5246, Section 7.4.1.3: after the cookie exchange of DTLS, no Certificate, ServerKeyExchange or ServerHelloDone, but ChangeCipherSpec and Finished.
 		List<WireMessage> plaintext = ConformanceHandshake.PlaintextMessages(protocol, peers.ServerSent);
 		await Assert.That(peers.Client.IsResumed).IsTrue();
-		await Assert.That(string.Join(",", plaintext.Select(static message => message.Type))).IsEqualTo(protocol.IsStream ? "ServerHello,NewSessionTicket" : "HelloVerifyRequest,ServerHello,NewSessionTicket");
+		HandshakeType[] expected = protocol.IsStream
+			? [HandshakeType.ServerHello, HandshakeType.NewSessionTicket]
+			: [HandshakeType.HelloVerifyRequest, HandshakeType.ServerHello, HandshakeType.NewSessionTicket];
+		await Assert.That(plaintext.Select(static message => message.Type)).IsSequenceEqualTo(expected);
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(first.Client.NegotiatedCipherSuite);
 		await Assert.That(peers.Server.NegotiatedCipherSuite).IsEqualTo(first.Server.NegotiatedCipherSuite);
 	}
@@ -98,7 +102,7 @@ public class ResumptionTests : DtlsTestBase
 			resumed.Add(peers.Client.IsResumed && peers.Server.IsResumed);
 		}
 
-		await Assert.That(string.Join(",", resumed)).IsEqualTo("False,True,True");
+		await Assert.That(resumed).IsSequenceEqualTo([false, true, true]);
 	}
 
 	[Test]
@@ -396,7 +400,7 @@ public class ResumptionTests : DtlsTestBase
 	[Covers("5077-3.3-2")]
 	[Covers("9846-C.4-4")]
 	[MatrixDataSource]
-	public async Task AllowResumption_OnEitherSide_DisablesResumption([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool onClient)
+	public async Task AllowResumption_OnEitherSide_DisablesResumption([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool onClient)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.AllowResumption = !onClient;
@@ -573,7 +577,7 @@ public class ResumptionTests : DtlsTestBase
 		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.NewSessionTicket);
 		await Assert.That(endpoints.CachedTickets).IsEqualTo(0);
 		await Assert.That(peers.Client.IsResumed || peers.Server.IsResumed).IsFalse();
-		await Assert.That(peers.Server.Core.PskIdentity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
 	}
 
 	[Test]
@@ -595,7 +599,7 @@ public class ResumptionTests : DtlsTestBase
 
 		// RFC 9846, Appendix F.1: "implementations MUST NOT combine external PSKs with certificate-based authentication of either the client or server".
 		// A session resumed from the ticket would be authenticated by the external PSK alone, and take a CertificateRequest after its handshake, as resumptions do (Section 4.4.2), so the client ignores the ticket, as a client that keeps no sessions does (Section 4.7.1), and goes on.
-		await Assert.That(peers.Server.Core.PskIdentity.ToArray()).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
 		await Assert.That(cachedBefore).IsEqualTo(0);
 		await Assert.That(endpoints.CachedTickets).IsEqualTo(0);
 		await Assert.That(peers.Client.Core.IsFaulted).IsFalse();
@@ -674,8 +678,8 @@ public class ResumptionTests : DtlsTestBase
 			await Assert.That(answered).Any(static message => message.Type is HandshakeType.NewSessionTicket);
 			await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
 			// The resumed session reports the identity of its original handshake, which the server does not resolve again.
-			await Assert.That(peers.Server.Core.PskIdentity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-			await Assert.That(peers.Client.Core.PskIdentity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
+			await Assert.That(peers.Client.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
 			await AssertRoundTripAsync(peers);
 		}
 
@@ -716,8 +720,8 @@ public class ResumptionTests : DtlsTestBase
 			await Assert.That(peers.Client.IsResumed).IsTrue();
 			await Assert.That(peers.Server.IsResumed).IsTrue();
 			await Assert.That(answered).DoesNotContain(static message => message.Type is HandshakeType.ServerKeyExchange or HandshakeType.ServerHelloDone or HandshakeType.NewSessionTicket);
-			await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsEquivalentTo(given, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-			await Assert.That(peers.Server.Core.PskIdentity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+			await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsSequenceEqualTo(given);
+			await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
 			await AssertRoundTripAsync(peers);
 		}
 
@@ -742,7 +746,7 @@ public class ResumptionTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task ExternalPskSessionOf12_DoesNotResume_WhenEitherSideDisallowsResumption([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool onClient)
+	public async Task ExternalPskSessionOf12_DoesNotResume_WhenEitherSideDisallowsResumption([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool onClient)
 	{
 		int resolved = 0;
 		DtlsClientOptions clientOptions = PskClientKeepingSessions(protocol);
@@ -901,7 +905,7 @@ public class ResumptionTests : DtlsTestBase
 	[Covers("9846-6.2-1")]
 	[Covers("9846-6-5")]
 	[MatrixDataSource]
-	public async Task SessionEndedByAFatalAlert_IsNotResumed([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool sentByTheClient)
+	public async Task SessionEndedByAFatalAlert_IsNotResumed([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool sentByTheClient)
 	{
 		using ProtocolEndpoints endpoints = new(protocol, ClientOptions(protocol), ServerOptions());
 		TlsException? failure;
@@ -1025,7 +1029,7 @@ public class ResumptionTests : DtlsTestBase
 
 		// RFC 9325, Section 4.4: 1.2 without renegotiation cannot change its keys, so the connection ends at their limit, with close_notify in the last record they protect, rather than let the sequence number wrap (RFC 5246, Section 6.1); no fatal alert ended it, so the next connection resumes it, with new keys.
 		// The server reads the close_notify only under the record number that the last record takes.
-		await Assert.That(received).IsEquivalentTo("last"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(received).IsSequenceEqualTo("last"u8.ToArray());
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.KeyUsageLimitReached);
 		await Assert.That(failure?.Alert).IsNull();
 		await Assert.That(closing[0]).IsEqualTo((byte)ContentType.Alert);
@@ -1062,7 +1066,7 @@ public class ResumptionTests : DtlsTestBase
 		await Assert.That(offer.SessionId.Length).IsEqualTo(32);
 		await Assert.That(offer.FindExtension(ExtensionType.SupportedVersions)?.Length ?? 0).IsGreaterThan(0);
 		await Assert.That(offer.FindExtension(ExtensionType.SessionTicket)?.Length ?? 0).IsGreaterThan(0);
-		await Assert.That(answer.SessionId).IsEquivalentTo(offer.SessionId, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(answer.SessionId).IsSequenceEqualTo(offer.SessionId);
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await AssertRoundTripAsync(peers);
@@ -1090,7 +1094,7 @@ public class ResumptionTests : DtlsTestBase
 		}
 
 		// RFC 9325, Section 3.4: the resumptions keep the master secret, so 150 seconds after the certificate handshake, past two ticket key rotations of a minute, the session starts over.
-		await Assert.That(string.Join(",", resumed)).IsEqualTo("False,True,True,False");
+		await Assert.That(resumed).IsSequenceEqualTo([false, true, true, false]);
 	}
 
 	[Test]
@@ -1135,7 +1139,7 @@ public class ResumptionTests : DtlsTestBase
 		ClientHello hello = ClientHelloVerifier.TryParse(SessionPump.Drain(client).Single())?.Hello ?? throw new InvalidOperationException("Not a ClientHello.");
 
 		// RFC 9846, Section 4.3.9: the modes also say which tickets the server may issue, so a strict server issues none without them.
-		await Assert.That(Convert.ToHexString(hello.FindExtension(ExtensionType.PskKeyExchangeModes) ?? [])).IsEqualTo("0101");
+		await Assert.That(hello.FindExtension(ExtensionType.PskKeyExchangeModes) ?? []).IsSequenceEqualTo((byte[])[1, 1]);
 		await Assert.That(hello.FindExtension(ExtensionType.PreSharedKey)).IsNull();
 	}
 
@@ -1155,8 +1159,8 @@ public class ResumptionTests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 9846, Section 4.3.9: tickets resume only with psk_dhe_ke here, which the client did not offer.
-		await Assert.That(sent.Select(static message => message.Type)).DoesNotContain(HandshakeType.NewSessionTicket);
-		await Assert.That(sent.Select(static message => message.Type)).Contains(HandshakeType.Finished);
+		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.NewSessionTicket);
+		await Assert.That(sent).Any(static message => message.Type is HandshakeType.Finished);
 	}
 
 	[Test]
@@ -1227,7 +1231,7 @@ public class ResumptionTests : DtlsTestBase
 		// RFC 9325, Section 3.4: "clients SHOULD send a "key_share" when initiating session resumption", so that the first ClientHello that offers the ticket can resume with psk_dhe_ke, without a HelloRetryRequest asking for a share.
 		// The client remembers the group the server took the first time.
 		await Assert.That(hello.FindExtension(ExtensionType.PreSharedKey)).IsNotNull();
-		await Assert.That(Convert.ToHexString(hello.FindExtension(ExtensionType.PskKeyExchangeModes) ?? [])).IsEqualTo("0101");
+		await Assert.That(hello.FindExtension(ExtensionType.PskKeyExchangeModes) ?? []).IsSequenceEqualTo((byte[])[1, 1]);
 		await Assert.That(groups).Contains(share.Group);
 		await Assert.That(share.KeyExchange).IsNotEmpty();
 		await Assert.That(peers.Client.IsResumed && peers.Server.IsResumed).IsTrue();
@@ -1256,7 +1260,7 @@ public class ResumptionTests : DtlsTestBase
 		(List<PskIdentity> identities, _, _) = ExtensionCodec.ParseClientPreSharedKey(hello.Extensions[^1].Data);
 
 		// RFC 9325, Section 3.4: tickets resume with psk_dhe_ke, so the next ClientHello offers the external PSK alone.
-		await Assert.That(identities.Single().Identity).IsEquivalentTo("device-1"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(identities.Single().Identity).IsSequenceEqualTo(DeviceIdentity);
 	}
 
 	[Test]
@@ -1366,7 +1370,7 @@ public class ResumptionTests : DtlsTestBase
 
 		// RFC 9846, Section 4.7.1: "Servers MAY send multiple tickets on a single connection", after the full handshake and the resumption alike.
 		// The nonce is "unique across all tickets issued on this connection", or two tickets would carry the same PSK.
-		await Assert.That(string.Join(",", resumed)).IsEqualTo("False,True");
+		await Assert.That(resumed).IsSequenceEqualTo([false, true]);
 		foreach (NewSessionTicketMessage[] tickets in issued)
 		{
 			await Assert.That(tickets).Count().IsEqualTo(count);
@@ -1411,8 +1415,8 @@ public class ResumptionTests : DtlsTestBase
 		}
 
 		// RFC 5077, Section 3.3: the one NewSessionTicket goes in the handshake, before the ChangeCipherSpec; the option is for 1.3.
-		await Assert.That(string.Join(",", sentTickets)).IsEqualTo("1,1");
-		await Assert.That(string.Join(",", resumed)).IsEqualTo("False,True");
+		await Assert.That(sentTickets).IsSequenceEqualTo([1, 1]);
+		await Assert.That(resumed).IsSequenceEqualTo([false, true]);
 		await Assert.That(CachedTickets(clientContext)).IsEqualTo(1);
 	}
 
@@ -1444,8 +1448,8 @@ public class ResumptionTests : DtlsTestBase
 			string?[] identities = [.. sent.Select(messages => OfferedTicket(messages.First(static message => message.Type is HandshakeType.ClientHello).Body, protocol.IsStream))];
 
 			// RFC 9846, Appendix C.4: "Clients SHOULD NOT reuse a ticket for multiple connections", so two tickets resume two connections, each with another ticket, and the third connection, which finds none left, makes a full handshake.
-			await Assert.That(string.Join(",", connections.Select(static peers => peers.Client.IsResumed))).IsEqualTo("True,True,False");
-			await Assert.That(string.Join(",", connections.Select(static peers => peers.Server.IsResumed))).IsEqualTo("True,True,False");
+			await Assert.That(connections.Select(static peers => peers.Client.IsResumed)).IsSequenceEqualTo([true, true, false]);
+			await Assert.That(connections.Select(static peers => peers.Server.IsResumed)).IsSequenceEqualTo([true, true, false]);
 			await Assert.That(identities[0]).IsNotNull();
 			await Assert.That(identities[1]).IsNotNull();
 			await Assert.That(identities[1]).IsNotEqualTo(identities[0]);
@@ -1491,7 +1495,7 @@ public class ResumptionTests : DtlsTestBase
 
 		// A server decides how many tickets it sends, so the client bounds what it keeps: the oldest two go, and the newest is offered first.
 		await Assert.That(issued).Count().IsEqualTo(10);
-		await Assert.That(string.Join(",", cached)).IsEqualTo(string.Join(",", issued.Skip(2).Reverse()));
+		await Assert.That(cached).IsSequenceEqualTo(issued.Skip(2).Reverse());
 	}
 
 	[Test]
@@ -1528,7 +1532,7 @@ public class ResumptionTests : DtlsTestBase
 	[Covers("5077-5.4-C1")]
 	[Covers("9846-4.3.11-6")]
 	[MatrixDataSource]
-	public async Task ResumingClientHello_DecryptsItsTicketOnce([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool routed)
+	public async Task ResumingClientHello_DecryptsItsTicketOnce([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool routed)
 	{
 		// A routing configuration has the handshake wait at NeedsConfiguration for the configuration of the server name, which the ticket was issued under, and then resume it: the decryption that told the ticket routed serves the resumption too.
 		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
@@ -1548,7 +1552,7 @@ public class ResumptionTests : DtlsTestBase
 
 	[Test]
 	[MatrixDataSource]
-	public async Task CacheWhoseClockWaitsForAThreadThatUsesTheCache_AsItKeepsOrRemovesAnEntry_HoldsThatThreadNotUp([Matrix(false, true)] bool ofTheServer, [Matrix(false, true)] bool expiring)
+	public async Task CacheWhoseClockWaitsForAThreadThatUsesTheCache_AsItKeepsOrRemovesAnEntry_HoldsThatThreadNotUp([Matrix] bool ofTheServer, [Matrix] bool expiring)
 	{
 		FailingClock time = new();
 		DateTimeOffset now = time.GetUtcNow();
@@ -1600,7 +1604,7 @@ public class ResumptionTests : DtlsTestBase
 	[Test]
 	[Covers("9846-4.3.11-6")]
 	[MatrixDataSource]
-	public async Task ClientHelloOfTicketsThatDoNotFit_DecryptsEachOfTheEightConsideredOnce([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool routed)
+	public async Task ClientHelloOfTicketsThatDoNotFit_DecryptsEachOfTheEightConsideredOnce([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool routed)
 	{
 		// Nine copies of a ticket of the server, offered under another server name, which none resumes under (RFC 6066, Section 3), each a ticket that opens.
 		// The server considers the first eight, and the decryption of each tells it a ticket, routes the handshake and finds that it does not fit.
@@ -1792,12 +1796,14 @@ public class ResumptionTests : DtlsTestBase
 	private static async Task AssertRoundTripAsync(TlsStream client, TlsStream server, CancellationToken cancellationToken)
 	{
 		byte[] buffer = new byte[4];
-		await client.WriteAsync("ping"u8.ToArray(), cancellationToken);
+		byte[] ping = "ping"u8.ToArray();
+		byte[] pong = "pong"u8.ToArray();
+		await client.WriteAsync(ping, cancellationToken);
 		await server.ReadExactlyAsync(buffer, cancellationToken);
-		await Assert.That(buffer).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await server.WriteAsync("pong"u8.ToArray(), cancellationToken);
+		await Assert.That(buffer).IsSequenceEqualTo(ping);
+		await server.WriteAsync(pong, cancellationToken);
 		await client.ReadExactlyAsync(buffer, cancellationToken);
-		await Assert.That(buffer).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(buffer).IsSequenceEqualTo(pong);
 	}
 
 	/// <summary>The extensions of a 1.3 ClientHello with psk_ke alone and an empty key_share; the binders stay as they were.</summary>

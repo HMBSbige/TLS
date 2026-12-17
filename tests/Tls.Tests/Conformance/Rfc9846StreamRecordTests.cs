@@ -153,7 +153,7 @@ public class Rfc9846StreamRecordTests : DtlsTestBase
 		await Assert.That(records).All(static record => record.Type is ContentType.ApplicationData && record.Payload.Length <= (1 << 14) + 256);
 		await Assert.That(records[0].Payload.Length).IsEqualTo(records[1].Payload.Length);
 		await Assert.That(records[0].Payload.Length - records[2].Payload.Length).IsEqualTo(2 * (1 << 14) - (data.Length - (1 << 14)));
-		await Assert.That(Convert.ToHexString(received)).IsEqualTo(Convert.ToHexString(data));
+		await Assert.That(received).IsSequenceEqualTo(data);
 	}
 
 	/// <summary>

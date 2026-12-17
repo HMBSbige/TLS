@@ -17,25 +17,20 @@ public class ClientHelloValidationTests : DtlsTestBase
 	[Covers("9846-9.2-10")]
 	[Covers("9846-9.2-14")]
 	[Covers("9846-9.2-17")]
-	[Arguments(TestProtocol.Tls13, "without key_share", false)]
-	[Arguments(TestProtocol.Tls13, "without supported_groups", false)]
-	[Arguments(TestProtocol.Tls13, "without supported_groups and key_share", false)]
-	[Arguments(TestProtocol.Tls13, "without signature_algorithms", false)]
-	[Arguments(TestProtocol.Tls13, "without psk_key_exchange_modes", true)]
-	[Arguments(TestProtocol.Dtls13, "without key_share", false)]
-	[Arguments(TestProtocol.Dtls13, "without supported_groups", false)]
-	[Arguments(TestProtocol.Dtls13, "without supported_groups and key_share", false)]
-	[Arguments(TestProtocol.Dtls13, "without signature_algorithms", false)]
-	[Arguments(TestProtocol.Dtls13, "without psk_key_exchange_modes", true)]
-	public async Task ClientHelloMissingAnExtension_IsRefusedWithMissingExtension(TestProtocol protocol, string change, bool psk)
+	[MatrixDataSource]
+	public async Task ClientHelloMissingAnExtension_IsRefusedWithMissingExtension(
+		[Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("key_share", "supported_groups", "supported_groups and key_share", "signature_algorithms", "psk_key_exchange_modes")] string missing)
 	{
-		byte[] sent = EditClientHello(protocol, psk, change switch
+		bool psk = missing is "psk_key_exchange_modes";
+		byte[] sent = EditClientHello(protocol, psk, missing switch
 		{
-			"without key_share" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.KeyShare),
-			"without supported_groups" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.SupportedGroups),
-			"without supported_groups and key_share" => static extensions => HandshakeEdits.Without(HandshakeEdits.Without(extensions, ExtensionType.SupportedGroups), ExtensionType.KeyShare),
-			"without signature_algorithms" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.SignatureAlgorithms),
-			_ => static extensions => HandshakeEdits.Without(extensions, ExtensionType.PskKeyExchangeModes)
+			"key_share" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.KeyShare),
+			"supported_groups" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.SupportedGroups),
+			"supported_groups and key_share" => static extensions => HandshakeEdits.Without(HandshakeEdits.Without(extensions, ExtensionType.SupportedGroups), ExtensionType.KeyShare),
+			"signature_algorithms" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.SignatureAlgorithms),
+			"psk_key_exchange_modes" => static extensions => HandshakeEdits.Without(extensions, ExtensionType.PskKeyExchangeModes),
+			_ => throw new ArgumentOutOfRangeException(nameof(missing))
 		});
 
 		await Assert.That(Refusal(protocol, sent, psk)).IsEqualTo(TlsAlertDescription.MissingExtension);
@@ -57,7 +52,7 @@ public class ClientHelloValidationTests : DtlsTestBase
 	[Test]
 	[Covers("6066-11.1-2")]
 	[MatrixDataSource]
-	public async Task ServerNameThatNoHostHas_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(false, true)] bool tooLong)
+	public async Task ServerNameThatNoHostHas_IsRefusedWithIllegalParameter([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool tooLong)
 	{
 		// No DNS name exceeds 255 bytes (RFC 1035, Section 2.3.4), and a host_name is printable ASCII, with A-labels for U-labels (RFC 6066, Section 3); the syntax of the extension takes either all the same, so the name is wrong rather than the encoding.
 		string name = tooLong ? new string('a', 256) : "local host";
@@ -119,9 +114,13 @@ public class ClientHelloValidationTests : DtlsTestBase
 	{
 		// RFC 9846, Section 4.3.11: identities<7..2^16-1> and binders<33..2^16-1>, so an empty list is out of range, not a count of binders that does not match the identities.
 		// The server takes the P-256 share without a HelloRetryRequest, so it reads pre_shared_key at once.
-		byte[] sent = list is "identities"
-			? EditClientHello(protocol, psk: true, static extensions => HandshakeEdits.Replace(extensions, new Extension(ExtensionType.PreSharedKey, [0, 0, .. BindersOf(extensions[^1].Data)])))
-			: EditClientHello(protocol, psk: true, static extensions => HandshakeEdits.Replace(extensions, new Extension(ExtensionType.PreSharedKey, [.. IdentitiesOf(extensions[^1].Data), 0, 0])));
+		byte[] sent = EditClientHello(protocol, psk: true, extensions =>
+		{
+			ReadOnlySpan<byte> data = extensions[^1].Data;
+			int binders = 2 + BinaryPrimitives.ReadUInt16BigEndian(data);
+			byte[] edited = list is "identities" ? [0, 0, .. data.Slice(binders)] : [.. data.Slice(0, binders), 0, 0];
+			return HandshakeEdits.Replace(extensions, new Extension(ExtensionType.PreSharedKey, edited));
+		});
 		DtlsServerOptions options = WithoutCookie(protocol, PskServerOptions());
 		options.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), options);
@@ -270,7 +269,7 @@ public class ClientHelloValidationTests : DtlsTestBase
 	[Arguments(false)]
 	public async Task Dtls12SecondClientHelloWithOtherSuites_GetsAFreshCookie(bool stateless)
 	{
-		using CookieServer server = new(ServerContext(), ServerEngine(), stateless);
+		using CookieServer server = new(ServerContext(), stateless);
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls12);
 		client.Handshake([], out _);
 		SessionPump.Receive(client, [server.Answer(SessionPump.Drain(client).Single())]);
@@ -286,7 +285,7 @@ public class ClientHelloValidationTests : DtlsTestBase
 	[Arguments(false)]
 	public async Task Dtls12HelloVerifyRequest_HasACookieWithoutANonce(bool stateless)
 	{
-		using CookieServer server = new(ServerContext(), ServerEngine(), stateless);
+		using CookieServer server = new(ServerContext(), stateless);
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls12);
 		client.Handshake([], out _);
 		byte[] answer = server.Answer(SessionPump.Drain(client).Single());
@@ -310,18 +309,19 @@ public class ClientHelloValidationTests : DtlsTestBase
 	}
 
 	/// <summary>A DTLS server that answers a ClientHello with a session, or without one through VerifyClientHello when <paramref name="stateless" />.</summary>
-	private sealed class CookieServer(DtlsConfiguration context, DtlsEngine session, bool stateless) : IDisposable
+	private sealed class CookieServer(DtlsConfiguration context, bool stateless) : IDisposable
 	{
+		private readonly DtlsEngine? _session = stateless ? null : new(context);
 		private readonly SocketAddress _address = new IPEndPoint(IPAddress.Loopback, 5684).Serialize();
-		private readonly byte[] _response = new byte[4096];
+		private readonly byte[] _response = stateless ? new byte[4096] : [];
 
 		/// <summary>The first datagram of the answer to <paramref name="clientHello" />; without a session, a cookie request that VerifyClientHello must report.</summary>
 		public byte[] Answer(byte[] clientHello)
 		{
-			if (!stateless)
+			if (_session is not null)
 			{
-				session.Handshake(clientHello, out _);
-				return SessionPump.Drain(session)[0];
+				_session.Handshake(clientHello, out _);
+				return SessionPump.Drain(_session)[0];
 			}
 
 			DtlsClientHelloStatus status = context.VerifyClientHello(clientHello, _address, _response, out int written);
@@ -335,7 +335,7 @@ public class ClientHelloValidationTests : DtlsTestBase
 
 		public void Dispose()
 		{
-			session.Dispose();
+			_session?.Dispose();
 			context.Dispose();
 		}
 	}
@@ -406,18 +406,6 @@ public class ClientHelloValidationTests : DtlsTestBase
 	private static List<Extension> WithCompressedPointsOnly(List<Extension> extensions)
 	{
 		return HandshakeEdits.Replace(HandshakeEdits.Without(extensions, ExtensionType.SupportedGroups), new Extension(ExtensionType.EcPointFormats, [2, 1, 2]));
-	}
-
-	/// <summary>The identities vector of a ClientHello's pre_shared_key, with its length.</summary>
-	private static byte[] IdentitiesOf(byte[] preSharedKey)
-	{
-		return preSharedKey.AsSpan(0, 2 + BinaryPrimitives.ReadUInt16BigEndian(preSharedKey)).ToArray();
-	}
-
-	/// <summary>The binders vector of a ClientHello's pre_shared_key, with its length.</summary>
-	private static byte[] BindersOf(byte[] preSharedKey)
-	{
-		return preSharedKey.AsSpan(IdentitiesOf(preSharedKey).Length).ToArray();
 	}
 
 	/// <summary>The alert a server of <paramref name="protocol" /> refuses the ClientHello with, at once rather than after a HelloRetryRequest.</summary>

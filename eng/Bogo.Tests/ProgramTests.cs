@@ -48,9 +48,9 @@ public class ProgramTests
 
 		string summary = (TestContext.Current?.GetStandardOutput() ?? "").ReplaceLineEndings("\n").Split('\n').Single(static line => line.StartsWith("Selected ", StringComparison.Ordinal));
 		// The counts follow the colon or a comma, which leaves out the exit code in "skipped (89)".
-		int[] counts = [.. Regex.Matches(summary, @"(?<=[:,] )\d+").Select(static match => int.Parse(match.Value, CultureInfo.InvariantCulture))];
+		int total = Regex.Matches(summary, @"(?<=[:,] )\d+").Sum(static match => int.Parse(match.ValueSpan, CultureInfo.InvariantCulture));
 		await Assert.That(summary).StartsWith("Selected 2: 0 passed, 1 failed, 0 skipped (89), 0 disabled, 1 without a result. ");
-		await Assert.That(counts.Sum()).IsEqualTo(2);
+		await Assert.That(total).IsEqualTo(2);
 	}
 
 	[Test]
@@ -63,7 +63,7 @@ public class ProgramTests
 		int exit = Program.Check(repository.Paths, ["--fix"]);
 
 		await Assert.That(exit).IsEqualTo(0);
-		await Assert.That(string.Join(",", BogoConfig.Load(repository.Paths.Config).ExpectedFailures.Single().Tests)).IsEqualTo("Old");
+		await Assert.That(BogoConfig.Load(repository.Paths.Config).ExpectedFailures.Single().Tests.Single()).IsEqualTo("Old");
 	}
 
 	[Test]
@@ -85,7 +85,7 @@ public class ProgramTests
 
 		await Assert.That(exit).IsEqualTo(0);
 		BogoConfig config = BogoConfig.Load(repository.Paths.Config);
-		await Assert.That(string.Join(";", config.ExpectedFailures.Select(static category => $"{category.Id}={string.Join(",", category.Tests)}"))).IsEqualTo("timing=Old;race=Lucky");
+		await Assert.That(config.ExpectedFailures.Select(static category => (category.Id, category.Tests.Single()))).IsSequenceEqualTo([("timing", "Old"), ("race", "Lucky")]);
 		await Assert.That(config.ExpectedFailures[1].Intermittent).IsTrue();
 	}
 

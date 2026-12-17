@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Net.Security;
 using System.Reflection;
@@ -69,7 +70,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 
 	public TlsEngineBase Server { get; }
 
-	private static TlsEngineBase CreateEngine(TlsConfigurationBase configuration, DtlsEngineOptions? options = null)
+	public static TlsEngineBase CreateEngine(TlsConfigurationBase configuration, DtlsEngineOptions? options = null)
 	{
 		return configuration switch
 		{
@@ -242,9 +243,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 			return TlsPeers.Receive(tls, BufferInput(tls, data));
 		}
 
-		byte[] destination = new byte[TlsEngineBase.MaxPlaintextRecordSize];
-		TlsEngineStatus dtlsStatus = receiver.Read(data, destination, out _, out int written);
-		return (dtlsStatus, destination.AsSpan(0, written).ToArray());
+		return receiver.ReadRecord(data, out _);
 	}
 
 	/// <summary>Delivers what either engine sends after the handshake, both ways, until neither sends more; TLS drops application data that arrives.</summary>
@@ -392,7 +391,8 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <summary>Reads the whole records that wait for a TLS engine after its handshake.</summary>
 	private void ReadPending(TlsEngine engine, TlsWire input)
 	{
-		byte[] destination = new byte[TlsEngineBase.MaxPlaintextRecordSize];
+		using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(TlsEngineBase.MaxPlaintextRecordSize);
+		Span<byte> destination = owner.Memory.Span;
 		while (true)
 		{
 			TlsEngineStatus status = engine.Read(input.Peek(), destination, out int consumed, out _);
@@ -457,6 +457,14 @@ internal static class ProtocolEngines
 			}
 
 			return alerts;
+		}
+
+		public (TlsEngineStatus Status, byte[] Data) ReadRecord(ReadOnlySpan<byte> input, out int consumed)
+		{
+			using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(TlsEngineBase.MaxPlaintextRecordSize);
+			Span<byte> destination = owner.Memory.Span;
+			TlsEngineStatus status = engine.Read(input, destination, out consumed, out int written);
+			return (status, destination.Slice(0, written).ToArray());
 		}
 
 		/// <summary>Protects one message and returns its record without handing it on.</summary>

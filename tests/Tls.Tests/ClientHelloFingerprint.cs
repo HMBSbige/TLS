@@ -22,7 +22,7 @@ internal static class ClientHelloFingerprint
 	public static string Ja3String(ClientHello hello)
 	{
 		IEnumerable<ushort> suites = hello.CipherSuites.Where(static suite => !Grease.IsReserved(suite));
-		IEnumerable<ushort> extensions = ExtensionTypes(hello).Where(static type => !Grease.IsReserved(type));
+		IEnumerable<ushort> extensions = NonGreaseExtensions(hello);
 		IEnumerable<ushort> groups = hello.FindExtension(ExtensionType.SupportedGroups) is { } data ? ExtensionCodec.ParseUInt16List(data).Where(static group => !Grease.IsReserved(group)) : [];
 		IEnumerable<byte> formats = hello.FindExtension(ExtensionType.EcPointFormats) is { } points ? ExtensionCodec.ParseByteList(points) : [];
 		return string.Create(CultureInfo.InvariantCulture, $"{hello.LegacyVersion},{string.Join("-", suites)},{string.Join("-", extensions)},{string.Join("-", groups)},{string.Join("-", formats)}");
@@ -31,27 +31,44 @@ internal static class ClientHelloFingerprint
 	/// <summary>The JA3 fingerprint: the MD5 of <see cref="Ja3String" /> in lowercase hexadecimal.</summary>
 	public static string Ja3(ClientHello hello)
 	{
-		return Convert.ToHexStringLower(MD5.HashData(Encoding.ASCII.GetBytes(Ja3String(hello))));
+		return Ja3Hash(Ja3String(hello));
+	}
+
+	private static string Ja3Hash(string value)
+	{
+		Span<byte> hash = stackalloc byte[MD5.HashSizeInBytes];
+		MD5.HashData(Encoding.ASCII.GetBytes(value), hash);
+		return Convert.ToHexStringLower(hash);
 	}
 
 	/// <summary>The JA4 fingerprint uses the first 12 hexadecimal digits of SHA-256 for each nonempty raw hash input and twelve zeros for an empty input.</summary>
 	public static string Ja4(ClientHello hello)
 	{
-		(string a, string b, string c) = Ja4Parts(hello);
-		return $"{a}_{Truncated(b)}_{Truncated(c)}";
+		return Ja4Parts(hello).Fingerprint;
 	}
 
 	/// <summary>The raw JA4, JA4_r, whose b and c are the lists that <see cref="Ja4" /> hashes.</summary>
 	public static string Ja4Raw(ClientHello hello)
 	{
-		(string a, string b, string c) = Ja4Parts(hello);
-		return $"{a}_{b}_{c}";
+		return Ja4Parts(hello).Raw;
+	}
+
+	private readonly record struct Ja4Components(string A, string B, string C)
+	{
+		public string Fingerprint => $"{A}_{Truncated(B)}_{Truncated(C)}";
+
+		public string Raw => $"{A}_{B}_{C}";
 	}
 
 	/// <summary>Returns extension types in wire order.</summary>
 	public static List<ushort> ExtensionTypes(ClientHello hello)
 	{
-		return [.. hello.Extensions.Select(static extension => extension.Type)];
+		return hello.Extensions.ConvertAll(static extension => extension.Type);
+	}
+
+	private static IEnumerable<ushort> NonGreaseExtensions(ClientHello hello)
+	{
+		return hello.Extensions.Where(static extension => !Grease.IsReserved(extension.Type)).Select(static extension => extension.Type);
 	}
 
 	/// <summary>The order of the extensions as names, GREASE ones included as GREASE, for comparing orders across handshakes.</summary>
@@ -83,11 +100,13 @@ internal static class ClientHelloFingerprint
 			text.Append(CultureInfo.InvariantCulture, $"  {Name(extension.Type)} {Detail(extension, realEch)}\n");
 		}
 
+		string ja3 = Ja3String(hello);
+		Ja4Components ja4 = Ja4Parts(hello);
 		text.Append(CultureInfo.InvariantCulture, $"length {MessageLength(hello)}\n");
-		text.Append(CultureInfo.InvariantCulture, $"ja3 {Ja3String(hello)}\n");
-		text.Append(CultureInfo.InvariantCulture, $"ja3_hash {Ja3(hello)}\n");
-		text.Append(CultureInfo.InvariantCulture, $"ja4 {Ja4(hello)}\n");
-		text.Append(CultureInfo.InvariantCulture, $"ja4_r {Ja4Raw(hello)}\n");
+		text.Append($"ja3 {ja3}\n");
+		text.Append($"ja3_hash {Ja3Hash(ja3)}\n");
+		text.Append($"ja4 {ja4.Fingerprint}\n");
+		text.Append($"ja4_r {ja4.Raw}\n");
 		return text.ToString();
 	}
 
@@ -98,7 +117,7 @@ internal static class ClientHelloFingerprint
 	}
 
 	/// <summary>The name of an extension type: that of <see cref="ExtensionType" />, GREASE for a reserved value, or the number.</summary>
-	public static string Name(ushort type)
+	private static string Name(ushort type)
 	{
 		return Grease.IsReserved(type) ? "GREASE" : Enum.IsDefined((ExtensionType)type) ? ((ExtensionType)type).ToString() : type.ToString(CultureInfo.InvariantCulture);
 	}
@@ -113,18 +132,17 @@ internal static class ClientHelloFingerprint
 
 		return (ExtensionType)extension.Type switch
 		{
-			ExtensionType.SupportedVersions => List(ExtensionCodec.ParseUInt16List(data, 1)),
+			ExtensionType.SupportedVersions or ExtensionType.CompressCertificate => List(ExtensionCodec.ParseUInt16List(data, 1)),
 			ExtensionType.SupportedGroups or ExtensionType.SignatureAlgorithms or ExtensionType.SignatureAlgorithmsCert => List(ExtensionCodec.ParseUInt16List(data)),
-			ExtensionType.KeyShare => string.Join(" ", ExtensionCodec.ParseClientKeyShares(data.ToArray()).Select(static share => $"{List([share.Group])}:{share.KeyExchange.Length}")),
+			ExtensionType.KeyShare => string.Join(" ", ExtensionCodec.ParseClientKeyShares(extension.Data).Select(static share => $"{Field(share.Group)}:{share.KeyExchange.Length}")),
 			ExtensionType.ServerName => ExtensionCodec.ParseServerName(data) ?? "(none)",
 			ExtensionType.ApplicationLayerProtocolNegotiation => string.Join(" ", ExtensionCodec.ParseApplicationProtocols(data).Select(static protocol => Grease.IsReserved(protocol.Protocol.Span) ? "GREASE" : Encoding.ASCII.GetString(protocol.Protocol.Span))),
 			ExtensionType.RecordSizeLimit => ExtensionCodec.ParseUInt16(data).ToString(CultureInfo.InvariantCulture),
 			ExtensionType.PskKeyExchangeModes => string.Join(" ", ExtensionCodec.ParseByteList(data).Select(static mode => mode is 0 or 1 ? Convert.ToHexStringLower([mode]) : "GREASE")),
-			ExtensionType.CompressCertificate => List(ExtensionCodec.ParseUInt16List(data, 1)),
 			ExtensionType.EcPointFormats or ExtensionType.ClientCertificateType or ExtensionType.ServerCertificateType => string.Join(" ", ExtensionCodec.ParseByteList(data).Select(static value => Convert.ToHexStringLower([value]))),
 			ExtensionType.SessionTicket or ExtensionType.Cookie => $"{data.Length} bytes",
 			ExtensionType.ConnectionId => $"cid {data.Length - 1} bytes",
-			ExtensionType.Padding => data.IndexOfAnyExcept((byte)0) < 0 ? $"{data.Length} zero bytes" : $"{data.Length} bytes, not all zero",
+			ExtensionType.Padding => data.ContainsAnyExcept((byte)0) ? $"{data.Length} bytes, not all zero" : $"{data.Length} zero bytes",
 			ExtensionType.EncryptedClientHello => EncryptedClientHello(data, realEch),
 			ExtensionType.PreSharedKey => PreSharedKey(data),
 			_ => data.Length is 0 ? "empty" : Convert.ToHexStringLower(data)
@@ -149,10 +167,12 @@ internal static class ClientHelloFingerprint
 		return $"identities {string.Join(" ", identities.Select(static identity => identity.Identity.Length))}, binders {string.Join(" ", binders.Select(static binder => binder.Length))}";
 	}
 
-	private static (string A, string B, string C) Ja4Parts(ClientHello hello)
+	private static Ja4Components Ja4Parts(ClientHello hello)
 	{
-		List<ushort> suites = [.. hello.CipherSuites.Where(static suite => !Grease.IsReserved(suite))];
-		List<ushort> extensions = [.. ExtensionTypes(hello).Where(static type => !Grease.IsReserved(type))];
+		List<ushort> suites = hello.CipherSuites.FindAll(static suite => !Grease.IsReserved(suite));
+		List<ushort> extensions = [.. NonGreaseExtensions(hello)];
+		suites.Sort();
+		extensions.Sort();
 		ushort highest = hello.FindExtension(ExtensionType.SupportedVersions) is { } versions
 			? ExtensionCodec.ParseUInt16List(versions, 1).Where(static version => !Grease.IsReserved(version)).MaxBy(Rank)
 			: hello.LegacyVersion;
@@ -169,14 +189,14 @@ internal static class ClientHelloFingerprint
 		};
 		string sni = hello.FindExtension(ExtensionType.ServerName) is not null ? "d" : "i";
 		string a = string.Create(CultureInfo.InvariantCulture, $"{(hello.IsStream ? 't' : 'd')}{version}{sni}{Math.Min(suites.Count, 99):d2}{Math.Min(extensions.Count, 99):d2}{Alpn(hello)}");
-		string b = string.Join(",", suites.Order().Select(Hex));
-		string c = string.Join(",", extensions.Where(static type => type is not ((ushort)ExtensionType.ServerName or (ushort)ExtensionType.ApplicationLayerProtocolNegotiation)).Order().Select(Hex));
+		string b = string.Join(",", suites.Select(Hex));
+		string c = string.Join(",", extensions.Where(static type => type is not ((ushort)ExtensionType.ServerName or (ushort)ExtensionType.ApplicationLayerProtocolNegotiation)).Select(Hex));
 		if (hello.FindExtension(ExtensionType.SignatureAlgorithms) is { } schemes)
 		{
 			c += "_" + string.Join(",", ExtensionCodec.ParseUInt16List(schemes).Where(static scheme => !Grease.IsReserved(scheme)).Select(Hex));
 		}
 
-		return (a, b, c);
+		return new Ja4Components(a, b, c);
 	}
 
 	/// <summary>
@@ -184,7 +204,8 @@ internal static class ClientHelloFingerprint
 	/// </summary>
 	private static string Alpn(ClientHello hello)
 	{
-		if (hello.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) is not { } data || ExtensionCodec.ParseApplicationProtocols(data).Find(static protocol => !Grease.IsReserved(protocol.Protocol.Span)).Protocol.ToArray() is not { Length: > 0 } name)
+		if (hello.FindExtension(ExtensionType.ApplicationLayerProtocolNegotiation) is not { } data
+			|| ExtensionCodec.ParseApplicationProtocols(data).Find(static protocol => !Grease.IsReserved(protocol.Protocol.Span)).Protocol.Span is not { IsEmpty: false } name)
 		{
 			return "00";
 		}
@@ -208,12 +229,24 @@ internal static class ClientHelloFingerprint
 
 	private static string Truncated(string value)
 	{
-		return value.Length is 0 ? "000000000000" : Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(value))).Substring(0, 12);
+		if (value.Length is 0)
+		{
+			return "000000000000";
+		}
+
+		Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+		SHA256.HashData(Encoding.ASCII.GetBytes(value), hash);
+		return Convert.ToHexStringLower(hash.Slice(0, 6));
 	}
 
 	private static string List(IEnumerable<ushort> values)
 	{
-		return string.Join(" ", values.Select(static value => Grease.IsReserved(value) ? "GREASE" : Hex(value)));
+		return string.Join(" ", values.Select(Field));
+	}
+
+	private static string Field(ushort value)
+	{
+		return Grease.IsReserved(value) ? "GREASE" : Hex(value);
 	}
 
 	private static string Hex(ushort value)

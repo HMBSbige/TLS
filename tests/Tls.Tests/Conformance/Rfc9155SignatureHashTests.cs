@@ -74,7 +74,7 @@ public class Rfc9155SignatureHashTests : ProtocolTestBase
 	[Test]
 	[Covers("9155-4-1")]
 	[MatrixDataSource]
-	public async Task ServerOfferedMd5AndSha1First_SignsTheServerKeyExchangeWithoutThem([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool rsa, [Matrix(false, true)] bool sha256Offered)
+	public async Task ServerOfferedMd5AndSha1First_SignsTheServerKeyExchangeWithoutThem([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rsa, [Matrix] bool sha256Offered)
 	{
 		X509Certificate2 certificate = rsa ? _rsaCertificate : Cert;
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
@@ -98,14 +98,15 @@ public class Rfc9155SignatureHashTests : ProtocolTestBase
 		TlsAlertDescription? alert = Refusal(peers, peers.Server);
 
 		// 9155-4-1: "Servers MUST NOT include MD5 and SHA-1 in ServerKeyExchange messages": the server signs with SHA-256, and with only MD5 and SHA-1 to choose from, it signs nothing and ends the handshake.
-		await Assert.That(string.Join(",", signed.Select(static scheme => $"{scheme:X4}"))).IsEqualTo(sha256Offered ? (rsa ? "0401" : "0403") : "");
+		ushort[] expected = sha256Offered ? [rsa ? (ushort)0x0401 : (ushort)0x0403] : [];
+		await Assert.That(signed).IsSequenceEqualTo(expected);
 		await Assert.That(alert is null).IsEqualTo(sha256Offered);
 	}
 
 	[Test]
 	[Covers("9155-5-1")]
 	[MatrixDataSource]
-	public async Task ClientAskedForMd5AndSha1First_SignsTheCertificateVerifyWithoutThem([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix(false, true)] bool rsa, [Matrix(false, true)] bool sha256Listed)
+	public async Task ClientAskedForMd5AndSha1First_SignsTheCertificateVerifyWithoutThem([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rsa, [Matrix] bool sha256Listed)
 	{
 		X509Certificate2 certificate = rsa ? _rsaCertificate : Cert;
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(certificate, required: false);
@@ -133,7 +134,8 @@ public class Rfc9155SignatureHashTests : ProtocolTestBase
 		peers.Handshake();
 
 		// 9155-5-1: "Clients MUST NOT include MD5 and SHA-1 in CertificateVerify messages": the client signs with SHA-256, and with only MD5 and SHA-1 to choose from, it sends an empty Certificate and no CertificateVerify (RFC 5246, Section 7.4.6).
-		await Assert.That(string.Join(",", signed.Select(static scheme => $"{scheme:X4}"))).IsEqualTo(sha256Listed ? (rsa ? "0401" : "0403") : "");
+		ushort[] expected = sha256Listed ? [rsa ? (ushort)0x0401 : (ushort)0x0403] : [];
+		await Assert.That(signed).IsSequenceEqualTo(expected);
 		await Assert.That(certificates.Single()).IsEqualTo(sha256Listed ? 1 : 0);
 		await Assert.That(peers.Server.GetRemoteCertificate() is not null).IsEqualTo(sha256Listed);
 	}
