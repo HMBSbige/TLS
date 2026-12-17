@@ -54,7 +54,7 @@ internal abstract class HandshakeResolver
 				engine.RejectCertificateHandshake();
 				return true;
 			case TlsEngineStatus.NeedsConfiguration when (SelectConfiguration is { } select ? select(engine) : SelectedConfiguration) is { } selected:
-				engine.SetConfiguration(selected);
+				engine.Core.SetConfiguration(selected);
 				return true;
 			case TlsEngineStatus.NeedsConfiguration:
 				engine.RejectConfiguration();

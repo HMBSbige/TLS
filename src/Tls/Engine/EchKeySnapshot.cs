@@ -14,10 +14,10 @@ namespace Tls.Engine;
 internal sealed class EchKeySnapshot
 {
 	/// <summary>No keys: the server offers no ECH.</summary>
-	public static readonly EchKeySnapshot Empty = new([], [], false);
+	public static readonly EchKeySnapshot Empty = new([], []);
 
 	/// <summary>A disposed ring: handshakes fail rather than go on without ECH.</summary>
-	public static readonly EchKeySnapshot Disposed = new([], [], true);
+	public static readonly EchKeySnapshot Disposed = new([], [], disposed: true);
 
 	/// <summary>
 	/// The most that EncryptedExtensions carries besides encrypted_client_hello, each extension at its longest with its header: ALPN with one 255-byte name (RFC 7301, Section 3.1), supported_groups with every <see cref="TlsKeyExchangeGroup" />, both certificate type answers, record_size_limit, max_fragment_length, an empty server_name, and use_srtp with one profile and no MKI (RFC 5764, Section 4.1.3).

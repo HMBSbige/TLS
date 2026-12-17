@@ -225,7 +225,7 @@ public class StreamRecordBufferTests : DtlsTestBase
 		CheckingPool pool = new();
 		peers.Server.Core.RecordPool = pool;
 		byte[] data = RandomNumberGenerator.GetBytes(TlsEngine.MaxPlaintextRecordSize);
-		byte[] record = peers.Write(peers.Client, data);
+		byte[] record = peers.Client.WriteRecord(data);
 		byte[] destination = new byte[destinationLength];
 
 		TlsEngineStatus status = peers.Server.Read(record, destination, out int consumed, out int written);

@@ -14,9 +14,6 @@ internal sealed partial class EngineCore
 
 	public bool CanUpdatePeerAddress { get; private set; }
 
-	/// <summary>The connection ID that received records carry; the framer parses records by its length.</summary>
-	private ReadOnlySpan<byte> ReceiveConnectionId => _connectionIds.Receive;
-
 	/// <summary>Tests: the peer's unused spare connection IDs.</summary>
 	internal int SparePeerConnectionIdCount => _connectionIds.SpareCount;
 

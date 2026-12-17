@@ -27,8 +27,8 @@ public class Rfc9146ConnectionIdRefusalTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] toServer = SessionPump.Write(client, "ping"u8);
-			byte[] toClient = SessionPump.Write(server, "pong"u8);
+			byte[] toServer = client.WriteRecord("ping"u8);
+			byte[] toClient = server.WriteRecord("pong"u8);
 
 			// 9146-8-1 and 9146-8-2 allow deployments concerned about multihoming to refuse CIDs for DTLS 1.2 or entirely.
 			// The client omits connection_id and its dependent rrc extension whenever negotiation could select a refused version.
@@ -56,7 +56,7 @@ public class Rfc9146ConnectionIdRefusalTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] toServer = SessionPump.Write(client, "ping"u8);
+			byte[] toServer = client.WriteRecord("ping"u8);
 
 			// 9146-8-1 and 9146-8-2: the client offers connection_id, and a server that refuses it under the version it picked does not answer, so neither side writes a connection ID.
 			await Assert.That(hello.FindExtension(ExtensionType.ConnectionId) is not null).IsTrue();

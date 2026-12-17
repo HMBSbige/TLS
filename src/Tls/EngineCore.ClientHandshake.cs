@@ -53,7 +53,7 @@ internal sealed partial class EngineCore
 
 		//= 9846-4.2.2-12
 		private byte[] _legacySessionId = [];
-		private List<OfferedPsk> _offeredPsks = [];
+		private readonly List<OfferedPsk> _offeredPsks = [];
 
 		/// <summary>Whether the 1.2 ServerHello promised a NewSessionTicket (RFC 5077, Section 3.2).</summary>
 		private bool _ticketPromised;
@@ -177,12 +177,6 @@ internal sealed partial class EngineCore
 		/// <summary>Ticket-keeping clients offer session_ticket for certificate and PSK sessions alike; resumption saves a round trip (RFC 7925, Section 7).</summary>
 		//= 5077-3.2-1 5077-3.2-2
 		private bool OffersSessionTicket => Settings.ClientTickets is not null;
-
-		/// <summary>
-		/// Whether the only PSK mode is psk_ke rather than psk_dhe_ke (RFC 9846, Section 4.3.9).
-		/// The external PSK then goes without forward secrecy, and no tickets are kept, as they resume with psk_dhe_ke alone.
-		/// </summary>
-		private bool OffersPskKe => Settings.PskWithoutForwardSecrecy;
 
 		private sealed record OfferedPsk(byte[] Identity, byte[] Key, HashKind Hash, ClientTicket? Ticket, PskKind Kind);
 
@@ -357,7 +351,9 @@ internal sealed partial class EngineCore
 		private (List<ushort> Suites, List<Extension> Extensions) BuildHelloContents(HelloKind kind, byte[]? cookie13, byte[]? echExtension)
 		{
 			bool offered12 = _offered12 && kind is not HelloKind.Inner;
-			List<ushort> suites = GreaseOf(TlsGreaseFields.CipherSuites)?.CipherSuite is { } greaseSuite ? [greaseSuite] : [];
+			List<ushort> suites = GreaseOf(TlsGreaseFields.CipherSuites)?.CipherSuite is { } greaseSuite
+				? [with(capacity: Settings.CipherSuites.Length + 1), greaseSuite]
+				: new(Settings.CipherSuites.Length);
 			foreach (CipherSuiteInfo suite in Settings.CipherSuites)
 			{
 				if ((offered12 && IsUsableClientSuite(suite, Versions.V12)) || (Offered13 && IsUsableClientSuite(suite, Versions.V13)))
@@ -488,7 +484,7 @@ internal sealed partial class EngineCore
 
 			if (_offersPskModes)
 			{
-				byte mode = OffersPskKe ? ExtensionCodec.PskKeyExchange : ExtensionCodec.PskDheKeyExchange;
+				byte mode = Settings.PskWithoutForwardSecrecy ? ExtensionCodec.PskKeyExchange : ExtensionCodec.PskDheKeyExchange;
 				extensions.Add(new Extension(ExtensionType.PskKeyExchangeModes, ExtensionCodec.WriteByteList(GreaseOf(TlsGreaseFields.PskKeyExchangeModes) is { } modeGrease ? [modeGrease.PskKeyExchangeMode, mode] : [mode])));
 			}
 
@@ -531,7 +527,7 @@ internal sealed partial class EngineCore
 				return;
 			}
 
-			int padding = extensions.Count is not 0 && extensions[^1].Type is (ushort)ExtensionType.Padding ? 1 : 0;
+			int padding = extensions is [.., { Type: (ushort)ExtensionType.Padding }] ? 1 : 0;
 			int first = extensions.Count > padding && Grease.IsReserved(extensions[0].Type) ? 1 : 0;
 			int last = extensions.Count > first + padding && Grease.IsReserved(extensions[^(1 + padding)].Type) ? 1 + padding : padding;
 			bool paddingRanked = padding is 1 && ranks.ContainsKey((ushort)ExtensionType.Padding);
@@ -1051,7 +1047,7 @@ internal sealed partial class EngineCore
 		private void SendClientFlightOrRequestCertificate(Action send)
 		{
 			// RFC 9849, Section 6.1.7: after a rejected ECH the client sends no certificate, so it has none to ask for.
-			if (CertificateRequest is not null && _context.LocalCertificateType is TlsCertificateType.X509 && _applicationIdentity is null && !Settings.HasCertificate && !EchRejected)
+			if (CertificateRequest is not null && _clientCertificateType is TlsCertificateType.X509 && _applicationIdentity is null && !Settings.HasCertificate && !EchRejected)
 			{
 				_session.Suspend(TlsEngineStatus.CertificateRequested, send);
 				return;
@@ -1077,7 +1073,7 @@ internal sealed partial class EngineCore
 		//= 5246-7.4.4-1 5246-7.4.4-2 5246-7.4.4-3 5246-7.4.4-4 5246-7.4.6-8 5246-7.4.6-9 5246-7.4.6-10 5246-7.4.8-2 8422-3-1 8422-3.1-1
 		//= 8422-5.6-1 8701-4.2-2 8701-4.2-3 9155-5-1 9846-4.3.4-1 9846-4.5.1-3 9846-4.5.1.2-2 9846-4.5.1.2-5 9846-4.5.1.2-13 9846-4.5.2-5
 		//= 9847-D9 9849-6.1.7-3 9963-3-5 10015-2-5
-		private ClientCredential? SelectClientCredential(CertificateRequestMessage request)
+		private SigningCredential? SelectClientCredential(CertificateRequestMessage request)
 		{
 			// RFC 9849, Section 6.1.7: a server that rejected ECH gets an empty Certificate.
 			if (EchRejected)
@@ -1085,27 +1081,25 @@ internal sealed partial class EngineCore
 				return null;
 			}
 
-			if (_context.LocalCertificateType is TlsCertificateType.RawPublicKey)
+			if (_clientCertificateType is TlsCertificateType.RawPublicKey)
 			{
 				return SelectRawPublicKey(request);
 			}
 
 			bool dtls13 = _session._protocol is Versions.V13;
 			List<ushort> certificateSchemes = request.CertificateSignatureSchemes ?? request.SignatureSchemes;
-			ClientCredential? fallback = null;
-			foreach (LocalIdentity identity in _applicationIdentity is { } chosen ? [chosen] : Settings.Identities)
+			SigningCredential? fallback = null;
+			ReadOnlySpan<LocalIdentity> identities = _applicationIdentity is { } chosen ? [chosen] : Settings.Identities;
+			foreach (LocalIdentity identity in identities)
 			{
-				// RFC 8998, Section 3.3.2: with an SM cipher suite the certificate must be signed by its CA with SM2 and SM3.
-				if (!FitsCertificateTypes(request, identity.Key)
-					|| (_context.Suite.IsShangMi && !identity.FitsShangMi)
-					|| (!dtls13 && !identity.IsChainSignedWith(request.SignatureSchemes, Versions.V12))
+				if ((!dtls13 && !identity.IsChainSignedWith(request.SignatureSchemes, Versions.V12))
 					|| (_applicationIdentity is null && (request.CertificateAuthorities.Count is not 0 || identity.RequiresAcceptableIssuer) && !identity.IsIssuedByAnyOf(request.CertificateAuthorities))
-					|| SelectScheme(request, identity.Key) is not { } scheme)
+					|| SelectScheme(request, identity) is not { } scheme)
 				{
 					continue;
 				}
 
-				ClientCredential credential = new(identity.Key, identity.Chain, scheme, identity, null);
+				SigningCredential credential = new(identity, scheme);
 				if (!dtls13 || identity.IsChainSignedWith(certificateSchemes, Versions.V13))
 				{
 					return credential;
@@ -1121,18 +1115,20 @@ internal sealed partial class EngineCore
 		//= 9963-3-5
 		private bool LegacyRsaPkcs1Allowed => _session._protocol is Versions.V13 && Settings.AllowLegacyRsaPkcs1ClientSignatures;
 
-		/// <summary>The scheme for <paramref name="key" /> to answer a CertificateRequest with, or null when it makes none the server lists.</summary>
+		/// <summary>The scheme for <paramref name="credential" /> to answer a CertificateRequest with, or null if none fits.</summary>
 		/// <remarks>
 		/// When allowed, a 1.3 RSA key that reports it cannot make RSASSA-PSS takes the first listed legacy code point, in the order of <see cref="SignatureSchemes.Legacy" /> (RFC 9963, Section 3).
 		/// A key that claims RSASSA-PSS falls back only if signing then fails (<see cref="SignCertificateVerify" />).
 		/// In 1.2 such a key fits only rsa_pkcs1_*, which <see cref="SignatureSchemes.Select" /> handles.
 		/// </remarks>
 		//= 9846-4.5.1.2-2 9963-3-5 9963-3-6
-		private SignatureScheme? SelectScheme(CertificateRequestMessage request, CertificateKey key)
+		private SignatureScheme? SelectScheme(CertificateRequestMessage request, LocalCredential credential)
 		{
-			// RFC 8998, Section 3.3.4: SM suites require sm2sig_sm3, which only an SM2 key makes.
+			CertificateKey key = credential.Key;
+			// TLS 1.2 uses ecdsa_sign for both ECDSA and EdDSA (RFC 8422, Section 3).
 			//= 8998-3.3.2-3 8998-3.3.4-1
-			if (_context.Suite.IsShangMi && key.Type is not CertificateKeyType.Sm2)
+			if (request.CertificateTypes?.Contains(key.IsRsa ? CertificateRequestMessage.RsaSign : CertificateRequestMessage.EcdsaSign) is false
+				|| (_context.Suite.IsShangMi && !credential.FitsShangMi))
 			{
 				return null;
 			}
@@ -1147,22 +1143,16 @@ internal sealed partial class EngineCore
 		/// RFC 9963 discourages the fallback for keys that support RSASSA-PSS, but probing a key may prompt the user, so the key tells by failing (<see cref="HandshakeContext.Sign" />).
 		/// </remarks>
 		//= 5246-7.4.8-2 9963-3-5 9963-3-6
-		private SignedData SignCertificateVerify(ClientCredential credential, CertificateRequestMessage request, ReadOnlySpan<byte> content)
+		private SignedData SignCertificateVerify(SigningCredential signing, CertificateRequestMessage request, ReadOnlySpan<byte> content)
 		{
-			SignatureScheme? fallback = _session._protocol is Versions.V12 || LegacyRsaPkcs1Allowed ? SignatureSchemes.SelectRsaPkcs1(request.SignatureSchemes, credential.Key, _session._protocol) : null;
-			return HandshakeContext.Sign(credential.Key, credential.Scheme, fallback, content);
+			CertificateKey key = signing.Credential.Key;
+			SignatureScheme? fallback = _session._protocol is Versions.V12 || LegacyRsaPkcs1Allowed ? SignatureSchemes.SelectRsaPkcs1(request.SignatureSchemes, key, _session._protocol) : null;
+			return HandshakeContext.Sign(key, signing.Scheme, fallback, content);
 		}
 
-		private void UseCredential(ClientCredential? credential)
+		private void UseCredential(LocalCredential credential)
 		{
-			if (credential is not { } used)
-			{
-				return;
-			}
-
-			_context.LocalCertificateSent = true;
-			_context.UsedIdentity = used.Identity;
-			_context.UsedRawPublicKey = used.RawPublicKey;
+			_context.SentCredential = credential;
 			_session.ConnectionInfoVersion++;
 		}
 

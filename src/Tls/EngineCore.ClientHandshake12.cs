@@ -49,7 +49,7 @@ internal sealed partial class EngineCore
 			{
 				// The last flight of an abbreviated handshake is resent only when the server repeats its own (RFC 6347, Section 4.2.4).
 				OutgoingFlight flight = new(FlightCategory.Handshake) { ArmsTimer = false };
-				flight.AddChangeCipherSpec(0);
+				flight.AddChangeCipherSpec();
 				_session.AddMessage(flight, HandshakeType.Finished, _context.VerifyData12(client: true), 1);
 				_session.SendFlight(flight);
 			}
@@ -330,12 +330,16 @@ internal sealed partial class EngineCore
 			// The server's Finished answers this flight; a NewSessionTicket ahead of it does not, so the timer keeps running.
 			//= 6347-4.2.4-C1
 			OutgoingFlight flight = new(FlightCategory.Handshake) { AnsweredBy = HandshakeType.Finished };
-			ClientCredential? signing = null;
+			SigningCredential? signing = null;
 			if (CertificateRequest is { } request)
 			{
 				signing = SelectClientCredential(request);
-				_session.AddMessage(flight, HandshakeType.Certificate, EncodeCertificate12(signing), 0);
-				UseCredential(signing);
+				// Declining either type sends an empty 24-bit vector, even though RFC 7250, Section 3 only defines nonempty keys.
+				_session.AddMessage(flight, HandshakeType.Certificate, signing?.Credential.Encode12() ?? BufferWriter.EncodeVector([], 3), 0);
+				if (signing is { } sent)
+				{
+					UseCredential(sent.Credential);
+				}
 			}
 
 			if (suite.KeyExchange is KeyExchangeKind.Psk)
@@ -362,7 +366,7 @@ internal sealed partial class EngineCore
 				_session.AddMessage(flight, HandshakeType.CertificateVerify, SignCertificateVerify(chosen, CertificateRequest ?? throw new InvalidOperationException(), _context.Transcript.GetBytes(Versions.V12)).Encode(), 0);
 			}
 
-			flight.AddChangeCipherSpec(0);
+			flight.AddChangeCipherSpec();
 			_session.AddMessage(flight, HandshakeType.Finished, _context.VerifyData12(client: true), 1);
 			_session.SendFlight(flight);
 			_state = ClientState.Wait12Finished;

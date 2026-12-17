@@ -14,26 +14,22 @@ namespace Tls.Engine;
 /// <paramref name="chainSignatures13" /> holds the same as TLS 1.3 schemes; ECDSA schemes also name the issuer's curve.
 /// </remarks>
 internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, ushort[][] chainSignatures12, ushort[][] chainSignatures13, bool endsSelfSigned, CertificateKey key, bool requiresAcceptableIssuer)
+	: LocalCredential(key, chain)
 {
 	/// <summary>The chain, leaf first.</summary>
 	public Certificate[] Certificates { get; } = certificates;
 
 	public Certificate Certificate => Certificates[0];
 
-	/// <summary>The DER certificates to send, leaf first.</summary>
-	public byte[][] Chain { get; } = chain;
-
 	/// <summary>Whether the last certificate is self-signed, so it begins the certification path.</summary>
 	public bool EndsSelfSigned { get; } = endsSelfSigned;
-
-	public CertificateKey Key { get; } = key;
 
 	/// <summary>Whether the identity goes only to a peer whose certificate_authorities names an issuer of its chain.</summary>
 	public bool RequiresAcceptableIssuer { get; } = requiresAcceptableIssuer;
 
 	/// <summary>Whether the identity fits the RFC 8998 cipher suites: an SM2 key on a certificate signed with sm2sig_sm3 (RFC 8998, Section 3.3.3).</summary>
 	//= 8998-3.3.3-2
-	public bool FitsShangMi { get; } = key.Type is CertificateKeyType.Sm2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [(ushort)SignatureScheme.Sm2SigSm3];
+	public override bool FitsShangMi { get; } = key.Type is CertificateKeyType.Sm2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [(ushort)SignatureScheme.Sm2SigSm3];
 
 	/// <summary>What a server sends beside the leaf, replaced whole under <see cref="UpdateLock" />, so that a handshake reads an OCSP response and a SignedCertificateTimestampList that were checked together.</summary>
 	public IdentityAttachments Attachments
@@ -52,19 +48,19 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	//= 5246-7.4.2-2 5246-7.4.2-3 5246-7.4.2-4 5246-7.4.2-5 5246-7.4.2-7 5246-7.4.2-8 5246-7.4.2-9 5246-7.4.2-10 5246-7.4.2-11 5246-7.4.2-15
 	//= 5246-7.4.6-4 5246-7.4.6-5 5246-7.4.6-6 5246-7.4.6-7 7925-4.4.4-4 7925-4.4.4-5 8422-2.2-1 8998-3.3.3-3 9325-4.2-4 9846-4.5.1-9 9846-4.5.1-10
 	//= 9846-4.5.1-11 9846-4.5.1-16 9846-4.5.1.2-1 9846-4.5.1.2-3 9846-4.5.1.2-4 9846-C.3-1 10015-2-5
-	public static LocalIdentity Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer, string chainParamName, string keyParamName)
+	public static LocalIdentity Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer)
 	{
-		ArgumentNullException.ThrowIfNull(chain, chainParamName);
-		ArgumentNullException.ThrowIfNull(privateKey, keyParamName);
+		ArgumentNullException.ThrowIfNull(chain);
+		ArgumentNullException.ThrowIfNull(privateKey);
 		if (chain.Count is 0)
 		{
-			throw new ArgumentException("The chain needs the leaf certificate.", chainParamName);
+			throw new ArgumentException("The chain needs the leaf certificate.", nameof(chain));
 		}
 
 		Certificate[] certificates = new Certificate[chain.Count];
 		for (int i = 0; i < certificates.Length; ++i)
 		{
-			certificates[i] = chain[i] ?? throw new ArgumentException("The chain holds null.", chainParamName);
+			certificates[i] = chain[i] ?? throw new ArgumentException("The chain holds null.", nameof(chain));
 		}
 
 		// The supplied chain is sent leaf first, with each issuer following its subject (required by RFC 5246, Section 7.4.2 and recommended by RFC 9846, Section 4.5.1).
@@ -73,7 +69,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 		{
 			if (!certificates[i - 1].Issuer.Span.SequenceEqual(certificates[i].Subject.Span))
 			{
-				throw new ArgumentException($"The certificate at index {i} of the chain is not the issuer of the one before it; the chain goes leaf first, each certificate followed by its issuer (RFC 5246, Section 7.4.2).", chainParamName);
+				throw new ArgumentException($"The certificate at index {i} of the chain is not the issuer of the one before it; the chain goes leaf first, each certificate followed by its issuer (RFC 5246, Section 7.4.2).", nameof(chain));
 			}
 		}
 
@@ -83,36 +79,17 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 			throw new NotSupportedException($"The certificate is X.509 version {leaf.Version}; RFC 9846, Section 4.5.1.2 and RFC 5246, Sections 7.4.2 and 7.4.6 require version 3.");
 		}
 
-		CertificateKeyType type = CertificateKey.GetKeyType(leaf.PublicKeyInfo) ?? throw new NotSupportedException("The certificate key must be ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, or RSA.");
-		if (!CertificateKey.AllowsSigning(leaf.KeyUsage))
-		{
-			throw new NotSupportedException("The certificate's key usage extension leaves out digitalSignature; RFC 9846, Section 4.5.1.2 and RFC 5246, Sections 7.4.2 and 7.4.6 require it for the handshake signatures.");
-		}
-
-		if (!privateKey.HasPrivateKey)
-		{
-			throw new ArgumentException("The certificate context needs the private key of the certificate.", keyParamName);
-		}
-
-		if (!CertificateKey.HasSubjectPublicKeyInfo(privateKey, leaf.PublicKeyInfo.Encoded.Span))
-		{
-			// .NET RSA keys export rsaEncryption, so they never match an id-RSASSA-PSS certificate.
-			throw new ArgumentException(type is CertificateKeyType.RsaPss
-				? "The private key does not belong to the certificate: their SubjectPublicKeyInfo differ. The key of an id-RSASSA-PSS certificate must export the certificate's AlgorithmIdentifier, as CryptoBase's RsaKey does once imported from the PKCS #8 of such a key; one that exports rsaEncryption does not belong to it."
-				: "The private key does not belong to the certificate: their SubjectPublicKeyInfo differ.", keyParamName);
-		}
-
 		byte[][] encoded = Array.ConvertAll(certificates, static certificate => certificate.Encoded.ToArray());
 		// An oversized chain would fail every handshake, so it is refused here.
 		long longest = CertificateMessage.GetLongestLength(encoded);
 		if (longest > BufferWriter.MaxUInt24)
 		{
-			throw new ArgumentException($"The chain goes in a Certificate of up to {longest} bytes, more than the {BufferWriter.MaxUInt24} bytes that a handshake message holds (RFC 9846, Section 4).", chainParamName);
+			throw new ArgumentException($"The chain goes in a Certificate of up to {longest} bytes, more than the {BufferWriter.MaxUInt24} bytes that a handshake message holds (RFC 9846, Section 4).", nameof(chain));
 		}
 
 		bool endsSelfSigned = CertificateSignatures.IsSelfSigned(certificates[^1]);
 		(ushort[][] chainSignatures12, ushort[][] chainSignatures13) = GetChainSignatures(certificates, endsSelfSigned);
-		CertificateKey key = CertificateKey.FromLocalKey(privateKey, keyParamName, "The certificate's");
+		CertificateKey key = CertificateKey.FromLocalCertificate(leaf, privateKey);
 		return new LocalIdentity(certificates, encoded, chainSignatures12, chainSignatures13, endsSelfSigned, key, requireAcceptableIssuer);
 	}
 
@@ -162,11 +139,6 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 		}
 
 		return false;
-	}
-
-	public bool MatchesRequestedIssuers(IReadOnlyList<ReadOnlyMemory<byte>>? authorities)
-	{
-		return !RequiresAcceptableIssuer || (authorities is not null && IsIssuedByAnyOf(authorities));
 	}
 
 	private bool IsIssuedBy(ReadOnlySpan<byte> authority)

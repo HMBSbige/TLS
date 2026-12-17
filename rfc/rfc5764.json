@@ -643,7 +643,7 @@
 			],
 			"quote": "When the \"use_srtp\" extension is in effect, implementations must not place more than one application data \"record\" per datagram.",
 			"applies": "both",
-			"note": "`DtlsTransport.SendAsync` sends each application data record in its own datagram, and `DtlsEngine.Write` writes one record."
+			"note": "`DtlsTransport.SendAsync` sends each application data record in its own datagram, and `TlsEngineBase.Write` writes one record."
 		}
 	]
 }

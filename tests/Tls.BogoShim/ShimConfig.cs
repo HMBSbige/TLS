@@ -2,6 +2,7 @@ using CryptoBase.Abstractions.Signatures;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Text;
+using Tls.Crypto;
 
 namespace Tls.BogoShim;
 
@@ -426,20 +427,7 @@ internal sealed class ShimConfig
 	/// The library's default suites less the (D)TLS 1.2 PSK suites, in its default order: BoringSSL's PSK credentials serve (D)TLS 1.3 alone, while the library would use the PSK with the (D)TLS 1.2 PSK suites too.
 	/// </summary>
 	private static readonly List<TlsCipherSuite> DefaultSuitesWithoutDtls12Psk =
-	[
-		TlsCipherSuite.TLS_AES_128_GCM_SHA256,
-		TlsCipherSuite.TLS_AES_256_GCM_SHA384,
-		TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256,
-		TlsCipherSuite.TLS_AES_128_CCM_SHA256,
-		TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-		TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-		TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-		TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CCM,
-		TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CCM,
-		TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-		TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-		TlsCipherSuite.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
-	];
+		[.. CipherSuiteInfo.All.Where(static suite => suite.IsDefault && !suite.UsesPsk).Select(static suite => suite.Id)];
 
 	/// <summary>The credentials of a kind, in their order, each with its index among all the credentials, as test_config.cc reports it.</summary>
 	private List<(CredentialConfig Credential, int Index)> CredentialsOf(CredentialKind kind)

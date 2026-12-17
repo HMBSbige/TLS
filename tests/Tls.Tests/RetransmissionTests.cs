@@ -306,8 +306,8 @@ public class RetransmissionTests : DtlsTestBase
 		using DtlsEngine server = new(serverContext, options);
 		(DtlsEngine waiting, DtlsEngine writer, _) = WithheldFinished(client, server, protocol);
 		TimeSpan timer = waiting.GetNextTimeout() ?? throw new InvalidOperationException("No timer.");
-		byte[] early = SessionPump.Write(writer, "early"u8);
-		byte[] forged = early.ToArray();
+		byte[] early = writer.WriteRecord("early"u8);
+		byte[] forged = [.. early];
 		forged[^1] ^= 1;
 		SessionPump.Receive(waiting, [forged]);
 		bool answeredForgery = waiting.HasPendingOutput;
@@ -318,7 +318,7 @@ public class RetransmissionTests : DtlsTestBase
 		time.Advance(shortened);
 		waiting.HandleTimeout();
 		List<byte[]> resent = SessionPump.Drain(waiting);
-		SessionPump.Receive(waiting, [SessionPump.Write(writer, "again"u8)]);
+		SessionPump.Receive(waiting, [writer.WriteRecord("again"u8)]);
 		bool answeredAgain = waiting.HasPendingOutput;
 		// The repeated flight draws the lost one again, as a flight repeated on a timer does (RFC 9147, Section 5.8.1, item 3).
 		SessionPump.Receive(writer, resent);
@@ -358,7 +358,7 @@ public class RetransmissionTests : DtlsTestBase
 		(DtlsEngine waiting, DtlsEngine writer, List<byte[]> finished) = WithheldFinished(client, server, protocol);
 		CapturingLoggerProvider waitingLog = protocol is DtlsProtocols.Dtls13 ? serverLog : clientLog;
 		TimeSpan timer = waiting.GetNextTimeout() ?? throw new InvalidOperationException("No timer.");
-		SessionPump.Receive(waiting, [SessionPump.Write(writer, "early"u8)]);
+		SessionPump.Receive(waiting, [writer.WriteRecord("early"u8)]);
 		TimeSpan shortened = waiting.GetNextTimeout() ?? throw new InvalidOperationException("No timer.");
 
 		// The application data only overtook the Finished, which arrives before the shortened timer fires; the time then passes the deadline that the application data set.
@@ -749,7 +749,7 @@ public class RetransmissionTests : DtlsTestBase
 		List<byte[]> renumbered = [];
 		foreach (byte[] datagram in flight)
 		{
-			byte[] copy = datagram.ToArray();
+			byte[] copy = [.. datagram];
 			for (int record = 0; record < copy.Length; record += RecordProtection.Dtls12HeaderSize + BinaryPrimitives.ReadUInt16BigEndian(copy.AsSpan(record + 11)))
 			{
 				Span<byte> number = copy.AsSpan(record + 3, 8);

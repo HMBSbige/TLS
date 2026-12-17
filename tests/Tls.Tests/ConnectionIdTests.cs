@@ -23,8 +23,8 @@ public class ConnectionIdTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { ConnectionId = ServerId });
 		new SessionPump(client, server).Handshake();
 
-		byte[] toServer = SessionPump.Write(client, "ping"u8);
-		byte[] toClient = SessionPump.Write(server, "pong"u8);
+		byte[] toServer = client.WriteRecord("ping"u8);
+		byte[] toClient = server.WriteRecord("pong"u8);
 
 		await Assert.That(Convert.ToHexString(client.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(ServerId));
 		await Assert.That(Convert.ToHexString(server.PeerConnectionId.Span)).IsEqualTo(Convert.ToHexString(ClientId));
@@ -47,8 +47,8 @@ public class ConnectionIdTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { ConnectionId = ServerId });
 		new SessionPump(client, server).Handshake();
 
-		byte[] toServer = SessionPump.Write(client, "ping"u8);
-		byte[] toClient = SessionPump.Write(server, "pong"u8);
+		byte[] toServer = client.WriteRecord("ping"u8);
+		byte[] toClient = server.WriteRecord("pong"u8);
 
 		await Assert.That(DtlsEngine.TryGetConnectionId(toServer, ServerId.Length, out _)).IsTrue();
 		await Assert.That(DtlsEngine.TryGetConnectionId(toClient, ServerId.Length, out _)).IsFalse();
@@ -68,7 +68,7 @@ public class ConnectionIdTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine();
 		new SessionPump(client, server).Handshake();
 
-		byte[] toServer = SessionPump.Write(client, "ping"u8);
+		byte[] toServer = client.WriteRecord("ping"u8);
 
 		await Assert.That(DtlsEngine.TryGetConnectionId(toServer, 8, out _)).IsFalse();
 		await Assert.That(client.PeerConnectionId.IsEmpty).IsTrue();
@@ -161,8 +161,8 @@ public class ConnectionIdTests : DtlsTestBase
 		using DtlsEngine client = ClientEngine(protocol);
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { ConnectionId = ServerId });
 		new SessionPump(client, server).Handshake();
-		byte[] first = SessionPump.Write(client, "one"u8);
-		byte[] second = SessionPump.Write(client, "two"u8);
+		byte[] first = client.WriteRecord("one"u8);
+		byte[] second = client.WriteRecord("two"u8);
 
 		SessionPump.Read(server, second);
 		bool afterNewest = server.CanUpdatePeerAddress;
@@ -208,7 +208,7 @@ public class ConnectionIdTests : DtlsTestBase
 
 		await Assert.That(client.Core.IsFaulted).IsFalse();
 		await Assert.That(client.Core.SparePeerConnectionIdCount).IsEqualTo(sparesBefore);
-		await Assert.That(SessionPump.Read(server, SessionPump.Write(client, "data"u8)).AsSpan().SequenceEqual("data"u8)).IsTrue();
+		await Assert.That(SessionPump.Read(server, client.WriteRecord("data"u8)).AsSpan().SequenceEqual("data"u8)).IsTrue();
 	}
 
 	[Test]

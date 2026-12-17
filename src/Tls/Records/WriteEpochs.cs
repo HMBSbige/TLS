@@ -97,12 +97,6 @@ internal sealed class WriteEpochs(bool stream = false) : IDisposable
 		return epoch is not 0 && _keys[epoch] is { Protocol: Versions.V13, IsStream: true };
 	}
 
-	/// <summary>The length of the record <see cref="Write" /> writes in an epoch that <see cref="CanPad" />.</summary>
-	public int GetPaddedRecordLength(ulong epoch, int payloadLength, int padding)
-	{
-		return _keys[epoch].GetRecordLength13(payloadLength, padding);
-	}
-
 	/// <summary>Writes one record and returns its length; the destination must hold <see cref="GetOverhead" />, the payload and the padding.</summary>
 	/// <remarks>
 	/// <paramref name="padding" /> counts zeros after the content type; only in an epoch that <see cref="CanPad" /> or <see cref="CanPadStream" />.

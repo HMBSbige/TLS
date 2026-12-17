@@ -37,7 +37,7 @@ public class LocalEcdsaKeyTests
 		CertificateKey key;
 		if (rawPublicKey)
 		{
-			key = CertificateKey.FromLocalKey(privateKey, "key", "The raw public key's");
+			key = CertificateKey.FromLocalRawKey(privateKey, nameof(privateKey)).Key;
 		}
 		else
 		{

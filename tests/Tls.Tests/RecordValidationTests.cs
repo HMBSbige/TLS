@@ -112,7 +112,7 @@ public class RecordValidationTests : DtlsTestBase
 		using ProtocolPeers peers = Connect(protocol);
 		using ProtocolPeers other = Connect(protocol);
 		// The longest record the client writes, and one that carries a byte more.
-		byte[] longest = peers.Write(peers.Client, new byte[peers.Client.MaxApplicationDataSize]);
+		byte[] longest = peers.Client.WriteRecord(new byte[peers.Client.MaxApplicationDataSize]);
 		byte[] longer = peers.Client.Core.ProtectRecord(ContentType.ApplicationData, new byte[StreamRecords.MaxPlaintextLength + 1]);
 		// The header of a record of 2^14 + 2049 bytes, whatever they hold.
 		int length = StreamRecords.MaxPlaintextLength + 2049;
@@ -190,10 +190,10 @@ public class RecordValidationTests : DtlsTestBase
 		using DtlsEngine client = ClientEngine(protocol);
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { ConnectionId = serverId });
 		new SessionPump(client, server).Handshake();
-		byte[] foreign = SessionPump.Write(client, "lost"u8);
+		byte[] foreign = client.WriteRecord("lost"u8);
 		int idOffset = protocol is DtlsProtocols.Dtls13 ? 1 : 11;
 		foreign[idOffset] ^= 0xff;
-		byte[] datagram = [.. SessionPump.Write(client, "one"u8), .. foreign, .. SessionPump.Write(client, "two"u8)];
+		byte[] datagram = [.. client.WriteRecord("one"u8), .. foreign, .. client.WriteRecord("two"u8)];
 		byte[] message = new byte[64];
 
 		server.Read(datagram, message, out int consumed, out int first);
@@ -262,7 +262,7 @@ public class RecordValidationTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] before = SessionPump.Write(client, "before"u8);
+			byte[] before = client.WriteRecord("before"u8);
 			byte[] closeNotify = new byte[64];
 			client.Shutdown(closeNotify, out int written);
 			byte[] after = client.Core.ProtectRecord(ContentType.ApplicationData, "after"u8);
@@ -288,7 +288,7 @@ public class RecordValidationTests : DtlsTestBase
 	public async Task RecordsAfterTheCloseNotifyOfTls_AreIgnored(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = Connect(protocol);
-		byte[] before = peers.Write(peers.Client, "before"u8);
+		byte[] before = peers.Client.WriteRecord("before"u8);
 		byte[] closeNotify = peers.Client.Shutdown();
 		// After the close_notify on the stream, application data under the client's keys, then a record that would not open.
 		byte[] after = peers.Client.Core.ProtectRecord(ContentType.ApplicationData, "after"u8);
@@ -358,7 +358,7 @@ public class RecordValidationTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] record = SessionPump.Write(client, "a record sent once"u8);
+			byte[] record = client.WriteRecord("a record sent once"u8);
 			SessionPump.Read(server, record);
 			record[^1] ^= 1;
 
@@ -385,7 +385,7 @@ public class RecordValidationTests : DtlsTestBase
 		using (server)
 		{
 			// Longer than the 16 bytes that DTLS 1.3 samples to encrypt the record number, so that breaking the tag keeps the number.
-			byte[] record = SessionPump.Write(client, "a record sent once"u8);
+			byte[] record = client.WriteRecord("a record sent once"u8);
 			SessionPump.Read(server, record);
 			record[^1] ^= 1;
 
@@ -413,10 +413,10 @@ public class RecordValidationTests : DtlsTestBase
 		using DtlsEngine client = ClientEngine(protocol);
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { ReplayWindowSize = windowSize });
 		new SessionPump(client, server).Handshake();
-		byte[] delayed = SessionPump.Write(client, "delayed"u8);
+		byte[] delayed = client.WriteRecord("delayed"u8);
 		for (int record = 0; record < 100; ++record)
 		{
-			SessionPump.Read(server, SessionPump.Write(client, "overtaking"u8));
+			SessionPump.Read(server, client.WriteRecord("overtaking"u8));
 		}
 
 		TlsEngineStatus status = server.Read(delayed, new byte[64], out _, out _);
@@ -458,7 +458,7 @@ public class RecordValidationTests : DtlsTestBase
 		using (server)
 		{
 			// Longer than the 16 bytes that DTLS 1.3 samples to encrypt the record number, so that breaking the tag keeps the number.
-			byte[] record = SessionPump.Write(client, "a record never read"u8);
+			byte[] record = client.WriteRecord("a record never read"u8);
 			record[^1] ^= 1;
 			TlsException? failure = null;
 			for (int copy = 0; copy < 128 && failure is null; ++copy)
@@ -492,7 +492,7 @@ public class RecordValidationTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = new(protocol, PskClientOptions(protocol, suite), PskServerOptions(suite));
 		peers.Handshake();
-		byte[] record = peers.Write(peers.Client, "a record of AES-GCM"u8);
+		byte[] record = peers.Client.WriteRecord("a record of AES-GCM"u8);
 		// The explicit nonce follows the header, then the ciphertext, then the tag (RFC 5288, Section 3).
 		int start = TlsRecord.HeaderLength;
 		byte[] damaged = damage switch
@@ -595,7 +595,7 @@ public class RecordValidationTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = Connect(protocol);
 		byte[] offending = peers.Client.Core.ProtectRecord(ContentType.Handshake, []);
-		byte[] data = peers.Write(peers.Client, "after"u8);
+		byte[] data = peers.Client.WriteRecord("after"u8);
 
 		TlsAlertDescription? failure = Refusal(() => peers.Receive(peers.Server, offending));
 		List<byte[]> sent = peers.Drain(peers.Server);
@@ -611,7 +611,7 @@ public class RecordValidationTests : DtlsTestBase
 		await Assert.That(afterwards).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 		await Assert.That(repeated).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 		await Assert.That(sentMore).IsFalse();
-		await Assert.That(() => peers.Write(peers.Server, "data"u8)).Throws<TlsException>();
+		await Assert.That(() => peers.Server.WriteRecord("data"u8)).Throws<TlsException>();
 	}
 
 	[Test]

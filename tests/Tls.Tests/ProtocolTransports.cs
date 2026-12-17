@@ -320,7 +320,7 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 	{
 		DtlsConnectionInfo dtls => TestProtocol.Dtls.WithVersions(dtls.Protocol),
 		TlsConnectionInfo tls => (Pipe is not null ? TestProtocol.TlsPipe : TestProtocol.Tls).WithVersions((DtlsProtocols)(int)tls.Protocol),
-		_ => null
+		null => null
 	};
 
 	public TlsCipherSuite NegotiatedCipherSuite => ConnectionInfo?.CipherSuite ?? default;
@@ -692,24 +692,26 @@ internal sealed class ProtocolTransport : IAsyncDisposable
 	public async Task<bool> DisposeWithinAsync(TimeSpan bound)
 	{
 		Task disposing = DisposeAsync().AsTask();
-		if (await Task.WhenAny(disposing, Task.Delay(bound)) == disposing)
+		try
 		{
-			await disposing;
+			await disposing.WaitAsync(bound);
 			return true;
 		}
-
-		_endable?.End();
-		if (_bytes is { } bytes)
+		catch (TimeoutException) when (!disposing.IsFaulted)
 		{
-			await bytes.DisposeAsync();
-		}
+			_endable?.End();
+			if (_bytes is { } bytes)
+			{
+				await bytes.DisposeAsync();
+			}
 
-		if (_pipe is { } pipe)
-		{
-			await pipe.DisposeAsync();
-		}
+			if (_pipe is { } pipe)
+			{
+				await pipe.DisposeAsync();
+			}
 
-		return false;
+			return false;
+		}
 	}
 
 	public async ValueTask DisposeAsync()

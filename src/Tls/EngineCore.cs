@@ -220,9 +220,9 @@ internal sealed partial class EngineCore : IDisposable
 
 	public int? RemoteRecordSizeLimit => IsHandshakeComplete ? _recordSizeLimits.RemoteRecordSizeLimit : null;
 
-	public Certificate? LocalCertificate => _context is { LocalCertificateSent: true, LocalCertificateType: TlsCertificateType.X509, UsedIdentity: { } identity } ? identity.Certificate : null;
+	public Certificate? LocalCertificate => (_context.SentCredential as LocalIdentity)?.Certificate;
 
-	public SubjectPublicKeyInfo? LocalRawPublicKey => _context is { LocalCertificateSent: true, LocalCertificateType: TlsCertificateType.RawPublicKey, UsedRawPublicKey: { } key } ? key.PublicKey : null;
+	public SubjectPublicKeyInfo? LocalRawPublicKey => (_context.SentCredential as LocalRawPublicKey)?.PublicKey;
 
 	public ReadOnlyMemory<byte> PskIdentity => _context.PskIdentity;
 
@@ -267,12 +267,6 @@ internal sealed partial class EngineCore : IDisposable
 	internal bool HoldsServerHelloState => _server is { } server && (server.HoldsHelloState || _resume is not null);
 
 	private ContextSettings RoutingSettings => _routingSettings ?? _settings;
-
-	private TicketProtector? Tickets => RoutingSettings.Tickets;
-
-	private SessionCache? Sessions => RoutingSettings.Sessions;
-
-	private TicketProtector? StoredSessions => RoutingSettings.StoredSessions;
 
 	private ClientHandshake Client => _client ?? throw new InvalidOperationException("Only a client engine has a client handshake.");
 
@@ -721,13 +715,12 @@ internal sealed partial class EngineCore : IDisposable
 
 	/// <summary>Continues at NeedsConfiguration with another configuration of the same protocol.</summary>
 	/// <param name="configuration">The core acquires its settings and releases them.</param>
-	/// <param name="parameterName">The caller's name for <paramref name="configuration" />, which its exceptions give.</param>
-	internal void SetConfiguration(TlsConfigurationBase configuration, string parameterName)
+	internal void SetConfiguration(TlsConfigurationBase configuration)
 	{
 		using CallEntry entry = EnterCall();
-		ArgumentNullException.ThrowIfNull(configuration, parameterName);
+		ArgumentNullException.ThrowIfNull(configuration);
 		EnsureSuspended(TlsEngineStatus.NeedsConfiguration);
-		UseSettings(AcquireServerSettings(configuration, parameterName));
+		UseSettings(AcquireServerSettings(configuration));
 	}
 
 	/// <summary>
@@ -742,7 +735,7 @@ internal sealed partial class EngineCore : IDisposable
 		ContextSettings settings;
 		try
 		{
-			settings = AcquireServerSettings(configuration, "configuration");
+			settings = AcquireServerSettings(configuration);
 		}
 		catch (Exception exception) when (exception is ArgumentException or ObjectDisposedException)
 		{
@@ -756,13 +749,13 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>Acquires the settings of <paramref name="configuration" />; the core then holds the reference.</summary>
 	/// <exception cref="ObjectDisposedException">The configuration was disposed.</exception>
 	/// <exception cref="ArgumentException">It is not a server configuration of the session's protocol with a certificate.</exception>
-	private ContextSettings AcquireServerSettings(TlsConfigurationBase configuration, string parameterName)
+	private ContextSettings AcquireServerSettings(TlsConfigurationBase configuration)
 	{
 		ContextSettings settings = configuration.AcquireSettings();
 		if (!settings.IsServer || !settings.HasCertificate || settings.IsStream != _settings.IsStream)
 		{
 			settings.Release();
-			throw new ArgumentException("The configuration must be a server configuration of the same protocol, with a certificate.", parameterName);
+			throw new ArgumentException("The configuration must be a server configuration of the same protocol, with a certificate.", nameof(configuration));
 		}
 
 		return settings;
@@ -879,7 +872,9 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>The library's rules on the peer's credential, with the check of the timestamps of a server's certificate, read under the session's lock.</summary>
 	private CertificateValidation.Rules CreateRules()
 	{
-		TlsAlertDescription refusal = _context.PeerRawPublicKey is not null ? TlsAlertDescription.CertificateUnknown : Uses13Alerts ? TlsAlertDescription.CertificateRequired : TlsAlertDescription.HandshakeFailure;
+		TlsAlertDescription refusal = _context.PeerCredentialType is TlsCertificateType.RawPublicKey
+			? TlsAlertDescription.CertificateUnknown
+			: Uses13Alerts ? TlsAlertDescription.CertificateRequired : TlsAlertDescription.HandshakeFailure;
 		return new CertificateValidation.Rules(_context.PeerCertificates, _settings.IsServer, CertificateHostName, StapledOcspResponse.Length is not 0, refusal, _client?.TimestampCheck);
 	}
 
@@ -901,18 +896,17 @@ internal sealed partial class EngineCore : IDisposable
 		{
 			using EngineCall.Scope call = EngineCall.Begin();
 			CertificateValidation.Rules rules = CreateRules();
-			if (_context.PeerRawPublicKey is { } rawPublicKey)
-			{
-				return CertificateValidation.Request.ForRawPublicKey(_settings.RawPublicKeyValidationCallback, rawPublicKey, _settings.IsServer ? null : CertificateHostName, rules);
-			}
-
-			if (_context.PeerCertificates is not { Count: > 0 } certificates)
-			{
-				return CertificateValidation.Request.ForNoCertificate(rules);
-			}
-
 			ICertificateValidator validator = _settings.CertificateValidator;
-			return CertificateValidation.Request.ForCertificates(validator, CreateValidationContext(certificates, validator == CertificateValidation.DefaultValidator ? TimeProvider.Validation : TimeProvider.Application), rules);
+			return _context.Peer switch
+			{
+				SubjectPublicKeyInfo raw => new CertificateValidation.Request.RawPublicKey(
+					_settings.RawPublicKeyValidationCallback, raw, _settings.IsServer ? null : CertificateHostName, rules),
+				IReadOnlyList<Certificate> { Count: > 0 } certificates => new CertificateValidation.Request.Certificates(
+					validator,
+					CreateValidationContext(certificates, validator == CertificateValidation.DefaultValidator ? TimeProvider.Validation : TimeProvider.Application),
+					rules),
+				IReadOnlyList<Certificate> or null => new CertificateValidation.Request.NoCredential(rules)
+			};
 		}
 		catch (Exception exception)
 		{
@@ -1192,7 +1186,7 @@ internal sealed partial class EngineCore : IDisposable
 	public SubjectPublicKeyInfo? GetRemoteRawPublicKey()
 	{
 		ObjectDisposedException.ThrowIf(_disposed, Owner);
-		return _context.PeerRawPublicKey;
+		return _context.Peer is SubjectPublicKeyInfo raw ? raw : null;
 	}
 
 	public Certificate? GetRemoteCertificate()

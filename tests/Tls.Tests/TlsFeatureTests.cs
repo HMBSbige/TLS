@@ -126,7 +126,7 @@ public class TlsFeatureTests : IDisposable
 		toClient.Add(Protect(server, ContentType.Handshake, [0, 0, 0, 0]));
 		(TlsEngineStatus status, _) = Receive(client, toClient);
 		toServer.Take(client);
-		toServer.Add(Send(client, "still open"u8));
+		toServer.Add(client.WriteRecord("still open"u8));
 		byte[] data = ReceiveData(server, toServer);
 
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
@@ -252,16 +252,12 @@ public class TlsFeatureTests : IDisposable
 		TlsClientOptions clientOptions = new() { TargetHost = "secret.example", CertificateValidator = TestValidators.Trusting(shared), EncryptedClientHelloConfigList = TlsEncryptedClientHelloKey.CreateConfigList([key]) };
 		TlsServerOptions serverOptions = new() { ServerCertificateContexts = [TestCredentials.Context(shared)], EncryptedClientHelloKeys = new TlsEncryptedClientHelloKeyRing([key]) };
 		using EnginePair pair = new(clientOptions, serverOptions);
-		(TlsEngine client, TlsEngine server, TlsWire toServer, _) = pair;
-		client.Handshake([], out _);
-		toServer.Take(client);
-		byte[] clientHello = toServer.Peek();
-
 		pair.Connect();
+		byte[] clientHello = pair.ToServer.Taken[0];
 
-		await Assert.That(client.IsEncryptedClientHelloAccepted).IsTrue();
-		await Assert.That(server.IsEncryptedClientHelloAccepted).IsTrue();
-		await Assert.That(server.TargetHostName).IsEqualTo("secret.example");
+		await Assert.That(pair.Client.IsEncryptedClientHelloAccepted).IsTrue();
+		await Assert.That(pair.Server.IsEncryptedClientHelloAccepted).IsTrue();
+		await Assert.That(pair.Server.TargetHostName).IsEqualTo("secret.example");
 		await Assert.That(Encoding.ASCII.GetString(clientHello).Contains("secret.example", StringComparison.Ordinal)).IsFalse();
 	}
 
@@ -296,22 +292,13 @@ public class TlsFeatureTests : IDisposable
 		});
 	}
 
-	/// <summary>The flights of a handshake: the server's first, the client's, and the server's tickets.</summary>
-	private static (byte[] ServerFlight, byte[] ClientFlight, byte[] Tickets) Flights(TlsEngine client, TlsEngine server)
+	/// <summary>The flights of a TLS 1.3 handshake without a retry, in wire order.</summary>
+	private static (byte[] ClientHello, byte[] ServerFlight, byte[] ClientFlight, byte[] Tickets) Flights(EnginePair pair)
 	{
-		TlsWire toServer = new();
-		TlsWire toClient = new();
-		client.Handshake([], out _);
-		toServer.Take(client);
-		Step(server, toServer);
-		toClient.Take(server);
-		byte[] serverFlight = toClient.Peek();
-		Step(client, toClient);
-		toServer.Take(client);
-		byte[] clientFlight = toServer.Peek();
-		Step(server, toServer);
-		toClient.Take(server);
-		return (serverFlight, clientFlight, toClient.Peek());
+		pair.Connect();
+		List<byte[]> client = pair.ToServer.Taken;
+		List<byte[]> server = pair.ToClient.Taken;
+		return (client[0], server[0], client[1], server.ElementAtOrDefault(1) ?? []);
 	}
 
 	/// <summary>The lengths of the TLSInnerPlaintexts of the protected records in <paramref name="bytes" />, under a cipher with a 16-byte tag.</summary>
@@ -344,8 +331,8 @@ public class TlsFeatureTests : IDisposable
 			server.UseEncryptedClientHelloPadding = false;
 		});
 
-		(byte[] serverFlight, byte[] clientFlight, byte[] tickets) = Flights(padding.Client, padding.Server);
-		(byte[] plainServerFlight, byte[] plainClientFlight, _) = Flights(plain.Client, plain.Server);
+		(_, byte[] serverFlight, byte[] clientFlight, byte[] tickets) = Flights(padding);
+		(_, byte[] plainServerFlight, byte[] plainClientFlight, _) = Flights(plain);
 		List<int> padded = [.. InnerLengths(serverFlight), .. InnerLengths(clientFlight), .. InnerLengths(tickets)];
 
 		await Assert.That(padding.Client.IsEncryptedClientHelloAccepted && plain.Client.IsEncryptedClientHelloAccepted).IsTrue();
@@ -370,11 +357,9 @@ public class TlsFeatureTests : IDisposable
 			server.EncryptedClientHelloPaddedFlightLength = 6000;
 		});
 
-		(byte[] serverFlight, _, _) = Flights(pair.Client, pair.Server);
-		List<int> inner = InnerLengths(serverFlight);
+		List<int> inner = InnerLengths(Flights(pair).ServerFlight);
 		int onTheWire = inner.Sum(static length => 5 + length + 16);
 
-		await Assert.That(pair.Client.IsHandshakeComplete && pair.Server.IsHandshakeComplete).IsTrue();
 		if (recordSizeLimit is { } limit)
 		{
 			await Assert.That(onTheWire).IsGreaterThanOrEqualTo(6000);
@@ -529,16 +514,7 @@ public class TlsFeatureTests : IDisposable
 	public async Task MiddleboxCompatibility_BothSidesSendADummyChangeCipherSpec_BeforeTheirProtectedRecords()
 	{
 		using EnginePair pair = new(ClientOptions(TlsProtocols.Tls13), ServerOptions());
-		(TlsEngine client, TlsEngine server, TlsWire toServer, TlsWire toClient) = pair;
-		client.Handshake([], out _);
-		toServer.Take(client);
-		byte[] clientHello = toServer.Peek();
-		Step(server, toServer);
-		toClient.Take(server);
-		byte[] serverFlight = toClient.Peek();
-		Step(client, toClient);
-		toServer.Take(client);
-		byte[] clientFlight = toServer.Peek();
+		(byte[] clientHello, byte[] serverFlight, byte[] clientFlight, _) = Flights(pair);
 
 		// The legacy_session_id length follows the record header, handshake header, legacy_version and random.
 		await Assert.That((int)clientHello[5 + 4 + 2 + 32]).IsEqualTo(32);

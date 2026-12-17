@@ -275,8 +275,8 @@ public abstract class EncryptedClientHelloTestBase : IDisposable
 
 	protected static async Task AssertRoundTripAsync(DtlsEngine client, DtlsEngine server)
 	{
-		await Assert.That(SessionPump.Read(server, SessionPump.Write(client, "ping"u8))).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, SessionPump.Write(server, "pong"u8))).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, client.WriteRecord("ping"u8))).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("pong"u8))).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
 
 	protected static TlsException? AsDtlsException(Exception? exception)

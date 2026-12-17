@@ -172,7 +172,7 @@ internal sealed class EchConfig
 	/// <summary>Encodes an ECHConfigList from already encoded configs.</summary>
 	public static byte[] EncodeList(IEnumerable<byte[]> configs)
 	{
-		BufferWriter writer = new(256);
+		BufferWriter writer = new();
 		int list = writer.BeginVector(2);
 		foreach (byte[] config in configs)
 		{
@@ -209,7 +209,7 @@ internal sealed class EchConfig
 			throw AlertException.Decode("Invalid ECHConfig.");
 		}
 
-		List<EchCipherSuite> cipherSuites = new(suites.Length / 4);
+		List<EchCipherSuite> cipherSuites = [with(capacity: suites.Length / 4)];
 		BufferReader suiteReader = new(suites);
 		while (!suiteReader.IsEmpty)
 		{

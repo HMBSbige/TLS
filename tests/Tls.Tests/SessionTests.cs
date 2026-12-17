@@ -31,7 +31,7 @@ public class SessionTests : DtlsTestBase
 		server.Core.RecordPool = pool;
 		new SessionPump(client, server).Handshake();
 		int rentedForHandshake = pool.Rented;
-		byte[] datagram = SessionPump.Write(client, "secret"u8);
+		byte[] datagram = client.WriteRecord("secret"u8);
 		TlsEngineStatus tooSmall = server.Read(datagram, new byte[1], out _, out _);
 		byte[] message = SessionPump.Read(server, datagram);
 
@@ -845,7 +845,7 @@ public class SessionTests : DtlsTestBase
 		await Assert.That(alert).IsNotEmpty();
 		ClockFailure? reading = await Assert.That(() => failing.Read("data"u8, new byte[TlsEngineBase.MaxPlaintextRecordSize], out _, out _)).Throws<ClockFailure>();
 		await Assert.That(reading).IsSameReferenceAs(failure);
-		ClockFailure? writing = await Assert.That(() => peers.Write(failing, "data"u8)).Throws<ClockFailure>();
+		ClockFailure? writing = await Assert.That(() => failing.WriteRecord("data"u8)).Throws<ClockFailure>();
 		await Assert.That(writing).IsSameReferenceAs(failure);
 		ClockFailure? shuttingDown = await Assert.That(() => failing.Shutdown()).Throws<ClockFailure>();
 		await Assert.That(shuttingDown).IsSameReferenceAs(failure);
@@ -1128,7 +1128,7 @@ public class SessionTests : DtlsTestBase
 		peers.Client.Handshake([], out _);
 		bool completeBefore = peers.Client.IsHandshakeComplete;
 
-		await Assert.That(() => peers.Write(peers.Client, "data"u8)).Throws<InvalidOperationException>();
+		await Assert.That(() => peers.Client.WriteRecord("data"u8)).Throws<InvalidOperationException>();
 		await Assert.That(() => ReadFromNothing(peers.Client)).Throws<InvalidOperationException>();
 
 		// RFC 9846, Appendix F.5: the application can tell when the handshake has completed, and then send its data.

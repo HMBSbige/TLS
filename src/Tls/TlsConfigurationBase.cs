@@ -5,7 +5,7 @@ namespace Tls;
 
 /// <summary>Immutable, thread-safe credentials and policy shared by <see cref="TlsConfiguration" /> and <see cref="DtlsConfiguration" />.</summary>
 /// <remarks>Engines created with a configuration keep its settings alive after <see cref="Dispose" />.</remarks>
-public abstract class TlsConfigurationBase : IDisposable
+public closed class TlsConfigurationBase : IDisposable
 {
 	private readonly Lock _sync = new();
 	private ContextSettings? _settings;

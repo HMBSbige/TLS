@@ -1,6 +1,4 @@
-using CryptoBase.X509;
 using System.Security.Cryptography;
-using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
 
@@ -74,7 +72,7 @@ internal sealed partial class EngineCore
 		if (_suspension is TlsEngineStatus.NeedsCertificateValidation)
 		{
 			// The answer replaced the peer credential for a validation that did not take place.
-			_context.ReplacePeerCredential(null, null, null);
+			_context.TakePeerCredential(null);
 		}
 
 		// Anything queued now would reach the client after close_notify, so it is dropped.
@@ -191,47 +189,28 @@ internal sealed partial class EngineCore
 
 			switch (message.Type)
 			{
-				case HandshakeType.Certificate or HandshakeType.CompressedCertificate when !pending.CertificateReceived:
+				case HandshakeType.Certificate or HandshakeType.CompressedCertificate when pending.Expected is HandshakeType.Certificate:
 					(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
 					if (!context.AsSpan().SequenceEqual(pending.Context))
 					{
 						throw AlertException.IllegalParameter("The Certificate answers an unknown certificate_request_context.");
 					}
 
-					pending.CertificateReceived = true;
-					if (chain.Count is not 0)
-					{
-						// RFC 9846, Section 4.5.1: the type negotiated by client_certificate_type holds after the handshake, X.509 when none was.
-						// A resumed session may hold a raw public key from its original handshake.
-						if (_context.PeerCertificateType is TlsCertificateType.RawPublicKey)
-						{
-							(pending.RawPublicKey, pending.Key) = HandshakeContext.LoadRawPublicKey(chain);
-						}
-						else if (_session._settings.AcceptsPeerCertificate)
-						{
-							(pending.Certificates, pending.Key) = HandshakeContext.LoadChain(chain);
-						}
-						else
-						{
-							throw AlertException.UnsupportedCertificate("The client sent an X.509 certificate, and the server takes raw public keys alone.");
-						}
-					}
-
+					// The negotiated type still applies, not the identity restored from a session (RFC 9846, Section 4.5.1).
+					pending.Credential = chain.Count is 0 ? null : _session.Server.ReadClientCredential(chain);
+					pending.Expected = pending.Credential is null ? HandshakeType.Finished : HandshakeType.CertificateVerify;
 					break;
-				case HandshakeType.CertificateVerify when pending is { CertificateReceived: true, Key: { } key, Verified: false }:
-					_context.VerifyPeerSignature(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false, pending.Transcript), _session._protocol, pending.SignatureSchemes, key);
-					pending.Verified = true;
+				case HandshakeType.CertificateVerify when pending is { Expected: HandshakeType.CertificateVerify, Credential.Key: var key }:
+					HandshakeContext.VerifySignature(key, SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false, pending.Transcript), _session._protocol, pending.SignatureSchemes);
+					pending.Expected = HandshakeType.Finished;
 					break;
-				case HandshakeType.Finished when pending.CertificateReceived && (pending.Key is null || pending.Verified):
+				case HandshakeType.Finished when pending.Expected is HandshakeType.Finished:
 					_context.VerifyFinished(_context.Finished13(_context.ClientApplicationSecret, pending.Transcript), message.Body);
 					_pending = null;
 					// The answer ends the exchange, so its ACK goes out at once.
 					_session._acknowledgements.Hurry();
 					// Validation also observes an empty client Certificate.
-					_context.ReplacePeerCredential(pending.Certificates, pending.RawPublicKey, pending.Key);
-					pending.Certificates = null;
-					pending.RawPublicKey = null;
-					pending.Key = null;
+					_context.TakePeerCredential(pending.Credential);
 					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation);
 					return true;
 				default:
@@ -244,11 +223,8 @@ internal sealed partial class EngineCore
 
 		public void Release()
 		{
-			if (_pending is { } pending)
-			{
-				pending.Key?.Dispose();
-				_pending = null;
-			}
+			_pending?.Credential?.Key.Dispose();
+			_pending = null;
 		}
 
 		private sealed class PendingRequest(byte[] context, List<ushort> signatureSchemes, Transcript transcript)
@@ -260,15 +236,9 @@ internal sealed partial class EngineCore
 
 			public Transcript Transcript { get; } = transcript;
 
-			public bool CertificateReceived { get; set; }
+			public HandshakeType Expected { get; set; } = HandshakeType.Certificate;
 
-			public IReadOnlyList<Certificate>? Certificates { get; set; }
-
-			public SubjectPublicKeyInfo? RawPublicKey { get; set; }
-
-			public CertificateKey? Key { get; set; }
-
-			public bool Verified { get; set; }
+			public HandshakeContext.PeerCredential? Credential { get; set; }
 		}
 	}
 }

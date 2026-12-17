@@ -165,8 +165,8 @@ public abstract class DtlsTestBase : ProtocolTestBase
 	/// <summary>Sends a message each way between two sessions and checks that it arrives intact.</summary>
 	protected static async Task AssertRoundTripAsync(DtlsEngine client, DtlsEngine server)
 	{
-		await Assert.That(SessionPump.Read(server, SessionPump.Write(client, "ping"u8))).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
-		await Assert.That(SessionPump.Read(client, SessionPump.Write(server, "pong"u8))).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(server, client.WriteRecord("ping"u8))).IsEquivalentTo("ping"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("pong"u8))).IsEquivalentTo("pong"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
 
 	/// <summary>Sends a message each way and checks that it arrives intact.</summary>

@@ -334,8 +334,8 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 		peers.DeliverPending();
 		// The server's NewSessionTicket followed its Finished; then application data both ways.
 		byte[] ticket = peers.ServerSent[^1];
-		byte[] ping = peers.Write(peers.Client, "ping"u8);
-		byte[] pong = peers.Write(peers.Server, "pong"u8);
+		byte[] ping = peers.Client.WriteRecord("ping"u8);
+		byte[] pong = peers.Server.WriteRecord("pong"u8);
 
 		// 9846-4.5.3-4: "Any records following a Finished message MUST be encrypted under the appropriate application traffic key"; those keys are epoch 3 (RFC 9147, Section 6.1).
 		await Assert.That(sent.Select(static message => message.Type).SkipWhile(static type => type is not HandshakeType.Finished).Skip(1)).Contains(HandshakeType.NewSessionTicket);
@@ -458,7 +458,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 		// A stream keeps the order of the records, so the client sends application data before it reads the request, and the server a KeyUpdate after it, which the client reads with the request; only then does the client answer.
 		peers.Server.RequestClientCertificate();
 		byte[] request = peers.Drain(peers.Server).Single();
-		peers.DeliverTo(peers.Server, [peers.Write(peers.Client, "ping"u8)]);
+		peers.DeliverTo(peers.Server, [peers.Client.WriteRecord("ping"u8)]);
 		peers.Server.Core.UpdateKeys();
 		List<byte[]> answer = peers.DeliverTo(peers.Client, [request, .. peers.Drain(peers.Server)]);
 		peers.DeliverTo(peers.Server, answer);

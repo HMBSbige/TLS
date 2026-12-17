@@ -65,7 +65,7 @@ internal sealed class ServerHello
 
 	public byte[] Encode()
 	{
-		BufferWriter writer = new(256);
+		BufferWriter writer = new();
 		writer.WriteUInt16(LegacyVersion);
 		writer.WriteBytes(Random);
 		writer.WriteVector8(SessionId);

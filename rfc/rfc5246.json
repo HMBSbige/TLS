@@ -1195,7 +1195,7 @@
 			"severity": "low",
 			"fix": "Keep it, since path validation does not check the signature that the exemption lets through.",
 			"note": [
-				"Each certificate of the chain except a last one that the library takes as self-signed must use a signature algorithm in the client's signature_algorithms_cert, or else signature_algorithms (`EngineCore.ServerHandshake.CanNegotiate12`).",
+				"Each certificate of the chain except a last one that the library takes as self-signed must use a signature algorithm in the client's signature_algorithms_cert, or else signature_algorithms (`EngineCore.ServerHandshake.FirstCertificateSuite12`).",
 				"A certificate whose chain fails this is skipped, and when none passes and no other authentication, such as a PSK suite, can be negotiated, the server answers handshake_failure.",
 				"(D)TLS 1.3 is not bound by this, see 9846-4.5.1.2-11."
 			]
@@ -1251,7 +1251,7 @@
 			"quote": "the server MUST check any candidate cipher suites against the \"signature_algorithms\" extension before selecting them",
 			"level": "MUST",
 			"applies": "server",
-			"note": "`CanNegotiate12` requires a usable signature scheme, and otherwise skips the cipher suite."
+			"note": "`FirstCertificateSuite12` requires a usable signature scheme, and otherwise skips the cipher suite."
 		},
 		{
 			"id": "5246-7.4.3-4",
@@ -1748,7 +1748,7 @@
 			],
 			"quote": "This alert should be followed by a close_notify.",
 			"applies": "both",
-			"note": "Said of user_canceled: `DtlsEngine.Shutdown` during the handshake writes user_canceled and close_notify in one datagram (9846-6.1-7)."
+			"note": "Said of user_canceled: `TlsEngineBase.Shutdown` during the handshake writes user_canceled and close_notify in one datagram (9846-6.1-7)."
 		},
 		{
 			"id": "5246-7.2.2-C3",

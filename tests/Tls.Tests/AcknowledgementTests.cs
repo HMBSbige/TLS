@@ -190,7 +190,7 @@ public class AcknowledgementTests : DtlsTestBase
 		await Assert.That(ticket).HasSingleItem();
 		await Assert.That(keyUpdate).HasSingleItem();
 		await Assert.That(acknowledgedEarly).IsFalse();
-		await Assert.That(KeyUpdateTests.WriteEpoch(SessionPump.Write(server, "s"u8))).IsEqualTo(0);
+		await Assert.That(KeyUpdateTests.WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(0);
 		await Assert.That(WaitsForNothing(server)).IsTrue();
 		await AssertRoundTripAsync(client, server);
 	}
@@ -1436,8 +1436,8 @@ public class AcknowledgementTests : DtlsTestBase
 		}
 
 		// After the handshake an ACK goes in the sender's highest epoch (RFC 9147, Section 7), and each side's epoch moves on with its own KeyUpdates (Section 8), so the library applies the rule of draft-ietf-tls-rfc9147bis-02, Section 7.2 on later epochs only during the handshake.
-		await Assert.That(KeyUpdateTests.WriteEpoch(SessionPump.Write(client, "c"u8))).IsEqualTo(1);
-		await Assert.That(KeyUpdateTests.WriteEpoch(SessionPump.Write(server, "s"u8))).IsEqualTo(3);
+		await Assert.That(KeyUpdateTests.WriteEpoch(client.WriteRecord("c"u8))).IsEqualTo(1);
+		await Assert.That(KeyUpdateTests.WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(3);
 		await AssertRoundTripAsync(client, server);
 	}
 }

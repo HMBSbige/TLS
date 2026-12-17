@@ -1,6 +1,7 @@
 using RfcTrace.Changes;
 using RfcTrace.Checking;
 using RfcTrace.Reporting;
+using System.Diagnostics;
 
 namespace RfcTrace.Commands;
 
@@ -36,32 +37,33 @@ internal static class DiffCommand
 		try
 		{
 			Snapshot current = Snapshot.WorkingTree(root);
-			VersionReport after = await BuildAsync(current.Root);
-			if (after.Unreadable.Count is not 0)
+			switch (await BuildAsync(current.Root))
 			{
-				await error.WriteLineAsync($"diff: the requirement files of {current.Description} do not parse; fix them:");
-				foreach (Problem unreadable in after.Unreadable)
+				case ReportFailure failure:
+					await error.WriteLineAsync(failure.Unreadable.Length is 0
+						? $"diff: {current.Description} has no report: {failure.Reason}."
+						: $"diff: the requirement files of {current.Description} do not parse; fix them:");
+					foreach (Problem unreadable in failure.Unreadable)
+					{
+						await error.WriteLineAsync($"  {unreadable.Place}: {unreadable.Message}");
+					}
+
+					return 1;
+				case ReportDocument after:
 				{
-					await error.WriteLineAsync($"  {unreadable.Place}: {unreadable.Message}");
+					(string commit, string description) = await Git.ResolveBaseAsync(root, options.Base, fallBack: !options.BaseGiven);
+					using Snapshot snapshot = await Snapshot.CommitAsync(root, commit, description);
+					string markdown = await BuildAsync(snapshot.Root) switch
+					{
+						ReportDocument before => ReportComparisonMarkdown.Write(ReportComparison.Compare(before, after), before, after, snapshot.Description, current.Description),
+						ReportFailure missing => ReportComparisonMarkdown.WriteWithoutBase($"The base has no report: {missing.Reason}.", after, snapshot.Description, current.Description)
+					};
+					MarkdownOutput.Write(markdown, options.Output, summaryPath, output);
+					return 0;
 				}
-
-				return 1;
+				default:
+					throw new UnreachableException();
 			}
-
-			if (after.Report is not { } afterReport)
-			{
-				await error.WriteLineAsync($"diff: {current.Description} has no report: {after.Problem}.");
-				return 1;
-			}
-
-			(string commit, string description) = await Git.ResolveBaseAsync(root, options.Base, fallBack: !options.BaseGiven);
-			using Snapshot snapshot = await Snapshot.CommitAsync(root, commit, description);
-			VersionReport before = await BuildAsync(snapshot.Root);
-			string markdown = before.Report is not { } beforeReport
-				? ReportComparisonMarkdown.WriteWithoutBase($"The base has no report: {before.Problem}.", afterReport, snapshot.Description, current.Description)
-				: ReportComparisonMarkdown.Write(ReportComparison.Compare(beforeReport, afterReport), beforeReport, afterReport, snapshot.Description, current.Description);
-			MarkdownOutput.Write(markdown, options.Output, summaryPath, output);
-			return 0;
 		}
 		catch (Exception exception) when (exception is GitException or IOException or UnauthorizedAccessException)
 		{
@@ -76,24 +78,26 @@ internal static class DiffCommand
 		try
 		{
 			Workspace workspace = await Workspace.LoadAsync(root, Snapshot.Offline);
-			if (workspace.UnreadableRequirementFiles.ToList() is [var first, ..] unreadable)
+			if (workspace.UnreadableRequirementFiles.ToArray() is [var first, ..] unreadable)
 			{
-				List<string> files = [.. unreadable.Select(static found => found.File).Distinct(StringComparer.Ordinal)];
-				return new VersionReport(null, $"this version of the tool cannot read {string.Join(", ", files)} ({first.Message}), which may be of an older model than it reads", unreadable);
+				IEnumerable<string> files = unreadable.Select(static found => found.File).Distinct(StringComparer.Ordinal);
+				return new ReportFailure($"this version of the tool cannot read {string.Join(", ", files)} ({first.Message}), which may be of an older model than it reads", unreadable);
 			}
 
 			if (workspace.Files.Count is 0)
 			{
-				return new VersionReport(null, $"it has no requirement files in {Workspace.DataDirectory}/", []);
+				return new ReportFailure($"it has no requirement files in {Workspace.DataDirectory}/", []);
 			}
 
-			return new VersionReport(ReportCommand.BuildDocument(workspace), null, []);
+			return ReportCommand.BuildDocument(workspace);
 		}
 		catch (Exception exception) when (exception is not (GitException or OperationCanceledException or OutOfMemoryException))
 		{
-			return new VersionReport(null, $"this version of the tool cannot build it: {exception.GetType().Name}: {exception.Message}", []);
+			return new ReportFailure($"this version of the tool cannot build it: {exception.GetType().Name}: {exception.Message}", []);
 		}
 	}
 
-	private sealed record VersionReport(ReportDocument? Report, string? Problem, List<Problem> Unreadable);
+	private readonly union VersionReport(ReportDocument, ReportFailure);
+
+	private sealed record ReportFailure(string Reason, Problem[] Unreadable);
 }

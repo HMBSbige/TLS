@@ -93,7 +93,7 @@ public sealed class DtlsClientHelloAssembler
 	public bool TryAssemble(ReadOnlySpan<byte> datagram, SocketAddress remoteAddress, [NotNullWhen(true)] out byte[]? clientHello)
 	{
 		ArgumentNullException.ThrowIfNull(remoteAddress);
-		clientHello = Add(datagram, remoteAddress, candidate: false);
+		clientHello = Add(datagram, remoteAddress);
 		return clientHello is not null;
 	}
 

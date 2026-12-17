@@ -82,22 +82,16 @@ internal static class SignatureSchemes
 		return legacy ? WithLegacyCodes13 : Codes13;
 	}
 
-	/// <summary>Whether <paramref name="scheme" /> is one of the original rsa_pkcs1_* code points, limited to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).</summary>
-	public static bool IsRsaPkcs1(SignatureScheme scheme)
+	extension(SignatureScheme scheme)
 	{
-		return scheme is SignatureScheme.RsaPkcs1Sha256 or SignatureScheme.RsaPkcs1Sha384 or SignatureScheme.RsaPkcs1Sha512;
-	}
+		/// <summary>Whether this is an original rsa_pkcs1_* code point, limited to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).</summary>
+		public bool IsRsaPkcs1 => scheme is SignatureScheme.RsaPkcs1Sha256 or SignatureScheme.RsaPkcs1Sha384 or SignatureScheme.RsaPkcs1Sha512;
 
-	/// <summary>Whether <paramref name="scheme" /> is one of <see cref="Legacy" />, which sign a 1.3 client CertificateVerify alone (RFC 9963, Section 3).</summary>
-	public static bool IsLegacy(SignatureScheme scheme)
-	{
-		return scheme is SignatureScheme.RsaPkcs1Sha256Legacy or SignatureScheme.RsaPkcs1Sha384Legacy or SignatureScheme.RsaPkcs1Sha512Legacy;
-	}
+		/// <summary>Whether this is one of <see cref="Legacy" />, which sign a 1.3 client CertificateVerify alone (RFC 9963, Section 3).</summary>
+		public bool IsLegacy => scheme is SignatureScheme.RsaPkcs1Sha256Legacy or SignatureScheme.RsaPkcs1Sha384Legacy or SignatureScheme.RsaPkcs1Sha512Legacy;
 
-	/// <summary>Whether <paramref name="scheme" /> is RSASSA-PSS with an rsaEncryption key, which a legacy key may fail to make.</summary>
-	public static bool IsRsaPssRsae(SignatureScheme scheme)
-	{
-		return scheme is SignatureScheme.RsaPssRsaeSha256 or SignatureScheme.RsaPssRsaeSha384 or SignatureScheme.RsaPssRsaeSha512;
+		/// <summary>Whether this is RSASSA-PSS with an rsaEncryption key, which a legacy key may fail to make.</summary>
+		public bool IsRsaPssRsae => scheme is SignatureScheme.RsaPssRsaeSha256 or SignatureScheme.RsaPssRsaeSha384 or SignatureScheme.RsaPssRsaeSha512;
 	}
 
 	/// <summary>
@@ -146,7 +140,7 @@ internal static class SignatureSchemes
 	{
 		return type switch
 		{
-			CertificateKeyType.Rsa => IsRsaPssRsae(scheme) || (dtls12 ? IsRsaPkcs1(scheme) : IsLegacy(scheme)),
+			CertificateKeyType.Rsa => scheme.IsRsaPssRsae || (dtls12 ? scheme.IsRsaPkcs1 : scheme.IsLegacy),
 			CertificateKeyType.RsaPss => scheme is SignatureScheme.RsaPssPssSha256 or SignatureScheme.RsaPssPssSha384 or SignatureScheme.RsaPssPssSha512,
 			CertificateKeyType.EcdsaP256 or CertificateKeyType.EcdsaP384 or CertificateKeyType.EcdsaP521 => scheme == ForCurve(type)
 				|| dtls12 && scheme is SignatureScheme.EcdsaSecp256r1Sha256 or SignatureScheme.EcdsaSecp384r1Sha384 or SignatureScheme.EcdsaSecp521r1Sha512,

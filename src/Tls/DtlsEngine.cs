@@ -43,7 +43,7 @@ public sealed class DtlsEngine(DtlsConfiguration configuration, DtlsEngineOption
 	/// <remarks>Stops after a record that completes or suspends the handshake.
 	/// On Complete, the unconsumed rest of the datagram belongs to <see cref="Read" />.</remarks>
 	/// <returns>Complete; NeedMoreData when the datagram is used up first; or the status that suspends the handshake.</returns>
-	public TlsEngineStatus Handshake(ReadOnlySpan<byte> source, out int bytesConsumed)
+	public override TlsEngineStatus Handshake(ReadOnlySpan<byte> source, out int bytesConsumed)
 	{
 		return Core.Handshake(source, out bytesConsumed);
 	}
@@ -54,47 +54,14 @@ public sealed class DtlsEngine(DtlsConfiguration configuration, DtlsEngineOption
 	/// <returns>
 	/// Complete when it wrote a message, which may be empty; NeedMoreData when it consumed the whole source without one; DestinationTooSmall when the next message does not fit, leaving its record unconsumed; Closed once close_notify arrived; on a server, NeedsCertificateValidation when the answer to <see cref="TlsEngineBase.RequestClientCertificate" /> arrives.
 	/// </returns>
-	public TlsEngineStatus Read(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesConsumed, out int bytesWritten)
+	public override TlsEngineStatus Read(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesConsumed, out int bytesWritten)
 	{
 		return Core.Read(source, destination, out bytesConsumed, out bytesWritten);
 	}
 
-	/// <summary>Protects one whole message as one record.
-	/// Several records may share a datagram.</summary>
-	/// <remarks>
-	/// Drain and send pending datagrams before sending this record, then drain and send any output the write queues, including a DTLS 1.3 KeyUpdate at half the key's record limit (RFC 9147, Section 4.5.3).
-	/// A record sent ahead of pending output may overtake a KeyUpdate that answers update_requested (RFC 9846, Section 4.7.3), or the final Finished, ahead of which the peer drops it (RFC 9147, Section 5.8.1).
-	/// </remarks>
-	/// <returns>Complete; DestinationTooSmall when the record does not fit; Closed after <see cref="Shutdown" />, and in DTLS 1.2 also once the peer closed.</returns>
-	public TlsEngineStatus Write(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten)
-	{
-		return Core.Write(source, destination, out bytesWritten);
-	}
-
-	/// <summary>Writes close_notify.</summary>
-	/// <remarks>
-	/// <para>
-	/// Sending close_notify ends ACKs, alerts, path responses and post-handshake transmissions, including retransmissions (RFC 9846, Section 6.1).
-	/// An error read afterwards fails the engine without an alert.
-	/// The read side stays open.
-	/// </para>
-	/// <para>
-	/// In DTLS 1.3 the peer's close_notify likewise ends post-handshake messages, except the client's answers to CertificateRequests (RFC 9147, Section 5.10): those go out one at a time and stop at <see cref="DtlsEngineOptions.HandshakeTimeout" /> without failing the engine.
-	/// </para>
-	/// <para>
-	/// During the handshake it abandons the handshake: it writes user_canceled and close_notify in one datagram and the engine fails with an <see cref="InvalidOperationException" />.
-	/// It writes nothing when the peer has not heard from this side yet (a server without a ClientHello, or a client before its ClientHello was drained; RFC 9846, Section 4.2.2), but the engine fails all the same.
-	/// </para>
-	/// </remarks>
-	/// <returns>Complete; DestinationTooSmall when the alerts do not fit; Closed when close_notify was already written or the handshake already abandoned.</returns>
-	public TlsEngineStatus Shutdown(Span<byte> destination, out int bytesWritten)
-	{
-		return Core.Shutdown(destination, out bytesWritten);
-	}
-
 	/// <summary>Writes the next queued datagram: a handshake flight, retransmission, ACK or alert.</summary>
 	/// <returns>Complete, with <paramref name="bytesWritten" /> 0 when nothing is queued; DestinationTooSmall when the next datagram does not fit.</returns>
-	public TlsEngineStatus DrainPendingOutput(Span<byte> destination, out int bytesWritten)
+	public override TlsEngineStatus DrainPendingOutput(Span<byte> destination, out int bytesWritten)
 	{
 		return Core.DrainPendingOutput(destination, out bytesWritten);
 	}
@@ -122,7 +89,7 @@ public sealed class DtlsEngine(DtlsConfiguration configuration, DtlsEngineOption
 	/// <summary>Server, at NeedsConfiguration: continues with a DTLS server configuration that has a certificate.</summary>
 	public void SetConfiguration(DtlsConfiguration configuration)
 	{
-		Core.SetConfiguration(configuration, nameof(configuration));
+		Core.SetConfiguration(configuration);
 	}
 
 	/// <summary>The connection ID the peer writes into records sent here, as negotiated in the handshake; empty unless negotiated.</summary>
@@ -172,7 +139,7 @@ public sealed class DtlsEngine(DtlsConfiguration configuration, DtlsEngineOption
 	/// Queued flight datagrams are repacked; queued ACKs, alerts and path_responses stay ahead of them, so drain again after the call.
 	/// If the path refuses 548 bytes too, lower <see cref="DatagramMtu" /> and call this again.
 	/// A call that would not shrink the records does nothing.
-	/// The flights are sealed anew, so errors such as exhausted write keys fail the engine as in <see cref="Write" />.
+	/// The flights are sealed anew, so errors such as exhausted write keys fail the engine as in <see cref="TlsEngineBase.Write" />.
 	/// </remarks>
 	public void HandleDatagramTooBig()
 	{

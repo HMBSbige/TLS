@@ -171,11 +171,10 @@ public sealed partial class DtlsListener
 		}
 
 		// Debug level, as unverified sources can trigger these events as fast as the network carries datagrams.
-		bool debug = _logger.IsEnabled(LogLevel.Debug);
 		switch (status)
 		{
 			case DtlsClientHelloStatus.CookieRequested or DtlsClientHelloStatus.Rejected:
-				if (debug)
+				if (_logger.IsEnabled(LogLevel.Debug))
 				{
 					_logger.ClientHelloAnswered(SocketAddresses.ToEndPoint(address), status);
 				}
@@ -187,15 +186,19 @@ public sealed partial class DtlsListener
 				break;
 			case DtlsClientHelloStatus.Invalid when throttled:
 				// No answer: the client resends the ClientHello when its retransmission timer fires.
-				if (debug)
+				if (_logger.IsEnabled(LogLevel.Debug))
 				{
 					_logger.EncryptedClientHelloDecryptionLimited(SocketAddresses.ToEndPoint(address));
 				}
 
 				break;
-			// Fragments that the assembler holds wait there, so they are not logged as discarded.
-			case DtlsClientHelloStatus.Invalid when debug && !_helloFragments.Contains(address):
-				_logger.DatagramDiscarded(datagram.Length, SocketAddresses.ToEndPoint(address));
+			case DtlsClientHelloStatus.Invalid:
+				// Fragments that the assembler holds wait there, so they are not logged as discarded.
+				if (_logger.IsEnabled(LogLevel.Debug) && !_helloFragments.Contains(address))
+				{
+					_logger.DatagramDiscarded(datagram.Length, SocketAddresses.ToEndPoint(address));
+				}
+
 				break;
 		}
 	}
@@ -326,7 +329,7 @@ public sealed partial class DtlsListener
 		{
 			if (!started)
 			{
-				path?.Forget(null);
+				path?.Forget();
 				if (transport is not null)
 				{
 					_ = transport.DisposeAsync().AsTask();

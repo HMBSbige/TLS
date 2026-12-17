@@ -7,9 +7,9 @@ internal static class CertificateTypeExtension
 {
 	/// <summary>Writes a ClientHello's certificate types, in preference order.</summary>
 	//= 7250-C1 9846-4.5.1-15
-	public static byte[] WriteList(IEnumerable<TlsCertificateType> types)
+	public static byte[] WriteList(ReadOnlySpan<TlsCertificateType> types)
 	{
-		return ExtensionCodec.WriteByteList([.. types.Select(static type => (byte)type)]);
+		return ExtensionCodec.WriteByteList(MemoryMarshal.AsBytes(types));
 	}
 
 	/// <summary>Reads a ClientHello's certificate type list, unknown values included.</summary>

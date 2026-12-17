@@ -400,7 +400,7 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 
 			server.Read(client.Core.ProtectRecord(ContentType.Handshake, message), new byte[64], out _, out _);
 			List<WireRecord> answer = [.. SessionPump.Drain(server).SelectMany(static datagram => WireRecord.Split(datagram))];
-			byte[] next = SessionPump.Write(server, "after"u8);
+			byte[] next = server.WriteRecord("after"u8);
 
 			// 6347-4.1-1 and 6347-4.1-9: no epoch is used twice and none wraps, as there is no epoch after 1: a ClientHello that would renegotiate gets a no_renegotiation alert in epoch 1 (RFC 5246, Section 7.2.2), and records go on in epoch 1.
 			await Assert.That(answer.Single().FirstByte).IsEqualTo((byte)ContentType.Alert);

@@ -31,7 +31,7 @@ internal sealed class CertificateRequestMessage
 	//= 9847-D9 10015-2-6
 	public byte[] Encode12()
 	{
-		BufferWriter writer = new(256);
+		BufferWriter writer = new();
 		writer.WriteVector8([RsaSign, EcdsaSign]);
 		ExtensionCodec.WriteUInt16List(writer, SignatureSchemes);
 		ExtensionCodec.WriteCertificateAuthorities(writer, CertificateAuthorities);
@@ -65,7 +65,7 @@ internal sealed class CertificateRequestMessage
 
 	public byte[] Encode13()
 	{
-		BufferWriter writer = new(256);
+		BufferWriter writer = new();
 		writer.WriteVector8(Context);
 		Extension.WriteList(writer, Extensions13(certificateAuthorities: true));
 		return writer.ToArray();

@@ -139,9 +139,9 @@ internal sealed class OutgoingFlight(FlightCategory category)
 	}
 
 	//= 5246-6.2.1-3
-	public void AddChangeCipherSpec(ulong epoch)
+	public void AddChangeCipherSpec()
 	{
-		Messages.Add(new FlightMessage(ContentType.ChangeCipherSpec, default, 0, [1], epoch));
+		Messages.Add(new FlightMessage(ContentType.ChangeCipherSpec, default, 0, [1], 0));
 	}
 
 	public bool HasUnsent => Messages.Exists(static message => message.HasUnsent);

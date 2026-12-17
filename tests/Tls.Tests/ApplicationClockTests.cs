@@ -20,7 +20,7 @@ public class ApplicationClockTests : DtlsTestBase
 	{
 		using TlsConfigurationBase configuration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
 
-		ArgumentException? refusal = await Assert.That(() => CreateEngine(protocol, configuration, new FrequencyClock(frequency)).Dispose()).Throws<ArgumentException>();
+		ArgumentException? refusal = await Assert.That(() => CreateEngine(configuration, new FrequencyClock(frequency)).Dispose()).Throws<ArgumentException>();
 
 		// TimeProvider.GetElapsedTime refuses such a frequency at every deadline and duration, so the engine refuses it at once.
 		await Assert.That(refusal?.ParamName).IsEqualTo(nameof(DtlsEngineOptions.TimeProvider));
@@ -34,7 +34,7 @@ public class ApplicationClockTests : DtlsTestBase
 		using TlsConfigurationBase configuration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
 		FailingClock time = new() { FailsFrequency = true };
 
-		await Assert.That(() => CreateEngine(protocol, configuration, time).Dispose()).Throws<ClockFailure>();
+		await Assert.That(() => CreateEngine(configuration, time).Dispose()).Throws<ClockFailure>();
 	}
 
 	[Test]
@@ -63,7 +63,7 @@ public class ApplicationClockTests : DtlsTestBase
 			time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
 			client.HandleTimeout();
 			new SessionPump(client, server).Handshake();
-			SessionPump.Receive(server, [SessionPump.Write(client, "data"u8)]);
+			SessionPump.Receive(server, [client.WriteRecord("data"u8)]);
 			if (server.Core.AckTimeout is { } ackTimeout)
 			{
 				time.Advance(ackTimeout);
@@ -556,9 +556,13 @@ public class ApplicationClockTests : DtlsTestBase
 		await transports.Client.ShutdownAsync(cancellationToken);
 	}
 
-	private static TlsEngineBase CreateEngine(TestProtocol protocol, TlsConfigurationBase configuration, TimeProvider time)
+	private static TlsEngineBase CreateEngine(TlsConfigurationBase configuration, TimeProvider time)
 	{
-		return protocol.IsStream ? new TlsEngine((TlsConfiguration)configuration, new TlsEngineOptions { TimeProvider = time }) : new DtlsEngine((DtlsConfiguration)configuration, new DtlsEngineOptions { TimeProvider = time });
+		return configuration switch
+		{
+			TlsConfiguration tls => new TlsEngine(tls, new TlsEngineOptions { TimeProvider = time }),
+			DtlsConfiguration dtls => new DtlsEngine(dtls, new DtlsEngineOptions { TimeProvider = time })
+		};
 	}
 
 	private sealed class CountingClock : TimeProvider

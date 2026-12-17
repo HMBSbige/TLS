@@ -43,12 +43,12 @@ internal static class RecordSizeExtensions
 	//= 6066-4-2 6066-4-5
 	public static int ParseMaxFragmentLength(ReadOnlySpan<byte> data)
 	{
-		if (data.Length is not 1)
+		if (data is not [var code])
 		{
 			throw AlertException.Decode("max_fragment_length is not one byte.");
 		}
 
-		return data[0] is >= 1 and <= 4 ? 1 << (data[0] + 8) : throw AlertException.IllegalParameter($"max_fragment_length {data[0]} is none of 2^9, 2^10, 2^11 and 2^12.");
+		return code is >= 1 and <= 4 ? 1 << (code + 8) : throw AlertException.IllegalParameter($"max_fragment_length {code} is none of 2^9, 2^10, 2^11 and 2^12.");
 	}
 
 	/// <summary>Checks a RecordSizeLimit option: null, or 64 to 2^14 + 1.</summary>

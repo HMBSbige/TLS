@@ -85,7 +85,7 @@ public class Rfc7925ProfileTests : DtlsTestBase
 
 		// 7925-21-1 recommends False Start; the library does not do it, an exception that the RECOMMENDED allows, for the reasons the requirement gives.
 		// A write before the handshake completes is refused and leaves the handshake as it was.
-		await Assert.That(() => peers.Write(peers.Client, "early"u8)).Throws<InvalidOperationException>();
+		await Assert.That(() => peers.Client.WriteRecord("early"u8)).Throws<InvalidOperationException>();
 		peers.Handshake();
 		await AssertRoundTripAsync(peers);
 	}
@@ -107,7 +107,7 @@ public class Rfc7925ProfileTests : DtlsTestBase
 		}
 
 		bool completeAfterItsFinished = peers.Client.IsHandshakeComplete;
-		await Assert.That(() => peers.Write(peers.Client, "early"u8)).Throws<InvalidOperationException>();
+		await Assert.That(() => peers.Client.WriteRecord("early"u8)).Throws<InvalidOperationException>();
 		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, toServer));
 
 		// 7925-21-1: False Start (RFC 7918) would let the client write once it has sent its Finished, before the server's arrives.

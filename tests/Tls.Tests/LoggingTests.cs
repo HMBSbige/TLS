@@ -159,7 +159,7 @@ public class LoggingTests : DtlsTestBase
 		using DtlsEngine client = new(clientContext);
 		using DtlsEngine server = new(serverContext);
 		new SessionPump(client, server).Handshake();
-		byte[] datagram = SessionPump.Write(client, "once"u8);
+		byte[] datagram = client.WriteRecord("once"u8);
 		SessionPump.Read(server, datagram);
 
 		server.Read(datagram, new byte[DtlsEngine.MaxPlaintextRecordSize], out _, out _);

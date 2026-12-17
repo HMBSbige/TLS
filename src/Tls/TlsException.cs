@@ -38,6 +38,6 @@ public sealed class TlsException(TlsError error, TlsAlertDescription? alert = nu
 	/// <summary>The same failure without <see cref="Alert" />, for a session whose alert did not go out.</summary>
 	internal TlsException WithoutAlert()
 	{
-		return new TlsException(Error, alert: null, Message, InnerException) { EncryptedClientHelloRetryConfigList = EncryptedClientHelloRetryConfigList };
+		return new TlsException(Error, message: Message, innerException: InnerException) { EncryptedClientHelloRetryConfigList = EncryptedClientHelloRetryConfigList };
 	}
 }

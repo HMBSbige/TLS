@@ -77,7 +77,7 @@
 			"applies": "both",
 			"note": "Identities may be up to 65535 bytes, and keys shorter than 16 bytes need `AllowShortPskKey` (4279-5.3-2).",
 			"tls": {
-				"note": "Identities may be up to 65535 bytes, and keys shorter than 16 bytes need `TlsClientOptionsBase.AllowShortPskKey` or `TlsServerOptionsBase.AllowShortPskKey` (4279-5.3-2)."
+				"note": "Identities may be up to 65535 bytes, and keys shorter than 16 bytes need `TlsOptionsBase.AllowShortPskKey` (4279-5.3-2)."
 			}
 		},
 		{

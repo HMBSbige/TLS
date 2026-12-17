@@ -139,7 +139,7 @@ public class SignatureSchemeTests : DtlsTestBase
 		using RSA rsa = RSA.Create(2048);
 		// An application's key that reports every RSA algorithm, as the rsaEncryption key it signs with does, for an id-RSASSA-PSS key whose parameters name SHA-384.
 		using ApplicationPssKey application = new(TestCredentials.Key(rsa), TestCertificateFactory.PssSubjectPublicKeyInfo(rsa, TestCertificateFactory.PssParameters(Sha384Oid, Sha384Oid, 48)));
-		using CertificateKey key = CertificateKey.FromLocalKey(application, "key", "The");
+		using CertificateKey key = CertificateKey.FromLocalRawKey(application, nameof(application)).Key;
 		SignatureScheme[] schemes = [.. SignatureSchemes.Handshake12, .. SignatureSchemes.Legacy];
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* with the hash of the parameters alone, and neither rsa_pss_rsae_* nor RSASSA-PKCS1-v1_5, whatever the key reports.
@@ -286,7 +286,7 @@ public class SignatureSchemeTests : DtlsTestBase
 		using ECDsa ecdsa = ECDsa.Create(named);
 		using ECDsa other = ECDsa.Create(change is "a P-384 point" ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
 		byte[] point = UncompressedPoint(ecdsa);
-		byte[] offCurve = point.ToArray();
+		byte[] offCurve = [.. point];
 		offCurve[^1] ^= 1;
 		byte[] infinity = new byte[point.Length];
 		infinity[0] = 0x04;
@@ -382,7 +382,7 @@ public class SignatureSchemeTests : DtlsTestBase
 		// RFC 8032, Section 7.1, TESTs 1 to 3, and Section 7.4, -----Blank and -----1 octet: ed25519 and ed448 are PureEdDSA, ed448 with the empty context, which signs the message whole and always the same way (RFC 8422, Section 5.10).
 		byte[] privateKey = Convert.FromHexString(secretKey);
 		using ISignatureKey signer = ed25519 ? Ed25519.ImportPrivateKey(privateKey) : Ed448.ImportPrivateKey(privateKey);
-		using CertificateKey local = CertificateKey.FromLocalKey(signer, "key", "The");
+		using CertificateKey local = CertificateKey.FromLocalRawKey(signer, nameof(signer)).Key;
 		using CertificateKey peer = ed25519 ? Ed25519PeerKey(publicKey) : Ed448PeerKey(publicKey);
 		SignatureScheme scheme = ed25519 ? SignatureScheme.Ed25519 : SignatureScheme.Ed448;
 		byte[] content = Convert.FromHexString(message);
@@ -414,10 +414,8 @@ public class SignatureSchemeTests : DtlsTestBase
 	public async Task InvalidEdDsaSignature_IsRefusedWithDecryptError([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(true, false)] bool ed25519)
 	{
 		using ISignatureKey signer = ed25519 ? Ed25519.GenerateKey() : Ed448.GenerateKey();
-		using CertificateKey local = CertificateKey.FromLocalKey(signer, "key", "The");
-		byte[] publicKeyInfo = new byte[signer.SubjectPublicKeyInfoLength];
-		signer.ExportSubjectPublicKeyInfo(publicKeyInfo);
-		using CertificateKey key = PeerKey(publicKeyInfo);
+		(CertificateKey local, SubjectPublicKeyInfo publicKey, _) = CertificateKey.FromLocalRawKey(signer, nameof(signer));
+		using CertificateKey key = CertificateKey.FromSubjectPublicKeyInfo(publicKey) ?? throw new InvalidOperationException("The key is not supported.");
 		SignatureScheme scheme = ed25519 ? SignatureScheme.Ed25519 : SignatureScheme.Ed448;
 		byte[] signature = local.Sign(scheme, Content);
 		byte[] tampered = [.. signature];
@@ -554,8 +552,7 @@ public class SignatureSchemeTests : DtlsTestBase
 
 	private static CertificateKey PeerKey(X509Certificate2 certificate)
 	{
-		(_, CertificateKey key) = HandshakeContext.LoadChain([certificate.RawData]);
-		return key;
+		return HandshakeContext.LoadChain([certificate.RawData]).Key;
 	}
 
 	private static CertificateKey PeerKey(byte[] subjectPublicKeyInfo)

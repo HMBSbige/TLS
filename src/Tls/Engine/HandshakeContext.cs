@@ -92,16 +92,8 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// <summary>The original session's resumption deadline in Unix milliseconds, preserved by the server across resumptions.</summary>
 	public long ResumableUntil { get; set; } = long.MaxValue;
 
-	public bool LocalCertificateSent { get; set; }
-
-	/// <summary>What the local Certificate carries: X.509 unless client_certificate_type or server_certificate_type negotiated a raw public key (RFC 7250).</summary>
-	public TlsCertificateType LocalCertificateType { get; set; }
-
-	/// <summary>The local certificate this endpoint authenticates with, once selected; null for a raw public key or none.</summary>
-	public LocalIdentity? UsedIdentity { get; set; }
-
-	/// <summary>The local raw public key (RFC 7250) this endpoint authenticates with, once selected; null for a certificate or none.</summary>
-	public LocalRawPublicKey? UsedRawPublicKey { get; set; }
+	/// <summary>The credential this endpoint sent, not one merely selected or considered for resumption.</summary>
+	public LocalCredential? SentCredential { get; set; }
 
 	/// <summary>
 	/// What the peer's Certificate messages carry on this connection, post-handshake ones included: X.509 unless this handshake negotiated a raw public key (RFC 9846, Section 4.5.1).
@@ -113,17 +105,22 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	public TlsCertificateType PeerCertificateType { get; set; }
 
 	/// <summary>The credential type stored in the session and its tickets.</summary>
-	public TlsCertificateType PeerCredentialType => PeerRawPublicKey is null ? TlsCertificateType.X509 : TlsCertificateType.RawPublicKey;
+	public TlsCertificateType PeerCredentialType => Peer switch
+	{
+		SubjectPublicKeyInfo => TlsCertificateType.RawPublicKey,
+		IReadOnlyList<Certificate> or null => TlsCertificateType.X509
+	};
 
 	/// <summary>The ephemeral private keys, disposed once the shared secret exists: one per key share of the client's ClientHello, or the 1.2 server's.</summary>
 	public List<KeyShare> KeyShares { get; } = [];
 
+	/// <summary>The identity received from the peer or restored from a session, which has no verification key.</summary>
+	public PeerIdentity? Peer { get; private set; }
+
 	/// <summary>The peer's DER certificates in its order, the leaf first; entries that do not decode are left out.</summary>
-	public IReadOnlyList<Certificate>? PeerCertificates { get; private set; }
+	public IReadOnlyList<Certificate>? PeerCertificates => Peer is IReadOnlyList<Certificate> certificates ? certificates : null;
 
 	public CertificateKey? PeerKey { get; private set; }
-
-	public SubjectPublicKeyInfo? PeerRawPublicKey { get; private set; }
 
 	/// <summary>The 1.2 master secret, which tickets carry.</summary>
 	public byte[]? MasterSecret12 => _masterSecret;
@@ -503,19 +500,15 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// <returns>The credential, whose key the caller takes or disposes.</returns>
 	public PeerCredential ReadPeerCredential(List<byte[]> entries)
 	{
-		if (PeerCertificateType is TlsCertificateType.RawPublicKey)
-		{
-			(SubjectPublicKeyInfo rawPublicKey, CertificateKey rawKey) = LoadRawPublicKey(entries);
-			return new PeerCredential(null, rawPublicKey, rawKey);
-		}
-
-		(IReadOnlyList<Certificate> certificates, CertificateKey key) = LoadChain(entries);
-		return new PeerCredential(certificates, null, key);
+		return PeerCertificateType is TlsCertificateType.RawPublicKey ? LoadRawPublicKey(entries) : LoadChain(entries);
 	}
 
-	public void TakePeerCredential(PeerCredential credential)
+	/// <summary>Takes ownership of the peer's credential, replacing any previous one, including when a client sends none.</summary>
+	public void TakePeerCredential(PeerCredential? credential)
 	{
-		(PeerCertificates, PeerRawPublicKey, PeerKey) = credential;
+		PeerKey?.Dispose();
+		Peer = credential?.Identity;
+		PeerKey = credential?.Key;
 	}
 
 	/// <summary>Restores the credential of a resumed session, which its original handshake validated.</summary>
@@ -526,45 +519,41 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// <param name="entries">The DER entries that <see cref="GetPeerCredentialBytes" /> gave: the chain, or the raw public key.</param>
 	public void RestorePeerCredential(TlsCertificateType type, byte[][] entries)
 	{
-		if (type is TlsCertificateType.RawPublicKey && entries is [var subjectPublicKeyInfo])
+		Peer = entries switch
 		{
-			PeerRawPublicKey = SubjectPublicKeyInfo.Decode(subjectPublicKeyInfo);
-		}
-		else if (entries.Length is not 0)
-		{
-			PeerCertificates = DecodeTolerantly(entries).AsReadOnly();
-		}
+			[] => null,
+			[var raw] when type is TlsCertificateType.RawPublicKey => SubjectPublicKeyInfo.Decode(raw),
+			_ => DecodeTolerantly(entries).AsReadOnly()
+		};
 	}
 
 	/// <summary>The DER entries of the peer's credential, which the tickets of a client keep: the chain, or the raw public key.</summary>
 	public byte[][] GetPeerCredentialBytes()
 	{
-		return PeerRawPublicKey is { } rawPublicKey ? [rawPublicKey.Encoded.ToArray()] : PeerCertificates is { } certificates ? [.. certificates.Select(static certificate => certificate.Encoded.ToArray())] : [];
+		return Peer switch
+		{
+			SubjectPublicKeyInfo raw => [raw.Encoded.ToArray()],
+			IReadOnlyList<Certificate> certificates => [.. certificates.Select(static certificate => certificate.Encoded.ToArray())],
+			null => []
+		};
 	}
 
 	/// <summary>The DER of the peer's leaf certificate or raw public key, which a server's session state keeps; empty for none.</summary>
 	public byte[] GetPeerLeafBytes()
 	{
-		return PeerRawPublicKey is { } rawPublicKey ? rawPublicKey.Encoded.ToArray() : PeerCertificates is [var leaf, ..] ? leaf.Encoded.ToArray() : [];
-	}
-
-	/// <summary>Replaces the peer's certificates or raw public key with those a post-handshake authentication received, including none.</summary>
-	public void ReplacePeerCredential(IReadOnlyList<Certificate>? certificates, SubjectPublicKeyInfo? rawPublicKey, CertificateKey? key)
-	{
-		PeerKey?.Dispose();
-		PeerCertificates = certificates;
-		PeerRawPublicKey = rawPublicKey;
-		PeerKey = key;
+		return Peer switch
+		{
+			SubjectPublicKeyInfo raw => raw.Encoded.ToArray(),
+			IReadOnlyList<Certificate> { Count: > 0 } certificates => certificates[0].Encoded.ToArray(),
+			IReadOnlyList<Certificate> or null => []
+		};
 	}
 
 	/// <summary>Verifies a peer's handshake <paramref name="signature" /> over <paramref name="content" /> in the negotiated version.</summary>
-	/// <remarks>
-	/// <paramref name="offered" /> holds the schemes this side listed for the signature: the ClientHello's signature_algorithms, or the CertificateRequest's.
-	/// <paramref name="peerKey" /> is the key to verify with; null selects <see cref="PeerKey" />.
-	/// </remarks>
-	public void VerifyPeerSignature(SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered, CertificateKey? peerKey = null)
+	/// <remarks><paramref name="offered" /> lists the schemes from the ClientHello or CertificateRequest.</remarks>
+	public void VerifyPeerSignature(SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
 	{
-		VerifySignature(peerKey ?? PeerKey ?? throw new InvalidOperationException(), signature, content, protocol, offered);
+		VerifySignature(PeerKey ?? throw new InvalidOperationException(), signature, content, protocol, offered);
 	}
 
 	/// <summary>
@@ -584,7 +573,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// <returns>The certificates for the validator and the application, the leaf first, and the key of the leaf.</returns>
 	//= 5246-7.4.2-7 5246-7.4.6-5 7925-4.4.4-2 7925-6-2 7925-6-3 8422-5.3-1 9325-4.5-3 9325-4.5-5 9846-4.5.1-12 9846-4.5.1-13 9846-4.5.1.2-1
 	//= 9846-4.5.1.2-3 9846-4.5.1.2-14 9846-4.5.1.3-4 9846-C.2-1 10015-2-6
-	public static (IReadOnlyList<Certificate> Certificates, CertificateKey Key) LoadChain(List<byte[]> chain)
+	public static PeerCredential LoadChain(List<byte[]> chain)
 	{
 		Certificate leaf;
 		try
@@ -596,8 +585,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 			throw AlertException.BadCertificate($"The peer certificate is not DER: {exception.Message}");
 		}
 
-		List<Certificate> certificates = DecodeTolerantly(chain, 1);
-		certificates.Insert(0, leaf);
+		List<Certificate> certificates = DecodeTolerantly(chain, leaf);
 		foreach (Certificate certificate in certificates)
 		{
 			// RFC 9846, Section 4.5.1.3: a certificate whose signature would be validated with MD5 MUST abort the handshake with bad_certificate, before any validator can accept it.
@@ -640,7 +628,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 			throw AlertException.BadCertificate($"The peer certificate's RSA key has {bits} bits; at least {CertificateKey.MinRsaKeySize} are required.");
 		}
 
-		return (certificates.AsReadOnly(), key);
+		return new PeerCredential(certificates.AsReadOnly(), key);
 	}
 
 	/// <summary>Loads a peer's raw public key (RFC 7250), which must be a key a certificate may hold (see <see cref="LoadChain" />).</summary>
@@ -651,7 +639,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// The other alerts match those for a certificate.
 	/// </remarks>
 	//= 7250-C10 7250-3-1 7925-6-3 9846-4.5.1-14
-	public static (SubjectPublicKeyInfo RawPublicKey, CertificateKey Key) LoadRawPublicKey(List<byte[]> entries)
+	private static PeerCredential LoadRawPublicKey(List<byte[]> entries)
 	{
 		// RFC 9846, Section 4.5.1: "the certificate_list MUST contain no more than one CertificateEntry"; more is illegal_parameter.
 		if (entries.Count > 1)
@@ -691,7 +679,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 			throw AlertException.BadCertificate($"The raw public key is an RSA key of {bits} bits; at least {CertificateKey.MinRsaKeySize} are required.");
 		}
 
-		return (decoded, key);
+		return new PeerCredential(decoded, key);
 	}
 
 	/// <summary>Why a key fails the RSA bounds of <see cref="CertificateAlgorithmPolicy.IsWithinVerificationBounds" />, after <paramref name="subject" />, such as "A peer certificate holds".</summary>
@@ -700,12 +688,12 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		return $"{subject} an RSA key that does not decode, whose modulus is even or has more than 16384 bits, or whose public exponent is not odd, at least 3, below the modulus and of at most 33 bits.";
 	}
 
-	/// <summary>Decodes the certificates of <paramref name="chain" /> from <paramref name="start" /> on that are DER, leaving out the others.</summary>
+	/// <summary>Keeps the already decoded <paramref name="leaf" />, if any, and skips non-DER entries in the rest of <paramref name="chain" />.</summary>
 	/// <remarks>Only the leaf has to be DER: an implementation SHOULD be prepared to handle extraneous certificates (RFC 9846, Section 4.5.1).</remarks>
-	private static List<Certificate> DecodeTolerantly(IReadOnlyList<byte[]> chain, int start = 0)
+	private static List<Certificate> DecodeTolerantly(IReadOnlyList<byte[]> chain, Certificate? leaf = null)
 	{
-		List<Certificate> certificates = new(chain.Count);
-		for (int i = start; i < chain.Count; ++i)
+		List<Certificate> certificates = leaf is null ? new(chain.Count) : [with(capacity: chain.Count), leaf];
+		for (int i = certificates.Count; i < chain.Count; ++i)
 		{
 			try
 			{
@@ -741,7 +729,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 
 		SignatureScheme scheme = (SignatureScheme)signature.Scheme;
 		// The original rsa_pkcs1_* code points are restricted to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).
-		if (protocol is Versions.V13 && SignatureSchemes.IsRsaPkcs1(scheme))
+		if (protocol is Versions.V13 && scheme.IsRsaPkcs1)
 		{
 			throw AlertException.IllegalParameter("The rsa_pkcs1_* code points sign no 1.3 handshake message (RFC 9846, Section 4.3.3).");
 		}
@@ -783,7 +771,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 			{
 				return new SignedData((ushort)scheme, key.Sign(scheme, content));
 			}
-			catch (Exception exception) when (exception is CryptographicException or NotSupportedException && SignatureSchemes.IsRsaPssRsae(scheme) && fallback is { } pkcs1)
+			catch (Exception exception) when (exception is CryptographicException or NotSupportedException && scheme.IsRsaPssRsae && fallback is { } pkcs1)
 			{
 				return new SignedData((ushort)pkcs1, key.Sign(pkcs1, content));
 			}
@@ -800,6 +788,8 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		PeerKey?.Dispose();
 	}
 
-	/// <summary>What a peer's Certificate holds: a chain or a raw public key, and the key of the one or the other.</summary>
-	public readonly record struct PeerCredential(IReadOnlyList<Certificate>? Certificates, SubjectPublicKeyInfo? RawPublicKey, CertificateKey Key);
+	public readonly union PeerIdentity(IReadOnlyList<Certificate>, SubjectPublicKeyInfo);
+
+	/// <summary>The identity in a peer's Certificate and the key used to verify its handshake signature.</summary>
+	public readonly record struct PeerCredential(PeerIdentity Identity, CertificateKey Key);
 }

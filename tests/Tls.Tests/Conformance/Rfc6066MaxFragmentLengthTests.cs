@@ -64,8 +64,8 @@ public class Rfc6066MaxFragmentLengthTests : DtlsTestBase
 		List<Extension> answered = CaptureServerExtensions(peers.Server);
 
 		peers.Handshake();
-		byte[] fromClient = peers.Write(peers.Client, new byte[peers.Client.MaxApplicationDataSize]);
-		byte[] fromServer = peers.Write(peers.Server, new byte[peers.Server.MaxApplicationDataSize]);
+		byte[] fromClient = peers.Client.WriteRecord(new byte[peers.Client.MaxApplicationDataSize]);
+		byte[] fromServer = peers.Server.WriteRecord(new byte[peers.Server.MaxApplicationDataSize]);
 
 		// 6066-4-3, 6066-4-4: the server accepts with the same MaxFragmentLength, in the EncryptedExtensions in 1.3.
 		// 6066-4-7: both sides "MUST immediately begin fragmenting messages (including handshake messages) to ensure that no fragment larger than the negotiated length is sent": the server's RSA Certificate, unprotected in 1.2, and the application data stay within the length.

@@ -89,10 +89,10 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		{
 			byte[] data = new byte[length];
 			Random.Shared.NextBytes(data);
-			byte[] record = peers.Write(peers.Client, data);
+			byte[] record = peers.Client.WriteRecord(data);
 			await Assert.That(record.Length).IsEqualTo(5 + length + 1 + 16);
 			await Assert.That(peers.Read(peers.Server, record).AsSpan().SequenceEqual(data)).IsTrue();
-			await Assert.That(peers.Read(peers.Client, peers.Write(peers.Server, data)).AsSpan().SequenceEqual(data)).IsTrue();
+			await Assert.That(peers.Read(peers.Client, peers.Server.WriteRecord(data)).AsSpan().SequenceEqual(data)).IsTrue();
 		}
 	}
 
@@ -635,11 +635,11 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		// A record whose header says another legacy_record_version, or whose tag has another bit, does not open.
 		using ProtocolPeers header = new(TestProtocol.Tls13, ShangMiClient(suite), ShangMiServer(suite));
 		header.Handshake();
-		byte[] record = header.Write(header.Client, "a record of SM4"u8);
+		byte[] record = header.Client.WriteRecord("a record of SM4"u8);
 		byte[] otherVersion = [record[0], record[1], (byte)(record[2] ^ 2), .. record.AsSpan(3)];
 		using ProtocolPeers tag = new(TestProtocol.Tls13, ShangMiClient(suite), ShangMiServer(suite));
 		tag.Handshake();
-		byte[] forged = tag.Write(tag.Client, "a record of SM4"u8);
+		byte[] forged = tag.Client.WriteRecord("a record of SM4"u8);
 		forged[^1] ^= 1;
 
 		await Assert.That(Refusal(() => header.Receive(header.Server, otherVersion))).IsEqualTo(TlsAlertDescription.BadRecordMac);
@@ -659,9 +659,9 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		using ProtocolPeers peers = new(TestProtocol.Tls13, ShangMiClient(suite), ShangMiServer(suite));
 		peers.Handshake();
 		byte[] data = new byte[32];
-		byte[] first = peers.Write(peers.Client, data);
-		byte[] second = peers.Write(peers.Client, data);
-		byte[] third = peers.Write(peers.Client, data);
+		byte[] first = peers.Client.WriteRecord(data);
+		byte[] second = peers.Client.WriteRecord(data);
+		byte[] third = peers.Client.WriteRecord(data);
 
 		await Assert.That(first.AsSpan(5, 32).SequenceEqual(second.AsSpan(5, 32))).IsFalse();
 		await Assert.That(second.AsSpan(5, 32).SequenceEqual(third.AsSpan(5, 32))).IsFalse();

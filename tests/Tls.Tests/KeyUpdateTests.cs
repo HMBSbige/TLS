@@ -37,9 +37,9 @@ public class KeyUpdateTests : DtlsTestBase
 		pump.Handshake();
 
 		client.Core.UpdateKeys();
-		byte[] beforeAck = SessionPump.Write(client, "before"u8);
+		byte[] beforeAck = client.WriteRecord("before"u8);
 		pump.Exchange();
-		byte[] afterAck = SessionPump.Write(client, "after"u8);
+		byte[] afterAck = client.WriteRecord("after"u8);
 
 		await Assert.That(WriteEpoch(beforeAck)).IsEqualTo(3);
 		await Assert.That(WriteEpoch(afterAck)).IsEqualTo(0);
@@ -139,7 +139,7 @@ public class KeyUpdateTests : DtlsTestBase
 	{
 		FailingClock time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time, ConnectionId = new byte[] { 0xC1, 0xC2, 0xC3, 0xC4 } });
-		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time, ConnectionId = new byte[] { 0x51, 0x52, 0x53, 0x54 } });
+		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time, ConnectionId = "QRST"u8.ToArray() });
 		new SessionPump(client, server).Handshake();
 		// The server reaches half its record limit with a KeyUpdate awaiting acknowledgment.
 		server.Core.UpdateKeys();
@@ -169,7 +169,7 @@ public class KeyUpdateTests : DtlsTestBase
 	{
 		FailingClock time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time, ConnectionId = new byte[] { 0xC1, 0xC2, 0xC3, 0xC4 } });
-		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time, ConnectionId = new byte[] { 0x51, 0x52, 0x53, 0x54 } });
+		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time, ConnectionId = "QRST"u8.ToArray() });
 		new SessionPump(client, server).Handshake();
 		server.DequeueAlerts();
 		// The last record under the server's write keys is reserved for an alert.
@@ -208,8 +208,8 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(client.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)).IsNotEmpty();
 		await Assert.That(server.Core.AckTimeout).IsNotNull();
 		pump.Exchange();
-		await Assert.That(WriteEpoch(SessionPump.Write(client, "c"u8))).IsEqualTo(0);
-		await Assert.That(WriteEpoch(SessionPump.Write(server, "s"u8))).IsEqualTo(0);
+		await Assert.That(WriteEpoch(client.WriteRecord("c"u8))).IsEqualTo(0);
+		await Assert.That(WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(0);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -229,7 +229,7 @@ public class KeyUpdateTests : DtlsTestBase
 		pump.Exchange();
 
 		await Assert.That(server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
-		await Assert.That(WriteEpoch(SessionPump.Write(server, "s"u8))).IsEqualTo(0);
+		await Assert.That(WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(0);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -250,7 +250,7 @@ public class KeyUpdateTests : DtlsTestBase
 		server.Core.UpdateKeys(requestPeerUpdate: true);
 		pump.Exchange();
 
-		await Assert.That(WriteEpoch(SessionPump.Write(client, "c"u8))).IsEqualTo(0);
+		await Assert.That(WriteEpoch(client.WriteRecord("c"u8))).IsEqualTo(0);
 	}
 
 	[Test]
@@ -281,7 +281,7 @@ public class KeyUpdateTests : DtlsTestBase
 		SessionPump.Receive(server, SessionPump.Drain(client));
 
 		// RFC 9147, Section 7: the repeated record is acknowledged again, so the server moves to its new keys.
-		await Assert.That(WriteEpoch(SessionPump.Write(server, "s"u8))).IsEqualTo(0);
+		await Assert.That(WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(0);
 	}
 
 	[Test]
@@ -303,8 +303,8 @@ public class KeyUpdateTests : DtlsTestBase
 		pump.Exchange();
 
 		// RFC 9846, Section 4.7.3: a KeyUpdate that crossed the request does not answer it, so the server sends another once the first is acknowledged (RFC 9147, Section 8), and its records move on from epoch 3 to epoch 5.
-		await Assert.That(WriteEpoch(SessionPump.Write(server, "s"u8))).IsEqualTo(1);
-		await Assert.That(WriteEpoch(SessionPump.Write(client, "c"u8))).IsEqualTo(0);
+		await Assert.That(WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(1);
+		await Assert.That(WriteEpoch(client.WriteRecord("c"u8))).IsEqualTo(0);
 		await AssertRoundTripAsync(client, server);
 	}
 
@@ -321,13 +321,13 @@ public class KeyUpdateTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time });
 		SessionPump pump = new(client, server) { Time = time };
 		pump.Handshake();
-		byte[] reordered = SessionPump.Write(client, "reordered"u8);
-		byte[] stale = SessionPump.Write(client, "stale"u8);
+		byte[] reordered = client.WriteRecord("reordered"u8);
+		byte[] stale = client.WriteRecord("stale"u8);
 		client.Core.UpdateKeys();
 		pump.Exchange();
 
 		// The first record under the new keys starts the end of the old ones; a record that reordering delayed still arrives in time.
-		byte[] fresh = SessionPump.Write(client, "fresh"u8);
+		byte[] fresh = client.WriteRecord("fresh"u8);
 		bool freshRead = SessionPump.Read(server, fresh).AsSpan().SequenceEqual("fresh"u8);
 		bool reorderedRead = SessionPump.Read(server, reordered).AsSpan().SequenceEqual("reordered"u8);
 		TimeSpan? retirement = server.GetNextTimeout();
@@ -355,7 +355,7 @@ public class KeyUpdateTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time });
 		SessionPump pump = new(client, server) { Time = time };
 		pump.Handshake();
-		byte[] old = SessionPump.Write(client, "old"u8);
+		byte[] old = client.WriteRecord("old"u8);
 
 		for (int update = 0; update < 2; ++update)
 		{
@@ -388,8 +388,8 @@ public class KeyUpdateTests : DtlsTestBase
 		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(server);
 		List<byte[]> forged = [.. Enumerable.Range(0, 128).Select(_ => Forge(client))];
 		// Genuine records under the client's first application keys, for the server to read before and after those keys go.
-		byte[] beforeLimit = SessionPump.Write(client, "before"u8);
-		byte[] afterLimit = SessionPump.Write(client, "after"u8);
+		byte[] beforeLimit = client.WriteRecord("before"u8);
+		byte[] afterLimit = client.WriteRecord("after"u8);
 		byte[] message = new byte[64];
 
 		foreach (byte[] record in forged.Take(63))
@@ -401,7 +401,7 @@ public class KeyUpdateTests : DtlsTestBase
 		server.Read(forged[63], message, out _, out _);
 		string atHalf = KeyUpdates(sent);
 		pump.Exchange();
-		int clientEpoch = WriteEpoch(SessionPump.Write(client, "new keys"u8));
+		int clientEpoch = WriteEpoch(client.WriteRecord("new keys"u8));
 		byte[] readBeforeLimit = SessionPump.Read(server, beforeLimit);
 		foreach (byte[] record in forged.Skip(64))
 		{
@@ -527,7 +527,7 @@ public class KeyUpdateTests : DtlsTestBase
 		for (; sent <= ushort.MaxValue; ++sent)
 		{
 			peers.Client.Core.UpdateKeys();
-			_ = peers.Read(peers.Server, [.. peers.Drain(peers.Client).SelectMany(static bytes => bytes), .. peers.Write(peers.Client, "x"u8)]);
+			_ = peers.Read(peers.Server, [.. peers.Drain(peers.Client).SelectMany(static bytes => bytes), .. peers.Client.WriteRecord("x"u8)]);
 		}
 
 		await Assert.That(sent).IsEqualTo(ushort.MaxValue + 1);
@@ -578,7 +578,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(SessionPump.Drain(server)).HasSingleItem();
 		await Assert.That(sent).IsEmpty();
 		await Assert.That(ApplicationWriteKeys(server).Epoch).IsEqualTo(3UL);
-		await Assert.That(SessionPump.Read(client, SessionPump.Write(server, "still open"u8))).IsEquivalentTo("still open"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("still open"u8))).IsEquivalentTo("still open"u8.ToArray(), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
 	}
 
 	[Test]
@@ -597,11 +597,11 @@ public class KeyUpdateTests : DtlsTestBase
 		RecordProtection keys = ApplicationWriteKeys(peers.Server);
 		keys.NextSequence = keys.SequenceLimit / 2 - 1;
 		StreamReadKeys(peers.Client).NextSequence = keys.NextSequence;
-		byte[] reachesHalf = peers.Write(peers.Server, "reaches half"u8);
+		byte[] reachesHalf = peers.Server.WriteRecord("reaches half"u8);
 		List<byte[]> keyUpdate = peers.Drain(peers.Server);
 		// The old keys, moved on to their last record, which only an alert takes: a write under them would end the connection with KeyUsageLimitReached.
 		keys.NextSequence = keys.SequenceLimit - 1;
-		byte[] afterUpdate = peers.Write(peers.Server, "new keys"u8);
+		byte[] afterUpdate = peers.Server.WriteRecord("new keys"u8);
 		byte[] read = peers.Read(peers.Client, reachesHalf);
 		byte[] readAfterUpdate = peers.Read(peers.Client, [.. keyUpdate.SelectMany(static bytes => bytes), .. afterUpdate]);
 
@@ -630,7 +630,7 @@ public class KeyUpdateTests : DtlsTestBase
 		// The server asks the client to update its keys too, after the client closed its write side.
 		peers.Server.Core.UpdateKeys(requestPeerUpdate: true);
 		List<byte[]> keyUpdate = peers.Drain(peers.Server);
-		byte[] read = peers.Read(peers.Client, [.. keyUpdate.SelectMany(static bytes => bytes), .. peers.Write(peers.Server, "new keys"u8)]);
+		byte[] read = peers.Read(peers.Client, [.. keyUpdate.SelectMany(static bytes => bytes), .. peers.Server.WriteRecord("new keys"u8)]);
 
 		// RFC 9846, Section 6.1: a peer that sent close_notify sends nothing more, so it could not answer update_requested; the KeyUpdate goes out as update_not_requested, and the server writes under its new keys.
 		await Assert.That(Convert.ToHexString(HandshakeEdits.Single(sent, HandshakeType.KeyUpdate))).IsEqualTo("00");
@@ -721,7 +721,7 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(KeyUpdates(sent)).IsEqualTo("00");
 		if (applicationDataBetween)
 		{
-			await Assert.That(Encoding.ASCII.GetString(peers.Read(peers.Client, peers.Write(peers.Server, "under the answer's keys"u8)))).IsEqualTo("under the answer's keys");
+			await Assert.That(Encoding.ASCII.GetString(peers.Read(peers.Client, peers.Server.WriteRecord("under the answer's keys"u8)))).IsEqualTo("under the answer's keys");
 		}
 
 		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
@@ -767,11 +767,11 @@ public class KeyUpdateTests : DtlsTestBase
 		RecordProtection keys = ApplicationWriteKeys(peers.Server);
 		ulong limit = keys.SequenceLimit;
 		keys.NextSequence = limit / 2 - 1;
-		peers.Write(peers.Server, "reaches half"u8);
+		peers.Server.WriteRecord("reaches half"u8);
 		List<byte[]> afterHalf = peers.Drain(peers.Server);
 		keys.NextSequence = limit - 2;
-		peers.Write(peers.Server, "last"u8);
-		TlsException? failure = await Assert.That(() => peers.Write(peers.Server, "one too many"u8)).Throws<TlsException>();
+		peers.Server.WriteRecord("last"u8);
+		TlsException? failure = await Assert.That(() => peers.Server.WriteRecord("one too many"u8)).Throws<TlsException>();
 		List<byte[]> closing = peers.Drain(peers.Server);
 
 		// A DTLS KeyUpdate waits for the peer's ACK (RFC 9147, Section 8), which a peer that sent close_notify sends no more (RFC 9846, Section 6.1), so none starts, and the keys close the connection at their limit with close_notify in the last record they protect (RFC 9846, Section 5.5).
@@ -878,7 +878,7 @@ public class KeyUpdateTests : DtlsTestBase
 
 		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, ticket);
 		List<byte[]> flight = peers.Drain(peers.Server);
-		byte[] afterUpdate = peers.Write(peers.Server, "new keys"u8);
+		byte[] afterUpdate = peers.Server.WriteRecord("new keys"u8);
 		byte[] read = peers.Read(peers.Client, [.. flight.SelectMany(static bytes => bytes), .. afterUpdate]);
 
 		// The KeyUpdate goes after the last record of the ticket, rather than between its records, and the keys change with it, so the client reads the ticket whole, then the KeyUpdate, and opens what follows under the new keys.
@@ -922,12 +922,12 @@ public class KeyUpdateTests : DtlsTestBase
 		client.Core.UpdateKeys();
 		List<byte[]> keyUpdate = SessionPump.Drain(client);
 		SessionPump.Receive(client, [server.Core.ProtectRecord(ContentType.Ack, EncodeAck(client.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
-		int whileTheAnswerIsUnacknowledged = WriteEpoch(SessionPump.Write(client, "c"u8));
+		int whileTheAnswerIsUnacknowledged = WriteEpoch(client.WriteRecord("c"u8));
 
 		// The server's own ACK of the KeyUpdate lists the answer again.
 		SessionPump.Receive(server, keyUpdate);
 		pump.Exchange();
-		int afterwards = WriteEpoch(SessionPump.Write(client, "c"u8));
+		int afterwards = WriteEpoch(client.WriteRecord("c"u8));
 
 		// draft-ietf-tls-rfc9147bis-02, Section 8 (erratum 8047 to RFC 9147): the new keys wait for "the KeyUpdate and all preceding messages".
 		await Assert.That(whileTheAnswerIsUnacknowledged).IsEqualTo(3);

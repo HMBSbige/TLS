@@ -84,7 +84,7 @@ public class Rfc5246FatalAlertTests : DtlsTestBase
 		if (expected is TlsAlertDescription.BadRecordMac)
 		{
 			// A record of the client whose tag does not verify.
-			record = peers.Write(peers.Client, "data"u8);
+			record = peers.Client.WriteRecord("data"u8);
 			record[^1] ^= 1;
 		}
 		else

@@ -208,7 +208,7 @@ internal sealed partial class EngineCore
 				return null;
 			}
 
-			_ = credentials.RemoveAll(credential => !MatchesRequestedIssuers(credential.Credential));
+			_ = credentials.RemoveAll(static candidate => !candidate.IssuerAllowed);
 			if (credentials.Count is 0)
 			{
 				failure = AlertException.HandshakeFailure(NoMatchingIssuer);
@@ -218,7 +218,7 @@ internal sealed partial class EngineCore
 			//= 8998-3.3.3-1 8998-3.3.3-2 8998-3.3.4-1
 			if (_context.Suite.IsShangMi)
 			{
-				_ = credentials.RemoveAll(static credential => credential.Credential.Identity is { } identity ? !identity.FitsShangMi : credential.Credential.Key.Type is not CertificateKeyType.Sm2);
+				_ = credentials.RemoveAll(static candidate => !candidate.Credential.FitsShangMi);
 				if (credentials.Count is 0)
 				{
 					failure = AlertException.HandshakeFailure("The server has no SM2 certificate signed with SM2 and SM3 for the negotiated cipher suite.");
@@ -227,12 +227,12 @@ internal sealed partial class EngineCore
 			}
 
 			List<ushort> offered = ExtensionCodec.ParseUInt16List(algorithms);
-			foreach (RankedCredential credential in credentials)
+			foreach (RankedCredential candidate in credentials)
 			{
-				if (SignatureSchemes.Select(offered, credential.Credential.Key, Versions.V13) is { } scheme)
+				if (SignatureSchemes.Select(offered, candidate.Credential.Key, Versions.V13) is { } scheme)
 				{
 					failure = null;
-					return new ServerCredentialChoice(type, credential, scheme, null);
+					return candidate.Choose(scheme);
 				}
 			}
 
@@ -257,7 +257,7 @@ internal sealed partial class EngineCore
 				throw AlertException.HandshakeFailure("The client offered its PSKs only with psk_ke, and none was accepted.");
 			}
 
-			TlsCertificateType[] types = [];
+			ReadOnlySpan<TlsCertificateType> types = [];
 			bool typeAnswered = false;
 			if (!_context.PskAccepted)
 			{
@@ -286,19 +286,11 @@ internal sealed partial class EngineCore
 				throw AlertException.HandshakeFailure("The configuration for the server name does not allow the negotiated cipher suite or group.");
 			}
 
-			CertificateKey? key = null;
-			SignatureScheme scheme = default;
+			SigningCredential? signing = null;
 			if (!_context.PskAccepted)
 			{
 				ServerCredentialChoice choice = SelectServerCredential(hello, types, Versions.V13, out AlertException? failure) ?? throw failure ?? NoCommonServerCertificateType(hello);
-				key = UseServerCredential(choice, typeAnswered);
-				scheme = choice.Scheme;
-				ReadAttachments(hello);
-				_clientCertificateExpected = Settings.ClientCertificateRequested;
-				if (_clientCertificateExpected)
-				{
-					SelectClientCertificateType(hello);
-				}
+				signing = UseServerCredential(hello, choice, typeAnswered);
 			}
 
 			// Negotiated before the handshake keys exist, so that no_application_protocol goes out unprotected, which the client can still read.
@@ -340,11 +332,12 @@ internal sealed partial class EngineCore
 			// ServerHello is unprotected and unpadded even when ECH padding applies to the protected flight (RFC 9849, Section 6.1.3).
 			// A flight with a certificate is also spread over as many datagrams, or TLS bytes, as the ECH context asks.
 			// ServerHello identifies the selected PSK in cleartext, so a PSK flight is not spread.
+			ContextSettings? padding = PadsSensitiveFlights && signing is not null ? _session.RoutingSettings : null;
 			OutgoingFlight flight = new(FlightCategory.Handshake)
 			{
 				Padded = PadsSensitiveFlights,
-				PaddedDatagrams = PadsSensitiveFlights && key is not null ? _session.RoutingSettings.EchPaddedDatagrams ?? 0 : 0,
-				PaddedLength = PadsSensitiveFlights && key is not null ? _session.RoutingSettings.EchPaddedFlightLength ?? 0 : 0
+				PaddedDatagrams = padding?.EchPaddedDatagrams ?? 0,
+				PaddedLength = padding?.EchPaddedFlightLength ?? 0
 			};
 			// A TLS server echoes legacy_session_id (RFC 9846, Section 4.2.3), which a DTLS 1.3 server leaves empty (RFC 9147, Section 5).
 			byte[] serverHello = new ServerHello { LegacyVersion = ProtocolVersion.Version12(Settings.IsStream), Random = _context.ServerRandom, SessionId = Settings.IsStream ? hello.SessionId : [], CipherSuite = (ushort)_context.Suite.Id, Extensions = extensions }.Encode();
@@ -366,18 +359,18 @@ internal sealed partial class EngineCore
 			BufferWriter writer = new(64);
 			Extension.WriteList(writer, encrypted);
 			_session.AddMessage(flight, HandshakeType.EncryptedExtensions, writer.ToArray(), 2);
-			if (key is not null)
+			if (signing is (var credential, var scheme))
 			{
-				if (_clientCertificateExpected)
+				if (Settings.ClientCertificateRequested)
 				{
 					CertificateRequestMessage request = Settings.CertificateRequest13([], _context.Suite.IsShangMi, Grease);
 					_requestedSignatureSchemes = request.SignatureSchemes;
 					_session.AddMessage(flight, HandshakeType.CertificateRequest, request.Encode13(), 2);
 				}
 
-				_session.AddCertificate13(flight, CertificateMessage.Encode13([], ServerCertificateEntries(), _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
-				_session.AddMessage(flight, HandshakeType.CertificateVerify, HandshakeContext.Sign(key, scheme, fallback: null, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
-				_context.LocalCertificateSent = true;
+				_session.AddCertificate13(flight, CertificateMessage.Encode13([], credential.Entries, _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
+				_session.AddMessage(flight, HandshakeType.CertificateVerify, HandshakeContext.Sign(credential.Key, scheme, fallback: null, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
+				_context.SentCredential = credential;
 			}
 
 			_session.AddMessage(flight, HandshakeType.Finished, _context.Finished13(_context.ServerHandshakeSecret), 2);
@@ -426,7 +419,7 @@ internal sealed partial class EngineCore
 					// RFC 9846, Section 4.3.9: tickets go to clients that offer psk_dhe_ke, when the context resumes at all.
 					// A session that an external PSK authenticated gets none, so that every resumption descends from a certificate handshake, and a post-handshake certificate (Section 4.4.2) never joins an external PSK (Appendix F.1).
 					//= 9846-F.1-1
-					_context.DeriveResumptionSecret13(_session.Tickets is not null && Settings.AllowsResumption && _pskDheOffered && !_context.AuthenticatedByExternalPsk);
+					_context.DeriveResumptionSecret13(_session.RoutingSettings.Tickets is not null && Settings.AllowsResumption && _pskDheOffered && !_context.AuthenticatedByExternalPsk);
 					_session.InstallStagedReadKeys();
 					Complete();
 					// RFC 9147, Section 7.1: the client's final flight must be acknowledged.

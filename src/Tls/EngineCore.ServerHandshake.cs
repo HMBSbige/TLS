@@ -21,7 +21,6 @@ internal sealed partial class EngineCore
 		private readonly HandshakeContext _context = session._context;
 		private ServerState _state;
 		private byte[]? _sessionCookieId;
-		private bool _clientCertificateExpected;
 
 		/// <summary>The CertificateRequest's signature_algorithms, the only schemes the client's CertificateVerify may use (RFC 9963, Section 3).</summary>
 		//= 9963-3-4
@@ -181,20 +180,20 @@ internal sealed partial class EngineCore
 		//= 9846-4-2
 		public bool Takes(HandshakeType type, ulong epoch)
 		{
+			bool waitingForCertificate = _requestedSignatureSchemes is not null && !_clientCertificateReceived;
 			return (_state, type, epoch) switch
 			{
 				(ServerState.WaitClientHello, HandshakeType.ClientHello, 0) => true,
 				// RFC 5246, Section 7.3; RFC 4279, Section 2.
-				(ServerState.Wait12ClientFlight, HandshakeType.Certificate, 0) => _clientCertificateExpected && !_clientCertificateReceived,
-				(ServerState.Wait12ClientFlight, HandshakeType.ClientKeyExchange, 0) => !_clientKeyExchangeReceived
-					&& (_context.Suite.KeyExchange is KeyExchangeKind.Psk || _clientCertificateReceived || !_clientCertificateExpected),
+				(ServerState.Wait12ClientFlight, HandshakeType.Certificate, 0) => waitingForCertificate,
+				(ServerState.Wait12ClientFlight, HandshakeType.ClientKeyExchange, 0) => !_clientKeyExchangeReceived && !waitingForCertificate,
 				(ServerState.Wait12ClientFlight, HandshakeType.CertificateVerify, 0) => _clientKeyExchangeReceived && _context.PeerKey is not null && !_clientCertificateVerified,
 				(ServerState.Wait12ClientFlight, HandshakeType.Finished, 1) => _context.MasterSecret12 is not null && (_context.PeerKey is null || _clientCertificateVerified),
 				(ServerState.Wait12ClientFinished, HandshakeType.Finished, 1) => true,
 				// RFC 9846, Section 4.5.
-				(ServerState.Wait13ClientFlight, HandshakeType.Certificate or HandshakeType.CompressedCertificate, 2) => _clientCertificateExpected && !_clientCertificateReceived,
+				(ServerState.Wait13ClientFlight, HandshakeType.Certificate or HandshakeType.CompressedCertificate, 2) => waitingForCertificate,
 				(ServerState.Wait13ClientFlight, HandshakeType.CertificateVerify, 2) => _context.PeerKey is not null && !_clientCertificateVerified,
-				(ServerState.Wait13ClientFlight, HandshakeType.Finished, 2) => (!_clientCertificateExpected || _clientCertificateReceived) && (_context.PeerKey is null || _clientCertificateVerified),
+				(ServerState.Wait13ClientFlight, HandshakeType.Finished, 2) => !waitingForCertificate && (_context.PeerKey is null || _clientCertificateVerified),
 				_ => false
 			};
 		}
@@ -512,9 +511,9 @@ internal sealed partial class EngineCore
 
 		/// <summary>signature_algorithms_cert, which TLS 1.2 also honors (RFC 9846, Section 4.3.3), or else signature_algorithms (RFC 5246, Section 7.4.2).</summary>
 		//= 5246-7.4.2-13 8701-3.2-2 8701-3.2-3 9846-4.3.3-4
-		private static List<ushort> OfferedCertificateSignatureSchemes(ClientHello hello)
+		private static List<ushort> OfferedCertificateSignatureSchemes(ClientHello hello, List<ushort>? signatureSchemes = null)
 		{
-			return hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) is { } algorithms ? ExtensionCodec.ParseUInt16List(algorithms) : OfferedSignatureSchemes(hello);
+			return hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) is { } algorithms ? ExtensionCodec.ParseUInt16List(algorithms) : signatureSchemes ?? OfferedSignatureSchemes(hello);
 		}
 
 		/// <summary>Selects ALPN and DTLS-SRTP from the client's offer in server preference order.</summary>
@@ -618,7 +617,7 @@ internal sealed partial class EngineCore
 		/// <summary>Whether a routing context holds the session that a 1.2 ClientHello offers by session ID, so the context for the server name resumes it.</summary>
 		private bool IsRoutedSession(byte[] sessionId)
 		{
-			return Settings.RoutesByServerName && sessionId.Length is not 0 && (_storedState?.Suite ?? _session.Sessions?.FindSuite(sessionId)) is { } suite && IsRoutedSuite(suite);
+			return Settings.RoutesByServerName && sessionId.Length is not 0 && (_storedState?.Suite ?? _session.RoutingSettings.Sessions?.FindSuite(sessionId)) is { } suite && IsRoutedSuite(suite);
 		}
 
 		/// <summary>Whether a routing context's session of <paramref name="suite" /> came from the context selected by name: all but a 1.2 external PSK session.</summary>
@@ -631,7 +630,7 @@ internal sealed partial class EngineCore
 		//= 9325-3.4-1
 		public void ResolveStoredSession(ReadOnlySpan<byte> record)
 		{
-			_storedState = record.IsEmpty ? null : _session.StoredSessions?.OpenStoredSession(_storedSessionId, record);
+			_storedState = record.IsEmpty ? null : _session.RoutingSettings.StoredSessions?.OpenStoredSession(_storedSessionId, record);
 		}
 
 		/// <summary>
@@ -647,7 +646,7 @@ internal sealed partial class EngineCore
 			{
 				for (int index = 0; index < states.Length; ++index)
 				{
-					if (_session.Tickets?.Open(identities[index]) is { } state)
+					if (_session.RoutingSettings.Tickets?.Open(identities[index]) is { } state)
 					{
 						_session.ResumptionSecretTaken?.Invoke(state.Secret);
 						states[index] = state;
@@ -669,27 +668,22 @@ internal sealed partial class EngineCore
 		/// </summary>
 		/// <remarks>Until this returns, nothing else holds the secret, so neither a session failure nor disposal would erase it.</remarks>
 		//= 5246-7.2.2-1
-		private SessionTicketState? FittingOrErased(SessionTicketState state, Versions protocol)
+		private SessionTicketState? FittingOrErased(SessionTicketState state)
 		{
-			_session.ResumptionSecretTaken?.Invoke(state.Secret);
-			bool fits;
+			bool fits = false;
 			try
 			{
-				fits = Fits(state, protocol);
+				_session.ResumptionSecretTaken?.Invoke(state.Secret);
+				fits = Fits(state, Versions.V12);
+				return fits ? state : null;
 			}
-			catch
+			finally
 			{
-				CryptographicOperations.ZeroMemory(state.Secret);
-				throw;
+				if (!fits)
+				{
+					CryptographicOperations.ZeroMemory(state.Secret);
+				}
 			}
-
-			if (fits)
-			{
-				return state;
-			}
-
-			CryptographicOperations.ZeroMemory(state.Secret);
-			return null;
 		}
 
 		/// <summary>

@@ -114,12 +114,8 @@ internal sealed class RecordProtection : IDisposable
 			? TlsHeaderSize + (Protocol is Versions.V12 ? ExplicitNonceLength : 1) + TagSize
 			: Protocol is Versions.V12
 			? Dtls12HeaderSize + connectionIdLength + ExplicitNonceLength + (connectionIdLength is 0 ? 0 : 1) + TagSize
-			: Dtls13HeaderSize + connectionIdLength + Math.Max(1, MinInnerLength13) + TagSize;
+			: Dtls13HeaderSize + connectionIdLength + GetInnerLength13(0) + TagSize;
 	}
-
-	/// <summary>The smallest DTLSInnerPlaintext whose ciphertext covers the record number mask sample (RFC 9147, Section 4.2.3).</summary>
-	//= 9147-4.2.3-2
-	private int MinInnerLength13 => RecordNumberMask.SampleSize - TagSize;
 
 	/// <summary>The shortest DTLS 1.3 ciphertext worth opening: a content type and the tag, and no less than the mask sample.</summary>
 	//= 9147-4.2.3-1
@@ -173,16 +169,17 @@ internal sealed class RecordProtection : IDisposable
 		return Protocol is Versions.V12 ? Seal12(type, sequence, payload, connectionId, destination) : Seal13(type, sequence, payload, padding, connectionId, destination);
 	}
 
-	/// <summary>The length of the DTLS 1.3 record that <see cref="Seal(ContentType, ReadOnlySpan{byte}, Span{byte}, int)" /> writes.</summary>
-	public int GetRecordLength13(int payloadLength, int padding)
+	/// <summary>The DTLS 1.3 record length before optional padding.</summary>
+	public int GetRecordLength13(int payloadLength)
 	{
-		return Dtls13HeaderSize + ConnectionId.Length + GetInnerLength13(payloadLength, padding) + TagSize;
+		return Dtls13HeaderSize + ConnectionId.Length + GetInnerLength13(payloadLength) + TagSize;
 	}
 
 	/// <summary>The DTLSInnerPlaintext length, raised so that a short tag still leaves ciphertext for the mask sample.</summary>
-	private int GetInnerLength13(int payloadLength, int padding)
+	//= 9147-4.2.3-2
+	private int GetInnerLength13(int paddedPayloadLength)
 	{
-		return Math.Max(payloadLength + 1 + padding, MinInnerLength13);
+		return Math.Max(paddedPayloadLength + 1, RecordNumberMask.SampleSize - TagSize);
 	}
 
 	//= 7925-B-1 8442-5-2 9146-3-3 9146-5-1 9325-7.2.1-1
@@ -250,7 +247,7 @@ internal sealed class RecordProtection : IDisposable
 	{
 		int cid = connectionId.Length;
 		int headerLength = Dtls13HeaderSize + cid;
-		int innerLength = GetInnerLength13(payload.Length, padding);
+		int innerLength = GetInnerLength13(payload.Length + padding);
 		int length = innerLength + TagSize;
 		Span<byte> header = destination.Slice(0, headerLength);
 		// 001 C S=1 L=1, then the low epoch bits.

@@ -244,7 +244,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
 
 		// The client's next record comes from a new address; the server asks on the old path first, and the client answers there that it now prefers another path.
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		Task<int> serverReads = server.ReceiveAsync(new byte[64], stop.Token).AsTask();
@@ -282,7 +282,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		// An attacker who sees the path sends a copy of each of the client's datagrams from its own address, ahead of the original, which the server then discards as a replay (RFC 9853, Section 8.1.2).
 		// The copy of the next record has the server ask the old path, and the copy of the client's answer comes from the attacker's address too.
 		// Each original goes once the server has taken its copy: sent straight after it from another socket, it may arrive first, and the server would then have no new address to ask about, or take the answer from the old path.
-		byte[] moved = SessionPump.Write(client, "moved"u8);
+		byte[] moved = client.WriteRecord("moved"u8);
 		await attacker.SendAsync(moved, listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		await path.SendAsync(moved, listener.LocalEndPoint, cancellationToken);
@@ -301,7 +301,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 			await RaceAsync(attacker, path, SessionPump.Drain(client), listener.LocalEndPoint, cancellationToken);
 		}
 
-		await path.SendAsync(SessionPump.Write(client, "after T"u8), listener.LocalEndPoint, cancellationToken);
+		await path.SendAsync(client.WriteRecord("after T"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 
 		// 9853-5.2-3: "When a return_routability_check message of type path_response is received, the initiator MUST continue using the previously valid address", whatever address the answer came from, so the attacker cannot put itself on the path (Section 8.1.2).
@@ -323,7 +323,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await using DtlsTransport server = await ConnectAsync(listener, client, path, cancellationToken);
 
 		// A client that can forge its source address sends a record as if from a victim's address, takes the challenge on the old path and holds back its answer until timer T has the server check the victim's address.
-		await victim.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await victim.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(_, List<byte[]> held) = await ReceiveChallengeAsync(client, path, listener.LocalEndPoint, cancellationToken);
 		// The transport arms its timer once it has sent the challenge; the clock moves after that.
@@ -356,7 +356,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await using DtlsTransport server = await ConnectAsync(listener, client, path, cancellationToken);
 
 		// The client takes the challenge to another address of its own and holds back its answer until timer T ends the check.
-		await other.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await other.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(_, List<byte[]> held) = await ReceiveChallengeAsync(client, other, listener.LocalEndPoint, cancellationToken);
 		// The transport arms its timer once it has sent the challenge; the clock moves after that.
@@ -365,10 +365,10 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
 		// A record forged as if from a victim's address starts another check, which the answer to the first one, also forged, must not pass.
 		// A record after the answer in the same datagram shows that the server has taken the answer while the check runs; a record over the old path would end the check, ahead of the answer if it arrived first.
-		await victim.SendAsync(SessionPump.Write(client, "forged"u8), listener.LocalEndPoint, cancellationToken);
+		await victim.SendAsync(client.WriteRecord("forged"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		byte[]? victimsChallenge = await ReceiveAsync(victim, listener.LocalEndPoint, cancellationToken);
-		byte[] answerThenRecord = [.. held.SelectMany(static datagram => datagram), .. SessionPump.Write(client, "after the answer"u8)];
+		byte[] answerThenRecord = [.. held.SelectMany(static datagram => datagram), .. client.WriteRecord("after the answer"u8)];
 		await victim.SendAsync(answerThenRecord, listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 
@@ -391,14 +391,14 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await using DtlsTransport server = await ConnectAsync(listener, client, path, cancellationToken);
 
 		// The client moves to another address of its own and holds back its answer until timer T ends the check.
-		await other.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await other.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(string first, _) = await ReceiveChallengeAsync(client, other, listener.LocalEndPoint, cancellationToken);
 		await WaitForAsync(() => time.IsArmedFor(TimerT(server) / 3), cancellationToken);
 		time.Advance(TimeSpan.FromSeconds(5));
 		bool ended = await WaitForAsync(() => !server.IsCheckingPeerAddress, cancellationToken);
 		// Its next record from there starts another check of that address, whose challenge it answers.
-		await other.SendAsync(SessionPump.Write(client, "again"u8), listener.LocalEndPoint, cancellationToken);
+		await other.SendAsync(client.WriteRecord("again"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		(string second, List<byte[]> answer) = await ReceiveChallengeAsync(client, other, listener.LocalEndPoint, cancellationToken);
 		await SendAsync(other, answer, listener.LocalEndPoint, cancellationToken);
@@ -432,7 +432,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		TimeSpan pace = TimerT(server) / 3;
 
 		// The client's next record comes from a new address, and every answer it gives is lost.
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		bool enhanced = validation is DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck;
 		List<string> challenges = [];
@@ -484,7 +484,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		TimeSpan pace = TimerT(server) / 3;
 
 		// The answer to the first challenge is lost; the client answers the second, from the new address.
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		bool first = await TryReceiveChallengeAsync(client, newPath, listener.LocalEndPoint, cancellationToken);
 		await WaitForAsync(() => time.IsArmedFor(pace), cancellationToken);
@@ -519,7 +519,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		TimeSpan pace = timer / 3;
 
 		// The client's next record comes from a new address, whose check sends its first challenge at once, to the old path for the enhanced check (RFC 9853, Section 5.2); the answer is lost.
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		UdpClient probed = validation is DtlsPeerAddressValidation.EnhancedReturnRoutabilityCheck ? oldPath : newPath;
 		bool first = await TryReceiveChallengeAsync(client, probed, listener.LocalEndPoint, cancellationToken);
@@ -565,7 +565,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		// The server closes its write side and goes on receiving; then the client's next record comes from a new address.
 		await server.ShutdownAsync(cancellationToken);
 		bool closeNotify = await ReceiveCloseNotifyAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		int received = await server.ReceiveAsync(new byte[64], cancellationToken);
 		bool checking = server.IsCheckingPeerAddress;
 		byte[]? later = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300))
@@ -594,7 +594,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		TimeSpan pace = timer / 3;
 
 		// The client's next record comes from a new address; the server sends its three challenges to the old path, and every answer is lost.
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		int challenges = await TryReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken) ? 1 : 0;
 		for (int repeat = 0; repeat < 2; ++repeat)
@@ -634,7 +634,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
 
 		// The client's next record comes from a new address; the server asks on the old path first, and the client answers there that it now prefers another path.
-		await newPath.SendAsync(SessionPump.Write(client, "moved"u8), listener.LocalEndPoint, cancellationToken);
+		await newPath.SendAsync(client.WriteRecord("moved"u8), listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		client.IsPreferredPath = false;
 		(_, List<byte[]> drop) = await ReceiveChallengeAsync(client, oldPath, listener.LocalEndPoint, cancellationToken);
@@ -674,7 +674,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		await using DtlsTransport server = await ConnectAsync(listener, client, oldPath, cancellationToken);
 		TimeSpan pace = TimerT(server) / 3;
 
-		byte[] moved = SessionPump.Write(client, ""u8);
+		byte[] moved = client.WriteRecord(""u8);
 		await newPath.SendAsync(moved, listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		byte[] first = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken) ?? throw new InvalidOperationException("No challenge.");
@@ -683,7 +683,7 @@ public class Rfc9853ReturnRoutabilityConformanceTests : DtlsTestBase
 		time.Advance(pace);
 		byte[]? beyondTheLimit = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken, TimeSpan.FromMilliseconds(300));
 		// Another record from the new address raises the limit.
-		byte[] more = SessionPump.Write(client, ""u8);
+		byte[] more = client.WriteRecord(""u8);
 		await newPath.SendAsync(more, listener.LocalEndPoint, cancellationToken);
 		await server.ReceiveAsync(new byte[64], cancellationToken);
 		byte[] second = await ReceiveAsync(newPath, listener.LocalEndPoint, cancellationToken) ?? throw new InvalidOperationException("No second challenge.");

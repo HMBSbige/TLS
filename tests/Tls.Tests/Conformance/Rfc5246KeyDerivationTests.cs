@@ -57,8 +57,8 @@ public class Rfc5246KeyDerivationTests : DtlsTestBase
 		SkipWithoutPlatformCcm(suite);
 		using ProtocolPeers peers = Connect(protocol, suite);
 		Oracle12 oracle = new(protocol, suite, PskKey, peers.ClientSent, peers.ServerSent);
-		Record fromClient = oracle.ReadRecords(fromClient: true, [peers.Write(peers.Client, "from the client"u8)]).Single();
-		Record fromServer = oracle.ReadRecords(fromClient: false, [peers.Write(peers.Server, "from the server"u8)]).Single();
+		Record fromClient = oracle.ReadRecords(fromClient: true, [peers.Client.WriteRecord("from the client"u8)]).Single();
+		Record fromServer = oracle.ReadRecords(fromClient: false, [peers.Server.WriteRecord("from the server"u8)]).Single();
 
 		// 5246-6.2.3.3-2: "the implicit part SHOULD be derived from key_block as client_write_iv and server_write_iv": the records open under the keys and IVs that the key block gives each side (RFC 5246, Section 6.3), the four bytes of salt before the eight explicit bytes of each record for AES-GCM and AES-CCM (RFC 5288, Section 3; RFC 6655, Section 3), and the twelve bytes of nonce for ChaCha20-Poly1305 (RFC 7905, Section 2).
 		await Assert.That(oracle.FixedIvLength).IsEqualTo(suite is TlsCipherSuite.TLS_PSK_WITH_CHACHA20_POLY1305_SHA256 ? 12 : 4);

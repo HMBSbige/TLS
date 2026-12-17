@@ -32,7 +32,7 @@ internal sealed class ContextSettings
 	/// <summary>The ECH keys pinned for the current cookie key period (<see cref="EchKeysForFirstHello()" />).</summary>
 	private (uint Period, EchKeySnapshot Keys)? _echPeriodKeys;
 
-	public required bool IsServer { get; init; }
+	public bool IsServer { get; }
 
 	public required Versions EnabledProtocols { get; init; }
 
@@ -59,34 +59,34 @@ internal sealed class ContextSettings
 	public bool PrefersShangMi { get; init; }
 
 	/// <summary>Local certificates in preference order; a handshake takes the first the peer accepts.</summary>
-	public LocalIdentity[] Identities { get; init; } = [];
+	public required LocalIdentity[] Identities { get; init; }
 
 	/// <summary>Local raw public keys (RFC 7250) in preference order.</summary>
-	public LocalRawPublicKey[] RawPublicKeys { get; init; } = [];
+	public required LocalRawPublicKey[] RawPublicKeys { get; init; }
 
 	/// <summary>The certificate types accepted from the peer, in preference order for a client.</summary>
-	public TlsCertificateType[] PeerCertificateTypes { get; init; } = [TlsCertificateType.X509];
+	public TlsCertificateType[] PeerCertificateTypes { get; }
 
 	/// <summary>Set whenever <see cref="PeerCertificateTypes" /> lists RawPublicKey.</summary>
-	public TlsRawPublicKeyValidationCallback? RawPublicKeyValidationCallback { get; init; }
+	public TlsRawPublicKeyValidationCallback? RawPublicKeyValidationCallback { get; }
 
 	//= 9325-7.5-1 9846-4.5.1.3-3
-	public required ICertificateValidator CertificateValidator { get; init; }
+	public ICertificateValidator CertificateValidator { get; }
 
 	/// <summary>
 	/// Client: whether ClientHellos may ask for a stapled OCSP response (RFC 6066, Section 8), as the validator checks one and X.509 server certificates are accepted.
 	/// A TLS or DTLS 1.2-only PSK offer omits the request because its suites use no certificate.
 	/// </summary>
-	public bool RequestsStapledOcspResponse { get; init; }
+	public bool RequestsStapledOcspResponse { get; }
 
 	/// <summary>Client: checks the signed certificate timestamps of the server's certificate (RFC 6962); null when the client checks none.</summary>
-	public TlsSignedCertificateTimestampValidationCallback? SignedCertificateTimestampValidationCallback { get; init; }
+	public TlsSignedCertificateTimestampValidationCallback? SignedCertificateTimestampValidationCallback { get; }
 
 	/// <summary>
 	/// Client: whether ClientHellos may ask for signed certificate timestamps (RFC 6962, Section 3.3.1), as the callback checks them and X.509 server certificates are accepted.
 	/// A TLS or DTLS 1.2-only PSK offer omits the request because its suites use no certificate.
 	/// </summary>
-	public bool RequestsSignedCertificateTimestamps { get; init; }
+	public bool RequestsSignedCertificateTimestamps { get; }
 
 	public bool ClientCertificateRequired { get; init; }
 
@@ -97,27 +97,27 @@ internal sealed class ContextSettings
 	public byte[][] ClientCertificateIssuers { get; init; } = [];
 
 	/// <summary>1.3 client authentication with the legacy RSASSA-PKCS1-v1_5 code points (RFC 9963).</summary>
-	public bool AllowLegacyRsaPkcs1ClientSignatures { get; init; }
+	public bool AllowLegacyRsaPkcs1ClientSignatures { get; }
 
 	/// <summary>Client: full 1.2 handshakes with a server that lacks extended_master_secret (RFC 7627, Section 5.2).</summary>
 	public bool AllowLegacyMainSecret { get; init; }
 
 	public bool CookieRequired { get; init; }
 
-	public bool IsStream { get; init; }
+	public bool IsStream { get; }
 
-	public SslApplicationProtocol[] ApplicationProtocols { get; init; } = [];
+	public required SslApplicationProtocol[] ApplicationProtocols { get; init; }
 
-	public DtlsSrtpProfile[] SrtpProfiles { get; init; } = [];
+	public required DtlsSrtpProfile[] SrtpProfiles { get; init; }
 
 	/// <summary>Fails a handshake that negotiates none of <see cref="SrtpProfiles" /> (RFC 5764, Section 4.1.1).</summary>
 	public bool SrtpRequired { get; init; }
 
 	/// <summary>Algorithms for compressing the local Certificate (RFC 8879), in preference order; empty turns compression off.</summary>
-	public TlsCertificateCompressionAlgorithm[] CertificateCompressionAlgorithms { get; init; } = [];
+	public TlsCertificateCompressionAlgorithm[] CertificateCompressionAlgorithms { get; }
 
 	/// <summary>Algorithms offered in compress_certificate for the peer's Certificate; empty accepts none.</summary>
-	public TlsCertificateCompressionAlgorithm[] CertificateDecompressionAlgorithms { get; init; } = [];
+	public TlsCertificateCompressionAlgorithm[] CertificateDecompressionAlgorithms { get; }
 
 	public CertificateCompression.Cache CompressedCertificates { get; } = new();
 
@@ -131,9 +131,9 @@ internal sealed class ContextSettings
 	public bool AllowShortPskKey { get; init; }
 
 	/// <summary>TLS 1.3 uses external PSKs only as RFC 9258 imports them; TLS 1.2 uses them directly.</summary>
-	public bool UsesPskImporter { get; init; }
+	public bool UsesPskImporter { get; }
 
-	/// <summary>The context of imported identities (RFC 9258, Section 5.1).</summary>
+	/// <summary>The server's context for checking imported identities (RFC 9258, Section 5.1).</summary>
 	public byte[] PskImporterContext { get; init; } = [];
 
 	/// <summary>The client's external PSK imported for each eligible 1.3 suite hash in suite order, or an empty array without the importer.</summary>
@@ -152,7 +152,7 @@ internal sealed class ContextSettings
 
 	/// <summary>Client: GREASE in the ClientHello (RFC 8701, Section 3.1).
 	/// Server: GREASE in CertificateRequest and NewSessionTicket (Section 4.1).</summary>
-	public bool UseGrease { get; init; }
+	public bool UseGrease { get; }
 
 	/// <summary>Client: the ClientHello layout; null for the library's order without padding.</summary>
 	public ClientHelloLayout? ClientHelloLayout { get; init; }
@@ -170,7 +170,7 @@ internal sealed class ContextSettings
 	public bool EchGrease { get; init; }
 
 	/// <summary>Pads the flights with sensitive-length fields that follow Encrypted Client Hello (RFC 9849, Section 6.1.3).</summary>
-	public bool EchPadding { get; init; }
+	public bool EchPadding { get; }
 
 	/// <summary>Server: the minimum datagram count of its padded certificate flight; null pads each datagram only.</summary>
 	public int? EchPaddedDatagrams { get; init; }
@@ -252,10 +252,10 @@ internal sealed class ContextSettings
 	public bool ReturnRoutabilityCheck { get; init; }
 
 	/// <summary>The record_size_limit to advertise (RFC 8449), capped by the protocol maximum; null for that maximum.</summary>
-	public int? RecordSizeLimit { get; init; }
+	public int? RecordSizeLimit { get; }
 
 	/// <summary>Client: the max_fragment_length to ask for in bytes (RFC 6066, Section 4), or null.</summary>
-	public int? MaxFragmentLength { get; init; }
+	public int? MaxFragmentLength { get; }
 
 	/// <summary>Server: a PSK resolver is set.
 	/// Client: an external PSK is configured, possibly only in imported form.</summary>
@@ -276,56 +276,82 @@ internal sealed class ContextSettings
 	public bool RoutesByServerName => !HasCertificate && !HasRawPublicKey;
 
 	/// <summary>Whether the peer may use a raw public key; only then is its certificate type negotiated.</summary>
-	public bool AcceptsPeerRawPublicKey => Array.IndexOf(PeerCertificateTypes, TlsCertificateType.RawPublicKey) >= 0;
+	public bool AcceptsPeerRawPublicKey { get; }
 
-	public bool AcceptsPeerCertificate => Array.IndexOf(PeerCertificateTypes, TlsCertificateType.X509) >= 0;
+	public bool AcceptsPeerCertificate { get; }
+
+	private ContextSettings(TlsOptionsBase options, bool stream, TlsCertificateType[] peerCertificateTypes)
+	{
+		TlsClientOptionsBase? client = options as TlsClientOptionsBase;
+		IsServer = client is null;
+		IsStream = stream;
+		PeerCertificateTypes = peerCertificateTypes;
+		AcceptsPeerRawPublicKey = Array.IndexOf(peerCertificateTypes, TlsCertificateType.RawPublicKey) >= 0;
+		AcceptsPeerCertificate = Array.IndexOf(peerCertificateTypes, TlsCertificateType.X509) >= 0;
+		CertificateValidator = options.CertificateValidator ?? CertificateValidation.DefaultValidator;
+		// Ask the validator once, not on every handshake (RFC 6066, Section 8).
+		//= 6066-8-1
+		RequestsStapledOcspResponse = !IsServer && CertificateValidator.UsesStapledOcspResponse && AcceptsPeerCertificate;
+		SignedCertificateTimestampValidationCallback = client?.SignedCertificateTimestampValidationCallback;
+		RequestsSignedCertificateTimestamps = SignedCertificateTimestampValidationCallback is not null && AcceptsPeerCertificate;
+		RawPublicKeyValidationCallback = options.RawPublicKeyValidationCallback;
+		AllowLegacyRsaPkcs1ClientSignatures = options.AllowLegacyRsaPkcs1ClientSignatures;
+		CertificateCompressionAlgorithms = CertificateCompression.Validate(options.CertificateCompressionAlgorithms, nameof(options.CertificateCompressionAlgorithms));
+		CertificateDecompressionAlgorithms = CertificateCompression.Validate(options.CertificateDecompressionAlgorithms, nameof(options.CertificateDecompressionAlgorithms));
+		UsesPskImporter = options.UsePskImporter;
+		UseGrease = options.UseGrease;
+		EchPadding = options.UseEncryptedClientHelloPadding;
+		RecordSizeLimit = RecordSizeExtensions.ValidateRecordSizeLimit(options.RecordSizeLimit, nameof(options.RecordSizeLimit));
+		MaxFragmentLength = RecordSizeExtensions.ValidateMaxFragmentLength(client?.MaxFragmentLength, nameof(client.MaxFragmentLength));
+		RecordSizeLimit ??= MaxFragmentLength;
+	}
 
 	//= 5077-3.2-2 8442-5-1 8449-4-9 8449-5-4 9257-6-9 9325-3.4-7 9846-2.2-1 9846-2.2-2 9846-4.2.2-14 9846-4.3.7-4 9846-4.3.11-3
-	/// <param name="options">DTLS options add datagram-only settings; any other options make TLS settings.</param>
+	/// <param name="options">The client's TLS or DTLS options.</param>
 	/// <param name="secretMade">Tests: sees each secret the settings make, to check that it is erased.</param>
 	public static ContextSettings ForClient(TlsClientOptionsBase options, Action<byte[]>? secretMade = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		DtlsClientOptions? datagram = options as DtlsClientOptions;
-		bool stream = datagram is null;
-		Versions protocols = ValidateProtocols(options.Protocols, stream);
+		(bool stream, Versions protocols) = options.Protocols;
+		ValidateProtocols(protocols, stream);
 		bool psk = !options.PskKey.IsEmpty || !options.PskIdentity.IsEmpty;
 		int pskLength = options.PskKey.Length;
 		if (psk)
 		{
-			ValidatePsk(options.PskIdentity, nameof(TlsClientOptionsBase.PskIdentity));
-			ValidatePsk(options.PskKey, nameof(TlsClientOptionsBase.PskKey));
-			ValidatePskKeyLength(pskLength, options.AllowShortPskKey, nameof(TlsClientOptionsBase.PskKey));
+			ValidatePsk(options.PskIdentity, nameof(options.PskIdentity));
+			ValidatePsk(options.PskKey, nameof(options.PskKey));
+			ValidatePskKeyLength(pskLength, options.AllowShortPskKey, nameof(options.PskKey));
 		}
 
 		if (options.UsePskWithoutForwardSecrecy && !psk)
 		{
-			throw new ArgumentException("UsePskWithoutForwardSecrecy needs PskIdentity and PskKey.", nameof(TlsClientOptionsBase.UsePskWithoutForwardSecrecy));
+			throw new ArgumentException("UsePskWithoutForwardSecrecy needs PskIdentity and PskKey.", nameof(options.UsePskWithoutForwardSecrecy));
 		}
 
-		ValidatePskImporter(options.UsePskImporter, options.PskImporterContext, nameof(TlsClientOptionsBase.PskImporterContext));
+		ValidatePskImporter(options);
 		if (options.UsePskImporter && !psk)
 		{
-			throw new ArgumentException("UsePskImporter needs PskIdentity and PskKey.", nameof(TlsClientOptionsBase.UsePskImporter));
+			throw new ArgumentException("UsePskImporter needs PskIdentity and PskKey.", nameof(options.UsePskImporter));
 		}
 
 		// RFC 9258, Section 5.1: the importer SHOULD reject an ImportedIdentity that a PskIdentity cannot carry.
 		if (options.UsePskImporter && PskImporter.GetIdentityLength(options.PskIdentity.Length, options.PskImporterContext.Length) > ushort.MaxValue)
 		{
-			throw new ArgumentException("PskIdentity and PskImporterContext together make an imported identity longer than 65535 bytes (RFC 9258, Section 5.1).", nameof(TlsClientOptionsBase.PskImporterContext));
+			throw new ArgumentException("PskIdentity and PskImporterContext together make an imported identity longer than 65535 bytes (RFC 9258, Section 5.1).", nameof(options.PskImporterContext));
 		}
 
 		// psk_ke is 1.3 only, and 1.3 never uses a key shorter than 128 bits (RFC 9257, Section 6).
 		bool shortKey = psk && pskLength < MinPskKeyLength;
 		if (options.UsePskWithoutForwardSecrecy && shortKey)
 		{
-			throw new ArgumentException($"UsePskWithoutForwardSecrecy needs a PskKey of at least {MinPskKeyLength} bytes, as {ProtocolName(options)} 1.3 uses no shorter one (RFC 9257, Section 6).", nameof(TlsClientOptionsBase.UsePskWithoutForwardSecrecy));
+			throw new ArgumentException($"UsePskWithoutForwardSecrecy needs a PskKey of at least {MinPskKeyLength} bytes, as {options.ProtocolName} 1.3 uses no shorter one (RFC 9257, Section 6).", nameof(options.UsePskWithoutForwardSecrecy));
 		}
 
 		// The importer serves 1.3 alone (RFC 9258, Section 5.1).
 		if (options.UsePskImporter && shortKey)
 		{
-			throw new ArgumentException($"UsePskImporter needs a PskKey of at least {MinPskKeyLength} bytes, as it imports the key for {ProtocolName(options)} 1.3, which uses no shorter one (RFC 9257, Section 6).", nameof(TlsClientOptionsBase.UsePskImporter));
+			throw new ArgumentException($"UsePskImporter needs a PskKey of at least {MinPskKeyLength} bytes, as it imports the key for {options.ProtocolName} 1.3, which uses no shorter one (RFC 9257, Section 6).", nameof(options.UsePskImporter));
 		}
 
 		CipherSuiteInfo[] suites = SelectSuites(options.CipherSuites, protocols, client: true, stream);
@@ -336,7 +362,7 @@ internal sealed class ContextSettings
 		//= 8998-3.3.1.1-4
 		if (shangMi && options.UsePskWithoutForwardSecrecy)
 		{
-			throw new ArgumentException("UsePskWithoutForwardSecrecy sends no key share, and TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 need one for curveSM2 (RFC 8998, Section 3.3.1.1).", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException("UsePskWithoutForwardSecrecy sends no key share, and TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 need one for curveSM2 (RFC 8998, Section 3.3.1.1).", nameof(options.CipherSuites));
 		}
 
 		TlsKeyExchangeGroup[] groups = SelectGroups(options.KeyExchangeGroups, protocols, suites, stream);
@@ -344,36 +370,36 @@ internal sealed class ContextSettings
 		(EchConfig? echConfig, EchCipherSuite echSuite) = SelectEchConfig(options, protocols);
 		if (!suites.Any(suite => suite.KeyExchange is KeyExchangeKind.Tls13 || suite.UsesPsk == psk))
 		{
-			throw new ArgumentException("No enabled cipher suite fits the client's credentials.", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException("No enabled cipher suite fits the client's credentials.", nameof(options.CipherSuites));
 		}
 
 		// Only 1.2 PSK suites take a short key (RFC 4279, Section 5.3); without one the key is never offered.
 		if (shortKey && !suites.Any(static suite => suite.UsesPsk))
 		{
-			throw new ArgumentException($"A PskKey shorter than {MinPskKeyLength} bytes needs a {ProtocolName(options)} 1.2 PSK cipher suite, as {ProtocolName(options)} 1.3 uses no shorter one (RFC 9257, Section 6).", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException($"A PskKey shorter than {MinPskKeyLength} bytes needs a {options.ProtocolName} 1.2 PSK cipher suite, as {options.ProtocolName} 1.3 uses no shorter one (RFC 9257, Section 6).", nameof(options.CipherSuites));
 		}
 
 		// A key under 192 bits cannot use the AES-256 PSK suites (RFC 8442, Section 5); with no other suite it is never offered.
 		if (psk && pskLength < MinAes256PskKeyLength && !suites.Any(suite => (suite.KeyExchange is KeyExchangeKind.Tls13 && !shortKey) || (suite.UsesPsk && PskKeyFits(suite, pskLength))))
 		{
-			throw new ArgumentException($"A PskKey shorter than {MinAes256PskKeyLength} bytes cannot use the AES-256 PSK cipher suites (RFC 8442, Section 5), and no other suite is enabled for it.", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException($"A PskKey shorter than {MinAes256PskKeyLength} bytes cannot use the AES-256 PSK cipher suites (RFC 8442, Section 5), and no other suite is enabled for it.", nameof(options.CipherSuites));
 		}
 
 		// RFC 9846, Section 4.3.11: an external PSK hashes with SHA-256, so 1.3 needs a SHA-256 suite.
 		// This does not apply to a short key, which 1.3 never offers, or to the importer, which imports the key per suite hash.
 		if (psk && !shortKey && !options.UsePskImporter && suites.Any(static suite => suite.Protocol is Versions.V13) && !suites.Any(static suite => suite is { Protocol: Versions.V13, Hash: HashKind.Sha256 }))
 		{
-			throw new ArgumentException($"An external PSK needs a SHA-256 cipher suite for {ProtocolName(options)} 1.3.", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException($"An external PSK needs a SHA-256 cipher suite for {options.ProtocolName} 1.3.", nameof(options.CipherSuites));
 		}
 
 		// RFC 9258, Section 10 registers target KDFs for SHA-256 and SHA-384 only, so the SM3 suites of RFC 8998 get no imported PSK.
 		if (psk && options.UsePskImporter && suites.Any(static suite => suite.Protocol is Versions.V13) && !suites.Any(static suite => suite.Protocol is Versions.V13 && PskImporter.HasTargetKdf(suite.Hash)))
 		{
-			throw new ArgumentException($"An imported PSK needs a SHA-256 or SHA-384 cipher suite for {ProtocolName(options)} 1.3: RFC 9258 has no KDF identifier for SM3.", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException($"An imported PSK needs a SHA-256 or SHA-384 cipher suite for {options.ProtocolName} 1.3: RFC 9258 has no KDF identifier for SM3.", nameof(options.CipherSuites));
 		}
 
-		TlsCertificateType[] peerCertificateTypes = ValidateCertificateTypes(options.ServerCertificateTypes, options.RawPublicKeyValidationCallback, nameof(TlsClientOptionsBase.ServerCertificateTypes));
-		LocalIdentity[] identities = LoadIdentities(options.ClientCertificateContexts, nameof(TlsClientOptionsBase.ClientCertificateContexts), stream);
+		TlsCertificateType[] peerCertificateTypes = ValidateCertificateTypes(options.ServerCertificateTypes, options.RawPublicKeyValidationCallback, nameof(options.ServerCertificateTypes));
+		LocalIdentity[] identities = LoadIdentities(options.ClientCertificateContexts, nameof(options.ClientCertificateContexts), stream);
 		ClientHelloLayout? layout = ClientHelloLayout.Create(options.ClientHelloLayout ?? FallbackClientHelloLayout, options.UseGrease, ClientHelloLayout.MaxPaddedLength(stream, protocols));
 		// Matches GreaseOf in the handshake, so the ALPN size check counts the GREASE identifier placed ahead of the list.
 		bool greasesProtocols = options.UseGrease && (layout?.GreaseFields ?? TlsGreaseFields.All).HasFlag(TlsGreaseFields.ApplicationProtocols);
@@ -406,66 +432,39 @@ internal sealed class ContextSettings
 				}
 			}
 
-			LocalRawPublicKey[] rawPublicKeys = LoadRawPublicKeys(options.ClientRawPublicKeys, nameof(TlsClientOptionsBase.ClientRawPublicKeys), stream);
-			ICertificateValidator validator = options.CertificateValidator ?? CertificateValidation.DefaultValidator;
-			// RFC 6066, Section 8: a stapled response is of an X.509 server certificate and serves a validator that checks it.
-			// The validator gives the same answer for its whole life, so it is asked once.
-			//= 6066-8-1
-			bool acceptsCertificate = Array.IndexOf(peerCertificateTypes, TlsCertificateType.X509) >= 0;
-			bool requestsStapledOcspResponse = validator.UsesStapledOcspResponse && acceptsCertificate;
-			return new ContextSettings
+			LocalRawPublicKey[] rawPublicKeys = LoadRawPublicKeys(options.ClientRawPublicKeys, nameof(options.ClientRawPublicKeys), stream);
+			return new ContextSettings(options, stream, peerCertificateTypes)
 			{
-				IsServer = false,
-				IsStream = stream,
 				EnabledProtocols = protocols,
 				CipherSuites = suites,
 				KeyExchangeGroups = groups,
 				InitialKeyShareGroups = initialKeyShareGroups,
 				OffersShangMi = shangMi,
 				PrefersShangMi = prefersShangMi,
-				TargetHost = options.TargetHost is { } host ? NormalizeHostName(host, nameof(TlsClientOptionsBase.TargetHost)) : null,
+				TargetHost = options.TargetHost is { } host ? NormalizeHostName(host, nameof(options.TargetHost)) : null,
 				SignatureAlgorithms = ValidateSignatureAlgorithms(options.SignatureAlgorithms, protocols, stream, shangMi),
 				CertificateSignatureAlgorithms = ValidateCertificateSignatureAlgorithms(options.CertificateSignatureAlgorithms, stream, shangMi, prefersShangMi),
 				Identities = identities,
 				RawPublicKeys = rawPublicKeys,
-				PeerCertificateTypes = peerCertificateTypes,
-				RawPublicKeyValidationCallback = options.RawPublicKeyValidationCallback,
-				CertificateValidator = validator,
-				RequestsStapledOcspResponse = requestsStapledOcspResponse,
-				SignedCertificateTimestampValidationCallback = options.SignedCertificateTimestampValidationCallback,
-				// RFC 6962, Section 3.3.1: a client that checks timestamps asks for them, which only an X.509 certificate has.
-				RequestsSignedCertificateTimestamps = options.SignedCertificateTimestampValidationCallback is not null && acceptsCertificate,
-				ApplicationProtocols = ValidateOfferedApplicationProtocols(options.ApplicationProtocols, greasesProtocols, nameof(TlsClientOptionsBase.ApplicationProtocols)),
+				ApplicationProtocols = CopyApplicationProtocols(options.ApplicationProtocols, greasesProtocols),
 				SrtpProfiles = ValidateSrtpProfiles(datagram?.SrtpProfiles, datagram is { SrtpRequired: true }),
 				SrtpRequired = datagram is { SrtpRequired: true },
-				CertificateCompressionAlgorithms = CertificateCompression.Validate(options.CertificateCompressionAlgorithms, nameof(options.CertificateCompressionAlgorithms)),
-				CertificateDecompressionAlgorithms = CertificateCompression.Validate(options.CertificateDecompressionAlgorithms, nameof(options.CertificateDecompressionAlgorithms)),
 				PskIdentity = options.PskIdentity.ToArray(),
 				PskKey = pskKey,
-				UsesPskImporter = options.UsePskImporter,
-				PskImporterContext = options.PskImporterContext.ToArray(),
 				ImportedPsks = importedPsks,
 				PskWithoutForwardSecrecy = options.UsePskWithoutForwardSecrecy,
-				AllowLegacyRsaPkcs1ClientSignatures = options.AllowLegacyRsaPkcs1ClientSignatures,
 				AllowLegacyMainSecret = options.AllowLegacyMainSecret,
-				UseGrease = options.UseGrease,
 				ClientHelloLayout = layout,
 				EchConfig = echConfig,
 				EchCipherSuite = echSuite,
 				EchGrease = options.UseEncryptedClientHelloGrease && protocols.HasFlag(Versions.V13),
-				EchPadding = options.UseEncryptedClientHelloPadding,
-				EchOuterApplicationProtocols = options.EncryptedClientHelloOuterApplicationProtocols is { } outer ? ValidateOfferedApplicationProtocols(outer, greasesProtocols, nameof(TlsClientOptionsBase.EncryptedClientHelloOuterApplicationProtocols)) : null,
-				EchApplicationProtocolsPaddedSize = ValidateOfferedApplicationProtocols(options.EncryptedClientHelloLongestApplicationProtocols, greasesProtocols, nameof(TlsClientOptionsBase.EncryptedClientHelloLongestApplicationProtocols)) is { Length: not 0 } longest
-					? Extension.HeaderSize + ExtensionCodec.WriteApplicationProtocols(longest).Length
-					: 0,
+				EchOuterApplicationProtocols = options.EncryptedClientHelloOuterApplicationProtocols is { } outer ? CopyApplicationProtocols(outer, greasesProtocols, nameof(options.EncryptedClientHelloOuterApplicationProtocols)) : null,
+				EchApplicationProtocolsPaddedSize = ValidateApplicationProtocols(options.EncryptedClientHelloLongestApplicationProtocols, greasesProtocols, nameof(options.EncryptedClientHelloLongestApplicationProtocols)),
 				// Tickets resume with psk_dhe_ke only (RFC 9325, Section 3.4), which a client using psk_ke does not offer.
 				ClientTickets = options.AllowResumption && !options.UsePskWithoutForwardSecrecy ? new ResumptionCache() : null,
 				// Nothing to learn otherwise: psk_ke and 1.2 send no key share, and fixed InitialKeyShareGroups never change.
 				ServerGroups = options.RememberKeyExchangeGroups && options.InitialKeyShareGroups is null && !options.UsePskWithoutForwardSecrecy && protocols.HasFlag(Versions.V13) ? new ServerGroupCache() : null,
-				ReturnRoutabilityCheck = datagram is { AllowReturnRoutabilityCheck: true },
-				RecordSizeLimit = RecordSizeExtensions.ValidateRecordSizeLimit(options.RecordSizeLimit, nameof(TlsClientOptionsBase.RecordSizeLimit))
-					?? RecordSizeExtensions.ValidateMaxFragmentLength(options.MaxFragmentLength, nameof(TlsClientOptionsBase.MaxFragmentLength)),
-				MaxFragmentLength = RecordSizeExtensions.ValidateMaxFragmentLength(options.MaxFragmentLength, nameof(TlsClientOptionsBase.MaxFragmentLength))
+				ReturnRoutabilityCheck = datagram is { AllowReturnRoutabilityCheck: true }
 			};
 		}
 		catch
@@ -486,52 +485,52 @@ internal sealed class ContextSettings
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		DtlsServerOptions? datagram = options as DtlsServerOptions;
-		TlsServerOptions? stream = options as TlsServerOptions;
-		Versions protocols = ValidateProtocols(options.Protocols, stream is not null);
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.PskIdentityHint.Length, ushort.MaxValue, nameof(TlsServerOptionsBase.PskIdentityHint));
-		ArgumentOutOfRangeException.ThrowIfLessThan(options.TicketLifetime, TimeSpan.FromSeconds(1), nameof(TlsServerOptionsBase.TicketLifetime));
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.TicketLifetime, TimeSpan.FromSeconds(NewSessionTicketMessage.MaxLifetimeSeconds), nameof(TlsServerOptionsBase.TicketLifetime));
-		ArgumentOutOfRangeException.ThrowIfNegative(options.TicketsPerHandshake, nameof(TlsServerOptionsBase.TicketsPerHandshake));
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.TicketsPerHandshake, MaxTicketsPerHandshake, nameof(TlsServerOptionsBase.TicketsPerHandshake));
-		ArgumentOutOfRangeException.ThrowIfNegative(options.SessionCacheSize, nameof(TlsServerOptionsBase.SessionCacheSize));
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.ResumptionScope.Length, TicketProtector.MaxScopeLength, nameof(TlsServerOptionsBase.ResumptionScope));
+		TlsServerOptions? tls = options as TlsServerOptions;
+		(bool stream, Versions protocols) = options.Protocols;
+		ValidateProtocols(protocols, stream);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.PskIdentityHint.Length, ushort.MaxValue, nameof(options.PskIdentityHint));
+		ArgumentOutOfRangeException.ThrowIfLessThan(options.TicketLifetime, TimeSpan.FromSeconds(1), nameof(options.TicketLifetime));
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.TicketLifetime, TimeSpan.FromSeconds(NewSessionTicketMessage.MaxLifetimeSeconds), nameof(options.TicketLifetime));
+		ArgumentOutOfRangeException.ThrowIfNegative(options.TicketsPerHandshake, nameof(options.TicketsPerHandshake));
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.TicketsPerHandshake, MaxTicketsPerHandshake, nameof(options.TicketsPerHandshake));
+		ArgumentOutOfRangeException.ThrowIfNegative(options.SessionCacheSize, nameof(options.SessionCacheSize));
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.ResumptionScope.Length, TicketProtector.MaxScopeLength, nameof(options.ResumptionScope));
 		if (options.ResumptionKeys is not null && options.ResumptionScope.IsEmpty)
 		{
-			throw new ArgumentException("ResumptionKeys needs a ResumptionScope, which names the servers that may resume each other's sessions.", nameof(TlsServerOptionsBase.ResumptionScope));
+			throw new ArgumentException("ResumptionKeys needs a ResumptionScope, which names the servers that may resume each other's sessions.", nameof(options.ResumptionScope));
 		}
 
 		if (options.SessionStore is not null && options.ResumptionKeys is null)
 		{
-			throw new ArgumentException("SessionStore needs ResumptionKeys, which seal what it keeps for the servers that share it.", nameof(TlsServerOptionsBase.SessionStore));
+			throw new ArgumentException("SessionStore needs ResumptionKeys, which seal what it keeps for the servers that share it.", nameof(options.SessionStore));
 		}
 
-		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.SessionStoreTimeout, TimeSpan.Zero, nameof(TlsServerOptionsBase.SessionStoreTimeout));
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.SessionStoreTimeout, TimeSpan.FromMinutes(1), nameof(TlsServerOptionsBase.SessionStoreTimeout));
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.SessionStoreTimeout, TimeSpan.Zero, nameof(options.SessionStoreTimeout));
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.SessionStoreTimeout, TimeSpan.FromMinutes(1), nameof(options.SessionStoreTimeout));
 		ITlsSessionStore? store = options.AllowResumption ? options.SessionStore : null;
 
-		ValidatePskImporter(options.UsePskImporter, options.PskImporterContext, nameof(TlsServerOptionsBase.PskImporterContext));
+		ValidatePskImporter(options);
 		if (options.UsePskImporter && options.PskKeyResolver is null)
 		{
-			throw new ArgumentException("UsePskImporter needs PskKeyResolver.", nameof(TlsServerOptionsBase.UsePskImporter));
+			throw new ArgumentException("UsePskImporter needs PskKeyResolver.", nameof(options.UsePskImporter));
 		}
 
-		CipherSuiteInfo[] suites = SelectSuites(options.CipherSuites, protocols, client: false, stream is not null);
+		CipherSuiteInfo[] suites = SelectSuites(options.CipherSuites, protocols, client: false, stream);
 		protocols = SupportedBy(protocols, suites);
-		TlsKeyExchangeGroup[] groups = SelectGroups(options.KeyExchangeGroups, protocols, suites, stream is not null);
-		TlsCertificateType[] peerCertificateTypes = ValidateCertificateTypes(options.ClientCertificateTypes, options.RawPublicKeyValidationCallback, nameof(TlsServerOptionsBase.ClientCertificateTypes));
-		ValidateEchBackend(options, protocols);
-		ValidateEchKeys(options, protocols);
-		LocalIdentity[] identities = LoadIdentities(options.ServerCertificateContexts, nameof(TlsServerOptionsBase.ServerCertificateContexts), stream is not null);
-		LocalRawPublicKey[] rawPublicKeys = LoadRawPublicKeys(options.ServerRawPublicKeys, nameof(TlsServerOptionsBase.ServerRawPublicKeys), stream is not null);
+		TlsKeyExchangeGroup[] groups = SelectGroups(options.KeyExchangeGroups, protocols, suites, stream);
+		TlsCertificateType[] peerCertificateTypes = ValidateCertificateTypes(options.ClientCertificateTypes, options.RawPublicKeyValidationCallback, nameof(options.ClientCertificateTypes));
+		ValidateServerEch(options, protocols);
+		LocalIdentity[] identities = LoadIdentities(options.ServerCertificateContexts, nameof(options.ServerCertificateContexts), stream);
+		LocalRawPublicKey[] rawPublicKeys = LoadRawPublicKeys(options.ServerRawPublicKeys, nameof(options.ServerRawPublicKeys), stream);
 		// RFC 8998, Section 3.3.3: these suites need an SM2 certificate signed with SM2 and SM3.
 		// An SM2 raw public key serves them too.
 		// Without either they would only fail handshakes that another suite could serve.
 		// A server without credentials leaves this to the configurations it selects by server name.
 		//= 8998-3.3.3-1 8998-3.3.3-2
 		if (Array.Exists(suites, static suite => suite.IsShangMi) && (identities.Length is not 0 || rawPublicKeys.Length is not 0)
-			&& !Array.Exists(identities, static identity => identity.FitsShangMi) && !Array.Exists(rawPublicKeys, static key => key.Key.Type is CertificateKeyType.Sm2))
+			&& !Array.Exists(identities, static identity => identity.FitsShangMi) && !Array.Exists(rawPublicKeys, static key => key.FitsShangMi))
 		{
-			throw new ArgumentException("TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 need an SM2 certificate that its CA signed with SM2 and SM3 (RFC 8998, Section 3.3.3), and the server has none.", nameof(TlsServerOptionsBase.ServerCertificateContexts));
+			throw new ArgumentException("TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 need an SM2 certificate that its CA signed with SM2 and SM3 (RFC 8998, Section 3.3.3), and the server has none.", nameof(options.ServerCertificateContexts));
 		}
 
 		// One protector seals both tickets and store records.
@@ -541,10 +540,8 @@ internal sealed class ContextSettings
 		try
 		{
 			cookies = new CookieProtector(cookieTime);
-			ContextSettings settings = new()
+			ContextSettings settings = new(options, stream, peerCertificateTypes)
 			{
-				IsServer = true,
-				IsStream = stream is not null,
 				EnabledProtocols = protocols,
 				CipherSuites = suites,
 				KeyExchangeGroups = groups,
@@ -552,29 +549,21 @@ internal sealed class ContextSettings
 				PrefersShangMi = PrefersShangMiSuites(suites),
 				Identities = identities,
 				RawPublicKeys = rawPublicKeys,
-				PeerCertificateTypes = peerCertificateTypes,
-				RawPublicKeyValidationCallback = options.RawPublicKeyValidationCallback,
-				CertificateValidator = options.CertificateValidator ?? CertificateValidation.DefaultValidator,
 				ClientCertificateRequired = options.ClientCertificateRequired,
 				ClientCertificateRequested = options.ClientCertificateRequested || options.ClientCertificateRequired,
 				ClientCertificateIssuers = ValidateCertificateAuthorities(options.ClientCertificateIssuers),
-				AllowLegacyRsaPkcs1ClientSignatures = options.AllowLegacyRsaPkcs1ClientSignatures,
 				// A stream has proven the client's address; a HelloRetryRequest for a missing key share still carries a cookie.
 				CookieRequired = datagram is { CookieRequired: true },
-				ApplicationProtocols = ValidateApplicationProtocols(options.ApplicationProtocols),
+				ApplicationProtocols = CopyApplicationProtocols(options.ApplicationProtocols),
 				SrtpProfiles = ValidateSrtpProfiles(datagram?.SrtpProfiles, datagram is { SrtpRequired: true }),
 				SrtpRequired = datagram is { SrtpRequired: true },
-				CertificateCompressionAlgorithms = CertificateCompression.Validate(options.CertificateCompressionAlgorithms, nameof(options.CertificateCompressionAlgorithms)),
-				CertificateDecompressionAlgorithms = CertificateCompression.Validate(options.CertificateDecompressionAlgorithms, nameof(options.CertificateDecompressionAlgorithms)),
 				PskResolver = options.PskKeyResolver,
-				AllowShortPskKey = options.AllowShortPskKey,
-				UsesPskImporter = options.UsePskImporter,
 				PskImporterContext = options.PskImporterContext.ToArray(),
+				AllowShortPskKey = options.AllowShortPskKey,
 				ConfigurationSelector = datagram?.ServerConfigurationSelector,
-				HasConfigurationSelector = datagram?.ServerConfigurationSelector is not null || stream?.ServerConfigurationSelector is not null,
+				HasConfigurationSelector = datagram?.ServerConfigurationSelector is not null || tls?.ServerConfigurationSelector is not null,
 				AllowUnrecognizedServerName = options.AllowUnrecognizedServerName,
 				PskWithoutForwardSecrecy = options.AllowPskWithoutForwardSecrecy,
-				UseGrease = options.UseGrease,
 				PskIdentityHint = options.PskIdentityHint.ToArray(),
 				Cookies = cookies,
 				Tickets = options.TicketsPerHandshake is not 0 ? sealer : null,
@@ -587,12 +576,10 @@ internal sealed class ContextSettings
 				ResumptionScope = options.ResumptionScope.ToArray(),
 				ResumptionIdentity = options.ResumptionScope.IsEmpty ? RandomNumberGenerator.GetBytes(SessionTicketState.ResumptionIdentityLength) : SHA256.HashData(options.ResumptionScope.Span),
 				ReturnRoutabilityCheck = datagram is { AllowReturnRoutabilityCheck: true },
-				RecordSizeLimit = RecordSizeExtensions.ValidateRecordSizeLimit(options.RecordSizeLimit, nameof(TlsServerOptionsBase.RecordSizeLimit)),
 				EchKeys = options.EncryptedClientHelloKeys,
 				EchBackend = options.IsEncryptedClientHelloBackend,
-				EchPadding = options.UseEncryptedClientHelloPadding,
 				EchPaddedDatagrams = ValidateEchPaddedDatagrams(datagram),
-				EchPaddedFlightLength = ValidateEchPaddedFlightLength(stream?.EncryptedClientHelloPaddedFlightLength, options.UseEncryptedClientHelloPadding)
+				EchPaddedFlightLength = ValidateEchPaddedFlightLength(tls)
 			};
 			settings.CheckCertificateAuthoritiesFit13();
 			return settings;
@@ -771,7 +758,7 @@ internal sealed class ContextSettings
 	//= 9180-7.1.4-1 9180-7.1.4-2 9180-9.3-1 9849-4-1 9849-4-2 9849-4.2-4 9849-5-2 9849-6.1-1 9849-6.1-2
 	private static (EchConfig? Config, EchCipherSuite Suite) SelectEchConfig(TlsClientOptionsBase options, Versions protocols)
 	{
-		const string name = nameof(TlsClientOptionsBase.EncryptedClientHelloConfigList);
+		const string name = nameof(options.EncryptedClientHelloConfigList);
 		EchConfig? selected = null;
 		if (!options.EncryptedClientHelloConfigList.IsEmpty)
 		{
@@ -787,7 +774,7 @@ internal sealed class ContextSettings
 
 			if (!protocols.HasFlag(Versions.V13))
 			{
-				throw new ArgumentException($"Encrypted Client Hello needs {ProtocolName(options)} 1.3 and one of its cipher suites (RFC 9849, Section 6.1).", name);
+				throw new ArgumentException($"Encrypted Client Hello needs {options.ProtocolName} 1.3 and one of its cipher suites (RFC 9849, Section 6.1).", name);
 			}
 
 			// HPKE cannot encapsulate to a key that fails KEM validation, such as a small-order X25519 key (RFC 9180, Section 7.1.4).
@@ -804,7 +791,7 @@ internal sealed class ContextSettings
 
 	private static int? ValidateEchPaddedDatagrams(DtlsServerOptions? options)
 	{
-		const string name = nameof(DtlsServerOptions.EncryptedClientHelloPaddedDatagramCount);
+		const string name = nameof(options.EncryptedClientHelloPaddedDatagramCount);
 		if (options?.EncryptedClientHelloPaddedDatagramCount is not { } count)
 		{
 			return null;
@@ -818,60 +805,42 @@ internal sealed class ContextSettings
 		return options.UseEncryptedClientHelloPadding ? count : throw new ArgumentException("EncryptedClientHelloPaddedDatagramCount takes effect only with UseEncryptedClientHelloPadding.", name);
 	}
 
-	private static int? ValidateEchPaddedFlightLength(int? length, bool padding)
+	private static int? ValidateEchPaddedFlightLength(TlsServerOptions? options)
 	{
-		const string name = nameof(TlsServerOptions.EncryptedClientHelloPaddedFlightLength);
-		if (length is not { } value)
+		const string name = nameof(options.EncryptedClientHelloPaddedFlightLength);
+		if (options?.EncryptedClientHelloPaddedFlightLength is not { } length)
 		{
 			return null;
 		}
 
-		if (value is < 1 or > MaxEchPaddedFlightLength)
+		if (length is < 1 or > MaxEchPaddedFlightLength)
 		{
-			throw new ArgumentOutOfRangeException(name, value, $"A padded flight takes 1 to {MaxEchPaddedFlightLength} bytes.");
+			throw new ArgumentOutOfRangeException(name, length, $"A padded flight takes 1 to {MaxEchPaddedFlightLength} bytes.");
 		}
 
-		return padding ? value : throw new ArgumentException("EncryptedClientHelloPaddedFlightLength takes effect only with UseEncryptedClientHelloPadding.", name);
+		return options.UseEncryptedClientHelloPadding ? length : throw new ArgumentException("EncryptedClientHelloPaddedFlightLength takes effect only with UseEncryptedClientHelloPadding.", name);
 	}
 
-	/// <summary>A client-facing ECH server needs (D)TLS 1.3 (RFC 9849, Section 7); the ring already validated each key.</summary>
-	private static void ValidateEchKeys(TlsServerOptionsBase options, Versions protocols)
-	{
-		if (options.EncryptedClientHelloKeys is not null && !protocols.HasFlag(Versions.V13))
-		{
-			throw new ArgumentException($"Encrypted Client Hello needs {ProtocolName(options)} 1.3 and one of its cipher suites (RFC 9849, Section 7).", nameof(TlsServerOptionsBase.EncryptedClientHelloKeys));
-		}
-	}
-
-	/// <summary>A split-mode backend needs (D)TLS 1.3 and holds no ECH keys, which would make it client-facing.</summary>
+	/// <summary>Both ECH roles need (D)TLS 1.3. Only the client-facing server holds keys.</summary>
 	//= 9849-7-3
-	private static void ValidateEchBackend(TlsServerOptionsBase options, Versions protocols)
+	private static void ValidateServerEch(TlsServerOptionsBase options, Versions protocols)
 	{
-		const string name = nameof(TlsServerOptionsBase.IsEncryptedClientHelloBackend);
-		if (!options.IsEncryptedClientHelloBackend)
+		if (options is { IsEncryptedClientHelloBackend: true, EncryptedClientHelloKeys: not null })
 		{
-			return;
+			throw new ArgumentException("A server with EncryptedClientHelloKeys is the client-facing server of Encrypted Client Hello, not a backend of split mode (RFC 9849, Section 3.1).", nameof(options.IsEncryptedClientHelloBackend));
 		}
 
-		if (options.EncryptedClientHelloKeys is not null)
+		if (!protocols.HasFlag(Versions.V13) && (options.IsEncryptedClientHelloBackend || options.EncryptedClientHelloKeys is not null))
 		{
-			throw new ArgumentException("A server with EncryptedClientHelloKeys is the client-facing server of Encrypted Client Hello, not a backend of split mode (RFC 9849, Section 3.1).", name);
+			(string name, string section) = options.IsEncryptedClientHelloBackend
+				? (nameof(options.IsEncryptedClientHelloBackend), "7.2")
+				: (nameof(options.EncryptedClientHelloKeys), "7");
+			throw new ArgumentException($"Encrypted Client Hello needs {options.ProtocolName} 1.3 and one of its cipher suites (RFC 9849, Section {section}).", name);
 		}
-
-		if (!protocols.HasFlag(Versions.V13))
-		{
-			throw new ArgumentException($"Encrypted Client Hello needs {ProtocolName(options)} 1.3 and one of its cipher suites (RFC 9849, Section 7.2).", name);
-		}
-	}
-
-	/// <summary>The protocol name for exception messages, matching how the application names the versions.</summary>
-	private static string ProtocolName(object options)
-	{
-		return options is DtlsClientOptions or DtlsServerOptions ? "DTLS" : "TLS";
 	}
 
 	//= 5246-7.4.1.4.1-5 5246-E.1-6 8996-5-1
-	private static Versions ValidateProtocols(Versions protocols, bool stream)
+	private static void ValidateProtocols(Versions protocols, bool stream)
 	{
 		bool unknown = (protocols & ~(Versions.V12 | Versions.V13)) is not Versions.None;
 		if (stream && unknown)
@@ -885,8 +854,6 @@ internal sealed class ContextSettings
 				? new ArgumentOutOfRangeException(nameof(TlsClientOptions.EnabledProtocols), (TlsProtocols)protocols, "Enable TLS 1.2, TLS 1.3 or both.")
 				: new ArgumentOutOfRangeException(nameof(DtlsClientOptions.EnabledProtocols), (DtlsProtocols)protocols, "Enable DTLS 1.2, DTLS 1.3 or both.");
 		}
-
-		return protocols;
 	}
 
 	/// <summary>The enabled versions that some enabled suite can negotiate.</summary>
@@ -919,14 +886,15 @@ internal sealed class ContextSettings
 
 	/// <summary>Checks the importer context, which an ImportedIdentity of at most 2^16-1 bytes carries (RFC 9258, Section 5.1).</summary>
 	//= 9257-6-8 9257-8-2
-	private static void ValidatePskImporter(bool usePskImporter, ReadOnlyMemory<byte> context, string name)
+	private static void ValidatePskImporter(TlsOptionsBase options)
 	{
-		if (!usePskImporter && !context.IsEmpty)
+		const string name = nameof(options.PskImporterContext);
+		if (!options.UsePskImporter && !options.PskImporterContext.IsEmpty)
 		{
 			throw new ArgumentException("PskImporterContext needs UsePskImporter.", name);
 		}
 
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(context.Length, ushort.MaxValue - PskImporter.GetIdentityLength(1, 0), name);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.PskImporterContext.Length, ushort.MaxValue - PskImporter.GetIdentityLength(1, 0), name);
 	}
 
 	/// <summary>Imports the external PSK once per 1.3 suite hash with a registered target KDF, in suite order (RFC 9258, Sections 5.1 and 10).</summary>
@@ -1025,7 +993,7 @@ internal sealed class ContextSettings
 		suites.RemoveAll(suite => (suite.Protocol & protocols) is Versions.None);
 		if (suites.Count is 0)
 		{
-			throw new ArgumentException("No cipher suite is enabled for the selected protocols.", nameof(TlsClientOptionsBase.CipherSuites));
+			throw new ArgumentException("No cipher suite is enabled for the selected protocols.", nameof(TlsOptionsBase.CipherSuites));
 		}
 
 		// RFC 9325, Section 4.1: suites without forward secrecy go last, whatever the given order.
@@ -1069,18 +1037,19 @@ internal sealed class ContextSettings
 			return !shangMi ? DefaultGroups : PrefersShangMiSuites(suites) ? DefaultGroupsAfterCurveSM2 : DefaultGroupsBeforeCurveSM2;
 		}
 
+		const string name = nameof(TlsOptionsBase.KeyExchangeGroups);
 		List<TlsKeyExchangeGroup> groups = [];
 		foreach (TlsKeyExchangeGroup group in requested)
 		{
 			if (!Enum.IsDefined(group))
 			{
-				throw new ArgumentOutOfRangeException(nameof(TlsClientOptionsBase.KeyExchangeGroups), group, "Unsupported key exchange group.");
+				throw new ArgumentOutOfRangeException(name, group, "Unsupported key exchange group.");
 			}
 
 			//= 8998-4-C1
 			if (!stream && group is TlsKeyExchangeGroup.CurveSM2)
 			{
-				throw new ArgumentException("CurveSM2 is for TLS 1.3 alone: the IANA registry marks it not DTLS-OK (RFC 8998, Section 4).", nameof(TlsClientOptionsBase.KeyExchangeGroups));
+				throw new ArgumentException("CurveSM2 is for TLS 1.3 alone: the IANA registry marks it not DTLS-OK (RFC 8998, Section 4).", name);
 			}
 
 			if (!groups.Contains(group))
@@ -1091,20 +1060,20 @@ internal sealed class ContextSettings
 
 		if (groups.Count is 0)
 		{
-			throw new ArgumentException("List at least one key exchange group.", nameof(TlsClientOptionsBase.KeyExchangeGroups));
+			throw new ArgumentException("List at least one key exchange group.", name);
 		}
 
 		//= 8998-3.3.1.1-1 8998-3.3.1.2-5
 		if (shangMi && !groups.Contains(TlsKeyExchangeGroup.CurveSM2))
 		{
-			throw new ArgumentException("TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 take the key exchange on curveSM2 alone, so KeyExchangeGroups must list CurveSM2 with them (RFC 8998, Section 3.3.1).", nameof(TlsClientOptionsBase.KeyExchangeGroups));
+			throw new ArgumentException("TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 take the key exchange on curveSM2 alone, so KeyExchangeGroups must list CurveSM2 with them (RFC 8998, Section 3.3.1).", name);
 		}
 
 		// RFC 10024 defines the hybrid groups for 1.3 only.
 		bool dtls12Ecdhe = protocols.HasFlag(Versions.V12) && suites.Any(static suite => suite.KeyExchange is KeyExchangeKind.EcdheEcdsa or KeyExchangeKind.EcdheRsa or KeyExchangeKind.EcdhePsk);
 		if (dtls12Ecdhe && !groups.Any(static group => KeyShare.IsEcdhe((ushort)group)))
 		{
-			throw new ArgumentException("(D)TLS 1.2 ECDHE suites need an x25519, x448, secp256r1, secp384r1 or secp521r1 group; disable (D)TLS 1.2 to use only hybrid groups.", nameof(TlsClientOptionsBase.KeyExchangeGroups));
+			throw new ArgumentException("(D)TLS 1.2 ECDHE suites need an x25519, x448, secp256r1, secp384r1 or secp521r1 group; disable (D)TLS 1.2 to use only hybrid groups.", name);
 		}
 
 		return [.. groups];
@@ -1129,9 +1098,10 @@ internal sealed class ContextSettings
 			return [.. groups.Where(group => group == classical || group == hybrid || (shangMi && group is TlsKeyExchangeGroup.CurveSM2))];
 		}
 
+		const string name = nameof(TlsClientOptionsBase.InitialKeyShareGroups);
 		if (pskWithoutForwardSecrecy && requested.Count is not 0)
 		{
-			throw new ArgumentException("UsePskWithoutForwardSecrecy sends no key share, so InitialKeyShareGroups must be null or empty.", nameof(TlsClientOptionsBase.InitialKeyShareGroups));
+			throw new ArgumentException("UsePskWithoutForwardSecrecy sends no key share, so InitialKeyShareGroups must be null or empty.", name);
 		}
 
 		int previous = -1;
@@ -1140,23 +1110,23 @@ internal sealed class ContextSettings
 			TlsKeyExchangeGroup group = requested[i];
 			if (!Enum.IsDefined(group))
 			{
-				throw new ArgumentOutOfRangeException(nameof(TlsClientOptionsBase.InitialKeyShareGroups), group, "Unsupported key exchange group.");
+				throw new ArgumentOutOfRangeException(name, group, "Unsupported key exchange group.");
 			}
 
 			if (requested.IndexOf(group) < i)
 			{
-				throw new ArgumentException($"{group} is listed twice; a ClientHello offers one key share for each group (RFC 9846, Section 4.3.8).", nameof(TlsClientOptionsBase.InitialKeyShareGroups));
+				throw new ArgumentException($"{group} is listed twice; a ClientHello offers one key share for each group (RFC 9846, Section 4.3.8).", name);
 			}
 
 			int index = Array.IndexOf(groups, group);
 			if (index < 0)
 			{
-				throw new ArgumentException($"{group} is not one of KeyExchangeGroups, and a key share must be of a group that supported_groups lists (RFC 9846, Section 4.3.8).", nameof(TlsClientOptionsBase.InitialKeyShareGroups));
+				throw new ArgumentException($"{group} is not one of KeyExchangeGroups, and a key share must be of a group that supported_groups lists (RFC 9846, Section 4.3.8).", name);
 			}
 
 			if (index < previous)
 			{
-				throw new ArgumentException($"{group} comes before {groups[previous]} in KeyExchangeGroups; the key shares follow the order of supported_groups (RFC 9846, Section 4.3.8).", nameof(TlsClientOptionsBase.InitialKeyShareGroups));
+				throw new ArgumentException($"{group} comes before {groups[previous]} in KeyExchangeGroups; the key shares follow the order of supported_groups (RFC 9846, Section 4.3.8).", name);
 			}
 
 			previous = index;
@@ -1164,7 +1134,7 @@ internal sealed class ContextSettings
 
 		if (shangMi && !requested.Contains(TlsKeyExchangeGroup.CurveSM2))
 		{
-			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 carries a key share for curveSM2 (RFC 8998, Section 3.3.1.1), so InitialKeyShareGroups must list CurveSM2 with them.", nameof(TlsClientOptionsBase.InitialKeyShareGroups));
+			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 carries a key share for curveSM2 (RFC 8998, Section 3.3.1.1), so InitialKeyShareGroups must list CurveSM2 with them.", name);
 		}
 
 		return [.. requested];
@@ -1198,7 +1168,7 @@ internal sealed class ContextSettings
 			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 lists sm2sig_sm3 in signature_algorithms (RFC 8998, Section 3.3.1.1), so SignatureAlgorithms must list Sm2SigSm3 with them.", name);
 		}
 
-		if (protocols.HasFlag(Versions.V13) && Array.TrueForAll(codes, static code => SignatureSchemes.IsRsaPkcs1((SignatureScheme)code)))
+		if (protocols.HasFlag(Versions.V13) && Array.TrueForAll(codes, static code => ((SignatureScheme)code).IsRsaPkcs1))
 		{
 			throw new ArgumentException("A (D)TLS 1.3 server signs CertificateVerify with no RSASSA-PKCS1-v1_5 scheme (RFC 9846, Section 4.3.3), so list another one, or disable (D)TLS 1.3.", name);
 		}
@@ -1370,40 +1340,23 @@ internal sealed class ContextSettings
 		return authorities;
 	}
 
-	/// <summary>
-	/// Client: also checks that the ALPN extension fits a ClientHello's 2^16-1 bytes of extensions (RFC 9846, Section 4.2.2), counting a 2-byte GREASE identifier when <paramref name="greased" />.
-	/// </summary>
-	/// <remarks>
-	/// A list that cannot fit would fail every handshake.
-	/// One near the bound can still leave other extensions no room, which fails the handshake before anything goes out; no tighter bound holds for every configuration.
-	/// </remarks>
-	//= 7301-3.1-2
-	private static SslApplicationProtocol[] ValidateOfferedApplicationProtocols(List<SslApplicationProtocol>? protocols, bool greased, string name)
+	private static SslApplicationProtocol[] CopyApplicationProtocols(List<SslApplicationProtocol>? protocols, bool? greaseOffer = null, string name = nameof(TlsOptionsBase.ApplicationProtocols))
 	{
-		SslApplicationProtocol[] validated = ValidateApplicationProtocols(protocols, name);
-		// Extension header, ProtocolNameList length, then each name after its 1-byte length.
-		int length = Extension.HeaderSize + 2 + (greased ? 1 + 2 : 0);
-		foreach (SslApplicationProtocol protocol in validated)
-		{
-			length += 1 + protocol.Protocol.Length;
-		}
-
-		if (length > ushort.MaxValue)
-		{
-			throw new ArgumentException($"The application protocols make an ALPN extension of {length} bytes, more than the {ushort.MaxValue} bytes that the extensions of a ClientHello hold (RFC 7301, Section 3.1; RFC 9846, Section 4.2.2).", name);
-		}
-
-		return validated;
+		_ = ValidateApplicationProtocols(protocols, greaseOffer, name);
+		return protocols?.ToArray() ?? [];
 	}
 
-	//= 7301-3.1-3 7301-3.1-4 8701-3.2-2
-	private static SslApplicationProtocol[] ValidateApplicationProtocols(List<SslApplicationProtocol>? protocols, string name = nameof(TlsClientOptionsBase.ApplicationProtocols))
+	/// <summary>The ALPN extension size for ECH padding, without GREASE. A server never offers its list, so <paramref name="greaseOffer" /> is null.</summary>
+	//= 7301-3.1-2 7301-3.1-3 7301-3.1-4 8701-3.2-2
+	private static int ValidateApplicationProtocols(List<SslApplicationProtocol>? protocols, bool? greaseOffer, string name)
 	{
-		if (protocols is null)
+		if (protocols is not { Count: > 0 })
 		{
-			return [];
+			return 0;
 		}
 
+		// Extension header, ProtocolNameList length, then each name after its 1-byte length.
+		long length = Extension.HeaderSize + 2;
 		foreach (SslApplicationProtocol protocol in protocols)
 		{
 			if (protocol.Protocol.Length is 0 or > byte.MaxValue)
@@ -1416,9 +1369,17 @@ internal sealed class ContextSettings
 			{
 				throw new ArgumentException($"{Convert.ToHexString(protocol.Protocol.Span)} is a GREASE identifier, which RFC 8701 reserves and no application protocol may use.", name);
 			}
+
+			length += 1 + protocol.Protocol.Length;
 		}
 
-		return [.. protocols];
+		long offered = length + (greaseOffer is true ? 3 : 0);
+		if (greaseOffer is not null && offered > ushort.MaxValue)
+		{
+			throw new ArgumentException($"The application protocols make an ALPN extension of {offered} bytes, more than the {ushort.MaxValue} bytes that the extensions of a ClientHello hold (RFC 7301, Section 3.1; RFC 9846, Section 4.2.2).", name);
+		}
+
+		return (int)length;
 	}
 
 	//= 7714-12-1

@@ -153,8 +153,8 @@ public class RevocationTests : DtlsTestBase
 	{
 		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
 		using TlsConfigurationBase serverContext = ProtocolPeers.CreateServerConfiguration(protocol, serverOptions);
-		ContextSettings client = AcquireSettings(clientContext);
-		ContextSettings server = AcquireSettings(serverContext);
+		ContextSettings client = clientContext.AcquireSettings();
+		ContextSettings server = serverContext.AcquireSettings();
 		try
 		{
 			return (client.CertificateValidator, server.CertificateValidator);
@@ -164,16 +164,6 @@ public class RevocationTests : DtlsTestBase
 			client.Release();
 			server.Release();
 		}
-	}
-
-	private static ContextSettings AcquireSettings(TlsConfigurationBase configuration)
-	{
-		return configuration switch
-		{
-			TlsConfiguration tls => tls.AcquireSettings(),
-			DtlsConfiguration dtls => dtls.AcquireSettings(),
-			_ => throw new ArgumentException("Not a configuration.", nameof(configuration))
-		};
 	}
 
 	/// <summary>A certificate that <paramref name="root" /> issues, whose authority information access names <paramref name="issuerUri" /> for the certificate of its issuer.</summary>

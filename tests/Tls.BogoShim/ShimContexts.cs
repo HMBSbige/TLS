@@ -152,12 +152,20 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 
 	private static TlsConfigurationBase CreateClient(TlsClientOptionsBase options)
 	{
-		return options is DtlsClientOptions dtls ? DtlsConfiguration.CreateClient(dtls) : TlsConfiguration.CreateClient((TlsClientOptions)options);
+		return options switch
+		{
+			TlsClientOptions tls => TlsConfiguration.CreateClient(tls),
+			DtlsClientOptions dtls => DtlsConfiguration.CreateClient(dtls)
+		};
 	}
 
 	private static TlsConfigurationBase CreateServer(TlsServerOptionsBase options)
 	{
-		return options is DtlsServerOptions dtls ? DtlsConfiguration.CreateServer(dtls) : TlsConfiguration.CreateServer((TlsServerOptions)options);
+		return options switch
+		{
+			TlsServerOptions tls => TlsConfiguration.CreateServer(tls),
+			DtlsServerOptions dtls => DtlsConfiguration.CreateServer(dtls)
+		};
 	}
 
 	/// <summary>

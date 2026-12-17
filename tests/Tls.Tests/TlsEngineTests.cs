@@ -35,9 +35,9 @@ public class TlsEngineTests : IDisposable
 		(TlsEngine client, TlsEngine server, TlsWire toServer, TlsWire toClient) = pair;
 
 		pair.Connect();
-		toServer.Add(Send(client, "ping"u8));
+		toServer.Add(client.WriteRecord("ping"u8));
 		(TlsEngineStatus serverStatus, byte[] request) = Receive(server, toServer);
-		toClient.Add(Send(server, "pong"u8));
+		toClient.Add(server.WriteRecord("pong"u8));
 		(TlsEngineStatus clientStatus, byte[] response) = Receive(client, toClient);
 
 		await Assert.That(client.NegotiatedProtocol).IsEqualTo(TlsProtocols.Tls13);
@@ -68,13 +68,13 @@ public class TlsEngineTests : IDisposable
 			fromServer.Take(server);
 			if (fromClient.Length is not 0)
 			{
-				toServer.Add(fromClient.Peek().AsSpan(0, 1));
+				toServer.Add(fromClient.Peek().Slice(0, 1));
 				fromClient.Consume(1);
 			}
 
 			if (fromServer.Length is not 0)
 			{
-				toClient.Add(fromServer.Peek().AsSpan(0, 1));
+				toClient.Add(fromServer.Peek().Slice(0, 1));
 				fromServer.Consume(1);
 			}
 		}
@@ -144,7 +144,7 @@ public class TlsEngineTests : IDisposable
 		using EnginePair pair = new(ClientOptions(protocol), ServerOptions());
 		(TlsEngine client, TlsEngine server, TlsWire toServer, TlsWire toClient) = pair;
 		pair.Connect();
-		byte[] record = Send(client, "ping"u8);
+		byte[] record = client.WriteRecord("ping"u8);
 		record[^1] ^= 1;
 		toServer.Add(record);
 
@@ -169,10 +169,10 @@ public class TlsEngineTests : IDisposable
 
 		client.Core.UpdateKeys(requestPeerUpdate: true);
 		toServer.Take(client);
-		toServer.Add(Send(client, "after the update"u8));
+		toServer.Add(client.WriteRecord("after the update"u8));
 		(TlsEngineStatus serverStatus, byte[] request) = Receive(server, toServer);
 		toClient.Take(server);
-		toClient.Add(Send(server, "answered"u8));
+		toClient.Add(server.WriteRecord("answered"u8));
 		(TlsEngineStatus clientStatus, byte[] response) = Receive(client, toClient);
 
 		await Assert.That(serverStatus).IsEqualTo(TlsEngineStatus.Complete);
@@ -387,7 +387,7 @@ public class TlsEngineTests : IDisposable
 		TlsEngineStatus status = server.Handshake(toServer.Peek(), out _);
 
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedsConfiguration);
-		await Assert.That(() => server.Core.SetConfiguration(dtls, "configuration")).Throws<ArgumentException>();
+		await Assert.That(() => server.Core.SetConfiguration(dtls)).Throws<ArgumentException>();
 	}
 
 	[Test]

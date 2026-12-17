@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Tls.Tests;
 
 /// <summary>Exchanges datagrams between two DTLS engines, resolves handshake suspensions, and records both directions.</summary>
@@ -120,12 +122,22 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 
 	public static List<byte[]> Drain(DtlsEngine session)
 	{
+		if (!session.HasPendingOutput)
+		{
+			return [];
+		}
+
+		using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(EngineCore.MaxDatagramMtu);
+		Span<byte> buffer = owner.Memory.Span;
 		List<byte[]> datagrams = [];
-		byte[] buffer = new byte[65535];
 		while (session.HasPendingOutput)
 		{
-			session.DrainPendingOutput(buffer, out int written);
-			datagrams.Add(buffer.AsSpan(0, written).ToArray());
+			if (session.DrainPendingOutput(buffer, out int written) is not TlsEngineStatus.Complete)
+			{
+				throw new InvalidOperationException("The queued datagram exceeds the maximum MTU.");
+			}
+
+			datagrams.Add(buffer.Slice(0, written).ToArray());
 		}
 
 		return datagrams;
@@ -150,17 +162,6 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 				rest = rest.Slice(consumed);
 			}
 		}
-	}
-
-	public static byte[] Write(DtlsEngine session, ReadOnlySpan<byte> message)
-	{
-		byte[] datagram = new byte[1500];
-		if (session.Write(message, datagram, out int written) is not TlsEngineStatus.Complete)
-		{
-			throw new InvalidOperationException("Write failed.");
-		}
-
-		return datagram.AsSpan(0, written).ToArray();
 	}
 
 	public static byte[] Read(DtlsEngine session, ReadOnlySpan<byte> datagram)

@@ -1716,7 +1716,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"status": "partial",
-			"reason": "In (D)TLS 1.2, the signature of a last certificate of a local chain that the library takes as self-signed may use a pair that the peer does not list, for which RFC 5246 has no exception (5246-7.4.2-13, 5246-7.4.4-2, 5246-7.4.6-10; `EngineCore.ServerHandshake.CanNegotiate12`, `EngineCore.ClientHandshake.SelectClientCredential`).",
+			"reason": "In (D)TLS 1.2, the signature of a last certificate of a local chain that the library takes as self-signed may use a pair that the peer does not list, for which RFC 5246 has no exception (5246-7.4.2-13, 5246-7.4.4-2, 5246-7.4.6-10; `EngineCore.ServerHandshake.FirstCertificateSuite12`, `EngineCore.ClientHandshake.SelectClientCredential`).",
 			"severity": "low",
 			"fix": "Keep it, as for 5246-7.4.2-13.",
 			"note": [
@@ -4472,7 +4472,7 @@
 			"note": "`Write` accepts empty messages, and `Read` delivers them as Complete with 0 bytes.",
 			"tls": {
 				"note": [
-					"`TlsEngine.Write` writes an empty message as an empty record, and the reader accepts such records.",
+					"`TlsEngineBase.Write` writes an empty message as an empty record, and the reader accepts such records.",
 					"More than 32 empty records in a row end the connection (`EngineCore.CountIdleRecords`)."
 				]
 			}
@@ -4941,7 +4941,7 @@
 			"quote": "All the alerts listed in Section 6.2 MUST be sent with AlertLevel=fatal",
 			"level": "MUST",
 			"applies": "both",
-			"note": "Only close_notify (`DtlsEngine.Shutdown`), user_canceled (`EngineCore.CancelHandshake`) and the no_renegotiation of (D)TLS 1.2 are sent with level 1."
+			"note": "Only close_notify (`TlsEngineBase.Shutdown`), user_canceled (`EngineCore.CancelHandshake`) and the no_renegotiation of (D)TLS 1.2 are sent with level 1."
 		},
 		{
 			"id": "9846-6-7",
@@ -5039,7 +5039,7 @@
 			],
 			"tls": {
 				"note": [
-					"`EngineCore.CancelHandshake` writes user_canceled and then close_notify when `TlsEngine.Shutdown` is called during the handshake.",
+					"`EngineCore.CancelHandshake` writes user_canceled and then close_notify when `TlsEngineBase.Shutdown` is called during the handshake.",
 					"`TlsStream` and `TlsPipe` send them when `HandshakeAsync` is canceled or disposed (`StreamConnection.SealClosure`).",
 					"A handshake that already failed sends neither (`Connection.Cancel`; 9846-6.2-2)."
 				]
@@ -5085,11 +5085,11 @@
 			"note": [
 				"`Shutdown` and `ShutdownAsync` send close_notify.",
 				"That close_notify closes the write side of the record layer, so nothing follows it, not even a fatal alert (`EngineCore.CloseWriteSide`; `SessionTests.FatalErrorAfterTheCloseNotify_FailsTheSessionWithoutAnAlert`).",
-				"In DTLS 1.3 the local endpoint can still write after the peer closes (`DtlsEngine.Write`), and the read direction is not affected."
+				"In DTLS 1.3 the local endpoint can still write after the peer closes (`TlsEngineBase.Write`), and the read direction is not affected."
 			],
 			"tls": {
 				"note": [
-					"`TlsEngine.Shutdown` and `TlsStream.ShutdownAsync` send close_notify, which closes the write side of the record layer (`EngineCore.CloseWriteSide`).",
+					"`TlsEngineBase.Shutdown` and `TlsStream.ShutdownAsync` send close_notify, which closes the write side of the record layer (`EngineCore.CloseWriteSide`).",
 					"In TLS 1.3 the local endpoint can still write after the peer closes, and an endpoint that sent close_notify still reads.",
 					"`SessionTests.FatalErrorAfterTheCloseNotify_FailsTheSessionWithoutAnAlert` shows that no alert follows the close_notify."
 				]
@@ -5105,13 +5105,13 @@
 			"applies": "both",
 			"note": [
 				"After the handshake, `DisposeAsync` sends close_notify as best effort within a second, after what the session queued (`Connection.DisposeAsync`; `TransportLifecycleTests.DisposeAsync_EndsTheSendThatTheInnerTransportHoldsUp_BeforeItReturns`).",
-				"During the handshake, `DtlsEngine.Shutdown` and a canceled or disposed `DtlsTransport.HandshakeAsync` send user_canceled and close_notify, and `DtlsListener` lets its handshakes in progress send them before it closes the socket (`ListenerTests.Disposing_TellsTheClientsOfHandshakesInProgress_AndReportsNoFailureOfThem`).",
+				"During the handshake, `TlsEngineBase.Shutdown` and a canceled or disposed `DtlsTransport.HandshakeAsync` send user_canceled and close_notify, and `DtlsListener` lets its handshakes in progress send them before it closes the socket (`ListenerTests.Disposing_TellsTheClientsOfHandshakesInProgress_AndReportsNoFailureOfThem`).",
 				"A canceled `DtlsTransport.NegotiateClientCertificateAsync` also closes the connection with close_notify (`EngineCore.AbandonClientAuthentication`).",
 				"Nothing is sent when the peer has heard nothing yet, after a handshake timeout, or after a send failed and may have left part of a datagram behind."
 			],
 			"tls": {
 				"note": [
-					"`TlsStream.ShutdownAsync`, `TlsEngine.Shutdown`, disposing a `TlsStream` and completing `TlsPipe` `Output` send close_notify, during the handshake after user_canceled (`StreamConnection.SealClosure`).",
+					"`TlsStream.ShutdownAsync`, `TlsEngineBase.Shutdown`, disposing a `TlsStream` and completing `TlsPipe` `Output` send close_notify, during the handshake after user_canceled (`StreamConnection.SealClosure`).",
 					"`Output` completed before the handshake completes sends close_notify after the handshake's last messages (`StreamConnection.Close`).",
 					"Completing `Output` with an exception sends no close_notify, so the peer sees a truncation rather than a clean end (`StreamConnection.AbortWrites`).",
 					"After a send to the transport failed, nothing more goes out, because the peer could not parse a record after part of one (`TransportLifecycleTests.ShutdownAsync_AfterASendThatFailed_SendsNothing_AndThrowsTheFailureOfTheConnection`).",

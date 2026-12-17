@@ -272,8 +272,7 @@ internal sealed class TranscriptTarget : EngineTarget
 			string protocol = engine switch
 			{
 				TlsEngine tls => tls.NegotiatedProtocol.ToString(),
-				DtlsEngine dtls => dtls.NegotiatedProtocol.ToString(),
-				_ => ""
+				DtlsEngine dtls => dtls.NegotiatedProtocol.ToString()
 			};
 			return $"{protocol} {engine.NegotiatedCipherSuite}";
 		}
@@ -495,12 +494,7 @@ internal sealed class PostHandshakeTarget : EngineTarget
 					return peer.Drain();
 				default:
 					byte[] record = new byte[operation.Content.Length + 512];
-					int written = peer.Engine switch
-					{
-						TlsEngine tls => tls.Write(operation.Content, record, out int bytes) is TlsEngineStatus.Complete ? bytes : 0,
-						DtlsEngine dtls => dtls.Write(operation.Content, record, out int bytes) is TlsEngineStatus.Complete ? bytes : 0,
-						_ => 0
-					};
+					int written = peer.Engine.Write(operation.Content, record, out int bytes) is TlsEngineStatus.Complete ? bytes : 0;
 					return [.. peer.Drain(), record.AsSpan(0, written).ToArray(), .. peer.Drain()];
 			}
 		}

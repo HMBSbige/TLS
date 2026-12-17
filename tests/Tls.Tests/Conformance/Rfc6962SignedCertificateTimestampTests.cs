@@ -570,7 +570,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		SignedCertificateTimestampCheck timestamps = new(_ => ++calls > 0, [leaf], "localhost", [], [], DateTimeOffset.UtcNow);
 		Pending validator = new();
 		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps);
-		CertificateValidation.Request request = CertificateValidation.Request.ForCertificates(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
+		CertificateValidation.Request.Certificates request = new(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
 		using CancellationTokenSource abandoned = new();
 
 		ValueTask<CertificateValidation.Verdict> validation = request.RunAsync(abandoned.Token);
@@ -597,7 +597,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		}, [leaf], "localhost", [], [], DateTimeOffset.UtcNow);
 		Pending validator = new(inlineContinuations: true);
 		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps);
-		CertificateValidation.Request request = CertificateValidation.Request.ForCertificates(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
+		CertificateValidation.Request.Certificates request = new(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
 
 		ValueTask<CertificateValidation.Verdict> validation = request.RunAsync(CancellationToken.None);
 		Volatile.Write(ref ending, Thread.CurrentThread);
@@ -623,7 +623,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		}, [leaf], "localhost", [], [], DateTimeOffset.UtcNow);
 		Pending validator = new();
 		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps);
-		CertificateValidation.Request request = CertificateValidation.Request.ForCertificates(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
+		CertificateValidation.Request.Certificates request = new(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
 		Task completing = Task.Run(async () =>
 		{
 			await validator.Called;

@@ -65,7 +65,7 @@
 			"applies": "both",
 			"note": "DTLS 1.3 never uses a key shorter than 16 bytes, and the shorter keys that `AllowShortPskKey` allows in DTLS 1.2 are outside this document (4279-5.3-2).",
 			"tls": {
-				"note": "TLS 1.3 never uses a key shorter than 16 bytes, and the shorter keys that `TlsClientOptionsBase.AllowShortPskKey` and `TlsServerOptionsBase.AllowShortPskKey` allow in TLS 1.2 are outside this document (4279-5.3-2)."
+				"note": "TLS 1.3 never uses a key shorter than 16 bytes, and the shorter keys that `TlsOptionsBase.AllowShortPskKey` allows in TLS 1.2 are outside this document (4279-5.3-2)."
 			}
 		},
 		{
@@ -141,7 +141,7 @@
 			"tls": {
 				"note": [
 					"The library implements RFC 9258, Section 5 for TLS 1.3 (`PskImporter.EncodeIdentity`, `PskImporter.Import`), and the server accepts only imported identities whose context, protocol and KDF all match.",
-					"TLS 1.2 uses the external PSK directly, and both endpoints must enable `TlsClientOptionsBase.UsePskImporter` and `TlsServerOptionsBase.UsePskImporter`."
+					"TLS 1.2 uses the external PSK directly, and both endpoints must enable `TlsOptionsBase.UsePskImporter`."
 				]
 			}
 		},

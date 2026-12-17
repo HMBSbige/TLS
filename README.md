@@ -313,7 +313,8 @@ TlsClientOptions options = new()
 | [DtlsListener](src/Tls/DtlsListener.cs) | Accepts DTLS connections on one UDP socket; [DtlsListenerOptions](src/Tls/DtlsListenerOptions.cs) set its limits. |
 | [DtlsTransport](src/Tls/DtlsTransport.cs) | One DTLS connection over an [IDatagramTransport](src/Tls/IDatagramTransport.cs). |
 | [DtlsEngine](src/Tls/DtlsEngine.cs) | Sans-IO DTLS; [DtlsEngineOptions](src/Tls/DtlsEngineOptions.cs) set its MTU, clock, timeouts and connection ID. |
-| [TlsEngineBase](src/Tls/TlsEngineBase.cs), [TlsConfigurationBase](src/Tls/TlsConfigurationBase.cs), [TlsClientOptionsBase](src/Tls/TlsClientOptionsBase.cs), [TlsServerOptionsBase](src/Tls/TlsServerOptionsBase.cs) | What the TLS and DTLS types share. |
+| [TlsEngineBase](src/Tls/TlsEngineBase.cs), [TlsConfigurationBase](src/Tls/TlsConfigurationBase.cs), [TlsConnectionInfoBase](src/Tls/TlsConnectionInfoBase.cs) | Common TLS and DTLS engine operations, configuration and connection information. |
+| [TlsOptionsBase](src/Tls/TlsOptionsBase.cs), [TlsClientOptionsBase](src/Tls/TlsClientOptionsBase.cs), [TlsServerOptionsBase](src/Tls/TlsServerOptionsBase.cs) | Policy shared by all endpoints and the options specific to each role. |
 | [TlsEncryptedClientHelloKeyRing](src/Tls/TlsEncryptedClientHelloKeyRing.cs) | Rotating ECH keys of a server. |
 | [TlsResumptionKeyRing](src/Tls/TlsResumptionKeyRing.cs) | Rotating ticket keys shared by servers. |
 | [ITlsSessionStore](src/Tls/ITlsSessionStore.cs) | Shared store of 1.2 sessions; [TlsMemorySessionStore](src/Tls/TlsMemorySessionStore.cs) keeps them in memory. |

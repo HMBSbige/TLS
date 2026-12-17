@@ -208,7 +208,7 @@ internal sealed partial class EngineCore
 				}
 				else
 				{
-					_session.Sessions?.Remove(_keptSessionId);
+					_session.RoutingSettings.Sessions?.Remove(_keptSessionId);
 				}
 
 				_keptSessionId = [];
@@ -252,7 +252,7 @@ internal sealed partial class EngineCore
 			}
 
 			// The state, which reads the application's clock, is made before the secret is copied, so a clock exception leaves no copy to clear.
-			if (_session.Sessions is not { } sessions || SessionState(sessions.Lifetime) is not { } state)
+			if (_session.RoutingSettings.Sessions is not { } sessions || SessionState(sessions.Lifetime) is not { } state)
 			{
 				return;
 			}
@@ -276,7 +276,7 @@ internal sealed partial class EngineCore
 		//= 5246-F.1.4-C2 7925-7-4 9325-3.4-1
 		private void KeepStoredSession12(byte[] sessionId)
 		{
-			TicketProtector sealer = _session.StoredSessions ?? throw new InvalidOperationException();
+			TicketProtector sealer = _session.RoutingSettings.StoredSessions ?? throw new InvalidOperationException();
 			// The state is made outside the resumption key lock, which SealStoredSession takes.
 			UnsealedState? state = SessionState(sealer.Lifetime);
 			byte[] secret = [.. _context.MasterSecret12 ?? throw new InvalidOperationException()];
@@ -342,7 +342,7 @@ internal sealed partial class EngineCore
 			try
 			{
 				_session.SessionSecretTaken?.Invoke(resumptionMaster);
-				TicketProtector tickets = _session.Tickets ?? throw new InvalidOperationException();
+				TicketProtector tickets = _session.RoutingSettings.Tickets ?? throw new InvalidOperationException();
 				UnsealedState? state = SessionState(tickets.Lifetime);
 				for (int i = 0; i < _session.RoutingSettings.TicketsPerHandshake; ++i)
 				{
@@ -392,7 +392,7 @@ internal sealed partial class EngineCore
 		//= 5077-3.3-1 5077-5.7-1 7925-7-3
 		public byte[] NewSessionTicket12()
 		{
-			TicketProtector tickets = _session.Tickets ?? throw new InvalidOperationException();
+			TicketProtector tickets = _session.RoutingSettings.Tickets ?? throw new InvalidOperationException();
 			if (IssueTicket(tickets, SessionState(tickets.Lifetime), _context.MasterSecret12 ?? throw new InvalidOperationException()) is not { } ticket)
 			{
 				return new NewSessionTicketMessage { Ticket = [] }.Encode12();

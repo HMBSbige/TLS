@@ -31,7 +31,6 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	private readonly bool _ownsConfigurations;
 	private readonly TlsWire _toServer = new();
 	private readonly TlsWire _toClient = new();
-	private SessionPump? _pump;
 
 	public ProtocolPeers(TestProtocol protocol, DtlsClientOptions clientOptions, DtlsServerOptions serverOptions, DtlsEngineOptions? engineOptions = null)
 		: this(protocol, CreateClientConfiguration(protocol, clientOptions), CreateServerConfiguration(protocol, serverOptions), engineOptions, engineOptions, ownsConfigurations: true)
@@ -54,15 +53,13 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	{
 		Protocol = protocol;
 		(_clientConfiguration, _serverConfiguration, _ownsConfigurations) = (clientConfiguration, serverConfiguration, ownsConfigurations);
-		if (protocol.IsStream)
+		if (protocol.IsStream != (clientConfiguration is TlsConfiguration) || protocol.IsStream != (serverConfiguration is TlsConfiguration))
 		{
-			(Client, Server) = (new TlsEngine((TlsConfiguration)clientConfiguration, ToTls(clientEngineOptions)), new TlsEngine((TlsConfiguration)serverConfiguration, ToTls(serverEngineOptions)));
-		}
-		else
-		{
-			(Client, Server) = (new DtlsEngine((DtlsConfiguration)clientConfiguration, clientEngineOptions), new DtlsEngine((DtlsConfiguration)serverConfiguration, serverEngineOptions));
+			throw new ArgumentException("Both configurations must match the test protocol.", nameof(protocol));
 		}
 
+		Client = CreateEngine(clientConfiguration, clientEngineOptions);
+		Server = CreateEngine(serverConfiguration, serverEngineOptions);
 		Store = Server.Core.SessionStore;
 	}
 
@@ -71,6 +68,15 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	public TlsEngineBase Client { get; }
 
 	public TlsEngineBase Server { get; }
+
+	private static TlsEngineBase CreateEngine(TlsConfigurationBase configuration, DtlsEngineOptions? options = null)
+	{
+		return configuration switch
+		{
+			TlsConfiguration tls => new TlsEngine(tls, ToTls(options)),
+			DtlsConfiguration dtls => new DtlsEngine(dtls, options)
+		};
+	}
 
 	public static TlsConfigurationBase CreateClientConfiguration(TestProtocol protocol, DtlsClientOptions options)
 	{
@@ -136,16 +142,9 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <returns>The datagrams of the flight in DTLS, or in TLS its bytes as one element.</returns>
 	public static List<byte[]> FirstFlight(TlsConfigurationBase configuration)
 	{
-		if (configuration is TlsConfiguration tls)
-		{
-			using TlsEngine client = new(tls);
-			client.Handshake([], out _);
-			return [TlsWire.Drain(client)];
-		}
-
-		using DtlsEngine dtlsClient = new((DtlsConfiguration)configuration);
-		dtlsClient.Handshake([], out _);
-		return SessionPump.Drain(dtlsClient);
+		using TlsEngineBase client = CreateEngine(configuration);
+		client.Handshake([], out _);
+		return DrainFlight(client);
 	}
 
 	/// <summary>Completes both handshakes and delivers queued post-handshake messages, including TLS or DTLS 1.3 tickets.</summary>
@@ -156,7 +155,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	{
 		if (Client is not TlsEngine client || Server is not TlsEngine server)
 		{
-			GetPump().Handshake();
+			Pump.Handshake();
 			return;
 		}
 
@@ -173,10 +172,10 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	}
 
 	/// <summary>What the client sent, in order: its datagrams in DTLS, and in TLS the bytes of each turn it had.</summary>
-	public List<byte[]> ClientSent => Protocol.IsStream ? _toServer.Taken : GetPump().ClientDatagrams;
+	public List<byte[]> ClientSent => Protocol.IsStream ? _toServer.Taken : Pump.ClientDatagrams;
 
 	/// <summary>What the server sent, in order: its datagrams in DTLS, and in TLS the bytes of each turn it had.</summary>
-	public List<byte[]> ServerSent => Protocol.IsStream ? _toClient.Taken : GetPump().ServerDatagrams;
+	public List<byte[]> ServerSent => Protocol.IsStream ? _toClient.Taken : Pump.ServerDatagrams;
 
 	/// <summary>Starts the client's handshake and returns its first flight, for a test that drives the handshake with <see cref="DeliverTo" />.</summary>
 	/// <returns>The datagrams of the flight in DTLS, or in TLS its bytes as one element.</returns>
@@ -193,12 +192,16 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <returns>The datagrams of the answer in DTLS, or in TLS its bytes as one element; empty when the peer sends nothing.</returns>
 	public List<byte[]> DeliverTo(TlsEngineBase peer, IEnumerable<byte[]> flight)
 	{
-		if (peer is not TlsEngine engine)
+		return peer switch
 		{
-			return GetPump().DeliverTo((DtlsEngine)peer, flight);
-		}
+			TlsEngine tls => DeliverTls(tls, flight),
+			DtlsEngine dtls => Pump.DeliverTo(dtls, flight)
+		};
+	}
 
-		TlsWire input = InputOf(peer);
+	private List<byte[]> DeliverTls(TlsEngine engine, IEnumerable<byte[]> flight)
+	{
+		TlsWire input = BufferInput(engine);
 		foreach (byte[] bytes in flight)
 		{
 			input.Add(bytes);
@@ -217,26 +220,17 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 			RunStoreRequests(engine);
 		}
 
-		return Drain(peer);
+		return Drain(engine);
 	}
 
-	/// <summary>Protects application data without handing it on: a datagram in DTLS, the record's bytes in TLS.</summary>
-	public byte[] Write(TlsEngineBase sender, ReadOnlySpan<byte> data)
-	{
-		return sender is TlsEngine tls ? TlsPeers.Send(tls, data) : SessionPump.Write((DtlsEngine)sender, data);
-	}
-
-	/// <summary>Reads what <see cref="Write" /> protected, past any post-handshake messages before it.</summary>
+	/// <summary>Reads an application record, past any post-handshake messages before it.</summary>
 	public byte[] Read(TlsEngineBase receiver, byte[] data)
 	{
-		if (receiver is not TlsEngine tls)
+		return receiver switch
 		{
-			return SessionPump.Read((DtlsEngine)receiver, data);
-		}
-
-		TlsWire input = InputOf(receiver);
-		input.Add(data);
-		return TlsPeers.ReceiveData(tls, input);
+			TlsEngine tls => TlsPeers.ReceiveData(tls, BufferInput(tls, data)),
+			DtlsEngine dtls => SessionPump.Read(dtls, data)
+		};
 	}
 
 	/// <summary>Hands <paramref name="data" /> to <paramref name="receiver" /> in one read, for a record that may deliver nothing, such as an alert.</summary>
@@ -245,10 +239,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	{
 		if (receiver is TlsEngine tls)
 		{
-			TlsWire input = InputOf(receiver);
-			input.Add(data);
-			(TlsEngineStatus status, byte[] delivered) = TlsPeers.Receive(tls, input);
-			return (status, delivered);
+			return TlsPeers.Receive(tls, BufferInput(tls, data));
 		}
 
 		byte[] destination = new byte[TlsEngineBase.MaxPlaintextRecordSize];
@@ -262,7 +253,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	{
 		if (Client is not TlsEngine client || Server is not TlsEngine server)
 		{
-			GetPump().Exchange();
+			Pump.Exchange();
 			return;
 		}
 
@@ -306,20 +297,18 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <returns>The datagrams in DTLS, or in TLS the bytes as one element; empty when the peer has nothing to send.</returns>
 	public List<byte[]> Drain(TlsEngineBase peer)
 	{
-		if (peer is not TlsEngine engine)
-		{
-			List<byte[]> datagrams = SessionPump.Drain((DtlsEngine)peer);
-			(peer == Client ? GetPump().ClientDatagrams : GetPump().ServerDatagrams).AddRange(datagrams);
-			return datagrams;
-		}
+		List<byte[]> flight = DrainFlight(peer);
+		(peer == Client ? ClientSent : ServerSent).AddRange(flight);
+		return flight;
+	}
 
-		if (TlsWire.Drain(engine) is not { Length: not 0 } bytes)
+	private static List<byte[]> DrainFlight(TlsEngineBase peer)
+	{
+		return peer switch
 		{
-			return [];
-		}
-
-		(peer == Client ? _toServer : _toClient).Taken.Add(bytes);
-		return [bytes];
+			TlsEngine tls => TlsWire.Drain(tls) is { Length: > 0 } bytes ? [bytes] : [],
+			DtlsEngine dtls => SessionPump.Drain(dtls)
+		};
 	}
 
 	/// <summary>Sends <paramref name="data" /> each way and returns what arrived, past post-handshake messages such as tickets.</summary>
@@ -330,8 +319,8 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 			return TlsPeers.Exchange(client, server, _toServer, _toClient, data);
 		}
 
-		byte[] atServer = Read(Server, Write(Client, data));
-		byte[] atClient = Read(Client, Write(Server, data));
+		byte[] atServer = Read(Server, Client.WriteRecord(data));
+		byte[] atClient = Read(Client, Server.WriteRecord(data));
 		return (atServer, atClient);
 	}
 
@@ -339,7 +328,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <exception cref="ArgumentException">An option that TLS does not have is set.</exception>
 	public static TlsClientOptions ToTls(DtlsClientOptions options)
 	{
-		TlsClientOptions tls = new() { EnabledProtocols = (TlsProtocols)(int)options.EnabledProtocols };
+		TlsClientOptions tls = new() { EnabledProtocols = (TlsProtocols)options.EnabledProtocols };
 		CopyShared(options, tls, nameof(DtlsClientOptions.EnabledProtocols));
 		return tls;
 	}
@@ -347,7 +336,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <inheritdoc cref="ToTls(DtlsClientOptions)" />
 	public static TlsServerOptions ToTls(DtlsServerOptions options)
 	{
-		TlsServerOptions tls = new() { EnabledProtocols = (TlsProtocols)(int)options.EnabledProtocols };
+		TlsServerOptions tls = new() { EnabledProtocols = (TlsProtocols)options.EnabledProtocols };
 		CopyShared(options, tls, nameof(DtlsServerOptions.EnabledProtocols));
 		return tls;
 	}
@@ -378,12 +367,12 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	}
 
 	/// <exception cref="ArgumentException">A property of the source that the target does not have differs from its default.</exception>
-	private static void CopyShared<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TSource, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TTarget>(TSource source, TTarget target, params string[] handled) where TSource : new()
+	private static void CopyShared<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TSource, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TTarget>(TSource source, TTarget target, string? handled = null) where TSource : new()
 	{
 		TSource defaults = new();
 		foreach (PropertyInfo property in typeof(TSource).GetProperties(BindingFlags.Public | BindingFlags.Instance))
 		{
-			if (handled.Contains(property.Name))
+			if (property.Name == handled)
 			{
 				continue;
 			}
@@ -419,14 +408,16 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 		}
 	}
 
-	private TlsWire InputOf(TlsEngineBase peer)
+	private TlsWire BufferInput(TlsEngine peer, ReadOnlySpan<byte> data = default)
 	{
-		return peer == Client ? _toClient : _toServer;
+		TlsWire input = peer == Client ? _toClient : _toServer;
+		input.Add(data);
+		return input;
 	}
 
-	private SessionPump GetPump()
+	private SessionPump Pump => field ??= (Client, Server) switch
 	{
-		return _pump ??= new SessionPump((DtlsEngine)Client, (DtlsEngine)Server)
+		(DtlsEngine client, DtlsEngine server) => new SessionPump(client, server)
 		{
 			ClientCertificate = ClientCertificate,
 			ValidationResult = ValidationResult,
@@ -435,11 +426,12 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 			SelectConfiguration = SelectConfiguration,
 			RefusesCertificateHandshakes = RefusesCertificateHandshakes,
 			Store = Store
-		};
-	}
+		},
+		_ => throw new InvalidOperationException("Only DTLS peers have a datagram pump.")
+	};
 }
 
-/// <summary>What <see cref="TlsEngineBase" /> leaves to <see cref="TlsEngine" /> and <see cref="DtlsEngine" />, for tests of either protocol.</summary>
+/// <summary>Engine helpers for tests of either protocol.</summary>
 internal static class ProtocolEngines
 {
 	extension(TlsEngineBase engine)
@@ -448,13 +440,12 @@ internal static class ProtocolEngines
 		public bool IsServer => Conformance.ConformanceHandshake.HandshakeContextOf(engine).IsServer;
 
 		/// <summary>The negotiated protocol and version, such as <see cref="TestProtocol.Tls13" />; null before the handshake completes.</summary>
-		public TestProtocol? NegotiatedProtocol => engine.Core.NegotiatedProtocol is Versions.None ? null : (engine is TlsEngine ? TestProtocol.Tls : TestProtocol.Dtls).WithVersions((DtlsProtocols)engine.Core.NegotiatedProtocol);
-
-		/// <remarks>Without input a client starts: it takes the session to offer from its configuration and writes its first flight.</remarks>
-		public TlsEngineStatus Handshake(ReadOnlySpan<byte> source, out int bytesConsumed)
+		public TestProtocol? NegotiatedProtocol => engine switch
 		{
-			return engine is TlsEngine tls ? tls.Handshake(source, out bytesConsumed) : ((DtlsEngine)engine).Handshake(source, out bytesConsumed);
-		}
+			TlsEngine { NegotiatedProtocol: TlsProtocols.None } or DtlsEngine { NegotiatedProtocol: DtlsProtocols.None } => null,
+			TlsEngine tls => TestProtocol.Tls.WithVersions((DtlsProtocols)tls.NegotiatedProtocol),
+			DtlsEngine dtls => TestProtocol.Dtls.WithVersions(dtls.NegotiatedProtocol)
+		};
 
 		/// <summary>Takes the queued alerts in order; null when there are none.</summary>
 		public List<TlsAlert>? DequeueAlerts()
@@ -468,35 +459,32 @@ internal static class ProtocolEngines
 			return alerts;
 		}
 
-		public TlsEngineStatus Read(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesConsumed, out int bytesWritten)
+		/// <summary>Protects one message and returns its record without handing it on.</summary>
+		public byte[] WriteRecord(ReadOnlySpan<byte> data)
 		{
-			return engine is TlsEngine tls ? tls.Read(source, destination, out bytesConsumed, out bytesWritten) : ((DtlsEngine)engine).Read(source, destination, out bytesConsumed, out bytesWritten);
-		}
+			byte[] record = new byte[data.Length + engine.Core.ApplicationRecordOverhead];
+			TlsEngineStatus status = engine.Write(data, record, out int written);
+			if (status is not TlsEngineStatus.Complete)
+			{
+				throw new InvalidOperationException($"Write returned {status}.");
+			}
 
-		public TlsEngineStatus Shutdown(Span<byte> destination, out int bytesWritten)
-		{
-			return engine is TlsEngine tls ? tls.Shutdown(destination, out bytesWritten) : ((DtlsEngine)engine).Shutdown(destination, out bytesWritten);
+			Array.Resize(ref record, written);
+			return record;
 		}
 
 		/// <summary>Sends close_notify and returns what the engine wrote, without handing it on.</summary>
 		public byte[] Shutdown()
 		{
-			Span<byte> destination = stackalloc byte[1024];
-			engine.Shutdown(destination, out int written);
-			return destination.Slice(0, written).ToArray();
-		}
+			// TLS writes any pending flight ahead of the closing alerts.
+			int pending = engine.Core.PendingStreamOutput;
+			Span<byte> destination = pending is 0 ? stackalloc byte[1024] : new byte[pending + 1024];
+			if (engine.Shutdown(destination, out int written) is TlsEngineStatus.DestinationTooSmall)
+			{
+				throw new InvalidOperationException("The closing alerts did not fit.");
+			}
 
-		/// <summary>Server, at NeedsConfiguration: goes on with <paramref name="configuration" />.</summary>
-		public void SetConfiguration(TlsConfigurationBase configuration)
-		{
-			if (engine is TlsEngine tls)
-			{
-				tls.SetConfiguration((TlsConfiguration)configuration);
-			}
-			else
-			{
-				((DtlsEngine)engine).SetConfiguration((DtlsConfiguration)configuration);
-			}
+			return destination.Slice(0, written).ToArray();
 		}
 	}
 }

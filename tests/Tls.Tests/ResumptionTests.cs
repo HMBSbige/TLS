@@ -940,7 +940,7 @@ public class ResumptionTests : DtlsTestBase
 			if (ending is TlsError.ForgeryLimitReached)
 			{
 				// Longer than the 16 bytes that DTLS 1.3 samples to encrypt the record number, so that breaking the tag keeps the number.
-				byte[] record = first.Write(first.Server, "a record never read"u8);
+				byte[] record = first.Server.WriteRecord("a record never read"u8);
 				record[^1] ^= 1;
 				for (int copy = 0; copy < 128 && failure is null; ++copy)
 				{
@@ -1014,8 +1014,8 @@ public class ResumptionTests : DtlsTestBase
 				StreamReadKeys(first.Server).NextSequence = limit - 2;
 			}
 
-			received = first.Read(first.Server, first.Write(first.Client, "last"u8));
-			failure = await Assert.That(() => first.Write(first.Client, "one too many"u8)).Throws<TlsException>();
+			received = first.Read(first.Server, first.Client.WriteRecord("last"u8));
+			failure = await Assert.That(() => first.Client.WriteRecord("one too many"u8)).Throws<TlsException>();
 			closing = first.Drain(first.Client).Single();
 			first.DeliverTo(first.Server, [closing]);
 			closed = first.Server.TryDequeueAlert(out TlsAlert alert) ? alert : default;

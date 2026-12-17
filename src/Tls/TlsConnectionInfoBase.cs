@@ -16,7 +16,7 @@ namespace Tls;
 /// A later change uses new ones.
 /// </para>
 /// </remarks>
-public abstract class TlsConnectionInfoBase
+public closed class TlsConnectionInfoBase
 {
 	private protected TlsConnectionInfoBase(EngineCore core)
 	{

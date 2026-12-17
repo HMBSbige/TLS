@@ -782,7 +782,7 @@ public class Rfc9147HandshakeTests : DtlsTestBase
 		}
 
 		(DtlsEngine early, DtlsEngine late, List<byte[]> finished) = client.IsHandshakeComplete ? (client, server, toServer) : (server, client, toClient);
-		byte[] data = SessionPump.Write(early, "early"u8);
+		byte[] data = early.WriteRecord("early"u8);
 		// In DTLS 1.2 the record of the new epoch comes after the ChangeCipherSpec that starts the epoch, and before the Finished of the epoch.
 		List<WireRecord> records = [.. finished.SelectMany(static datagram => WireRecord.Split(datagram))];
 		int changeCipherSpec = records.FindIndex(static record => record.FirstByte is (byte)ContentType.ChangeCipherSpec);

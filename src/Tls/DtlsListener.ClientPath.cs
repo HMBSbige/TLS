@@ -33,7 +33,7 @@ public sealed partial class DtlsListener
 		/// </summary>
 		private const int QueuedBytesLimit = 1 << 20;
 
-		private static readonly TimerCallback LingeredCallback = static state => ((ClientPath)state!).Forget(null);
+		private static readonly TimerCallback LingeredCallback = static state => ((ClientPath)state!).Forget();
 
 		private readonly DtlsListener _listener = listener;
 		private readonly ArrayPool<byte> _pool = listener.DatagramPool;
@@ -206,10 +206,10 @@ public sealed partial class DtlsListener
 		}
 
 		/// <summary>Takes the path out of the listener's tables and closes it (<see cref="Close" />).</summary>
-		public void Forget(Exception? end)
+		public void Forget()
 		{
 			_ = Unroute(null);
-			Close(end);
+			Close(null);
 		}
 
 		/// <summary>
@@ -449,7 +449,7 @@ public sealed partial class DtlsListener
 		{
 			if (Volatile.Read(ref _lingering) is null)
 			{
-				Forget(null);
+				Forget();
 			}
 
 			ReturnQueued();

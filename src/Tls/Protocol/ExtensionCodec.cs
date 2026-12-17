@@ -48,7 +48,7 @@ internal static class ExtensionCodec
 			throw AlertException.Decode(error);
 		}
 
-		List<ushort> values = new(list.Length / 2);
+		List<ushort> values = [with(capacity: list.Length / 2)];
 		BufferReader reader = new(list);
 		while (!reader.IsEmpty)
 		{
@@ -423,7 +423,7 @@ internal static class ExtensionCodec
 
 	public static byte[] WriteCertificateAuthorities(IEnumerable<byte[]> names)
 	{
-		BufferWriter writer = new(256);
+		BufferWriter writer = new();
 		WriteCertificateAuthorities(writer, names);
 		return writer.ToArray();
 	}

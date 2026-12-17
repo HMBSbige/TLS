@@ -166,7 +166,7 @@
 			"note": "The record size limit and `DatagramMtu` are separate options, and small records are still packed into one datagram.",
 			"tls": {
 				"status": "not-applicable",
-				"reason": "TLS does no path MTU discovery, and the record size limit is a separate option (`TlsClientOptionsBase.RecordSizeLimit`, `TlsServerOptionsBase.RecordSizeLimit`).",
+				"reason": "TLS does no path MTU discovery, and the record size limit is a separate option (`TlsOptionsBase.RecordSizeLimit`).",
 				"note": "Nothing in TLS depends on a path MTU."
 			}
 		},

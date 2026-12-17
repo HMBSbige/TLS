@@ -8,9 +8,11 @@ internal static class ShimEngine
 	/// <summary>Creates the engine of the protocol that the contexts were created for.</summary>
 	public static TlsEngineBase Create(ShimConfig config, ShimContexts contexts, TimeProvider clock)
 	{
-		return contexts.Context is TlsConfiguration tls
-			? new TlsEngine(tls, new TlsEngineOptions { TimeProvider = clock })
-			: new DtlsEngine((DtlsConfiguration)contexts.Context, config.CreateSessionOptions(clock));
+		return contexts.Context switch
+		{
+			TlsConfiguration tls => new TlsEngine(tls, new TlsEngineOptions { TimeProvider = clock }),
+			DtlsConfiguration dtls => new DtlsEngine(dtls, config.CreateSessionOptions(clock))
+		};
 	}
 
 	extension(TlsEngineBase engine)
@@ -32,43 +34,5 @@ internal static class ShimEngine
 		public int NewSessionNotifications => engine.Core.NewSessionNotifications;
 
 		public bool Negotiated13 => engine is DtlsEngine { NegotiatedProtocol: DtlsProtocols.Dtls13 } or TlsEngine { NegotiatedProtocol: TlsProtocols.Tls13 };
-
-		public TlsEngineStatus Handshake(ReadOnlySpan<byte> source, out int bytesConsumed)
-		{
-			return engine is TlsEngine tls ? tls.Handshake(source, out bytesConsumed) : ((DtlsEngine)engine).Handshake(source, out bytesConsumed);
-		}
-
-		public TlsEngineStatus Read(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesConsumed, out int bytesWritten)
-		{
-			return engine is TlsEngine tls ? tls.Read(source, destination, out bytesConsumed, out bytesWritten) : ((DtlsEngine)engine).Read(source, destination, out bytesConsumed, out bytesWritten);
-		}
-
-		public TlsEngineStatus Write(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten)
-		{
-			return engine is TlsEngine tls ? tls.Write(source, destination, out bytesWritten) : ((DtlsEngine)engine).Write(source, destination, out bytesWritten);
-		}
-
-		public TlsEngineStatus DrainPendingOutput(Span<byte> destination, out int bytesWritten)
-		{
-			return engine is TlsEngine tls ? tls.DrainPendingOutput(destination, out bytesWritten) : ((DtlsEngine)engine).DrainPendingOutput(destination, out bytesWritten);
-		}
-
-		public TlsEngineStatus Shutdown(Span<byte> destination, out int bytesWritten)
-		{
-			return engine is TlsEngine tls ? tls.Shutdown(destination, out bytesWritten) : ((DtlsEngine)engine).Shutdown(destination, out bytesWritten);
-		}
-
-		/// <summary>Resumes a server at NeedsConfiguration with a configuration for its protocol.</summary>
-		public void SetConfiguration(TlsConfigurationBase configuration)
-		{
-			if (engine is TlsEngine tls)
-			{
-				tls.SetConfiguration((TlsConfiguration)configuration);
-			}
-			else
-			{
-				((DtlsEngine)engine).SetConfiguration((DtlsConfiguration)configuration);
-			}
-		}
 	}
 }

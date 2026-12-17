@@ -222,7 +222,7 @@ public sealed class TlsCertificateContext
 	/// <exception cref="ObjectDisposedException"><paramref name="privateKey" /> has been disposed.</exception>
 	public static TlsCertificateContext Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer = false)
 	{
-		return new TlsCertificateContext(LocalIdentity.Create(chain, privateKey, requireAcceptableIssuer, nameof(chain), nameof(privateKey)));
+		return new TlsCertificateContext(LocalIdentity.Create(chain, privateKey, requireAcceptableIssuer));
 	}
 
 	/// <summary>Replaces the attachments of the identity with what <paramref name="change" /> makes of them, if the OCSP response and the list still fit the leaf's TLS 1.3 CertificateEntry.</summary>

@@ -161,7 +161,7 @@ public class Rfc5764SrtpConformanceTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(serverOptions);
 		SessionPump pump = new(client, server);
 		pump.Handshake();
-		List<byte[]> datagrams = [.. pump.ClientDatagrams, .. pump.ServerDatagrams, SessionPump.Write(client, "data"u8), SessionPump.Write(server, "data"u8)];
+		List<byte[]> datagrams = [.. pump.ClientDatagrams, .. pump.ServerDatagrams, client.WriteRecord("data"u8), server.WriteRecord("data"u8)];
 		byte[] close = new byte[64];
 		client.Shutdown(close, out int written);
 		datagrams.Add(close.AsSpan(0, written).ToArray());
@@ -219,7 +219,7 @@ public class Rfc5764SrtpConformanceTests : DtlsTestBase
 		pump.Exchange();
 
 		// 7714-1-3: "The key size is set when the session is initiated and SHOULD NOT be altered": neither the profile nor the keying material changes when the DTLS keys do.
-		await Assert.That(SessionPump.Write(client, "c"u8)[0] & 3).IsEqualTo(0);
+		await Assert.That(client.WriteRecord("c"u8)[0] & 3).IsEqualTo(0);
 		await Assert.That(client.NegotiatedSrtpProfile).IsEqualTo(DtlsSrtpProfile.AeadAes256Gcm);
 		await Assert.That(Export(client) + Export(server)).IsEqualTo(before);
 

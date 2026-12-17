@@ -65,10 +65,10 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		ManualTimeProvider time = new();
 		using PskOnlyConnection connection = new(new DtlsEngineOptions { TimeProvider = time }, new DtlsEngineOptions { TimeProvider = time });
 		SessionPump pump = connection.Handshake(time);
-		pump.ClientDatagrams.Add(SessionPump.Write(connection.Client, "epoch 3"u8));
+		pump.ClientDatagrams.Add(connection.Client.WriteRecord("epoch 3"u8));
 		connection.Client.Core.UpdateKeys();
 		pump.Exchange();
-		pump.ClientDatagrams.Add(SessionPump.Write(connection.Client, "epoch 4"u8));
+		pump.ClientDatagrams.Add(connection.Client.WriteRecord("epoch 4"u8));
 		TrafficKeys application = connection.ClientApplicationKeys;
 
 		List<OpenedRecord> handshake = connection.ClientHandshakeKeys.OpenAll(pump.ClientDatagrams);
@@ -143,7 +143,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] datagram = [.. Dtls12Record(ContentType.ApplicationData, epoch), .. SessionPump.Write(client, "after"u8)];
+			byte[] datagram = [.. Dtls12Record(ContentType.ApplicationData, epoch), .. client.WriteRecord("after"u8)];
 
 			byte[] message = new byte[64];
 			TlsEngineStatus status = server.Read(datagram, message, out int consumed, out int written);
@@ -169,7 +169,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] record = SessionPump.Write(client, "after"u8);
+			byte[] record = client.WriteRecord("after"u8);
 			// A DTLS 1.2 header but for its first byte.
 			// For tls12_cid (25), locating the record length requires a connection ID length, and none was negotiated (RFC 9146, Section 4).
 			byte[] forged = Dtls12Record(ContentType.ApplicationData, 3);
@@ -218,7 +218,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
-			byte[] record = SessionPump.Write(client, "a record of more than sixteen bytes"u8);
+			byte[] record = client.WriteRecord("a record of more than sixteen bytes"u8);
 			// The 5-byte unified header with its length field cut down, then that much ciphertext.
 			byte[] shortened = [.. record.AsSpan(0, 3), (byte)(length >> 8), (byte)length, .. record.AsSpan(5, length)];
 
@@ -242,7 +242,7 @@ public class Rfc9147RecordLayerTests : DtlsTestBase
 		using (server)
 		{
 			// Longer than the 16 bytes that DTLS 1.3 samples to encrypt the record number, so that breaking the tag keeps the number.
-			byte[] record = SessionPump.Write(client, "the genuine record"u8);
+			byte[] record = client.WriteRecord("the genuine record"u8);
 			byte[] forged = (byte[])record.Clone();
 			forged[^1] ^= 1;
 

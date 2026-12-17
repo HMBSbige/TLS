@@ -9,8 +9,6 @@ public sealed class DtlsClientOptions : TlsClientOptionsBase
 	//= 9325-3.1.2-2
 	public DtlsProtocols EnabledProtocols { get; set; } = DtlsProtocols.Dtls12 | DtlsProtocols.Dtls13;
 
-	internal override Versions Protocols => (Versions)EnabledProtocols;
-
 	/// <summary>The offered DTLS-SRTP protection profiles, or null or empty to omit use_srtp.</summary>
 	public List<DtlsSrtpProfile>? SrtpProfiles { get; set; }
 

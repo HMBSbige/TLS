@@ -33,7 +33,7 @@ public class Rfc9846PostHandshakeTests : DtlsTestBase
 		time.Advance(client.Core.AckTimeout ?? throw new InvalidOperationException("The client has no ACK due."));
 		client.HandleTimeout();
 		SessionPump.Receive(server, SessionPump.Drain(client));
-		int serverEpochBits = SessionPump.Write(server, "acknowledged"u8)[0] & 3;
+		int serverEpochBits = server.WriteRecord("acknowledged"u8)[0] & 3;
 		ReadForgeries(10);
 		int beforeThePeersKeyUpdate = Requests();
 		SessionPump.Receive(server, answer);
@@ -212,7 +212,7 @@ public class Rfc9846PostHandshakeTests : DtlsTestBase
 
 		await Assert.That(failure?.Error).IsEqualTo(TlsError.AlertReceived);
 		await Assert.That(failure?.Alert).IsEqualTo((TlsAlertDescription)description);
-		await Assert.That(() => peers.Write(peers.Client, "ping"u8)).Throws<TlsException>();
+		await Assert.That(() => peers.Client.WriteRecord("ping"u8)).Throws<TlsException>();
 	}
 
 	[Test]
@@ -227,7 +227,7 @@ public class Rfc9846PostHandshakeTests : DtlsTestBase
 		// The data that the client writes after it comes next, as TLS numbers records in the order they go.
 		peers.Client.Core.SendPostHandshakeMessage(HandshakeType.ClientHello, [0]);
 		List<byte[]> clientHello = peers.Drain(peers.Client);
-		byte[] pending = peers.Write(peers.Client, "after"u8);
+		byte[] pending = peers.Client.WriteRecord("after"u8);
 		TlsAlertDescription? sent = Refusal(() => peers.DeliverTo(peers.Server, clientHello));
 		TlsAlertDescription? received = Refusal(() => peers.DeliverTo(peers.Client, peers.Drain(peers.Server)));
 
@@ -235,9 +235,9 @@ public class Rfc9846PostHandshakeTests : DtlsTestBase
 		await Assert.That(sent).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 		await Assert.That(received).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 		await Assert.That(() => peers.Read(peers.Server, pending)).Throws<TlsException>();
-		await Assert.That(() => peers.Write(peers.Server, "data"u8)).Throws<TlsException>();
-		await Assert.That(() => peers.Write(peers.Client, "data"u8)).Throws<TlsException>();
-		await Assert.That(() => peers.Read(peers.Client, peers.Write(peers.Server, "data"u8))).Throws<TlsException>();
+		await Assert.That(() => peers.Server.WriteRecord("data"u8)).Throws<TlsException>();
+		await Assert.That(() => peers.Client.WriteRecord("data"u8)).Throws<TlsException>();
+		await Assert.That(() => peers.Read(peers.Client, peers.Server.WriteRecord("data"u8))).Throws<TlsException>();
 	}
 
 	[Test]

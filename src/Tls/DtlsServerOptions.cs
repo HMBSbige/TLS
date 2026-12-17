@@ -9,8 +9,6 @@ public sealed class DtlsServerOptions : TlsServerOptionsBase
 	//= 9325-3.1.2-2
 	public DtlsProtocols EnabledProtocols { get; set; } = DtlsProtocols.Dtls12 | DtlsProtocols.Dtls13;
 
-	internal override Versions Protocols => (Versions)EnabledProtocols;
-
 	/// <summary>Selects a configuration by server name when this one has neither a certificate nor a raw public key.
 	/// DtlsTransport and DtlsListener call it; DtlsEngine returns NeedsConfiguration instead.</summary>
 	/// <remarks>
@@ -40,7 +38,7 @@ public sealed class DtlsServerOptions : TlsServerOptionsBase
 	public bool SrtpRequired { get; set; }
 
 	/// <summary>
-	/// The minimum number of datagrams, 1 to 8, that the server's certificate flight takes when it pads (<see cref="TlsServerOptionsBase.UseEncryptedClientHelloPadding" />); null, the default, pads each datagram only.
+	/// The minimum number of datagrams, 1 to 8, that the server's certificate flight takes when it pads (<see cref="TlsOptionsBase.UseEncryptedClientHelloPadding" />); null, the default, pads each datagram only.
 	/// </summary>
 	/// <remarks>
 	/// <para>

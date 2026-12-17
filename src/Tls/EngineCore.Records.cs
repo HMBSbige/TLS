@@ -66,7 +66,7 @@ internal sealed partial class EngineCore
 	private int ProcessDatagramRecord(ReadOnlySpan<byte> datagram, Span<byte> applicationDestination, out RecordOutcome outcome)
 	{
 		outcome = default;
-		if (!RecordFramer.TryRead(datagram, ReceiveConnectionId.Length, out RawRecord record))
+		if (!RecordFramer.TryRead(datagram, _connectionIds.Receive.Length, out RawRecord record))
 		{
 			DiscardRecord(RecordDiscardReason.Unframed, datagram.Length);
 			return datagram.Length;
@@ -156,7 +156,7 @@ internal sealed partial class EngineCore
 		}
 
 		// RFC 9146, Section 3: once a connection ID is expected, protected records without one are invalid.
-		if (ReceiveConnectionId.Length is not 0)
+		if (!_connectionIds.Receive.IsEmpty)
 		{
 			DiscardRecord(RecordDiscardReason.MissingConnectionId, record.Length);
 			return;

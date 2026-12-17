@@ -772,7 +772,7 @@ internal sealed class ShimConnection : IDisposable
 			throw new ShimException($"Server name mismatch: got {_session.TargetHostName ?? "none"}, want {expected}.");
 		}
 
-		_session.SetConfiguration(context);
+		_session.Core.SetConfiguration(context);
 	}
 
 	private void Flush()

@@ -559,6 +559,7 @@ internal abstract class StreamConnection : Connection
 	//= 5246-7.2.1-C1 9846-6-1 9846-6.1-9
 	private void ReadRecords(in Step step)
 	{
+	records:
 		while (true)
 		{
 			bool wants = ReadsRecords;
@@ -614,7 +615,7 @@ internal abstract class StreamConnection : Connection
 				case TlsEngineStatus.NeedMoreData or TlsEngineStatus.DestinationTooSmall when consumed is not 0:
 					continue;
 				case TlsEngineStatus.NeedMoreData or TlsEngineStatus.DestinationTooSmall:
-					break;
+					break records;
 				case TlsEngineStatus.Closed:
 					ReadEnded = true;
 					if (IsNegotiating)
@@ -643,8 +644,6 @@ internal abstract class StreamConnection : Connection
 					Fail(step, new InvalidOperationException($"Read returned {status}."));
 					return;
 			}
-
-			break;
 		}
 
 		if (Edge.Ended && !StreamEdge.IsWholeRecord(Edge.Received, out _))
@@ -803,7 +802,7 @@ internal abstract class StreamConnection : Connection
 		// A handshake sent no data, so its user_canceled still goes out.
 		if (closure is not Closure.AbandonNegotiation || _writeAbort is null)
 		{
-			TlsEngineStatus status = _engine.Shutdown(Span<byte>.Empty, out int written);
+			TlsEngineStatus status = _engine.Shutdown([], out int written);
 			if (status is TlsEngineStatus.DestinationTooSmall)
 			{
 				status = _engine.Shutdown(TransportSpan(ClosureLength), out written);

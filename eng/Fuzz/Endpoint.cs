@@ -36,8 +36,7 @@ internal sealed class Endpoint : IDisposable
 				TimeProvider = Clock,
 				ConnectionId = isClient ? ClientConnectionId : ServerConnectionId,
 				ConnectionIdGenerator = Generate
-			}),
-			_ => throw new ArgumentException("Not a TLS or DTLS configuration.", nameof(configuration))
+			})
 		};
 	}
 
@@ -60,20 +59,27 @@ internal sealed class Endpoint : IDisposable
 	/// <exception cref="InvariantException">The engine took <see cref="MaxCalls" /> calls on one datagram or stream turn.</exception>
 	public void Receive(ReadOnlySpan<byte> data)
 	{
-		if (Engine is TlsEngine tls)
+		if (IsStream)
 		{
 			_unconsumed.AddRange(data);
-			int consumed = ReceiveStream(tls, CollectionsMarshal.AsSpan(_unconsumed));
+			int consumed = ReceiveRecords(CollectionsMarshal.AsSpan(_unconsumed));
 			_unconsumed.RemoveRange(0, consumed);
-			return;
 		}
+		else
+		{
+			ReceiveRecords(data);
+		}
+	}
 
-		DtlsEngine dtls = (DtlsEngine)Engine;
-		ReadOnlySpan<byte> rest = data;
+	private int ReceiveRecords(ReadOnlySpan<byte> source)
+	{
+		ReadOnlySpan<byte> rest = source;
 		for (int calls = 0; ; ++calls)
 		{
 			CheckProgress(calls);
-			TlsEngineStatus status = Step(dtls, rest, out int consumed);
+			TlsEngineStatus status = Engine.IsHandshakeComplete
+				? Engine.Read(rest, _plaintext, out int consumed, out _)
+				: Engine.Handshake(rest, out consumed);
 			rest = rest.Slice(consumed);
 			if (Resolve(status))
 			{
@@ -83,61 +89,16 @@ internal sealed class Endpoint : IDisposable
 			if (status is TlsEngineStatus.Closed)
 			{
 				IsClosed = true;
-				return;
+				break;
 			}
 
-			if (rest.IsEmpty || (consumed is 0 && status is not TlsEngineStatus.Complete))
+			if (rest.IsEmpty || (IsStream && status is TlsEngineStatus.NeedMoreData) || (consumed is 0 && status is not TlsEngineStatus.Complete))
 			{
-				return;
+				break;
 			}
 		}
-	}
 
-	private int ReceiveStream(TlsEngine tls, ReadOnlySpan<byte> source)
-	{
-		int total = 0;
-		for (int calls = 0; ; ++calls)
-		{
-			CheckProgress(calls);
-			ReadOnlySpan<byte> rest = source.Slice(total);
-			TlsEngineStatus status = Step(tls, rest, out int consumed);
-			total += consumed;
-			if (Resolve(status))
-			{
-				continue;
-			}
-
-			if (status is TlsEngineStatus.Closed)
-			{
-				IsClosed = true;
-				return total;
-			}
-
-			if (status is TlsEngineStatus.NeedMoreData || total == source.Length || (consumed is 0 && status is not TlsEngineStatus.Complete))
-			{
-				return total;
-			}
-		}
-	}
-
-	private TlsEngineStatus Step(DtlsEngine dtls, ReadOnlySpan<byte> source, out int consumed)
-	{
-		if (dtls.IsHandshakeComplete)
-		{
-			return dtls.Read(source, _plaintext, out consumed, out _);
-		}
-
-		return dtls.Handshake(source, out consumed);
-	}
-
-	private TlsEngineStatus Step(TlsEngine tls, ReadOnlySpan<byte> source, out int consumed)
-	{
-		if (tls.IsHandshakeComplete)
-		{
-			return tls.Read(source, _plaintext, out consumed, out _);
-		}
-
-		return tls.Handshake(source, out consumed);
+		return source.Length - rest.Length;
 	}
 
 	/// <summary>Advances the DTLS clock one millisecond past the next deadline and runs the timers: the engine retransmits, sends ACKs or fails at its handshake deadline.</summary>
@@ -157,12 +118,11 @@ internal sealed class Endpoint : IDisposable
 		List<byte> stream = [];
 		while (Engine.HasPendingOutput)
 		{
-			int written = Engine switch
+			if (Engine.DrainPendingOutput(_output, out int written) is not TlsEngineStatus.Complete)
 			{
-				TlsEngine tls => tls.DrainPendingOutput(_output, out int bytes) is TlsEngineStatus.Complete ? bytes : throw new InvariantException("DrainPendingOutput did not fit 64 KiB."),
-				DtlsEngine dtls => dtls.DrainPendingOutput(_output, out int bytes) is TlsEngineStatus.Complete ? bytes : throw new InvariantException("A datagram did not fit 64 KiB."),
-				_ => 0
-			};
+				throw new InvariantException(IsStream ? "DrainPendingOutput did not fit 64 KiB." : "A datagram did not fit 64 KiB.");
+			}
+
 			if (written is 0)
 			{
 				break;

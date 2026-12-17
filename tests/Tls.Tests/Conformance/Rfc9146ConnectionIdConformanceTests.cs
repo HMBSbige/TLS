@@ -19,7 +19,7 @@ public class Rfc9146ConnectionIdConformanceTests : DtlsTestBase
 		using DtlsEngine client = ClientEngine(clientOptions);
 		using DtlsEngine server = ServerEngine(serverOptions, new DtlsEngineOptions { ConnectionId = new byte[] { 1, 2, 3, 4 } });
 		new SessionPump(client, server).Handshake();
-		byte[] genuine = SessionPump.Write(client, "with the connection ID"u8);
+		byte[] genuine = client.WriteRecord("with the connection ID"u8);
 		// The same record as an application_data record: content type 23, the 10 bytes of version, epoch and sequence number, then the length that follows the 4-byte connection ID, and the fragment.
 		byte[] withoutId = [23, .. genuine.AsSpan(1, 10), .. genuine.AsSpan(15)];
 

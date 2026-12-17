@@ -108,7 +108,66 @@ internal sealed class CertificateKey : IDisposable
 		}
 	}
 
-	/// <summary>Wraps a caller-owned private key for certificate or raw public key authentication (RFC 7250).</summary>
+	/// <summary>Checks that the key belongs to the leaf before using its SubjectPublicKeyInfo for the signing probe.</summary>
+	public static CertificateKey FromLocalCertificate(Certificate leaf, ISignatureKey privateKey)
+	{
+		CertificateKeyType type = GetLocalKeyType(leaf.PublicKeyInfo, "The certificate");
+		if (!AllowsSigning(leaf.KeyUsage))
+		{
+			throw new NotSupportedException("The certificate's key usage extension leaves out digitalSignature; RFC 9846, Section 4.5.1.2 and RFC 5246, Sections 7.4.2 and 7.4.6 require it for the handshake signatures.");
+		}
+
+		if (!privateKey.HasPrivateKey)
+		{
+			throw new ArgumentException("The certificate context needs the private key of the certificate.", nameof(privateKey));
+		}
+
+		if (!HasSubjectPublicKeyInfo(privateKey, leaf.PublicKeyInfo.Encoded.Span))
+		{
+			// .NET RSA keys export rsaEncryption, so they never match an id-RSASSA-PSS certificate.
+			throw new ArgumentException(type is CertificateKeyType.RsaPss
+				? "The private key does not belong to the certificate: their SubjectPublicKeyInfo differ. The key of an id-RSASSA-PSS certificate must export the certificate's AlgorithmIdentifier, as CryptoBase's RsaKey does once imported from the PKCS #8 of such a key; one that exports rsaEncryption does not belong to it."
+				: "The private key does not belong to the certificate: their SubjectPublicKeyInfo differ.", nameof(privateKey));
+		}
+
+		return FromLocalKey(privateKey, leaf.PublicKeyInfo, type, nameof(privateKey), "The certificate's");
+	}
+
+	/// <summary>Loads a raw key, retaining the exact SubjectPublicKeyInfo checked before the signing probe for transmission.</summary>
+	/// <exception cref="ArgumentException"><paramref name="key" /> holds no private key, fails to sign, or exports a SubjectPublicKeyInfo that is not DER.</exception>
+	/// <exception cref="NotSupportedException">The key or its parameters are unsupported.</exception>
+	/// <exception cref="ObjectDisposedException"><paramref name="key" /> has been disposed.</exception>
+	public static (CertificateKey Key, SubjectPublicKeyInfo PublicKey, byte[] Encoded) FromLocalRawKey(ISignatureKey key, string paramName)
+	{
+		const string owner = "The raw public key's";
+		if (!key.HasPrivateKey)
+		{
+			throw new ArgumentException($"{owner} key needs its private key.", paramName);
+		}
+
+		byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
+		int length = key.ExportSubjectPublicKeyInfo(encoded);
+		SubjectPublicKeyInfo publicKey;
+		try
+		{
+			publicKey = SubjectPublicKeyInfo.Decode(encoded.AsSpan(0, length));
+		}
+		catch (ArgumentException exception)
+		{
+			throw new ArgumentException($"{owner} key exports a SubjectPublicKeyInfo that is not DER.", paramName, exception);
+		}
+
+		CertificateKey loaded = FromLocalKey(key, publicKey, GetLocalKeyType(publicKey, owner), paramName, owner);
+		Array.Resize(ref encoded, length);
+		return (loaded, publicKey, encoded);
+	}
+
+	private static CertificateKeyType GetLocalKeyType(SubjectPublicKeyInfo key, string owner)
+	{
+		return GetKeyType(key) ?? throw new NotSupportedException($"{owner} key must be ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, or RSA.");
+	}
+
+	/// <summary>Wraps a caller-owned private key for certificate or raw public key authentication (RFC 7250), using the SubjectPublicKeyInfo already exported from it or matched byte for byte.</summary>
 	/// <remarks>
 	/// <para>
 	/// The key signs once to prove it holds the private key, with the first algorithm it supports in <see cref="SignatureSchemes.AlgorithmsOf" />.
@@ -125,32 +184,14 @@ internal sealed class CertificateKey : IDisposable
 	/// Error messages call the key by <paramref name="owner" />, such as "The certificate's", and an <see cref="ArgumentException" /> names <paramref name="paramName" />.
 	/// </para>
 	/// </remarks>
-	/// <exception cref="ArgumentException"><paramref name="key" /> holds no private key, fails to sign, or exports a SubjectPublicKeyInfo that is not DER.</exception>
+	/// <exception cref="ArgumentException"><paramref name="key" /> fails to sign.</exception>
 	/// <exception cref="NotSupportedException">
 	/// The key type or its id-RSASSA-PSS parameters are unsupported, an rsaEncryption key lacks NULL parameters, an SM2 key is not an <see cref="SM2Key" />, an RSA modulus is shorter than <see cref="MinRsaKeySize" /> bits, or the key supports none of its type's algorithms.
 	/// </exception>
 	/// <exception cref="ObjectDisposedException"><paramref name="key" /> has been disposed.</exception>
 	//= 5246-7.4.2-15 5246-D.3-C1 8422-5.10-3 9325-4.2-4 9325-4.5-3 9846-4.5.1.2-4 9846-C.3-1
-	public static CertificateKey FromLocalKey(ISignatureKey key, string paramName, string owner)
+	private static CertificateKey FromLocalKey(ISignatureKey key, SubjectPublicKeyInfo subjectPublicKeyInfo, CertificateKeyType type, string paramName, string owner)
 	{
-		if (!key.HasPrivateKey)
-		{
-			throw new ArgumentException($"{owner} key needs its private key.", paramName);
-		}
-
-		byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
-		int length = key.ExportSubjectPublicKeyInfo(encoded);
-		SubjectPublicKeyInfo subjectPublicKeyInfo;
-		try
-		{
-			subjectPublicKeyInfo = SubjectPublicKeyInfo.Decode(encoded.AsSpan(0, length));
-		}
-		catch (ArgumentException exception)
-		{
-			throw new ArgumentException($"{owner} key exports a SubjectPublicKeyInfo that is not DER.", paramName, exception);
-		}
-
-		CertificateKeyType type = GetKeyType(subjectPublicKeyInfo) ?? throw new NotSupportedException($"{owner} key must be ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, or RSA.");
 		//= 8998-3.2.1-3
 		if (type is CertificateKeyType.Sm2 && key is not SM2Key)
 		{
@@ -176,7 +217,7 @@ internal sealed class CertificateKey : IDisposable
 
 	/// <summary>Whether <paramref name="key" /> exports <paramref name="subjectPublicKeyInfo" />, byte for byte.</summary>
 	/// <exception cref="ObjectDisposedException"><paramref name="key" /> has been disposed.</exception>
-	public static bool HasSubjectPublicKeyInfo(ISignatureKey key, ReadOnlySpan<byte> subjectPublicKeyInfo)
+	private static bool HasSubjectPublicKeyInfo(ISignatureKey key, ReadOnlySpan<byte> subjectPublicKeyInfo)
 	{
 		if (key.SubjectPublicKeyInfoLength != subjectPublicKeyInfo.Length)
 		{
@@ -260,7 +301,7 @@ internal sealed class CertificateKey : IDisposable
 	public bool Verify(SignatureScheme scheme, ReadOnlySpan<byte> content, ReadOnlySpan<byte> signature)
 	{
 		SignatureAlgorithm algorithm = SignatureSchemes.GetAlgorithm(scheme);
-		if (SignatureSchemes.IsLegacy(scheme))
+		if (scheme.IsLegacy)
 		{
 			return Key is RsaKey rsa && RsaPeerKeys.VerifyPkcs1WithNullParameters(rsa, algorithm, content, signature);
 		}
@@ -302,7 +343,7 @@ internal sealed class CertificateKey : IDisposable
 	/// Whether a key usage extension, null when absent, allows handshake signatures (RFC 9846, Section 4.5.1.2; RFC 5246, Sections 7.4.2 and 7.4.6; RFC 5280, Section 4.2.1.3).
 	/// </summary>
 	//= 7925-4.4.4-5 8422-2.2-1 9846-4.5.1.2-3 10015-2-6
-	public static bool AllowsSigning(X509KeyUsageFlags? keyUsage)
+	private static bool AllowsSigning(X509KeyUsageFlags? keyUsage)
 	{
 		return keyUsage is not { } usages || usages.HasFlag(X509KeyUsageFlags.DigitalSignature);
 	}
@@ -374,7 +415,7 @@ internal sealed class CertificateKey : IDisposable
 	/// </remarks>
 	/// <returns>The type, or null for another algorithm or curve.</returns>
 	//= 8422-5.3-1 8422-5.9-1 8422-5.9-2 8422-5.9-6 8998-3.2.1-1 9846-4.3.3-1 9846-4.3.3-8 9846-4.3.3-10 10015-2-6
-	public static CertificateKeyType? GetKeyType(SubjectPublicKeyInfo key)
+	private static CertificateKeyType? GetKeyType(SubjectPublicKeyInfo key)
 	{
 		return key.Algorithm.Oid switch
 		{

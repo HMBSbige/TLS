@@ -58,7 +58,7 @@ public class StreamRecordTypeTests : ProtocolTestBase
 	public async Task RecordsOfDifferentTypes_AreReadInTheOrderTheyArrive(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = Connect(protocol);
-		byte[] one = peers.Write(peers.Server, "one"u8);
+		byte[] one = peers.Server.WriteRecord("one"u8);
 		byte[] warning = peers.Server.Core.ProtectRecord(ContentType.Alert, [1, (byte)TlsAlertDescription.UserCanceled]);
 		// A handshake message after the handshake: a HelloRequest in 1.2, which the client declines with no_renegotiation (RFC 5246, Section 7.4.1.1), and a KeyUpdate in 1.3, after which the server writes under its next keys (RFC 9846, Section 4.7.3).
 		if (protocol is TestProtocol.Tls12)
@@ -71,7 +71,7 @@ public class StreamRecordTypeTests : ProtocolTestBase
 		}
 
 		byte[] handshake = [.. peers.Drain(peers.Server).SelectMany(static bytes => bytes)];
-		byte[] two = peers.Write(peers.Server, "two"u8);
+		byte[] two = peers.Server.WriteRecord("two"u8);
 		byte[] interleaved = [.. one, .. warning, .. handshake, .. two];
 
 		byte[] first = peers.Read(peers.Client, interleaved);

@@ -5,7 +5,7 @@ using System.Net.Security;
 namespace Tls;
 
 /// <summary>
-/// Common TLS and DTLS engine operations for negotiated parameters, credentials, handshake decisions, alerts and keying material export.
+/// Common TLS and DTLS engine operations for record processing, negotiated parameters, credentials, handshake decisions, alerts and keying material export.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -13,6 +13,11 @@ namespace Tls;
 /// After any call, drain output while <see cref="HasPendingOutput" /> is true and send it in order.
 /// Resolve a Needs* status with the matching method, then repeat the suspended call with any remaining input or an empty source.
 /// The engine keeps the configuration's settings until it is disposed, and copies whatever it keeps from the spans passed to it.
+/// </para>
+/// <para>
+/// For <see cref="Handshake" /> and <see cref="Read" />, retain the bytes after <c>bytesConsumed</c>.
+/// In TLS, append new input to them when the engine needs more data.
+/// In DTLS, pass one complete datagram at a time and process its remainder before starting the next.
 /// </para>
 /// <para>
 /// Misuse, such as reading before the handshake completes or resolving a status the engine is not waiting for, throws an <see cref="InvalidOperationException" /> or an <see cref="ArgumentException" /> before anything changes.
@@ -28,7 +33,7 @@ namespace Tls;
 /// This covers <see cref="Dispose" />, the setters and the exporter, which reads the session's secrets; queries remain allowed.
 /// </para>
 /// </remarks>
-public abstract class TlsEngineBase : IDisposable
+public closed class TlsEngineBase : IDisposable
 {
 	/// <summary>A Read destination of this size never returns DestinationTooSmall.</summary>
 	public const int MaxPlaintextRecordSize = EngineCore.MaxPlaintextRecordSize;
@@ -129,6 +134,67 @@ public abstract class TlsEngineBase : IDisposable
 
 	/// <summary>Server: at NeedsStoredSession, the key under which the session store keeps the session offered for resumption; empty otherwise.</summary>
 	public ReadOnlyMemory<byte> StoredSessionKey => Core.StoredSessionKey;
+
+	/// <summary>Processes handshake records. Call with an empty source to start; a client queues its first flight.</summary>
+	/// <returns>Complete, after which any remaining input belongs to <see cref="Read" />; NeedMoreData; or the status that suspends the handshake.</returns>
+	public abstract TlsEngineStatus Handshake(ReadOnlySpan<byte> source, out int bytesConsumed);
+
+	/// <summary>After the handshake, processes records and writes at most one TLS record's application data or one whole DTLS message.</summary>
+	/// <returns>
+	/// Complete when it delivered data, which may be empty; NeedMoreData; DestinationTooSmall, leaving the next record unconsumed; Closed once close_notify arrived; on a server, NeedsCertificateValidation when the answer to <see cref="RequestClientCertificate" /> arrives.
+	/// </returns>
+	public abstract TlsEngineStatus Read(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesConsumed, out int bytesWritten);
+
+	/// <summary>After the handshake, protects <paramref name="source" /> as one application record.</summary>
+	/// <remarks>
+	/// <para>
+	/// Drain and send pending output before sending this record, then drain and send any output the write queues, including a (D)TLS 1.3 KeyUpdate at half the key's record limit (RFC 9846, Section 5.5; RFC 9147, Section 4.5.3).
+	/// </para>
+	/// <para>
+	/// In TLS, pending output can include a partial record or the KeyUpdate that selected this record's keys, and implicit sequence numbers order the records within each key.
+	/// In any other order the peer fails with bad_record_mac.
+	/// </para>
+	/// <para>
+	/// In DTLS, pass one whole message per call. Several records may share a datagram.
+	/// A record sent ahead of pending datagrams may overtake a KeyUpdate that answers update_requested (RFC 9846, Section 4.7.3), or the final Finished, ahead of which the peer drops it (RFC 9147, Section 5.8.1).
+	/// </para>
+	/// </remarks>
+	/// <returns>Complete; DestinationTooSmall when the record does not fit; Closed after <see cref="Shutdown" />, and in (D)TLS 1.2 also once the peer closed.</returns>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="source" /> exceeds <see cref="MaxApplicationDataSize" /> bytes.</exception>
+	public TlsEngineStatus Write(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten)
+	{
+		return Core.Write(source, destination, out bytesWritten);
+	}
+
+	/// <summary>Writes close_notify and closes the write side.</summary>
+	/// <remarks>
+	/// <para>
+	/// After close_notify the engine sends no further records, including KeyUpdate responses, alerts and, in DTLS, ACKs, path responses and retransmissions (RFC 9846, Section 6.1).
+	/// The read side stays open. A subsequent read error fails the engine without sending an alert.
+	/// </para>
+	/// <para>
+	/// During the handshake it writes user_canceled followed by close_notify and the engine fails with an <see cref="InvalidOperationException" />.
+	/// It writes no alerts when the peer has not heard from this side yet (a server without a ClientHello, or a client before any of its ClientHello was drained; RFC 9846, Section 4.2.2), but the engine fails all the same.
+	/// </para>
+	/// <para>
+	/// In TLS, pending output, including the rest of a partly drained record, goes into <paramref name="destination" /> ahead of the alerts (RFC 5246, Section 6.2.1); nothing is pending once the call returns Complete.
+	/// In DTLS, the alerts form one datagram. This call does not copy queued datagrams into <paramref name="destination" />.
+	/// </para>
+	/// <para>
+	/// In DTLS 1.3 the peer's close_notify likewise ends post-handshake messages, except the client's answers to CertificateRequests (RFC 9147, Section 5.10): those go out one at a time and stop at <see cref="DtlsEngineOptions.HandshakeTimeout" /> without failing the engine.
+	/// </para>
+	/// </remarks>
+	/// <returns>
+	/// Complete; DestinationTooSmall when the alerts and, in TLS, the pending output do not fit, leaving both as they were; Closed when close_notify was already written or the handshake already abandoned.
+	/// </returns>
+	public TlsEngineStatus Shutdown(Span<byte> destination, out int bytesWritten)
+	{
+		return Core.Shutdown(destination, out bytesWritten);
+	}
+
+	/// <summary>Drains as many queued TLS bytes as fit or one whole DTLS datagram for transmission in order.</summary>
+	/// <returns>Complete, with <paramref name="bytesWritten" /> 0 when nothing is queued; DestinationTooSmall when the next DTLS datagram does not fit.</returns>
+	public abstract TlsEngineStatus DrainPendingOutput(Span<byte> destination, out int bytesWritten);
 
 	/// <summary>Returns the oldest alert the engine queued for the peer or received and has not returned yet, for logging (RFC 9846, Section 6.2).</summary>
 	/// <remarks>Covers warnings and closure alerts too.

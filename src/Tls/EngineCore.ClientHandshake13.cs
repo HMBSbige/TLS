@@ -67,7 +67,7 @@ internal sealed partial class EngineCore
 			// A psk_ke client still sends the key share a HelloRetryRequest asks for, to fall back to a certificate.
 			// Without a PSK the key share is required.
 			//= 9846-4.3.9-4 9846-4.3.9-7
-			if (accepted is not null && (serverKeyExchange is null) != OffersPskKe)
+			if (accepted is not null && (serverKeyExchange is null) != Settings.PskWithoutForwardSecrecy)
 			{
 				// RFC 9846, Section 4.3.11: illegal_parameter, as for a PSK the selected cipher suite cannot use.
 				throw AlertException.IllegalParameter(serverKeyExchange is null
@@ -250,8 +250,8 @@ internal sealed partial class EngineCore
 		//= 8879-4-1 9846-4.5.1-2 9846-4.5.1-3 9846-4.5.2-2 9846-4.5.2-3 9846-4.7.2-3 9846-4.7.2-4 9849-6.1.7-3 9963-3-5
 		public void AddCertificateAnswer13(OutgoingFlight flight, CertificateRequestMessage request, ulong epoch, Transcript? transcript = null)
 		{
-			ClientCredential? signing = SelectClientCredential(request);
-			byte[] certificate = CertificateMessage.Encode13(request.Context, signing?.Entries ?? []);
+			SigningCredential? signing = SelectClientCredential(request);
+			byte[] certificate = CertificateMessage.Encode13(request.Context, signing?.Credential.Entries ?? []);
 			(HandshakeType type, byte[] body) = _session.AddCertificate13(flight, certificate, request.CompressionAlgorithms, epoch);
 			transcript?.Add(type, 0, body);
 			if (signing is { } chosen)
@@ -259,7 +259,7 @@ internal sealed partial class EngineCore
 				byte[] verify = SignCertificateVerify(chosen, request, _context.CertificateVerifyContent13(server: false, transcript)).Encode();
 				_session.AddMessage(flight, HandshakeType.CertificateVerify, verify, epoch);
 				transcript?.Add(HandshakeType.CertificateVerify, 0, verify);
-				UseCredential(chosen);
+				UseCredential(chosen.Credential);
 			}
 		}
 	}

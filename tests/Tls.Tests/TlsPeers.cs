@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Tls.Tests;
 
 /// <summary>The bytes one engine has sent and the other has not consumed yet, as a stream would hold them.</summary>
@@ -21,15 +23,18 @@ internal sealed class TlsWire
 
 	public static byte[] Drain(TlsEngine sender)
 	{
-		List<byte> bytes = [];
-		byte[] buffer = new byte[4096];
-		while (sender.HasPendingOutput)
+		if (!sender.HasPendingOutput)
 		{
-			sender.DrainPendingOutput(buffer, out int written);
-			bytes.AddRange(buffer.AsSpan(0, written));
+			return [];
 		}
 
-		return [.. bytes];
+		byte[] bytes = new byte[sender.Core.PendingStreamOutput];
+		if (sender.DrainPendingOutput(bytes, out int written) is not TlsEngineStatus.Complete || written != bytes.Length || sender.HasPendingOutput)
+		{
+			throw new InvalidOperationException("The engine did not drain the pending TLS bytes.");
+		}
+
+		return bytes;
 	}
 
 	public void Add(ReadOnlySpan<byte> bytes)
@@ -37,9 +42,10 @@ internal sealed class TlsWire
 		_bytes.AddRange(bytes);
 	}
 
-	public byte[] Peek()
+	/// <summary>The unconsumed bytes, valid until this wire changes.</summary>
+	public ReadOnlySpan<byte> Peek()
 	{
-		return [.. _bytes];
+		return CollectionsMarshal.AsSpan(_bytes);
 	}
 
 	public void Consume(int count)
@@ -98,18 +104,6 @@ internal static class TlsPeers
 		}
 	}
 
-	public static byte[] Send(TlsEngine sender, ReadOnlySpan<byte> data)
-	{
-		byte[] record = new byte[data.Length + 256];
-		TlsEngineStatus status = sender.Write(data, record, out int written);
-		if (status is not TlsEngineStatus.Complete)
-		{
-			throw new InvalidOperationException($"Write returned {status}.");
-		}
-
-		return record.AsSpan(0, written).ToArray();
-	}
-
 	public static (TlsEngineStatus Status, byte[] Data) Receive(TlsEngine receiver, TlsWire input)
 	{
 		byte[] destination = new byte[TlsEngine.MaxPlaintextRecordSize];
@@ -121,10 +115,10 @@ internal static class TlsPeers
 	/// <summary>Sends <paramref name="data" /> each way and returns what arrived, past post-handshake messages such as tickets.</summary>
 	public static (byte[] AtServer, byte[] AtClient) Exchange(TlsEngine client, TlsEngine server, TlsWire toServer, TlsWire toClient, ReadOnlySpan<byte> data)
 	{
-		toServer.Add(Send(client, data));
+		toServer.Add(client.WriteRecord(data));
 		byte[] atServer = ReceiveData(server, toServer);
 		toClient.Take(server);
-		toClient.Add(Send(server, data));
+		toClient.Add(server.WriteRecord(data));
 		byte[] atClient = ReceiveData(client, toClient);
 		toServer.Take(client);
 		return (atServer, atClient);

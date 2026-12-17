@@ -1,4 +1,3 @@
-using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
 
@@ -10,9 +9,15 @@ internal sealed partial class EngineCore
 	private sealed partial class ClientHandshake
 	{
 		/// <summary>Empty when the ClientHello leaves client_certificate_type out.</summary>
-		private TlsCertificateType[] _offeredClientCertificateTypes = [];
+		private ReadOnlySpan<TlsCertificateType> OfferedClientCertificateTypes => Settings switch
+		{
+			{ HasRawPublicKey: false } => [],
+			{ HasCertificate: true } => [TlsCertificateType.RawPublicKey, TlsCertificateType.X509],
+			_ => [TlsCertificateType.RawPublicKey]
+		};
 
-		private readonly record struct ClientCredential(CertificateKey Key, byte[][] Entries, SignatureScheme Scheme, LocalIdentity? Identity, LocalRawPublicKey? RawPublicKey);
+		/// <summary>What to send if asked for a client certificate; X.509 unless negotiated otherwise (RFC 7250).</summary>
+		private TlsCertificateType _clientCertificateType;
 
 		/// <summary>Offers client_certificate_type and server_certificate_type (RFC 7250, Section 4.1).</summary>
 		/// <remarks>
@@ -22,10 +27,9 @@ internal sealed partial class EngineCore
 		//= 7250-C3 7250-4.1-1 7250-4.1-2 7250-4.1-3 7250-4.1-4 7925-4.3-1 9846-4.5.1-15
 		private void AddCertificateTypes(List<Extension> extensions)
 		{
-			if (Settings.HasRawPublicKey)
+			if (OfferedClientCertificateTypes is { IsEmpty: false } types)
 			{
-				_offeredClientCertificateTypes = Settings.HasCertificate ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509] : [TlsCertificateType.RawPublicKey];
-				extensions.Add(new Extension(ExtensionType.ClientCertificateType, CertificateTypeExtension.WriteList(_offeredClientCertificateTypes)));
+				extensions.Add(new Extension(ExtensionType.ClientCertificateType, CertificateTypeExtension.WriteList(types)));
 			}
 
 			if (Settings.AcceptsPeerRawPublicKey)
@@ -44,14 +48,15 @@ internal sealed partial class EngineCore
 		{
 			TlsCertificateType type = (TlsCertificateType)CertificateTypeExtension.Parse(extension.Data);
 			bool client = extension.Type is (ushort)ExtensionType.ClientCertificateType;
-			if (Array.IndexOf(client ? _offeredClientCertificateTypes : Settings.PeerCertificateTypes, type) < 0)
+			ReadOnlySpan<TlsCertificateType> offered = client ? OfferedClientCertificateTypes : Settings.PeerCertificateTypes;
+			if (!offered.Contains(type))
 			{
 				throw AlertException.UnsupportedCertificate($"The server selected the {(client ? "client" : "server")} certificate type {(byte)type}, which the client did not offer.");
 			}
 
 			if (client)
 			{
-				_context.LocalCertificateType = type;
+				_clientCertificateType = type;
 			}
 			else if (!resumed)
 			{
@@ -103,34 +108,17 @@ internal sealed partial class EngineCore
 		/// Certificate authorities do not apply, as a raw public key has no issuer.
 		/// </remarks>
 		//= 5246-7.4.4-3 8422-3-1 8422-3.1-1 8422-5.6-1 9846-4.5.1-14 9847-D9 9963-3-5 10015-2-5
-		private ClientCredential? SelectRawPublicKey(CertificateRequestMessage request)
+		private SigningCredential? SelectRawPublicKey(CertificateRequestMessage request)
 		{
 			foreach (LocalRawPublicKey rawPublicKey in Settings.RawPublicKeys)
 			{
-				if (FitsCertificateTypes(request, rawPublicKey.Key) && SelectScheme(request, rawPublicKey.Key) is { } scheme)
+				if (SelectScheme(request, rawPublicKey) is { } scheme)
 				{
-					return new ClientCredential(rawPublicKey.Key, [rawPublicKey.SubjectPublicKeyInfo], scheme, null, rawPublicKey);
+					return new SigningCredential(rawPublicKey, scheme);
 				}
 			}
 
 			return null;
-		}
-
-		/// <summary>rsa_sign for RSA, ecdsa_sign for ECDSA and EdDSA (RFC 5246, Section 7.4.4; RFC 8422, Section 3).</summary>
-		private static bool FitsCertificateTypes(CertificateRequestMessage request, CertificateKey key)
-		{
-			return request.CertificateTypes?.Contains(key.IsRsa ? CertificateRequestMessage.RsaSign : CertificateRequestMessage.EcdsaSign) is not false;
-		}
-
-		/// <remarks>
-		/// RFC 7250, Section 3 defines a nonempty SubjectPublicKeyInfo vector.
-		/// A client without a usable key sends a zero-length vector, which <see cref="CertificateTypeExtension.ParseRawPublicKey12" /> treats as an absent credential.
-		/// </remarks>
-		private byte[] EncodeCertificate12(ClientCredential? credential)
-		{
-			return _context.LocalCertificateType is TlsCertificateType.RawPublicKey
-				? CertificateTypeExtension.EncodeRawPublicKey12(credential is { Entries: [var subjectPublicKeyInfo] } ? subjectPublicKeyInfo : [])
-				: CertificateMessage.Encode12(credential?.Entries ?? []);
 		}
 	}
 }

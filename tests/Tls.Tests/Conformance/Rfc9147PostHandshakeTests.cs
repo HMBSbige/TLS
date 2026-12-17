@@ -57,7 +57,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		client.Core.UpdateKeys();
 		client.Core.UpdateKeys();
 		int beforeAck = sent.Count(static message => message.Type is HandshakeType.KeyUpdate);
-		byte[] record = SessionPump.Write(client, "old keys"u8);
+		byte[] record = client.WriteRecord("old keys"u8);
 		pump.Exchange();
 		client.Core.UpdateKeys();
 		int afterAck = sent.Count(static message => message.Type is HandshakeType.KeyUpdate);
@@ -83,13 +83,13 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		keys.NextSequence = half - 2;
 		TrafficKeys application = connection.ClientApplicationKeys;
 
-		SessionPump.Write(client, "below half"u8);
+		client.WriteRecord("below half"u8);
 		bool updatedBelowHalf = client.HasPendingOutput;
-		SessionPump.Write(client, "reaches half"u8);
+		client.WriteRecord("reaches half"u8);
 		OpenedRecord update = application.TryOpen(SessionPump.Drain(client).Single(), sequenceHigh: half & ~0xFFFFUL) ?? throw new InvalidOperationException("Not a record of epoch 3.");
 		// The server's ACK of the KeyUpdate puts the new keys to use.
 		SessionPump.Receive(client, [connection.ServerApplicationKeys.Seal(ContentType.Ack, TrafficKeys.Ack((3, update.Sequence)), 100)]);
-		byte[] after = SessionPump.Write(client, "new keys"u8);
+		byte[] after = client.WriteRecord("new keys"u8);
 
 		// 9147-4.5.3-2: "Implementations SHOULD initiate a key update before reaching this limit": the Write that brings the key to half its limit sends a KeyUpdate in the record after its own, and once that is acknowledged the next record goes out under the keys of epoch 4.
 		// 9147-4.2.1-6 and 9846-5.3-2: rather than let the sequence number wrap, the association rekeys, at half a limit that is itself far below 2^64.
@@ -115,12 +115,12 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		RecordProtection keys = ApplicationWriteKeys(client);
 		ulong limit = keys.SequenceLimit;
 		keys.NextSequence = limit / 2 - 1;
-		SessionPump.Write(client, "reaches half"u8);
+		client.WriteRecord("reaches half"u8);
 		int updates = SessionPump.Drain(client).Count;
 		keys.NextSequence = limit - 2;
 		TrafficKeys application = connection.ClientApplicationKeys;
-		OpenedRecord? last = application.TryOpen(SessionPump.Write(client, "last"u8), sequenceHigh: (limit - 2) & ~0xFFFFUL);
-		TlsException? failure = await Assert.That(() => SessionPump.Write(client, "one too many"u8)).Throws<TlsException>();
+		OpenedRecord? last = application.TryOpen(client.WriteRecord("last"u8), sequenceHigh: (limit - 2) & ~0xFFFFUL);
+		TlsException? failure = await Assert.That(() => client.WriteRecord("one too many"u8)).Throws<TlsException>();
 		OpenedRecord? closing = application.TryOpen(SessionPump.Drain(client).Single(), sequenceHigh: (limit - 1) & ~0xFFFFUL);
 
 		// RFC 9846, Section 5.5: keys that the KeyUpdate did not replace before their limit close the connection there, with close_notify in the last record they protect.
@@ -202,7 +202,7 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 
 		for (int record = 0; record < 3; ++record)
 		{
-			SessionPump.Read(server, SessionPump.Write(client, "data"u8));
+			SessionPump.Read(server, client.WriteRecord("data"u8));
 		}
 
 		time.Advance(TimeSpan.FromSeconds(10));

@@ -120,7 +120,7 @@ public class ShangMiPrimitiveTests
 	{
 		// RFC 8998, Section 3.2.1: TLSv1.3+GM+Cipher+Suite is the identifier of the signer in the signatures of a TLS 1.3 handshake.
 		using SM2Key key = SM2Key.GenerateKey();
-		CertificateKey localKey = CertificateKey.FromLocalKey(key, "key", "The test's");
+		CertificateKey localKey = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
 		using CertificateKey peerKey = PeerKey(key);
 		byte[] content = "the content of a CertificateVerify"u8.ToArray();
 		byte[] signature = localKey.Sign(SignatureScheme.Sm2SigSm3, content);
@@ -143,8 +143,8 @@ public class ShangMiPrimitiveTests
 		// TLS 1.2 has no such scheme (Section 3.1).
 		using SM2Key key = SM2Key.GenerateKey();
 		using EcdsaP256 ecdsa = EcdsaP256.GenerateKey();
-		CertificateKey sm2Key = CertificateKey.FromLocalKey(key, "key", "The test's");
-		CertificateKey ecdsaKey = CertificateKey.FromLocalKey(ecdsa, "key", "The test's");
+		CertificateKey sm2Key = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
+		CertificateKey ecdsaKey = CertificateKey.FromLocalRawKey(ecdsa, nameof(ecdsa)).Key;
 		ushort[] offered = [(ushort)SignatureScheme.EcdsaSecp256r1Sha256, (ushort)SignatureScheme.Sm2SigSm3, (ushort)SignatureScheme.Ed25519];
 
 		await Assert.That(SignatureSchemes.Fits(SignatureScheme.Sm2SigSm3, sm2Key, Versions.V13)).IsTrue();
@@ -166,7 +166,7 @@ public class ShangMiPrimitiveTests
 		using SM2Key key = SM2Key.GenerateKey();
 		Certificate certificate = TestCertificateFactory.CreateSm2SelfSigned(key);
 
-		await Assert.That(() => CertificateKey.FromLocalKey(new WrappedKey(key), "key", "The test's")).Throws<NotSupportedException>();
+		await Assert.That(() => CertificateKey.FromLocalRawKey(new WrappedKey(key), nameof(key))).Throws<NotSupportedException>();
 		await Assert.That(() => TlsCertificateContext.Create([certificate], new WrappedKey(key))).Throws<NotSupportedException>();
 	}
 

@@ -13,16 +13,11 @@ internal sealed partial class EngineCore
 	/// </remarks>
 	private sealed partial class ServerHandshake
 	{
-		private static readonly TlsCertificateType[] X509Only = [TlsCertificateType.X509];
-
 		/// <summary>
 		/// The type answered in server_certificate_type; in a resumption, the type a full handshake would take.
 		/// Null when the extension takes no part.
 		/// </summary>
 		private TlsCertificateType? _negotiatedServerCertificateType;
-
-		/// <summary>Whether the server authenticates with its credential, not with a PSK.</summary>
-		private bool _serverCredentialUsed;
 
 		private bool _clientCertificateTypeAnswered;
 
@@ -36,30 +31,32 @@ internal sealed partial class EngineCore
 		/// <paramref name="answered" /> receives whether the server answers server_certificate_type: it has a raw public key and the client sent the list.
 		/// </remarks>
 		//= 7250-C3 7250-C4 7925-4.3-1 9846-4.5.1-15
-		private TlsCertificateType[] OfferedServerCertificateTypes(ClientHello hello, out bool answered)
+		private ReadOnlySpan<TlsCertificateType> OfferedServerCertificateTypes(ClientHello hello, out bool answered)
 		{
 			answered = false;
 			if (!Settings.HasRawPublicKey)
 			{
-				return X509Only;
+				return [TlsCertificateType.X509];
 			}
 
 			if (hello.FindExtension(ExtensionType.ServerCertificateType) is not { } offer)
 			{
-				return Settings.HasCertificate ? X509Only : [];
+				return Settings.HasCertificate ? [TlsCertificateType.X509] : [];
 			}
 
 			answered = true;
-			List<TlsCertificateType> types = new(2);
-			foreach (TlsCertificateType type in CertificateTypeExtension.ParseList(offer))
+			// The first occurrence sets the preference, even when a type appears more than once.
+			ReadOnlySpan<TlsCertificateType> types = CertificateTypeExtension.ParseList(offer);
+			int certificate = Settings.HasCertificate ? types.IndexOf(TlsCertificateType.X509) : -1;
+			int raw = types.IndexOf(TlsCertificateType.RawPublicKey);
+			return (certificate, raw) switch
 			{
-				if ((type is TlsCertificateType.RawPublicKey || (type is TlsCertificateType.X509 && Settings.HasCertificate)) && !types.Contains(type))
-				{
-					types.Add(type);
-				}
-			}
-
-			return [.. types];
+				(-1, -1) => [],
+				(-1, _) => [TlsCertificateType.RawPublicKey],
+				(_, -1) => [TlsCertificateType.X509],
+				_ when certificate < raw => [TlsCertificateType.X509, TlsCertificateType.RawPublicKey],
+				_ => [TlsCertificateType.RawPublicKey, TlsCertificateType.X509]
+			};
 		}
 
 		/// <summary>
@@ -73,18 +70,17 @@ internal sealed partial class EngineCore
 				: AlertException.HandshakeFailure("The client takes X.509 alone, and the server has only a raw public key.");
 		}
 
-		/// <summary>A certificate, or a raw public key, which has no chain, issuer or name.</summary>
-		private readonly record struct ServerCredential(LocalIdentity? Identity, LocalRawPublicKey? RawPublicKey)
+		/// <summary>A raw public key has neither a name nor an issuer, so both checks pass.</summary>
+		private readonly record struct RankedCredential(LocalCredential Credential, bool Named, bool IssuerAllowed, (int Rank, int Order) Preference = default)
 		{
-			public CertificateKey Key => Identity?.Key ?? RawPublicKey?.Key ?? throw new InvalidOperationException();
+			public ServerCredentialChoice Choose(SignatureScheme scheme, CipherSuiteInfo? suite12 = null)
+			{
+				return new ServerCredentialChoice(new SigningCredential(Credential, scheme), Named, suite12);
+			}
 		}
 
-		/// <summary>A credential, and whether it names the client's server name.
-		/// A raw public key always counts as named.</summary>
-		private readonly record struct RankedCredential(ServerCredential Credential, bool Named);
-
 		/// <summary><paramref name="Suite12" /> is, in 1.2, the first certificate suite in the context's order that the credential authenticates; null in 1.3.</summary>
-		private readonly record struct ServerCredentialChoice(TlsCertificateType Type, RankedCredential Ranked, SignatureScheme Scheme, CipherSuiteInfo? Suite12);
+		private readonly record struct ServerCredentialChoice(SigningCredential Signing, bool Named, CipherSuiteInfo? Suite12);
 
 		/// <summary>
 		/// Selects the first type of <paramref name="types" /> that has a credential able to authenticate this handshake, and the best credential of it (RFC 7250, Section 4.2).
@@ -94,7 +90,7 @@ internal sealed partial class EngineCore
 		/// On failure, <paramref name="failure" /> holds the first type's error, or null for an empty list.
 		/// </remarks>
 		//= 7250-C3
-		private ServerCredentialChoice? SelectServerCredential(ClientHello hello, TlsCertificateType[] types, Versions protocol, out AlertException? failure)
+		private ServerCredentialChoice? SelectServerCredential(ClientHello hello, ReadOnlySpan<TlsCertificateType> types, Versions protocol, out AlertException? failure)
 		{
 			failure = null;
 			foreach (TlsCertificateType type in types)
@@ -118,8 +114,8 @@ internal sealed partial class EngineCore
 		/// </summary>
 		private void AnswerServerCertificateTypeOfResumption(ClientHello hello, Versions protocol)
 		{
-			TlsCertificateType[] types = OfferedServerCertificateTypes(hello, out bool answered);
-			_negotiatedServerCertificateType = answered ? SelectServerCredential(hello, types, protocol, out _)?.Type : null;
+			ReadOnlySpan<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool answered);
+			_negotiatedServerCertificateType = answered ? SelectServerCredential(hello, types, protocol, out _)?.Signing.Credential.Type : null;
 		}
 
 		/// <summary>The server's credentials of <paramref name="type" />, best first.</summary>
@@ -129,39 +125,33 @@ internal sealed partial class EngineCore
 		/// Next, chains with a certificate issued by a CA in the client's certificate_authorities (RFC 9846, Section 4.3.4).
 		/// Next, with AllowUnrecognizedServerName, certificates that name the server name.
 		/// The context's order breaks ties.
-		/// In 1.2, <see cref="CanNegotiate12" /> checks chain signatures (RFC 5246, Section 7.4.2).
+		/// In 1.2, <see cref="FirstCertificateSuite12" /> checks chain signatures (RFC 5246, Section 7.4.2).
 		/// </remarks>
 		//= 5246-7.4.6-9 9846-4.3.4-1 9846-4.5.1.2-5 9846-4.5.1.2-9 9846-4.5.1.2-11
 		private List<RankedCredential> RankServerCredentials(ClientHello hello, TlsCertificateType type, bool dtls13)
 		{
 			if (type is TlsCertificateType.RawPublicKey)
 			{
-				return [.. Settings.RawPublicKeys.Select(static key => new RankedCredential(new ServerCredential(null, key), Named: true))];
+				return [.. Settings.RawPublicKeys.Select(static key => new RankedCredential(key, Named: true, IssuerAllowed: true))];
 			}
 
 			bool strict = !Settings.AllowUnrecognizedServerName;
 			List<ushort>? certificateSchemes = dtls13 ? OfferedCertificateSignatureSchemes(hello) : null;
 			IReadOnlyList<ReadOnlyMemory<byte>>? authorities = ClientCertificateAuthorities;
-			List<(RankedCredential Credential, int Rank)> ranked = [];
+			List<RankedCredential> ranked = [with(capacity: Settings.Identities.Length)];
 			foreach (LocalIdentity identity in Settings.Identities)
 			{
 				bool named = NamesServerName(identity);
+				bool issued = authorities is not null && identity.IsIssuedByAnyOf(authorities);
 				int rank = (named ? 0 : strict ? 8 : 1)
 					+ (certificateSchemes is null || identity.IsChainSignedWith(certificateSchemes, Versions.V13) ? 0 : 4)
-					+ (authorities is null || identity.IsIssuedByAnyOf(authorities) ? 0 : 2);
-				ranked.Add((new RankedCredential(new ServerCredential(identity, null), named), rank));
+					+ (authorities is null || issued ? 0 : 2);
+				ranked.Add(new RankedCredential(identity, named, !identity.RequiresAcceptableIssuer || issued, (rank, ranked.Count)));
 			}
 
-			// OrderBy is stable, so the context's order breaks ties.
-			return [.. ranked.OrderBy(static entry => entry.Rank).Select(static entry => entry.Credential)];
-		}
-
-		/// <summary>
-		/// A certificate that RequiresAcceptableIssuer goes only when a CA in the client's certificate_authorities issued a certificate of its chain.
-		/// </summary>
-		private bool MatchesRequestedIssuers(ServerCredential credential)
-		{
-			return credential.Identity?.MatchesRequestedIssuers(ClientCertificateAuthorities) is not false;
+			// List.Sort is unstable, so the context's order is part of the sort key.
+			ranked.Sort(static (left, right) => left.Preference.CompareTo(right.Preference));
+			return ranked;
 		}
 
 		private const string NoMatchingIssuer = "The client names no CA that issued a certificate that requires an acceptable issuer.";
@@ -197,48 +187,31 @@ internal sealed partial class EngineCore
 				: "No certificate names the server name that the client sent.");
 		}
 
-		/// <summary>Settles the server's credential and the type it answers, and returns its key.</summary>
+		/// <summary>Settles the credential and the certificate types the server answers.</summary>
 		/// <remarks>
 		/// The server acknowledges server_name only when the name decided the certificate (RFC 6066, Section 3): several were ranked, or without AllowUnrecognizedServerName a non-matching one would have failed.
 		/// A lone certificate under AllowUnrecognizedServerName, or a raw public key, is chosen regardless of the name.
 		/// </remarks>
 		//= 6066-3-9 6066-3-10
-		private CertificateKey UseServerCredential(ServerCredentialChoice choice, bool typeAnswered)
+		private SigningCredential UseServerCredential(ClientHello hello, ServerCredentialChoice choice, bool typeAnswered)
 		{
-			RankedCredential ranked = choice.Ranked;
-			ServerCredential credential = ranked.Credential;
-			_negotiatedServerCertificateType = typeAnswered ? choice.Type : null;
-			_context.LocalCertificateType = choice.Type;
-			_context.UsedIdentity = credential.Identity;
-			_context.UsedRawPublicKey = credential.RawPublicKey;
-			_serverCredentialUsed = true;
-			if (credential.Identity is not null && ranked.Named && _context.TargetHostName is not null && (!Settings.AllowUnrecognizedServerName || Settings.Identities.Length > 1))
+			LocalIdentity? identity = choice.Signing.Credential as LocalIdentity;
+			_negotiatedServerCertificateType = typeAnswered ? choice.Signing.Credential.Type : null;
+			if (identity is not null && choice.Named && _context.TargetHostName is not null && (!Settings.AllowUnrecognizedServerName || Settings.Identities.Length > 1))
 			{
 				_serverNameUsed = true;
 			}
 
-			return credential.Key;
-		}
-
-		/// <summary>The chain, or the raw public key alone (RFC 9846, Section 4.5.1).</summary>
-		//= 7250-4.2-5 9846-4.5.1-14
-		private byte[][] ServerCertificateEntries()
-		{
-			return _context.LocalCertificateType is TlsCertificateType.RawPublicKey
-				? [(_context.UsedRawPublicKey ?? throw new InvalidOperationException()).SubjectPublicKeyInfo]
-				: (_context.UsedIdentity ?? throw new InvalidOperationException()).Chain;
-		}
-
-		/// <summary>
-		/// Reads once what goes beside the server's certificate, from the attachments of its identity, which the application may replace meanwhile: the OCSP response and the SignedCertificateTimestampList.
-		/// Neither goes with a raw public key.
-		/// </summary>
-		/// <exception cref="AlertException">decode_error: the status_request does not parse.</exception>
-		private void ReadAttachments(ClientHello hello)
-		{
-			IdentityAttachments attachments = _context.UsedIdentity?.Attachments ?? IdentityAttachments.None;
+			// Read the two attachments together: the application can replace them during the handshake.
+			IdentityAttachments attachments = identity?.Attachments ?? IdentityAttachments.None;
 			_ocspResponse = StapledOcspResponse(hello, attachments.OcspResponse);
 			_timestampList = TimestampList(hello, attachments.TimestampList);
+			if (Settings.ClientCertificateRequested)
+			{
+				SelectClientCertificateType(hello);
+			}
+
+			return choice.Signing;
 		}
 
 		/// <summary>The OCSP response to staple when the client's status_request asks for OCSP (RFC 6066, Section 8).</summary>
@@ -273,14 +246,6 @@ internal sealed partial class EngineCore
 				[] => list,
 				_ => throw AlertException.Decode("signed_certificate_timestamp of the ClientHello must be empty.")
 			};
-		}
-
-		/// <summary>The 1.2 Certificate body; for a raw public key, one 24-bit length-prefixed SubjectPublicKeyInfo (RFC 7250, Section 3).</summary>
-		//= 7250-4.2-5
-		private byte[] EncodeServerCertificate12()
-		{
-			byte[][] entries = ServerCertificateEntries();
-			return _context.LocalCertificateType is TlsCertificateType.RawPublicKey ? CertificateTypeExtension.EncodeRawPublicKey12(entries[0]) : CertificateMessage.Encode12(entries);
 		}
 
 		/// <summary>
@@ -324,12 +289,12 @@ internal sealed partial class EngineCore
 		//= 7250-C6 7250-4.2-1 7250-4.2-3 7250-4.2-4
 		private void AddCertificateTypeAnswers(List<Extension> extensions)
 		{
-			if (_negotiatedServerCertificateType is { } serverType && (_serverCredentialUsed || _context.Resumed))
+			if (_negotiatedServerCertificateType is { } serverType)
 			{
 				extensions.Add(new Extension(ExtensionType.ServerCertificateType, CertificateTypeExtension.Write(serverType)));
 			}
 
-			if (_clientCertificateTypeAnswered && _clientCertificateExpected)
+			if (_clientCertificateTypeAnswered)
 			{
 				extensions.Add(new Extension(ExtensionType.ClientCertificateType, CertificateTypeExtension.Write(_context.PeerCertificateType)));
 			}
@@ -339,7 +304,7 @@ internal sealed partial class EngineCore
 		/// Reads the client's credential without taking it (<see cref="HandshakeContext.ReadPeerCredential" />).
 		/// The caller takes or disposes its key.
 		/// </summary>
-		private HandshakeContext.PeerCredential ReadClientCredential(List<byte[]> entries)
+		public HandshakeContext.PeerCredential ReadClientCredential(List<byte[]> entries)
 		{
 			if (_context.PeerCertificateType is TlsCertificateType.X509 && !Settings.AcceptsPeerCertificate)
 			{

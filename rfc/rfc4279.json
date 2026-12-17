@@ -136,7 +136,7 @@
 			"tls": {
 				"status": "partial",
 				"reason": [
-					"Keys of 16 bytes and more are always supported, but keys of 1 to 15 bytes need `TlsClientOptionsBase.AllowShortPskKey` and `TlsServerOptionsBase.AllowShortPskKey`.",
+					"Keys of 16 bytes and more are always supported, but keys of 1 to 15 bytes need `TlsOptionsBase.AllowShortPskKey` on both endpoints.",
 					"The default follows the 128-bit security that RFC 8442, Section 5 asks of the AES-128 PSK suites (8442-5-1)."
 				],
 				"severity": "low",

@@ -27,7 +27,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		(List<string> ids, byte usage) = ParseNewConnectionId(Single(fromServer, HandshakeType.NewConnectionId));
 
 		bool switched = client.UseNewPeerConnectionId();
-		byte[] record = SessionPump.Write(client, "ping"u8);
+		byte[] record = client.WriteRecord("ping"u8);
 		DtlsEngine.TryGetConnectionId(record, ServerId.Length, out ReadOnlySpan<byte> written);
 		string writtenId = Convert.ToHexString(written);
 
@@ -93,7 +93,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		// The NewConnectionId answered the first request, which the server has not acknowledged yet.
 		bool switched = exchange.Client.UseNewPeerConnectionId();
 		int beforeAck = exchange.Requests;
-		exchange.Deliver(exchange.Client, exchange.FireAckTimer(exchange.Server));
+		SessionPump.Receive(exchange.Client, exchange.FireAckTimer(exchange.Server));
 		int afterAck = exchange.Requests;
 
 		// 9147-5.8.4-5: "implementations MUST NOT send ... RequestConnectionId messages if an earlier message of the same type has not yet been acknowledged": the request for a new spare goes out once the ACK comes.
@@ -109,24 +109,24 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		using Exchange exchange = new(this);
 		exchange.Start();
 		// The client acknowledges the first answer, so that the next can go out, and takes the spare; its second request follows the ACK of the first.
-		exchange.Deliver(exchange.Server, exchange.FireAckTimer(exchange.Client));
+		SessionPump.Receive(exchange.Server, exchange.FireAckTimer(exchange.Client));
 		exchange.Client.UseNewPeerConnectionId();
-		exchange.Deliver(exchange.Client, exchange.FireAckTimer(exchange.Server));
+		SessionPump.Receive(exchange.Client, exchange.FireAckTimer(exchange.Server));
 		// The second request reaches the server, which acknowledges it, but its answer is lost.
-		exchange.Deliver(exchange.Server, SessionPump.Drain(exchange.Client));
+		SessionPump.Receive(exchange.Server, SessionPump.Drain(exchange.Client));
 		if (SessionPump.Drain(exchange.Server).Count is 0)
 		{
 			throw new InvalidOperationException("The second request was not answered.");
 		}
 
-		exchange.Deliver(exchange.Client, exchange.FireAckTimer(exchange.Server));
+		SessionPump.Receive(exchange.Client, exchange.FireAckTimer(exchange.Server));
 		bool switchedWithout = exchange.Client.UseNewPeerConnectionId();
 		int unfulfilled = exchange.Requests;
 		for (int timer = 0; timer < 4 && exchange.Client.Core.SparePeerConnectionIdCount is 0; ++timer)
 		{
 			exchange.Time.Advance(exchange.Server.GetNextTimeout() ?? throw new InvalidOperationException("No retransmission is scheduled."));
 			exchange.Server.HandleTimeout();
-			exchange.Deliver(exchange.Client, SessionPump.Drain(exchange.Server));
+			SessionPump.Receive(exchange.Client, SessionPump.Drain(exchange.Server));
 		}
 
 		bool switchedWith = exchange.Client.UseNewPeerConnectionId();
@@ -155,15 +155,15 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		server.WriteNewPathChallenge(buffer, out written);
 		byte[] challenge = buffer.AsSpan(0, written).ToArray();
 		string newPath = ClientIdOf(challenge);
-		byte[] data = SessionPump.Write(server, "still old"u8);
+		byte[] data = server.WriteRecord("still old"u8);
 		client.Read(challenge, new byte[64], out _, out _);
 		server.Read(SessionPump.Drain(client).Single(), new byte[64], out _, out _);
 		bool responded = server.PathResponded;
 		bool moved = server.UseNewPeerConnectionId();
-		byte[] afterMove = SessionPump.Write(server, "moved"u8);
-		SessionPump.Read(server, SessionPump.Write(client, "next"u8));
+		byte[] afterMove = server.WriteRecord("moved"u8);
+		SessionPump.Read(server, client.WriteRecord("next"u8));
 		bool movedAgain = server.UseNewPeerConnectionId();
-		byte[] afterSecondMove = SessionPump.Write(server, "moved again"u8);
+		byte[] afterSecondMove = server.WriteRecord("moved again"u8);
 
 		// 9853-9-1: "peers SHOULD avoid using the same CID on multiple network paths, in particular when ... probing a new network path": the challenge to the new path carries a spare, while the old path keeps its connection ID meanwhile; 9147-9-9: "SHOULD use a new CID whenever sending on a new path", the one the new path already saw; the next move takes the next spare, and the client reads every record.
 		await Assert.That(oldPath).IsEqualTo(Convert.ToHexString(ClientId));
@@ -297,7 +297,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		server.Read(SessionPump.Drain(client).Single(), new byte[64], out _, out _);
 		bool responded = server.PathResponded && server.PathAnswerForNewPath;
 		bool moved = server.UseNewPeerConnectionId();
-		byte[] afterMove = SessionPump.Write(server, "moved"u8);
+		byte[] afterMove = server.WriteRecord("moved"u8);
 		// The spare now shows on the current path, which no new path may share, so another challenge takes the next spare, whatever path it names.
 		server.WriteNewPathChallenge(buffer, samePath: firstCheckEnded, out written);
 		string afterTheMove = ClientIdOf(buffer.AsSpan(0, written));
@@ -332,10 +332,10 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		// 0xA1..., 0xB1... twice, and 0xC1...; the duplicate counts once.
 		server.Core.SendPostHandshakeMessage(HandshakeType.NewConnectionId, [0x00, 0x14, 0x04, 0xA1, 0xA2, 0xA3, 0xA4, 0x04, 0xB1, 0xB2, 0xB3, 0xB4, 0x04, 0xB1, 0xB2, 0xB3, 0xB4, 0x04, 0xC1, 0xC2, 0xC3, 0xC4, usage]);
 		SessionPump.Receive(client, SessionPump.Drain(server));
-		List<string> written = [ServerIdOf(SessionPump.Write(client, "first"u8))];
+		List<string> written = [ServerIdOf(client.WriteRecord("first"u8))];
 		while (client.UseNewPeerConnectionId())
 		{
-			written.Add(ServerIdOf(SessionPump.Write(client, "next"u8)));
+			written.Add(ServerIdOf(client.WriteRecord("next"u8)));
 		}
 
 		// 9147-9-1: cid_immediate puts the first to use at once, and the others stay spare like those of cid_spare; 9147-9-3: in the order given, each once.
@@ -360,10 +360,10 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		server.Core.SendPostHandshakeMessage(HandshakeType.NewConnectionId, [0x00, 0x0A, 0x04, 0xC1, 0xC1, 0xC1, 0xC1, 0x04, 0xD1, 0xD1, 0xD1, 0xD1, 0x00]);
 		SessionPump.Receive(client, SessionPump.Drain(server));
 		List<(HandshakeType Type, byte[] Body)> requests = [.. fromClient.Where(static message => message.Type is HandshakeType.RequestConnectionId)];
-		List<string> written = [ServerIdOf(SessionPump.Write(client, "first"u8))];
+		List<string> written = [ServerIdOf(client.WriteRecord("first"u8))];
 		while (client.UseNewPeerConnectionId())
 		{
-			written.Add(ServerIdOf(SessionPump.Write(client, "next"u8)));
+			written.Add(ServerIdOf(client.WriteRecord("next"u8)));
 		}
 
 		// 9147-9-1: "one of the new CIDs MUST be used immediately for all future records", so the spares that the server gave before go with the connection ID that the client wrote: a new path takes the other new one, and none of those before.
@@ -395,7 +395,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 			: [0x00, 0x0A, 0x04, 0xA1, 0xA1, 0xA1, 0xA1, 0x04, 0xB1, 0xB1, 0xB1, 0xB1, 0x00];
 		client.Core.SendPostHandshakeMessage(HandshakeType.NewConnectionId, immediate);
 		SessionPump.Receive(server, SessionPump.Drain(client));
-		string oldPath = ClientIdOf(SessionPump.Write(server, "old path"u8));
+		string oldPath = ClientIdOf(server.WriteRecord("old path"u8));
 		// Another challenge to the same path, and the answer to the first one.
 		server.WriteNewPathChallenge(buffer, samePath: true, out written);
 		string repeated = ClientIdOf(buffer.AsSpan(0, written));
@@ -403,7 +403,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 		server.Read(SessionPump.Drain(client).Single(), new byte[64], out _, out _);
 		bool responded = server.PathResponded && server.PathAnswerForNewPath;
 		bool moved = server.UseNewPeerConnectionId();
-		string afterMove = ClientIdOf(SessionPump.Write(server, "moved"u8));
+		string afterMove = ClientIdOf(server.WriteRecord("moved"u8));
 
 		// 9147-9-1: every record after the cid_immediate carries one of its CIDs, on the new path too, whose challenges carried an earlier spare that the path would have kept (9853-9-1).
 		// Another challenge to that path takes a new spare, and the move takes that one, even the last spare, rather than the first challenge's spare, another spare, or the old path's CID.
@@ -476,7 +476,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 			time.BeforeNextReading = () => within = ProtocolTransports.Capture(() => switchedWithin = client.UseNewPeerConnectionId());
 
 			bool switched = client.UseNewPeerConnectionId();
-			byte[] record = SessionPump.Write(client, "ping"u8);
+			byte[] record = client.WriteRecord("ping"u8);
 
 			// Rejecting the nested switch leaves the outer operation with its selected spare.
 			await Assert.That(spares).IsEqualTo(2);
@@ -527,7 +527,7 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 			time.BeforeNextReading = () => within = ProtocolTransports.Capture(() => switchedWithin = client.UseNewPeerConnectionId());
 
 			TlsEngineStatus status = client.WriteNewPathChallenge(challenge, out int written);
-			byte[] record = SessionPump.Write(client, "ping"u8);
+			byte[] record = client.WriteRecord("ping"u8);
 
 			// Rejecting the nested switch keeps the challenge's spare CID separate from the current path's CID.
 			await Assert.That(within).IsTypeOf<InvalidOperationException>();
@@ -728,11 +728,6 @@ public class Rfc9147ConnectionIdUpdateTests : DtlsTestBase
 			Time.Advance(session.Core.AckTimeout ?? throw new InvalidOperationException("No ACK is scheduled."));
 			session.HandleTimeout();
 			return SessionPump.Drain(session);
-		}
-
-		public void Deliver(DtlsEngine session, List<byte[]> datagrams)
-		{
-			SessionPump.Receive(session, datagrams);
 		}
 
 		public void Dispose()

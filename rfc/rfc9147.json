@@ -1626,7 +1626,7 @@
 			"applies": "server",
 			"note": [
 				"The server keeps its handshake read key for 2 × MSL after the handshake, so it can acknowledge a repeated final flight of the client.",
-				"After close_notify the endpoint sends no more ACKs (`DtlsEngine.Shutdown`)."
+				"After close_notify the endpoint sends no more ACKs (`TlsEngineBase.Shutdown`)."
 			]
 		},
 		{

@@ -300,7 +300,7 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 		}
 
 		int padding = 0;
-		if (_padRecord && (nextRecordRoom is not { } room || _records >= maxRecords || mtu - _used - epochs.GetPaddedRecordLength(_recordEpoch, _recordLength, 0) < room))
+		if (_padRecord && (nextRecordRoom is not { } room || _records >= maxRecords || mtu - _used - epochs[_recordEpoch].GetRecordLength13(_recordLength) < room))
 		{
 			padding = _recordCapacity - _recordLength;
 		}

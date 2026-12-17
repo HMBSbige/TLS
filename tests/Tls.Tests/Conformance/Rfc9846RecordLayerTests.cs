@@ -253,10 +253,10 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		ProtocolPeers peers = connection.Peers;
 		peers.Handshake();
 		List<byte[]> sent = [.. peers.ClientSent];
-		sent.Add(peers.Write(peers.Client, "epoch 3"u8));
+		sent.Add(peers.Client.WriteRecord("epoch 3"u8));
 		peers.Client.Core.UpdateKeys();
 		sent.AddRange(peers.Drain(peers.Client));
-		sent.Add(peers.Write(peers.Client, "epoch 4"u8));
+		sent.Add(peers.Client.WriteRecord("epoch 4"u8));
 		List<TlsRecord> records = [.. ConformanceHandshake.TlsRecords(sent).Where(static record => record.Type is ContentType.ApplicationData)];
 		TlsTrafficKeys handshake = connection.ClientHandshakeKeys;
 		TlsTrafficKeys application = connection.ClientApplicationKeys;
@@ -370,7 +370,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 	public async Task ZeroLengthApplicationData_IsSentAndDelivered(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = Connect(protocol);
-		byte[] record = peers.Write(peers.Client, []);
+		byte[] record = peers.Client.WriteRecord([]);
 		(TlsEngineStatus read, byte[] delivered) = peers.Receive(peers.Server, record);
 
 		// 9846-5.1-13 (5246-6.2.1-4 for 1.2): "Zero-length fragments of Application Data [...] MAY be sent", and the receiver takes them: a record of application data with no content, which the read delivers as such, and the connection goes on.
@@ -437,8 +437,8 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 		serverOptions.KeyExchangeGroups = protocol.Versions is DtlsProtocols.Dtls13 ? [TlsKeyExchangeGroup.Secp256r1] : null;
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
 		peers.Handshake();
-		List<byte[]> fromClient = [.. peers.ClientSent, peers.Write(peers.Client, "data"u8)];
-		List<byte[]> fromServer = [.. peers.ServerSent, peers.Write(peers.Server, "data"u8)];
+		List<byte[]> fromClient = [.. peers.ClientSent, peers.Client.WriteRecord("data"u8)];
+		List<byte[]> fromServer = [.. peers.ServerSent, peers.Server.WriteRecord("data"u8)];
 		fromClient.Add(peers.Client.Shutdown());
 		fromServer.Add(peers.Server.Shutdown());
 		List<TlsRecord> initial = ConformanceHandshake.TlsRecords([fromClient[0]]);
@@ -466,7 +466,7 @@ public class Rfc9846RecordLayerTests : DtlsTestBase
 	public async Task LegacyRecordVersionOfProtectedRecords_IsAuthenticated(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = Connect(protocol);
-		byte[] record = peers.Write(peers.Client, "ping"u8);
+		byte[] record = peers.Client.WriteRecord("ping"u8);
 		// The version is the second and third bytes of the header of a TLS record and of a DTLS 1.2 one alike: 0x0302 in place of 0x0303, and 0xFEFC in place of 0xFEFD.
 		byte[] altered = [.. record];
 		altered[2] ^= 1;

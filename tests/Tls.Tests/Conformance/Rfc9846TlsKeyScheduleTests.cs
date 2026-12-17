@@ -20,7 +20,7 @@ public class Rfc9846TlsKeyScheduleTests : DtlsTestBase
 		using TlsPskOnlyConnection connection = new();
 		ProtocolPeers peers = connection.Peers;
 		peers.Handshake();
-		byte[] applicationData = peers.Write(peers.Server, "data"u8);
+		byte[] applicationData = peers.Server.WriteRecord("data"u8);
 		byte[] exported = new byte[32];
 		peers.Client.ExportKeyingMaterial(Encoding.ASCII.GetBytes(label), "context"u8, exported);
 		WireMessage clientHello = PlaintextMessages(protocol, peers.ClientSent).First(static message => message.Type is HandshakeType.ClientHello);

@@ -21,6 +21,26 @@ public class LocalKeyFailureTests : DtlsTestBase
 	}
 
 	[Test]
+	public async Task RawPublicKey_AdvertisesTheKeyCheckedBeforeTheSigningProbe()
+	{
+		using FailingKey key = new(TestCredentials.PrivateKey(Cert));
+		using ISignatureKey replacement = TestCredentials.PrivateKey(_clientCertificate);
+		// The device starts advertising a new public key while the signing handle still uses the original one.
+		key.WithinEachCall = () => key.PublicKeySource = replacement;
+		byte[] expected = Cert.PublicKey.ExportSubjectPublicKeyInfo();
+		using DtlsEngine client = ClientEngine(new DtlsClientOptions
+		{
+			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+			RawPublicKeyValidationCallback = (received, _) => received.Encoded.Span.SequenceEqual(expected)
+		});
+		using DtlsEngine server = ServerEngine(new DtlsServerOptions { ServerRawPublicKeys = [key] });
+
+		new SessionPump(client, server).Handshake();
+
+		await Assert.That(server.LocalRawPublicKey is { } local && local.Encoded.Span.SequenceEqual(expected)).IsTrue();
+	}
+
+	[Test]
 	[Covers("9846-6.2-2")]
 	[MatrixDataSource]
 	public async Task KeyDisposedBeforeItSigns_FailsTheSessionWithInternalError([Matrix(DtlsProtocols.Dtls12, DtlsProtocols.Dtls13)] DtlsProtocols protocol, [Matrix(false, true)] bool clientKey)
@@ -201,9 +221,11 @@ public class LocalKeyFailureTests : DtlsTestBase
 
 		public Action? WithinEachCall { get; set; }
 
+		public ISignatureKey? PublicKeySource { get; set; }
+
 		public bool HasPrivateKey => key.HasPrivateKey;
 
-		public int SubjectPublicKeyInfoLength => key.SubjectPublicKeyInfoLength;
+		public int SubjectPublicKeyInfoLength => (PublicKeySource ?? key).SubjectPublicKeyInfoLength;
 
 		public int Pkcs8PrivateKeyLength => key.Pkcs8PrivateKeyLength;
 
@@ -232,7 +254,7 @@ public class LocalKeyFailureTests : DtlsTestBase
 
 		public int ExportSubjectPublicKeyInfo(Span<byte> destination)
 		{
-			return key.ExportSubjectPublicKeyInfo(destination);
+			return (PublicKeySource ?? key).ExportSubjectPublicKeyInfo(destination);
 		}
 
 		public int ExportPkcs8PrivateKey(Span<byte> destination)

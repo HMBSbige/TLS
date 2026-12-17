@@ -96,7 +96,7 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 
 		pump.Handshake();
 		int largest = client.MaxApplicationDataSize;
-		byte[] datagram = SessionPump.Write(client, new byte[largest]);
+		byte[] datagram = client.WriteRecord(new byte[largest]);
 
 		// 8449-4-1: "an endpoint MUST NOT generate a protected record with plaintext that is larger than the RecordSizeLimit value it receives from its peer"; in DTLS 1.3 the limit covers the content type (RFC 8449, Section 4), so the content gets one byte less.
 		// The client's Certificate, CertificateVerify and Finished are protected in DTLS 1.3 and go in fragments; its DTLS 1.2 Finished is protected too.
@@ -243,7 +243,7 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Client.RemoteRecordSizeLimit).IsNull();
 		await Assert.That(ServerProtectedPlaintextLengths(peers)[0]).IsGreaterThan(64);
-		await Assert.That(peers.Read(peers.Client, peers.Write(peers.Server, new byte[500])).Length).IsEqualTo(500);
+		await Assert.That(peers.Read(peers.Client, peers.Server.WriteRecord(new byte[500])).Length).IsEqualTo(500);
 	}
 
 	[Test]
@@ -343,7 +343,7 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 		await Assert.That(server.RemoteRecordSizeLimit).IsNull();
 		await Assert.That(server.MaxApplicationDataSize).IsGreaterThan(500);
 		await Assert.That(client.MaxApplicationDataSize).IsGreaterThan(500);
-		await Assert.That(SessionPump.Read(client, SessionPump.Write(server, message)).Length).IsEqualTo(500);
+		await Assert.That(SessionPump.Read(client, server.WriteRecord(message)).Length).IsEqualTo(500);
 	}
 
 	[Test]
@@ -390,7 +390,7 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 
 		// RFC 8449, Section 4: "Records are subject to the limits that were set in the handshake that produces the keys": the epochs after a KeyUpdate come from the same handshake.
 		await Assert.That(client.MaxApplicationDataSize).IsEqualTo(99);
-		await Assert.That(SessionPump.Read(server, SessionPump.Write(client, new byte[99])).Length).IsEqualTo(99);
+		await Assert.That(SessionPump.Read(server, client.WriteRecord(new byte[99])).Length).IsEqualTo(99);
 	}
 
 	[Test]

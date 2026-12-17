@@ -105,7 +105,7 @@ internal sealed partial class EngineCore
 		private void ContinueClientHello12(ClientHello hello, bool secureRenegotiation)
 		{
 			bool certificateSuiteOffered = Settings.CipherSuites.Any(candidate => candidate is { Protocol: Versions.V12, UsesCertificate: true } && hello.CipherSuites.Contains((ushort)candidate.Id));
-			TlsCertificateType[] types = OfferedServerCertificateTypes(hello, out bool typeAnswered);
+			ReadOnlySpan<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool typeAnswered);
 			ServerCredentialChoice? choice = null;
 			AlertException? failure = null;
 			if (certificateSuiteOffered && !Settings.RoutesByServerName)
@@ -128,37 +128,23 @@ internal sealed partial class EngineCore
 
 			_context.NegotiatedSuite = suite ?? throw AlertException.HandshakeFailure("No common cipher suite.");
 			_session._protocol = Versions.V12;
-			bool psk = suite.UsesPsk;
 			bool ecdhe = suite.KeyExchange is not KeyExchangeKind.Psk;
 			TlsKeyExchangeGroup group = ecdhe ? SelectGroup12(hello) ?? throw new InvalidOperationException() : default;
-			SignatureScheme? scheme = null;
-			CertificateKey? key = null;
-			if (!psk)
-			{
-				ServerCredentialChoice used = choice ?? throw new InvalidOperationException();
-				key = UseServerCredential(used, typeAnswered);
-				ReadAttachments(hello);
-				scheme = used.Scheme;
-				_clientCertificateExpected = Settings.ClientCertificateRequested;
-				if (_clientCertificateExpected)
-				{
-					SelectClientCertificateType(hello);
-				}
-			}
+			SigningCredential? signing = suite.UsesPsk ? null : UseServerCredential(hello, choice ?? throw new InvalidOperationException(), typeAnswered);
 
 			_context.ServerRandom = NewServerRandom12();
 			// An external PSK session resumes too, saving a round trip and the key exchange (RFC 4279, Section 2; RFC 7925, Section 7).
 			_ticketPromised = _ticketRequested && Settings.AllowsResumption;
 			// RFC 5077, Section 3.4: a session that gets a ticket gets no session ID.
-			_sessionId = !_ticketPromised && (_session.Sessions is not null || _session.SessionStore is not null) && Settings.AllowsResumption ? RandomNumberGenerator.GetBytes(SessionCache.SessionIdLength) : [];
+			_sessionId = !_ticketPromised && (_session.RoutingSettings.Sessions is not null || _session.SessionStore is not null) && Settings.AllowsResumption ? RandomNumberGenerator.GetBytes(SessionCache.SessionIdLength) : [];
 			// Only the client's Finished implicitly acknowledges this flight and stops its retransmission timer (RFC 6347, Section 4.2.4).
 			//= 6347-4.2.4-C1
 			OutgoingFlight flight = new(FlightCategory.Handshake) { AnsweredBy = HandshakeType.Finished };
 			_session.AddMessage(flight, HandshakeType.ServerHello, new ServerHello { LegacyVersion = ProtocolVersion.Version12(Settings.IsStream), Random = _context.ServerRandom, SessionId = _sessionId, CipherSuite = (ushort)suite.Id, Extensions = ServerHelloExtensions12(hello, secureRenegotiation) }.Encode(), 0);
-			if (key is not null)
+			if (signing is { Credential: var credential })
 			{
-				_session.AddMessage(flight, HandshakeType.Certificate, EncodeServerCertificate12(), 0);
-				_context.LocalCertificateSent = true;
+				_session.AddMessage(flight, HandshakeType.Certificate, credential.Encode12(), 0);
+				_context.SentCredential = credential;
 				//= 6066-1.1-1 6066-8-8 6066-8-C1
 				if (_ocspResponse is { } ocspResponse)
 				{
@@ -175,7 +161,7 @@ internal sealed partial class EngineCore
 				_context.KeyExchangeGroup = group;
 				byte[] parameters = KeyExchangeMessages.EncodeServerParameters((ushort)group, share.PublicKey);
 				byte[] serverKeyExchange;
-				if (key is not null && scheme is { } signatureScheme)
+				if (signing is ({ Key: var key }, var signatureScheme))
 				{
 					// A key that fails to sign with RSASSA-PSS falls back to an rsa_pkcs1_* scheme the client lists, as a key without PSS support would.
 					SignatureScheme? fallback = SignatureSchemes.SelectRsaPkcs1(OfferedSignatureSchemes(hello), key, Versions.V12);
@@ -194,7 +180,7 @@ internal sealed partial class EngineCore
 				_session.AddMessage(flight, HandshakeType.ServerKeyExchange, KeyExchangeMessages.EncodePskIdentity(Settings.PskIdentityHint), 0);
 			}
 
-			if (_clientCertificateExpected)
+			if (signing is not null && Settings.ClientCertificateRequested)
 			{
 				// The legacy code points are for 1.3 (RFC 9963, Section 3); 1.2 signs with rsa_pkcs1_* itself.
 				_requestedSignatureSchemes = SignatureSchemes.Codes12;
@@ -270,23 +256,25 @@ internal sealed partial class EngineCore
 		//= 5246-7.4.2-15
 		private ServerCredentialChoice? SelectServerCredential12(ClientHello hello, TlsCertificateType type, out AlertException? failure)
 		{
-			foreach (RankedCredential credential in RankServerCredentials(hello, type, dtls13: false))
+			List<RankedCredential> credentials = RankServerCredentials(hello, type, dtls13: false);
+			_ = credentials.RemoveAll(static candidate => !candidate.IssuerAllowed);
+			foreach (RankedCredential candidate in credentials)
 			{
-				if (MatchesRequestedIssuers(credential.Credential) && FirstCertificateSuite12(hello, credential.Credential) is { } suite)
+				if (FirstCertificateSuite12(hello, candidate) is { } choice)
 				{
 					// Credentials that name the server rank first, so an unnamed one comes up only when no named one has a suite.
-					if (!credential.Named && !Settings.AllowUnrecognizedServerName)
+					if (!candidate.Named && !Settings.AllowUnrecognizedServerName)
 					{
 						failure = UnrecognizedServerName();
 						return null;
 					}
 
 					failure = null;
-					return new ServerCredentialChoice(type, credential, SignatureSchemes.Select(OfferedSignatureSchemes(hello), credential.Credential.Key, Versions.V12) ?? throw new InvalidOperationException(), suite);
+					return choice;
 				}
 			}
 
-			failure = AlertException.HandshakeFailure(type is TlsCertificateType.X509 ? NoCertificateSuite12(hello) : "No common cipher suite.");
+			failure = AlertException.HandshakeFailure(type is TlsCertificateType.X509 ? NoCertificateSuite12(hello, credentials) : "No common cipher suite.");
 			return null;
 		}
 
@@ -301,7 +289,8 @@ internal sealed partial class EngineCore
 					return candidate;
 				}
 
-				if (candidate is { Protocol: Versions.V12, UsesCertificate: false } && hello.CipherSuites.Contains((ushort)candidate.Id) && CanNegotiate12(candidate, hello, null))
+				if (candidate is { Protocol: Versions.V12, UsesCertificate: false } && hello.CipherSuites.Contains((ushort)candidate.Id)
+					&& (candidate.KeyExchange is KeyExchangeKind.Psk || SelectGroup12(hello) is not null) && Settings.HasPsk)
 				{
 					return candidate;
 				}
@@ -311,61 +300,52 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>Why no certificate suite goes to a client that offered one, for the alert message.</summary>
-		private string NoCertificateSuite12(ClientHello hello)
+		private static string NoCertificateSuite12(ClientHello hello, List<RankedCredential> allowed)
 		{
-			LocalIdentity[] allowed = Array.FindAll(Settings.Identities, identity => identity.MatchesRequestedIssuers(ClientCertificateAuthorities));
-			if (allowed.Length is 0)
+			if (allowed.Count is 0)
 			{
 				return NoMatchingIssuer;
 			}
 
-			if (Array.TrueForAll(allowed, identity => !ListsCurveOf(hello, identity.Key)))
+			if (allowed.TrueForAll(candidate => !ListsCurveOf(hello, candidate.Credential.Key)))
 			{
 				return "The client lists the curve of none of the certificates (RFC 8422, Section 5.3).";
 			}
 
 			List<ushort> schemes = OfferedCertificateSignatureSchemes(hello);
-			return Array.TrueForAll(allowed, identity => !identity.IsChainSignedWith(schemes, Versions.V12))
+			return allowed.TrueForAll(candidate => candidate.Credential is LocalIdentity identity && !identity.IsChainSignedWith(schemes, Versions.V12))
 				? "Every certificate chain has a certificate signed with an algorithm that the client does not list (RFC 5246, Section 7.4.2)."
 				: "No common cipher suite.";
 		}
 
-		private CipherSuiteInfo? FirstCertificateSuite12(ClientHello hello, ServerCredential credential)
+		/// <summary>The first common suite that the credential can authenticate, with the signature scheme to use.</summary>
+		//= 5246-7.4.1.4.1-4 5246-7.4.2-2 5246-7.4.2-8 5246-7.4.2-12 5246-7.4.2-13 5246-7.4.2-15 5246-7.4.3-3 8422-2.1-1 8422-4-3 8422-5.1-4
+		//= 8422-5.1-5 8422-5.1-6 8422-5.3-2 8422-5.3-3 8422-5.3-4 9325-4.2.1-2 9846-4.3.3-4 9846-4.3.3-18
+		private ServerCredentialChoice? FirstCertificateSuite12(ClientHello hello, RankedCredential candidate)
 		{
-			foreach (CipherSuiteInfo candidate in Settings.CipherSuites)
+			CertificateKey key = candidate.Credential.Key;
+			foreach (CipherSuiteInfo suite in Settings.CipherSuites)
 			{
-				if (candidate is { Protocol: Versions.V12, UsesCertificate: true } && hello.CipherSuites.Contains((ushort)candidate.Id) && CanNegotiate12(candidate, hello, credential))
+				if (suite is not { Protocol: Versions.V12, UsesCertificate: true } || !hello.CipherSuites.Contains((ushort)suite.Id)
+					|| SelectGroup12(hello) is null || !key.Authenticates(suite.KeyExchange))
 				{
-					return candidate;
+					continue;
 				}
+
+				// The curve, signature scheme and chain depend on the credential, not on the cipher suite.
+				if (!ListsCurveOf(hello, key))
+				{
+					return null;
+				}
+
+				List<ushort> offered = OfferedSignatureSchemes(hello);
+				return SignatureSchemes.Select(offered, key, Versions.V12) is { } scheme
+					&& (candidate.Credential is not LocalIdentity identity || identity.IsChainSignedWith(OfferedCertificateSignatureSchemes(hello, offered), Versions.V12))
+					? candidate.Choose(scheme, suite)
+					: null;
 			}
 
 			return null;
-		}
-
-		/// <summary>
-		/// Whether the handshake can complete with <paramref name="suite" />, given what the client supports (RFC 8422, Sections 5.1 and 5.3; RFC 5246, Section 7.4.2).
-		/// <paramref name="credential" /> is the credential that would authenticate a certificate suite, or null when none would.
-		/// </summary>
-		//= 5246-7.4.1.4.1-4 5246-7.4.2-2 5246-7.4.2-8 5246-7.4.2-12 5246-7.4.2-13 5246-7.4.2-15 5246-7.4.3-3 8422-2.1-1 8422-4-3 8422-5.1-4
-		//= 8422-5.1-5 8422-5.1-6 8422-5.3-2 8422-5.3-3 8422-5.3-4 9325-4.2.1-2 9846-4.3.3-4 9846-4.3.3-18
-		private bool CanNegotiate12(CipherSuiteInfo suite, ClientHello hello, ServerCredential? credential)
-		{
-			if (suite.KeyExchange is not KeyExchangeKind.Psk && SelectGroup12(hello) is null)
-			{
-				return false;
-			}
-
-			if (!suite.UsesCertificate)
-			{
-				return Settings.HasPsk;
-			}
-
-			// A raw public key has no chain whose signatures the client must take.
-			return credential is { } candidate && candidate.Key.Authenticates(suite.KeyExchange)
-				&& ListsCurveOf(hello, candidate.Key)
-				&& SignatureSchemes.Select(OfferedSignatureSchemes(hello), candidate.Key, Versions.V12) is not null
-				&& candidate.Identity?.IsChainSignedWith(OfferedCertificateSignatureSchemes(hello), Versions.V12) is not false;
 		}
 
 		/// <summary>The first ECDHE group in the server's list that the client supports; a client without supported_groups is assumed to support secp256r1.</summary>
@@ -398,13 +378,8 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate:
-					HandshakeContext.PeerCredential? credential = ReadClientCertificate12(message.Body);
+					_context.TakePeerCredential(ReadClientCertificate12(message.Body));
 					_clientCertificateReceived = true;
-					if (credential is { } sent)
-					{
-						_context.TakePeerCredential(sent);
-					}
-
 					break;
 				case HandshakeType.ClientKeyExchange when _context.Suite.KeyExchange is KeyExchangeKind.Psk:
 					_context.PskIdentity = KeyExchangeMessages.ParsePskIdentity(message.Body);
@@ -445,7 +420,7 @@ internal sealed partial class EngineCore
 						_session.AddMessage(flight, HandshakeType.NewSessionTicket, _session._tickets.NewSessionTicket12(), 0);
 					}
 
-					flight.AddChangeCipherSpec(0);
+					flight.AddChangeCipherSpec();
 					_session.AddMessage(flight, HandshakeType.Finished, _context.VerifyData12(client: false), 1);
 					_session.SendFlight(flight);
 					// The session resumes once its handshake has completed (RFC 5246, Section 7.4.1.2).
@@ -525,10 +500,10 @@ internal sealed partial class EngineCore
 			}
 			else if (sessionId.Length is not 0)
 			{
-				found = _session.Sessions?.Find(sessionId, _session.TimeProvider.GetUtcNow());
+				found = _session.RoutingSettings.Sessions?.Find(sessionId, _session.TimeProvider.GetUtcNow());
 			}
 
-			return found is null ? null : FittingOrErased(found, Versions.V12);
+			return found is null ? null : FittingOrErased(found);
 		}
 
 		/// <summary>
@@ -539,7 +514,7 @@ internal sealed partial class EngineCore
 		private bool TryResume12(ClientHello hello, bool secureRenegotiation)
 		{
 			byte[]? offered = hello.FindExtension(ExtensionType.SessionTicket);
-			_ticketRequested = _session.Tickets is not null && offered is not null;
+			_ticketRequested = _session.RoutingSettings.Tickets is not null && offered is not null;
 			// RFC 5077, Section 3.4: a client with a ticket resumes by it alone, whatever its session ID.
 			// It recognizes the abbreviated handshake by the NewSessionTicket and Finished in place of a Certificate, so the echoed session ID may be empty.
 			bool byTicket = offered is { Length: > 0 };
@@ -603,7 +578,7 @@ internal sealed partial class EngineCore
 			}
 
 			_session.InstallKeys(_context.CreateKeys12());
-			flight.AddChangeCipherSpec(0);
+			flight.AddChangeCipherSpec();
 			_session.AddMessage(flight, HandshakeType.Finished, _context.VerifyData12(client: false), 1);
 			_session.SendFlight(flight);
 			_state = ServerState.Wait12ClientFinished;
