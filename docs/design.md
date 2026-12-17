@@ -46,7 +46,7 @@ draft-ietf-tls-rfc9147bis adopts the errata of RFC 9147, and the library follows
 
 **Selection**: DTLS-OK = Y and AEAD only. Everything with Recommended = Y in the IANA registries, plus standards with Recommended = N that use modern algorithms. Nothing with Recommended = D. The exception is ShangMi, which is TLS-only and opt-in.
 
-**On hold** until their RFCs: the pure ML-KEM groups and the ML-DSA signatures.
+**Before RFC publication**: require IESG approval, entry into the RFC Editor queue and assigned IANA code points. Recheck against the final RFC.
 
 **Left out**: DTLS 1.0, CBC and other non-AEAD suites, integrity-only suites, ARIA, Camellia, brainpool, ffdhe, binary and explicit curves, secp256k1, GOST.
 
@@ -69,4 +69,4 @@ draft-ietf-tls-rfc9147bis adopts the errata of RFC 9147, and the library follows
 - **OCSP beyond the server's leaf**: responses for intermediates (RFC 9325 calls them impractical), status_request_v2, OCSP for client certificates, and the TLS feature extension of RFC 7633 (must-staple), so a certificate that demands a response passes without one wherever the validator takes an unknown status.
 - **Omitting record_size_limit from the ClientHello**: RFC 8449 asks endpoints to send it. It waits for a server that fails on it.
 - **DTLS over reliable transports (RFC 6083)**: records of a newer epoch that arrive early are dropped, not buffered.
-- **ECH**: the client-facing server of split mode; post-quantum HPKE KEMs until their RFCs; per-connection config lists; the optional check that the outer server_name equals public_name.
+- **ECH**: the client-facing server of split mode; post-quantum HPKE KEMs until they meet the [algorithm criteria](#algorithms); per-connection config lists; the optional check that the outer server_name equals public_name.
