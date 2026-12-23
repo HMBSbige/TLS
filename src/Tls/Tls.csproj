@@ -12,6 +12,7 @@
     <PackageProjectUrl>https://github.com/HMBSbige/TLS</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HMBSbige/TLS</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -34,6 +35,7 @@
 
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="" />
+    <None Include="../../assets/icon.png" Pack="true" PackagePath="" />
   </ItemGroup>
 
   <ItemGroup>
