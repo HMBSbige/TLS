@@ -1,10 +1,15 @@
 using System.Security.Cryptography;
+using Tls.Protocol;
 
 namespace Tls.Engine;
 
 /// <summary>The validated copy of a <see cref="TlsClientHelloLayout" /> that a client context keeps.</summary>
 internal sealed class ClientHelloLayout
 {
+	/// <summary>The longest PaddedLength whose ClientHello one record of 2^14 bytes holds whole (RFC 6347, Section 4.1).</summary>
+	/// <remarks>The smallest padding is a bare extension header, which takes a ClientHello one byte short of PaddedLength three bytes past it (RFC 7685, Section 4).</remarks>
+	private const int MaxPaddedLengthInOneRecord = DtlsEngine.MaxPlaintextRecordSize - (Extension.HeaderSize - 1);
+
 	/// <summary>Random ordering excludes padding so it keeps its default position.</summary>
 	private static readonly ushort[] Permutable = [.. Enum.GetValues<TlsClientHelloExtension>().Where(static extension => extension is not TlsClientHelloExtension.Padding).Select(static extension => (ushort)extension)];
 
@@ -28,7 +33,7 @@ internal sealed class ClientHelloLayout
 	public TlsGreaseFields GreaseFields { get; }
 
 	/// <summary>
-	/// The largest padded ClientHello: 65,535 bytes in TLS (RFC 9846, Section 4.2.2); in DTLS 2^14, one whole record (RFC 6347, Section 4.1), minus 255 when DTLS 1.2 is enabled.
+	/// The longest PaddedLength: 65,535 bytes in TLS (RFC 9846, Section 4.2.2); in DTLS <see cref="MaxPaddedLengthInOneRecord" />, minus 255 when DTLS 1.2 is enabled.
 	/// </summary>
 	/// <remarks>
 	/// A server takes a ClientHello before its cookie only if it fits one record whole, even when it arrives in fragments (<see cref="DtlsClientHelloAssembler.MaxMessageSize" />).
@@ -37,8 +42,7 @@ internal sealed class ClientHelloLayout
 	/// </remarks>
 	public static int MaxPaddedLength(bool stream, Versions protocols)
 	{
-		const int longestHelloVerifyRequestCookie = byte.MaxValue;
-		return stream ? ushort.MaxValue : protocols.HasFlag(Versions.V12) ? DtlsEngine.MaxPlaintextRecordSize - longestHelloVerifyRequestCookie : DtlsEngine.MaxPlaintextRecordSize;
+		return stream ? ushort.MaxValue : protocols.HasFlag(Versions.V12) ? MaxPaddedLengthInOneRecord - HelloVerifyRequest.MaxCookieLength : MaxPaddedLengthInOneRecord;
 	}
 
 	/// <summary>
@@ -65,8 +69,8 @@ internal sealed class ClientHelloLayout
 			string reason = maxPaddedLength switch
 			{
 				ushort.MaxValue => "A ClientHello is padded to 1 to 65535 bytes.",
-				DtlsEngine.MaxPlaintextRecordSize => $"A DTLS ClientHello is padded to 1 to {maxPaddedLength} bytes, as much as one record holds whole, which is all that a server takes before its cookie.",
-				_ => $"A DTLS ClientHello is padded to 1 to {maxPaddedLength} bytes when DTLS 1.2 is enabled: the ClientHello that answers a HelloVerifyRequest adds a cookie of up to 255 bytes, and one record must still hold it whole, which is all that a server takes before its cookie."
+				MaxPaddedLengthInOneRecord => $"A DTLS ClientHello is padded to 1 to {maxPaddedLength} bytes: the padding may overshoot by up to 3 bytes, and one record must still hold the ClientHello whole, which is all that a server takes before its cookie.",
+				_ => $"A DTLS ClientHello is padded to 1 to {maxPaddedLength} bytes when DTLS 1.2 is enabled: the padding may overshoot by up to 3 bytes, the ClientHello that answers a HelloVerifyRequest adds a cookie of up to 255 bytes, and one record must still hold it whole, which is all that a server takes before its cookie."
 			};
 			throw new ArgumentOutOfRangeException(nameof(TlsClientHelloLayout.PaddedLength), paddedLength, reason);
 		}

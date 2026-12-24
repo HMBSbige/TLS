@@ -20,7 +20,7 @@
 			"body": [
 				"The client pads only when its `TlsClientHelloLayout` asks. `PaddedLength` pads a shorter ClientHello to at least that many bytes.",
 				"The padding goes before pre_shared_key, so that the binders cover it. With ECH, the ClientHelloOuter is padded before it is sealed, and the ClientHelloInner as RFC 9849, Section 6.1.3 says.",
-				"`PaddedLength` goes up to 65,535 bytes in TLS, and in DTLS up to 16,384 bytes, or 16,129 when DTLS 1.2 is enabled, to leave room for a cookie. A longer value is refused (`ClientHelloPaddingTests.PaddedLengthOutOfRange_IsRefused`)."
+				"`PaddedLength` goes up to 65,535 bytes in TLS, and in DTLS up to 16,381 bytes, or 16,126 when DTLS 1.2 is enabled, to leave room in one record for the 3 bytes that padding may overshoot by and for a cookie (`DtlsClientHelloAssemblerTests.ClientHelloShortOfTheLongestPadding_StillReturnsTheCookieInOneRecord`). A longer value is refused (`ClientHelloPaddingTests.PaddedLengthOutOfRange_IsRefused`)."
 			]
 		}
 	],

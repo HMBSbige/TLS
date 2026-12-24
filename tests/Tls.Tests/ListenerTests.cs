@@ -533,8 +533,8 @@ public class ListenerTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-5.5-3")]
-	[Arguments(DtlsProtocols.Dtls12, 16129)]
-	[Arguments(DtlsProtocols.Dtls13, 16384)]
+	[Arguments(DtlsProtocols.Dtls12, 16126)]
+	[Arguments(DtlsProtocols.Dtls13, 16381)]
 	public async Task ClientPaddedToTheLongestLength_ConnectsThroughTheListener(DtlsProtocols protocol, int paddedLength, CancellationToken cancellationToken)
 	{
 		using DtlsConfiguration serverContext = ServerContext();
@@ -549,6 +549,30 @@ public class ListenerTests : DtlsTestBase
 		await using DtlsTransport server = await listener.AcceptAsync(timeout.Token);
 
 		await AssertRoundTripAsync(client, server, timeout.Token);
+	}
+
+	[Test]
+	[Covers("9846-4.7.1-2")]
+	public async Task ClientWithALongCertificate_ConnectsAgain(CancellationToken cancellationToken)
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateLong(8000);
+		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptionsTrusting(clientCertificate, required: true));
+		await using DtlsListener listener = DtlsListener.Listen(AnyPort, serverContext);
+		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(ClientOptionsWithCertificate(clientCertificate, DtlsProtocols.Dtls13));
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		List<int> tickets = [];
+
+		for (int connection = 0; connection < 2; ++connection)
+		{
+			await using DtlsTransport client = await DtlsTransport.ConnectAsync(listener.LocalEndPoint, clientContext, cancellationToken: timeout.Token);
+			await using DtlsTransport server = await listener.AcceptAsync(timeout.Token);
+			await AssertRoundTripAsync(client, server, timeout.Token);
+			tickets.Add(ProtocolPeers.CachedTickets(clientContext));
+		}
+
+		// The ticket of the first connection holds the client's certificate, and with the GREASE ECH that is as long as a ClientHelloInner offering it (RFC 9849, Section 6.2.1) it would take the second ClientHello past what the listener takes before its cookie.
+		// The client leaves it out and does a full handshake, rather than fail with the listener's illegal_parameter.
+		await Assert.That(tickets).DoesNotContain(0);
 	}
 
 	[Test]
@@ -1294,12 +1318,9 @@ public class ListenerTests : DtlsTestBase
 			// After releasing the transport, the listener retains the alert so it can answer a retransmitted flight (RFC 9147, Section 5.10 and RFC 6347, Section 4.2.7).
 			await Assert.That(await WaitForAsync(() => listener.LingeringCount is 1, cancellationToken)).IsTrue();
 			time.Advance(TimeSpan.FromMilliseconds(150));
-			foreach (byte[] datagram in offending)
-			{
-				await inner.SendAsync(datagram, cancellationToken);
-			}
+			byte[] answer = await RepeatUntilAnsweredAsync(inner, offending, cancellationToken);
 
-			await Assert.That(TransportLifecycleTests.IsPlaintextAlert(await TransportLifecycleTests.ReceiveAsync(inner, cancellationToken), TlsAlertDescription.NoApplicationProtocol)).IsTrue();
+			await Assert.That(TransportLifecycleTests.IsPlaintextAlert(answer, TlsAlertDescription.NoApplicationProtocol)).IsTrue();
 			// The failed connection answered, rather than a new handshake that fails again, whose failure the server would log.
 			using CancellationTokenSource quiet = Within(TimeSpan.FromMilliseconds(500), cancellationToken);
 			await Assert.That(async () => await listener.AcceptAsync(quiet.Token)).Throws<OperationCanceledException>();
@@ -1471,16 +1492,13 @@ public class ListenerTests : DtlsTestBase
 				// RFC 6347, Section 4.2.7 recommends sending a new alert for a repeated offending record.
 				// The listener limits these alerts to one per 100 ms.
 				time.Advance(TimeSpan.FromMilliseconds(150));
-				foreach (byte[] datagram in clients[0].Offending)
-				{
-					await clients[0].Inner.SendAsync(datagram, cancellationToken);
-				}
-
-				byte[] answer = await TransportLifecycleTests.ReceiveAsync(clients[0].Inner, cancellationToken);
+				byte[] first = await RepeatUntilAnsweredAsync(clients[0].Inner, clients[0].Offending, cancellationToken);
+				byte[] second = await RepeatUntilAnsweredAsync(clients[1].Inner, clients[1].Offending, cancellationToken);
 				// At the deadline, three retransmission timeouts after the failure, the listener forgets them.
 				time.Advance(TimeSpan.FromMinutes(1));
 
-				await Assert.That(TransportLifecycleTests.IsPlaintextAlert(answer, TlsAlertDescription.NoApplicationProtocol)).IsTrue();
+				await Assert.That(TransportLifecycleTests.IsPlaintextAlert(first, TlsAlertDescription.NoApplicationProtocol)).IsTrue();
+				await Assert.That(TransportLifecycleTests.IsPlaintextAlert(second, TlsAlertDescription.NoApplicationProtocol)).IsTrue();
 				await Assert.That(listener.LingeringCount).IsEqualTo(0);
 				await Assert.That(listener.AddressCount).IsEqualTo(0);
 			}
@@ -2396,6 +2414,29 @@ public class ListenerTests : DtlsTestBase
 		foreach (byte[] datagram in SessionPump.Drain(client))
 		{
 			await path.SendAsync(datagram, cancellationToken);
+		}
+	}
+
+	/// <summary>Sends <paramref name="flight" /> until a datagram answers it, as a client does, and returns that datagram.</summary>
+	/// <remarks><see cref="DtlsListener.LingeringCount" /> counts a failed connection a moment before its path has the alert to answer with, and the listener drops what comes in that moment.</remarks>
+	private static async Task<byte[]> RepeatUntilAnsweredAsync(UdpDatagramTransport path, List<byte[]> flight, CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(20), cancellationToken);
+		while (true)
+		{
+			foreach (byte[] datagram in flight)
+			{
+				await path.SendAsync(datagram, timeout.Token);
+			}
+
+			try
+			{
+				return await TransportLifecycleTests.ReceiveAsync(path, timeout.Token);
+			}
+			catch (TimeoutException)
+			{
+				// The flight goes out again.
+			}
 		}
 	}
 

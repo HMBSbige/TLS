@@ -45,7 +45,7 @@ public sealed class TlsClientHelloLayout
 
 	/// <summary>
 	/// Pads the ClientHello handshake message, its header included, to at least this many bytes, with the padding extension of RFC 7685; null pads nothing.
-	/// From 1 to 65535 in TLS; in DTLS from 1 to 16,384, or to 16,129 for a client that enables DTLS 1.2.
+	/// From 1 to 65535 in TLS; in DTLS from 1 to 16,381, or to 16,126 for a client that enables DTLS 1.2.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -60,7 +60,7 @@ public sealed class TlsClientHelloLayout
 	/// </para>
 	/// <para>
 	/// The DTLS bound keeps the ClientHello whole in one record of 2^14 bytes (RFC 6347, Section 4.1), which a server that creates no engine before the cookie returns requires.
-	/// With DTLS 1.2 it also leaves room for a HelloVerifyRequest cookie of up to 255 bytes.
+	/// It leaves room for the three bytes that the padding may overshoot by, and with DTLS 1.2 for a HelloVerifyRequest cookie of up to 255 bytes.
 	/// </para>
 	/// <para>
 	/// A length of 512 avoids servers that fail on ClientHellos of 256 to 511 bytes (RFC 7685, Section 4).

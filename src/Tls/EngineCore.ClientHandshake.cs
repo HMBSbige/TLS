@@ -237,7 +237,7 @@ internal sealed partial class EngineCore
 			_clientHello = BuildFirstClientHello();
 			if (_clientHello is null && _ticket is not null)
 			{
-				// A ticket that does not fit in the ClientHello, the ClientHelloInner, or the sealed payload is not offered.
+				// A ticket that does not fit in the ClientHello, the ClientHelloInner or the sealed payload, or that leaves a DTLS cookie exchange no room, is not offered.
 				// The cache already gave it up.
 				ForgoTicket();
 				UseCompatibilityMode();
@@ -560,7 +560,7 @@ internal sealed partial class EngineCore
 			return 4 + ExtensionCodec.GetClientPreSharedKeySize(identities, binderLengths) <= ushort.MaxValue ? new Extension(ExtensionType.PreSharedKey, ExtensionCodec.WriteClientPreSharedKey(identities, binderLengths)) : null;
 		}
 
-		/// <summary>Appends pre_shared_key (RFC 9846, Section 4.3.11) and makes the ClientHello, or returns null when the extensions do not fit.</summary>
+		/// <summary>Appends pre_shared_key (RFC 9846, Section 4.3.11) and makes the ClientHello, or returns null when the extensions do not fit or a ticket leaves a DTLS cookie exchange no room.</summary>
 		//= 9147-5.1-3 9147-5.3-1 9147-5.3-3 9846-4.3-9 9846-4.3.11-19 9846-9.2-13 9849-6.1-10
 		private ClientHello? Assemble(byte[] random, List<ushort> suites, List<Extension> extensions, Extension? preSharedKey)
 		{
@@ -573,43 +573,72 @@ internal sealed partial class EngineCore
 				return null;
 			}
 
+			// The empty padding only marks its place, and counts for nothing until the rest is measured.
+			int padding = extensions.FindIndex(static extension => extension.Type is (ushort)ExtensionType.Padding);
+			if (padding >= 0)
+			{
+				extensions.RemoveAt(padding);
+			}
+
 			// extensions<8..2^16-1> (RFC 9147, Section 5.3): a server-chosen cookie or ticket may take up to 2^16-1 bytes and leave no room.
-			// Pad encodes the list to size the padding and would fail on an oversized one, so check without the empty padding.
-			// Padding goes only into a ClientHello shorter than PaddedLength, at most 2^16-1 bytes, and overshoots by at most 3 bytes, fewer than the fields before the list take, so the list still fits.
-			int emptyPadding = extensions.Exists(static extension => extension.Type is (ushort)ExtensionType.Padding) ? Extension.HeaderSize : 0;
-			if (Extension.GetListSize(extensions) - emptyPadding > ushort.MaxValue)
+			if (Extension.GetListSize(extensions) > ushort.MaxValue)
 			{
 				return null;
 			}
 
 			ClientHello hello = new() { LegacyVersion = ProtocolVersion.Version12(Settings.IsStream), Random = random, SessionId = _legacySessionId, CipherSuites = suites, Extensions = extensions, IsStream = Settings.IsStream };
-			Pad(hello);
+			// Until its cookie returns, a DTLS server takes a ClientHello only if it fits one record whole, and the ClientHello that returns it keeps the ticket (RFC 9846, Section 4.2.2).
+			if (_ticket is not null && _clientHello is null && !Settings.IsStream && hello.EncodedLength + RetryAllowance > DtlsClientHelloAssembler.MaxMessageSize)
+			{
+				return null;
+			}
+
+			if (padding >= 0 && Settings.ClientHelloLayout is { PaddedLength: { } paddedLength })
+			{
+				Pad(hello, padding, paddedLength);
+			}
+
 			return hello;
 		}
 
-		/// <summary>Sizes the padding so that the handshake message, header included, takes at least PaddedLength bytes, or removes it when not needed (RFC 7685, Section 4).</summary>
+		/// <summary>The room that a DTLS ClientHello with a ticket leaves for what the next one adds.</summary>
+		/// <remarks>
+		/// A HelloVerifyRequest adds a cookie of up to 255 bytes to a field that the ClientHello already has.
+		/// A HelloRetryRequest adds an extension for the cookie, and puts the share of one listed group in place of those sent.
+		/// That cookie may take up to 2^16-1 bytes, but a server needs only a few hashes in it, so the allowance is that of a HelloVerifyRequest: a budget, not a limit of the protocol.
+		/// </remarks>
+		private int RetryAllowance
+		{
+			get
+			{
+				if (!Offered13)
+				{
+					return HelloVerifyRequest.MaxCookieLength;
+				}
+
+				const int entryHeader = 2 * sizeof(ushort);
+				int sent = _context.KeyShares.Sum(static share => entryHeader + share.PublicKey.Length);
+				int longest = entryHeader + Settings.KeyExchangeGroups.Max(KeyShare.GetClientKeyExchangeLength);
+				return Extension.HeaderSize + sizeof(ushort) + HelloVerifyRequest.MaxCookieLength + Math.Max(0, longest - sent);
+			}
+		}
+
+		/// <summary>Inserts at <paramref name="index" /> the padding that the handshake message, header included, needs to take at least <paramref name="paddedLength" /> bytes, if any (RFC 7685, Section 4).</summary>
 		/// <remarks>
 		/// It runs once the rest is final, with zeroed binders of their final length, so the binders cover the padding.
 		/// The client pads ClientHelloOuter before sealing ClientHelloInner because ClientHelloOuterAAD includes the padding (RFC 9849, Section 5.2).
 		/// A ClientHello after a HelloRetryRequest is padded anew (RFC 9846, Section 4.2.2).
+		/// The extensions still fit: <paramref name="paddedLength" /> is at most 2^16-1 bytes, and the padding overshoots it by at most 3, fewer than the fields before the extensions take.
 		/// </remarks>
 		//= 7685-3-1 7685-3-2
-		private void Pad(ClientHello hello)
+		private void Pad(ClientHello hello, int index, int paddedLength)
 		{
-			int index = hello.Extensions.FindIndex(static extension => extension.Type is (ushort)ExtensionType.Padding);
-			if (index < 0 || Settings.ClientHelloLayout is not { PaddedLength: { } paddedLength })
-			{
-				return;
-			}
-
 			// RFC 7685, Section 4 counts the 4-byte TLS handshake header; DTLS has 12 (RFC 9147, Section 5.2).
-			// The padding extension needs at least its 4-byte header, so a ClientHello short by 1 to 3 bytes overshoots.
-			// Measure without the empty padding, so a list that just fits takes none.
-			hello.Extensions.RemoveAt(index);
-			int unpadded = (Settings.IsStream ? 4 : HandshakeMessage.HeaderSize) + hello.Encode().Length;
-			if (unpadded < paddedLength)
+			int missing = paddedLength - (Settings.IsStream ? 4 : HandshakeMessage.HeaderSize) - hello.EncodedLength;
+			if (missing > 0)
 			{
-				hello.Extensions.Insert(index, new Extension(ExtensionType.Padding, new byte[Math.Max(0, paddedLength - unpadded - Extension.HeaderSize)]));
+				// The padding extension needs at least its 4-byte header, so a ClientHello short by 1 to 3 bytes overshoots.
+				hello.Extensions.Insert(index, new Extension(ExtensionType.Padding, new byte[Math.Max(0, missing - Extension.HeaderSize)]));
 			}
 		}
 

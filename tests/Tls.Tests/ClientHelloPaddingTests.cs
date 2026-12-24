@@ -183,14 +183,14 @@ public class ClientHelloPaddingTests : ProtocolTestBase
 	[Test]
 	[Arguments(TestProtocol.Tls, 0, 65535)]
 	[Arguments(TestProtocol.Tls, 65536, 65535)]
-	[Arguments(TestProtocol.Dtls, -1, 16129)]
-	[Arguments(TestProtocol.Dtls, 16130, 16129)]
-	[Arguments(TestProtocol.Dtls12, 16130, 16129)]
-	[Arguments(TestProtocol.Dtls13, 16385, 16384)]
+	[Arguments(TestProtocol.Dtls, -1, 16126)]
+	[Arguments(TestProtocol.Dtls, 16127, 16126)]
+	[Arguments(TestProtocol.Dtls12, 16127, 16126)]
+	[Arguments(TestProtocol.Dtls13, 16382, 16381)]
 	public async Task PaddedLengthOutOfRange_IsRefused(TestProtocol protocol, int length, int longest)
 	{
 		// The TLS configuration caps the padded ClientHello at 65,535 bytes.
-		// The DTLS stateless verifier accepts one record (2^14 bytes), with 255 bytes reserved for a retry cookie when DTLS 1.2 is enabled (RFC 6347, Section 4.2.1).
+		// The DTLS stateless verifier accepts one record (2^14 bytes), with 3 bytes reserved for a padding that overshoots, and 255 for a retry cookie when DTLS 1.2 is enabled (RFC 6347, Section 4.2.1).
 		await Assert.That(SignatureAlgorithmOptionTests.Refused(protocol, Padded(protocol, length))).IsEqualTo((typeof(ArgumentOutOfRangeException), nameof(TlsClientHelloLayout.PaddedLength)));
 		await Assert.That(SignatureAlgorithmOptionTests.Refused(protocol, Padded(protocol, longest))).IsNull();
 		await Assert.That(SignatureAlgorithmOptionTests.Refused(protocol, Padded(protocol, 1))).IsNull();

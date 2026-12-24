@@ -84,10 +84,13 @@ internal sealed class ClientHello
 		};
 	}
 
+	/// <summary>The length of what <see cref="Encode" /> writes, once every list fits its length prefix.</summary>
+	public int EncodedLength => sizeof(ushort) + RandomLength + 1 + SessionId.Length + (IsStream ? 0 : 1 + Cookie.Length) + sizeof(ushort) + (sizeof(ushort) * CipherSuites.Count) + 1 + CompressionMethods.Length + sizeof(ushort) + Extension.GetListSize(Extensions);
+
 	//= 9846-E.5-5
 	public byte[] Encode()
 	{
-		BufferWriter writer = new(512);
+		BufferWriter writer = new(EncodedLength);
 		writer.WriteUInt16(LegacyVersion);
 		writer.WriteBytes(Random);
 		writer.WriteVector8(SessionId);
@@ -99,7 +102,7 @@ internal sealed class ClientHello
 		ExtensionCodec.WriteUInt16List(writer, CipherSuites);
 		writer.WriteVector8(CompressionMethods);
 		Extension.WriteList(writer, Extensions);
-		return writer.ToArray();
+		return writer.TakeBuffer();
 	}
 
 	public byte[]? FindExtension(ExtensionType type)

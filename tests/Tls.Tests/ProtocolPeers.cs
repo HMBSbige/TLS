@@ -109,16 +109,28 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// </summary>
 	public static void CacheTicket13(TlsConfigurationBase clientConfiguration, string serverName, int length, byte[]? secret = null)
 	{
+		CacheTicket(clientConfiguration, serverName, TlsCipherSuite.TLS_AES_128_GCM_SHA256, length, secret ?? new byte[32]);
+	}
+
+	/// <summary>Caches in <paramref name="clientConfiguration" /> a made-up ticket like that of <see cref="CacheTicket13" />, of the version of <paramref name="suite" />.</summary>
+	/// <param name="clientConfiguration">The configuration of the client that offers the ticket.</param>
+	/// <param name="serverName">The server that the ticket is for.</param>
+	/// <param name="suite">The cipher suite of the session.</param>
+	/// <param name="length">The length of the ticket.</param>
+	/// <param name="secret">The PSK of 1.3, or the master secret of 1.2.</param>
+	public static void CacheTicket(TlsConfigurationBase clientConfiguration, string serverName, TlsCipherSuite suite, int length, byte[] secret)
+	{
 		ContextSettings settings = clientConfiguration.AcquireSettings();
 		try
 		{
 			DateTimeOffset now = DateTimeOffset.UtcNow;
+			CipherSuiteInfo info = CipherSuiteInfo.Find((ushort)suite) ?? throw new InvalidOperationException();
 			(settings.ClientTickets ?? throw new InvalidOperationException("No ticket cache.")).Add(serverName, new ClientTicket
 			{
-				Protocol = Versions.V13,
-				Suite = CipherSuiteInfo.Find((ushort)TlsCipherSuite.TLS_AES_128_GCM_SHA256) ?? throw new InvalidOperationException(),
+				Protocol = info.Protocol,
+				Suite = info,
 				Ticket = new byte[length],
-				Secret = secret ?? new byte[32],
+				Secret = secret,
 				ReceivedAt = now,
 				AuthenticatedAt = now,
 				ExpiresAt = now.AddHours(1),

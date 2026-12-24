@@ -119,6 +119,7 @@ public closed class TlsOptionsBase
 	/// <remarks>
 	/// <para>
 	/// A client reports the server certificate validated by the original session. It keeps the eight newest tickets per TargetHostName and 256 in all, offering each ticket once.
+	/// A ticket may hold the client's certificate; a DTLS client drops one that would take its ClientHello past one record, and does a full handshake.
 	/// A fatal alert that ends a connection drops its tickets and session (RFC 5246, Section 7.2.2).
 	/// </para>
 	/// <para>

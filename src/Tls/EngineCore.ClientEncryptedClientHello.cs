@@ -154,10 +154,9 @@ internal sealed partial class EngineCore
 				return null;
 			}
 
-			int encodedLength = encoded.Encode().Length;
 			int protocolsPadding = ApplicationProtocolsPadding(own);
 			int? nameLength = Extension.Find(inner.Extensions, ExtensionType.ServerName) is not null ? _context.TargetHostName?.Length : null;
-			InnerHello hello = new(inner, encoded, protocolsPadding + EncryptedClientHello.GetPaddingLength(encodedLength + protocolsPadding, nameLength, maximumNameLength), encodedLength);
+			InnerHello hello = new(inner, encoded, protocolsPadding + EncryptedClientHello.GetPaddingLength(encoded.EncodedLength + protocolsPadding, nameLength, maximumNameLength));
 			// opaque payload<1..2^16-1>, inside extension data of at most 2^16-1 bytes.
 			return EchClientHello.GetOuterHeaderSize(encLength) + hello.PayloadLength <= ushort.MaxValue ? hello : null;
 		}
@@ -384,11 +383,10 @@ internal sealed partial class EngineCore
 		/// <param name="Hello">The ClientHelloInner.</param>
 		/// <param name="Encoded">The EncodedClientHelloInner, with ech_outer_extensions, before padding.</param>
 		/// <param name="PaddingLength">The zeros that pad the EncodedClientHelloInner (RFC 9849, Section 6.1.3).</param>
-		/// <param name="EncodedLength">The length of <paramref name="Encoded" />; the pre_shared_key binders do not change it.</param>
-		private sealed record InnerHello(ClientHello Hello, ClientHello Encoded, int PaddingLength, int EncodedLength)
+		private sealed record InnerHello(ClientHello Hello, ClientHello Encoded, int PaddingLength)
 		{
 			/// <summary>The EncodedClientHelloInner with its padding, plus the tag (RFC 9849, Section 6.1.1).</summary>
-			public int PayloadLength => EncodedLength + PaddingLength + Hpke.TagLength;
+			public int PayloadLength => Encoded.EncodedLength + PaddingLength + Hpke.TagLength;
 		}
 
 		private sealed class EchOffer(EchConfig config, EchCipherSuite suite, HpkeSenderContext context, byte[] enc)

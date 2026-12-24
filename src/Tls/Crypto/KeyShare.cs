@@ -29,6 +29,24 @@ internal abstract class KeyShare(TlsKeyExchangeGroup group) : IDisposable
 		return group is TlsKeyExchangeGroup.X25519MLKEM768 or TlsKeyExchangeGroup.SecP256r1MLKEM768 or TlsKeyExchangeGroup.SecP384r1MLKEM1024;
 	}
 
+	/// <summary>The length of the key_exchange that a client sends for <paramref name="group" />.</summary>
+	public static int GetClientKeyExchangeLength(TlsKeyExchangeGroup group)
+	{
+		return group switch
+		{
+			TlsKeyExchangeGroup.Secp256r1 => EcdhP256.PublicKeyLength,
+			TlsKeyExchangeGroup.Secp384r1 => EcdhP384.PublicKeyLength,
+			TlsKeyExchangeGroup.Secp521r1 => EcdhP521.PublicKeyLength,
+			TlsKeyExchangeGroup.CurveSM2 => EcdhSM2.PublicKeyLength,
+			TlsKeyExchangeGroup.X25519 => X25519.PublicKeyLength,
+			TlsKeyExchangeGroup.X448 => X448.PublicKeyLength,
+			TlsKeyExchangeGroup.X25519MLKEM768 => X25519MLKem768.EncapsulationKeyLength,
+			TlsKeyExchangeGroup.SecP256r1MLKEM768 => SecP256r1MLKem768.EncapsulationKeyLength,
+			TlsKeyExchangeGroup.SecP384r1MLKEM1024 => SecP384r1MLKem1024.EncapsulationKeyLength,
+			_ => throw new ArgumentOutOfRangeException(nameof(group))
+		};
+	}
+
 	/// <summary>Generates a client key pair or an ECDHE server key pair.</summary>
 	/// <remarks>
 	/// X25519 and X448 are CryptoBase's RFC 7748 functions: a constant-time Montgomery ladder over the clamped scalar, with the peer's u-coordinate reduced modulo p (X25519 also masks its top bit).

@@ -4,12 +4,17 @@ using System.Net.Security;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
+using static Tls.Tests.Conformance.ConformanceHandshake;
+using static Tls.Tests.Conformance.Rfc9849EchPaddingTests;
 
 namespace Tls.Tests;
 
 /// <summary>The reassembly of ClientHello messages from addresses that have not passed the cookie exchange.</summary>
 public class DtlsClientHelloAssemblerTests : DtlsTestBase
 {
+	/// <summary>What a record of 2^14 bytes holds beside the header of the handshake message (RFC 9147, Section 5.2).</summary>
+	private const int LongestClientHello = (1 << 14) - 12;
+
 	[Test]
 	[Covers("9147-5.5-3")]
 	public async Task DefaultClientsSecondClientHello_SpansDatagrams_AndCompletesItsHandshakeThroughThePublicCookieExchange()
@@ -57,29 +62,154 @@ public class DtlsClientHelloAssemblerTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-5.5-3")]
-	[Arguments(DtlsProtocols.Dtls12, AllProtocols, 16129)]
-	[Arguments(AllProtocols, DtlsProtocols.Dtls12, 16129)]
-	[Arguments(AllProtocols, AllProtocols, 16129)]
-	[Arguments(DtlsProtocols.Dtls13, AllProtocols, 16384)]
+	[Arguments(DtlsProtocols.Dtls12, AllProtocols, 16126)]
+	[Arguments(AllProtocols, DtlsProtocols.Dtls12, 16126)]
+	[Arguments(AllProtocols, AllProtocols, 16126)]
+	[Arguments(DtlsProtocols.Dtls13, AllProtocols, 16381)]
 	public async Task ClientPaddedToTheLongestLength_PassesTheCookieExchangeOfAServerThatKeepsNoState(DtlsProtocols clientProtocols, DtlsProtocols serverProtocols, int paddedLength)
 	{
 		DtlsClientOptions options = ClientOptions(clientProtocols);
 		options.ClientHelloLayout = new TlsClientHelloLayout { PaddedLength = paddedLength };
-		using DtlsEngine client = ClientEngine(options);
-		using DtlsConfiguration context = ServerContext(serverProtocols);
+		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(options);
+		using DtlsConfiguration serverContext = ServerContext(serverProtocols);
+
+		// The longest padding that the client takes, which the ClientHello repeated after a HelloVerifyRequest keeps beside the cookie, and the one after a HelloRetryRequest takes the cookie out of.
+		await AssertConnectsWithoutServerState(clientContext, serverContext);
+	}
+
+	[Test]
+	[Covers("6347-4.1-C1")]
+	[Covers("9846-4.7.1-2")]
+	[MatrixDataSource]
+	public async Task LongestTicketThatTheClientOffers_PassesTheCookieExchangeOfAServerThatKeepsNoState(
+		[Matrix(DtlsProtocols.Dtls13, AllProtocols)] DtlsProtocols clientProtocols,
+		[Matrix] EchOffer ech)
+	{
+		TlsEncryptedClientHelloKey key = TlsEncryptedClientHelloKey.Generate("public.example", 7, maximumNameLength: 32);
+		DtlsClientOptions clientOptions = ClientOptions(clientProtocols);
+		clientOptions.UseEncryptedClientHelloGrease = ech is EchOffer.Grease;
+		clientOptions.EncryptedClientHelloConfigList = ech is EchOffer.Real ? TlsEncryptedClientHelloKey.CreateConfigList([key]) : null;
+		DtlsServerOptions serverOptions = ServerOptions(DtlsProtocols.Dtls13);
+		serverOptions.EncryptedClientHelloKeys = new TlsEncryptedClientHelloKeyRing([key]);
+		// The server takes the longest key share alone, and asks for it beside its cookie.
+		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.SecP384r1MLKEM1024];
+		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
+		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(serverOptions);
+		int longest = 0;
+		for (int step = 1 << 13; step is not 0; step >>= 1)
+		{
+			ProtocolPeers.CacheTicket13(clientContext, "localhost", longest + step);
+			longest += ClientHelloIn(ProtocolPeers.FirstFlight(clientContext)).FindExtension(ExtensionType.PreSharedKey) is null ? 0 : step;
+		}
+
+		ProtocolPeers.CacheTicket13(clientContext, "localhost", longest);
+
+		// A ticket holds the client's certificate, so it may take thousands of bytes, twice in a ClientHello with ECH, whose payload is as long as a ClientHelloInner that offers it (RFC 9849, Sections 6.1.2 and 6.2.1).
+		// The client offers one only if the ClientHello that answers the server still fits what one record holds whole.
+		await Assert.That(longest).IsBetween(ech is EchOffer.None ? 13_000 : 6_000, 15_000);
+		await AssertConnectsWithoutServerState(clientContext, serverContext);
+	}
+
+	[Test]
+	[Covers("6347-4.1-C1")]
+	[Covers("9846-4.7.1-2")]
+	[Arguments(DtlsProtocols.Dtls12, new[] { TlsKeyExchangeGroup.X25519 }, null, 255)]
+	[Arguments(DtlsProtocols.Dtls13, new[] { TlsKeyExchangeGroup.X25519 }, null, 6 + 255)]
+	[Arguments(DtlsProtocols.Dtls13, new[] { TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.X25519 }, TlsKeyExchangeGroup.X25519MLKEM768, 6 + 255 + (4 + 1216) - (4 + 32))]
+	[Arguments(AllProtocols, new[] { TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.SecP384r1MLKEM1024 }, TlsKeyExchangeGroup.SecP384r1MLKEM1024, 6 + 255 + (4 + 1665) - (4 + 32))]
+	public async Task LongestTicketThatTheClientOffers_FillsTheRecordOfTheClientHelloThatReturnsTheCookie(DtlsProtocols protocols, TlsKeyExchangeGroup[] groups, TlsKeyExchangeGroup? askedFor, int added)
+	{
+		DtlsClientOptions options = ClientOptions(protocols);
+		options.KeyExchangeGroups = [.. groups];
+		// GREASE ECH would take the ticket twice.
+		options.UseEncryptedClientHelloGrease = false;
+		using DtlsConfiguration configuration = DtlsConfiguration.CreateClient(options);
+		int withoutTicket = ClientHellosWithATicket(configuration, protocols, 1000).First.Encode().Length - 1000;
+		int longest = LongestClientHello - added - withoutTicket;
+		(ClientHello first, ClientHello second) = ClientHellosWithATicket(configuration, protocols, longest, askedFor);
+		(ClientHello tooLong, _) = ClientHellosWithATicket(configuration, protocols, longest + 1, askedFor);
+
+		// A HelloVerifyRequest adds its cookie to the ClientHello, in legacy_cookie (RFC 6347, Section 4.2.1).
+		// A HelloRetryRequest adds a cookie extension, and the key share that it asks for in place of the first one (RFC 9846, Section 4.2.2).
+		// Both cookies are taken to have the 255 bytes that legacy_cookie holds.
+		await Assert.That(OfferedTicket(first)).IsEqualTo(longest);
+		await Assert.That(OfferedTicket(second)).IsEqualTo(longest);
+		await Assert.That(second.Encode().Length).IsEqualTo(LongestClientHello);
+		await Assert.That(OfferedTicket(tooLong)).IsZero();
+	}
+
+	[Test]
+	[Covers("6347-4.1-C1")]
+	[Arguments(DtlsProtocols.Dtls12)]
+	[Arguments(DtlsProtocols.Dtls13)]
+	public async Task ClientHelloShortOfTheLongestPadding_StillReturnsTheCookieInOneRecord(DtlsProtocols protocols)
+	{
+		DtlsClientOptions options = ClientOptions(protocols);
+		options.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519];
+		options.UseEncryptedClientHelloGrease = false;
+		using DtlsConfiguration unpadded = DtlsConfiguration.CreateClient(options);
+		options.ClientHelloLayout = new TlsClientHelloLayout { PaddedLength = ClientHelloLayout.MaxPaddedLength(stream: false, (Versions)protocols) };
+		using DtlsConfiguration padded = DtlsConfiguration.CreateClient(options);
+		int withoutTicket = ClientHellosWithATicket(unpadded, protocols, 1000).Second.Encode().Length - 1000;
+		int[] tickets = [.. Enumerable.Range(LongestClientHello - withoutTicket - 8, 9)];
+		List<ClientHello> returned = [.. tickets.Select(length => ClientHellosWithATicket(padded, protocols, length).Second)];
+
+		// The tickets, a byte apart up to the longest that the client offers, make ClientHellos that fall some bytes short of the padded length, or none.
+		// One to three bytes short, the padding overshoots, as an extension takes four bytes at least (RFC 7685, Section 4).
+		await Assert.That(returned.Select(OfferedTicket)).IsSequenceEqualTo(tickets);
+		await Assert.That(returned.Max(static hello => hello.Encode().Length)).IsEqualTo(LongestClientHello);
+	}
+
+	/// <summary>The first ClientHello of a client that holds a ticket of <paramref name="ticketLength" /> bytes, and the second, which returns a cookie of 255 bytes.</summary>
+	/// <param name="configuration">The configuration of the client.</param>
+	/// <param name="protocols">The versions it enables: a HelloVerifyRequest carries the cookie to a client of DTLS 1.2 alone, a HelloRetryRequest to others.</param>
+	/// <param name="ticketLength">The length of the ticket.</param>
+	/// <param name="askedFor">The group whose key share the HelloRetryRequest asks for; null for none.</param>
+	private static (ClientHello First, ClientHello Second) ClientHellosWithATicket(DtlsConfiguration configuration, DtlsProtocols protocols, int ticketLength, TlsKeyExchangeGroup? askedFor = null)
+	{
+		bool verified = protocols is DtlsProtocols.Dtls12;
+		ProtocolPeers.CacheTicket(configuration, "localhost", verified ? TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 : TlsCipherSuite.TLS_AES_128_GCM_SHA256, ticketLength, new byte[verified ? 48 : 32]);
+		using DtlsEngine client = new(configuration);
+		ClientHello first = FirstClientHello(client);
+		byte[] cookie = new byte[255];
+		client.Handshake(verified ? ClientHelloVerifier.EncodePlaintextRecord(HandshakeType.HelloVerifyRequest, 0, HelloVerifyRequest.Encode(cookie), 0) : ClientHelloVerifier.EncodePlaintextRecord(HandshakeType.ServerHello, 0, RetryRequest(), 0), out _);
+		return (first, ClientHelloIn(SessionPump.Drain(client)));
+
+		byte[] RetryRequest()
+		{
+			List<Extension> extensions = [new(ExtensionType.SupportedVersions, ExtensionCodec.WriteUInt16(ProtocolVersion.Dtls13)), new(ExtensionType.Cookie, ExtensionCodec.WriteCookie(cookie))];
+			if (askedFor is { } group)
+			{
+				extensions.Add(new Extension(ExtensionType.KeyShare, ExtensionCodec.WriteUInt16((ushort)group)));
+			}
+
+			return new ServerHello { Random = ServerHello.HelloRetryRequestRandom.ToArray(), CipherSuite = (ushort)TlsCipherSuite.TLS_AES_128_GCM_SHA256, Extensions = extensions }.Encode();
+		}
+	}
+
+	/// <summary>The length of the ticket that a ClientHello offers, in pre_shared_key or in session_ticket; zero for none.</summary>
+	private static int OfferedTicket(ClientHello hello)
+	{
+		return hello.FindExtension(ExtensionType.PreSharedKey) is { } offered ? ExtensionCodec.ParseClientPreSharedKey(offered).Identities.Single().Identity.Length : hello.FindExtension(ExtensionType.SessionTicket)?.Length ?? 0;
+	}
+
+	/// <summary>
+	/// Connects a new engine of <paramref name="clientContext" /> through VerifyClientHello and an assembler, as a server that keeps no state before the cookie does, and checks that each ClientHello passes.
+	/// </summary>
+	private static async Task AssertConnectsWithoutServerState(DtlsConfiguration clientContext, DtlsConfiguration serverContext)
+	{
+		using DtlsEngine client = new(clientContext);
 		SocketAddress address = Address(40000);
 		byte[] answer = new byte[1200];
 		DtlsClientHelloAssembler fragments = new();
-
-		// The longest padding that the client takes, which the ClientHello repeated after a HelloVerifyRequest keeps beside the cookie, and the one after a HelloRetryRequest takes the cookie out of.
 		client.Handshake([], out _);
 		byte[]? first = Assemble(SessionPump.Drain(client));
 		int written = 0;
-		DtlsClientHelloStatus firstStatus = first is null ? DtlsClientHelloStatus.Invalid : context.VerifyClientHello(first, address, answer, out written);
+		DtlsClientHelloStatus firstStatus = first is null ? DtlsClientHelloStatus.Invalid : serverContext.VerifyClientHello(first, address, answer, out written);
 		client.Handshake(answer.AsSpan(0, written), out _);
 		byte[]? second = Assemble(SessionPump.Drain(client));
-		DtlsClientHelloStatus secondStatus = second is null ? DtlsClientHelloStatus.Invalid : context.VerifyClientHello(second, address, answer, out _);
-		using DtlsEngine server = new(context, new DtlsEngineOptions { RemoteAddress = address });
+		DtlsClientHelloStatus secondStatus = second is null ? DtlsClientHelloStatus.Invalid : serverContext.VerifyClientHello(second, address, answer, out _);
+		using DtlsEngine server = new(serverContext, new DtlsEngineOptions { RemoteAddress = address });
 		SessionPump.Receive(server, second is null ? [] : [second]);
 		new SessionPump(client, server).Exchange();
 

@@ -206,9 +206,7 @@ public class ResumptionTests : DtlsTestBase
 	[Covers("5077-3.3-8")]
 	public async Task TicketThatJustFits_IsOffered_WhenTheLayoutPads()
 	{
-		// The ticket that brings the extensions of a TLS 1.2 ClientHello to 2^16-1 bytes, the most that extensions<8..2^16-1> holds.
-		ClientHello measured = await FirstClientHelloWithATicketOf(TestProtocol.Tls12, 65000, ClientHelloPadding.None);
-		int fitting = 65000 + ushort.MaxValue - Extension.GetListSize(measured.Extensions);
+		int fitting = await LongestTicketOf12Async(TestProtocol.Tls12);
 		ClientHello hello = await FirstClientHelloWithATicketOf(TestProtocol.Tls12, fitting, ClientHelloPadding.PaddedLength);
 		ClientHello over = await FirstClientHelloWithATicketOf(TestProtocol.Tls12, fitting + 1, ClientHelloPadding.PaddedLength);
 
@@ -216,6 +214,25 @@ public class ResumptionTests : DtlsTestBase
 		await Assert.That(hello.FindExtension(ExtensionType.SessionTicket)?.Length).IsEqualTo(fitting);
 		await Assert.That(Extension.GetListSize(hello.Extensions)).IsEqualTo(ushort.MaxValue);
 		await Assert.That(over.FindExtension(ExtensionType.SessionTicket)?.Length ?? 0).IsEqualTo(0);
+	}
+
+	[Test]
+	[Covers("5077-3.3-8")]
+	public async Task TicketThatFillsTheExtensions_IsNotOfferedInDtls_WhenTheLayoutPads()
+	{
+		ClientHello hello = await FirstClientHelloWithATicketOf(TestProtocol.Dtls12, await LongestTicketOf12Async(TestProtocol.Dtls12), ClientHelloPadding.PaddedLength);
+
+		// The extensions would just fit, without the empty padding, but not in the one record that a DTLS server takes before its cookie; the client drops the ticket rather than fail to encode them with it.
+		await Assert.That(hello.FindExtension(ExtensionType.SessionTicket)?.Length ?? 0).IsEqualTo(0);
+	}
+
+	/// <summary>The length of the ticket that brings the extensions of a 1.2 ClientHello to 2^16-1 bytes, the most that extensions&lt;8..2^16-1&gt; holds.</summary>
+	private async Task<int> LongestTicketOf12Async(TestProtocol protocol)
+	{
+		const int sample = 1000;
+		ClientHello measured = await FirstClientHelloWithATicketOf(protocol, sample, ClientHelloPadding.None);
+		await Assert.That(measured.FindExtension(ExtensionType.SessionTicket)?.Length).IsEqualTo(sample);
+		return sample + ushort.MaxValue - Extension.GetListSize(measured.Extensions);
 	}
 
 	/// <summary>
