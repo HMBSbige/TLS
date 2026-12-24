@@ -22,6 +22,7 @@ jobs:
       - run: dotnet format -v diag --verify-no-changes
 
   rfc:
+    if: *run_ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
