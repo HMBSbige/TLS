@@ -39,6 +39,18 @@ public class RfcTraceAnalyzerTests
 	private static readonly (string Path, string? Text)[] RequirementFiles = [("rfc/rfc9999.json", Requirements)];
 
 	[Test]
+	public async Task DraftAnchors_MustMatchThePinnedRevision()
+	{
+		const string source = """
+			//= draft-ietf-example-06-1-1
+			class Example { }
+			""";
+		(string Path, string? Text)[] files = [("rfc/draft-ietf-example-06.json", """{ "rfc": "draft-ietf-example-06", "requirements": [{ "id": "draft-ietf-example-06-1-1" }] }""")];
+		await Assert.That(await AnalyzeAsync([source], files)).IsEmpty();
+		await Assert.That(await AnalyzeAsync([source.Replace("-06-", "-05-")], files)).Contains("No requirement draft-ietf-example-05-1-1");
+	}
+
+	[Test]
 	public async Task WellFormedAnchorsAndTags_ReportNothing()
 	{
 		string source = """

@@ -1,6 +1,6 @@
-# RFC conformance tooling (RfcTrace)
+# RFC and Internet-Draft conformance tooling (RfcTrace)
 
-For each RFC, `rfc/rfcNNNN.json` records sentence by sentence how the library implements it: which BCP 14 sentences apply, their status, where the code is and which tests cover them. `eng/RfcTrace` checks these files against the RFC texts, the `//=` anchors in `src/` and the `[Covers]` tags on tests, and writes a report.
+For each RFC or pinned Internet-Draft, `rfc/rfcNNNN.json` or `rfc/draft-name-NN.json` records sentence by sentence how the library implements it: which BCP 14 sentences apply, their status, where the code is and which tests cover them. `eng/RfcTrace` checks these files against the source texts, the `//=` anchors in `src/` and the `[Covers]` tags on tests, and writes a report.
 
 `dotnet run --project eng/RfcTrace -- report` writes the report to `artifacts/rfc-reports/` (start at `index.md`); the rfc job of CI uploads it as the artifact `rfc-report`. `check`, the default command, fails on any problem and says what to change.
 
@@ -31,7 +31,13 @@ The rest has an authoritative source of its own, which this page does not repeat
 - `upstream --update` maintains `rfc/upstream.lock.json`: RFC hashes, Updates, Updated by, Obsoleted by, errata and IANA registries.
 - Expected BoGo failures are in `tests/Tls.BogoShim/bogo_config.json` (DTLS) and `bogo_config_tls.json` (TLS), and those against OpenSSL and GnuTLS in `eng/Interop/interop_config.json`; the `--help` of `eng/Bogo` and `eng/Interop` describes them.
 
-RFC texts are cached in `artifacts/rfc/`. `check` downloads what the cache lacks; without the network or a cache it cannot check quotes, and says so.
+Source texts are cached in `artifacts/rfc/`. `check` downloads what the cache lacks; without the network or a cache it cannot check quotes, and says so.
+
+## Pinned Internet-Drafts
+
+Use `extract draft-ietf-tls-mlkem-11` to download an exact revision from the IETF archive and lock its SHA-256. The `rfc` field is an RFC number or a versioned draft name. The same name starts each draft requirement ID, e.g. `draft-ietf-tls-mlkem-11-4.2-1`. Never use an unversioned URL as the source of quotes.
+
+The weekly `upstream` check queries Datatracker for newer revisions and publication as an RFC. On either change it links to a text comparison and fails without rewriting the lock, even with `--update`. Review the diff, run `extract` on the new document, transfer only still-applicable assessments, and update anchors and test tags. Remove the old file and draft pin, then run `upstream --update`, `check` and `report`. Publication can change the text even if there was no intervening draft.
 
 ## Judgments that `check` leaves to you
 

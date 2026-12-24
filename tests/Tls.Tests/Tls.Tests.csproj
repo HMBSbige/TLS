@@ -16,7 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../eng/RfcTrace.Analyzers/RfcTrace.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
-    <AdditionalFiles Include="../../rfc/rfc*.json" Visible="false" />
+    <AdditionalFiles Include="../../rfc/rfc*.json;../../rfc/draft-*.json" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

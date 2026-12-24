@@ -18,7 +18,7 @@ public class RequirementIdTests
 	{
 		RequirementId id = await Assert.That(RequirementId.Parse(text)).IsNotNull();
 
-		await Assert.That(id.Rfc).IsEqualTo(rfc);
+		await Assert.That(id.Rfc.Number).IsEqualTo(rfc);
 		await Assert.That(id.Section).IsEqualTo(section);
 		await Assert.That(id.Letter).IsEqualTo(letter);
 	}

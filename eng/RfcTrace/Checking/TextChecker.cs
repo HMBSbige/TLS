@@ -78,13 +78,13 @@ internal sealed partial class TextChecker(CodeModel code, RfcLibrary rfcs, IRead
 	/// Checks the references to sections of RFCs whose texts loaded.
 	/// <paramref name="defaultRfc"/> is the RFC that a section without one refers to; none for text where only RFC NNNN opens a reference.
 	/// </summary>
-	public void CheckSections(string file, string? where, string text, int? defaultRfc)
+	public void CheckSections(string file, string? where, string text, DocumentId? defaultRfc)
 	{
 		foreach (SectionReference reference in SectionReferences.Find(text, defaultRfc))
 		{
 			if (rfcs.Get(reference.Rfc) is RfcText rfc && !rfc.HasSection(reference.Section))
 			{
-				problems.Add(ProblemCategory.SectionReference, file, where, $"RFC {reference.Rfc} has no {Sections.Format(reference.Section)}.");
+				problems.Add(ProblemCategory.SectionReference, file, where, $"{reference.Rfc.Display} has no {Sections.Format(reference.Section)}.");
 			}
 		}
 	}
@@ -102,7 +102,7 @@ internal sealed partial class TextChecker(CodeModel code, RfcLibrary rfcs, IRead
 	}
 
 	/// <summary>Checks everything in text of a requirement file, index.json or a configuration of the BoGo shim.</summary>
-	public void CheckAll(string file, string? where, string text, int? defaultRfc)
+	public void CheckAll(string file, string? where, string text, DocumentId? defaultRfc)
 	{
 		CheckCode(file, where, text);
 		CheckSections(file, where, text, defaultRfc);
@@ -143,6 +143,6 @@ internal sealed partial class TextChecker(CodeModel code, RfcLibrary rfcs, IRead
 	[GeneratedRegex("^(?:src|tests|eng|docs)/")]
 	private static partial Regex RootedPath { get; }
 
-	[GeneratedRegex(@"(?<![\w.-])(?<id>\d{4,5}-(?:" + RequirementId.SectionPattern + @"-)?[CD]?\d+)(?![\w-]|\.\d)")]
+	[GeneratedRegex(@"(?<![\w.-])(?<id>" + DocumentId.Pattern + @"-(?:" + RequirementId.SectionPattern + @"-)?[CD]?\d+)(?![\w-]|\.\d)")]
 	private static partial Regex Mention { get; }
 }

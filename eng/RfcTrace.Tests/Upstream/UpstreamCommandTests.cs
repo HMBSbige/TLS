@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using RfcTrace.Commands;
 using RfcTrace.Model;
 using RfcTrace.Upstream;
@@ -10,6 +11,10 @@ public class UpstreamCommandTests
 	private const string TlsParameters = "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml";
 
 	private const string TlsExtensions = "https://www.iana.org/assignments/tls-extensiontype-values/tls-extensiontype-values.xml";
+
+	private const string Mlkem = "https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/doc.json";
+
+	private static readonly string DraftHash = new('a', 64);
 
 	/// <summary>Sample code points include an unregistered alert, a signature scheme, implicitly numbered extensions and cipher suites referenced by name.</summary>
 	private const string Source = """
@@ -24,7 +29,7 @@ public class UpstreamCommandTests
 			Private = 200
 		}
 
-		internal enum SignatureScheme : ushort
+		public enum TlsSignatureScheme : ushort
 		{
 			EcdsaSecp256r1Sha256 = 0x0403
 		}
@@ -48,6 +53,18 @@ public class UpstreamCommandTests
 		{
 			[RfcIndex.Url] = Sample("rfc-index.xml"),
 			[Errata.Url] = Sample("errata.json"),
+			[Mlkem] = """{"name":"draft-ietf-tls-mlkem","rev":"11","state":"Active","iesg_state":"RFC Ed Queue"}""",
+			["https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/doc.json"] = """
+				{
+				  "name": "draft-ietf-tls-ecdhe-mlkem",
+				  "rev": "05",
+				  "state": "RFC",
+				  "rev_history": [
+				    {"name":"draft-ietf-tls-ecdhe-mlkem","rev":"05"},
+				    {"name":"rfc10024","rev":"rfc10024"}
+				  ]
+				}
+				""",
 			[TlsParameters] = Sample("tls-parameters.xml"),
 			[TlsExtensions] = Sample("tls-extensiontype-values.xml")
 		};
@@ -94,6 +111,76 @@ public class UpstreamCommandTests
 	private static UpstreamLock ReadLock(TestRepository repository)
 	{
 		return RfcJson.ParseLock(repository.Read($"rfc/{RfcJson.LockFileName}"));
+	}
+
+	private static void Pin(TestRepository repository, params string[] drafts)
+	{
+		UpstreamLock locked = ReadLock(repository);
+		locked.Drafts = new(StringComparer.Ordinal);
+		foreach (string draft in drafts)
+		{
+			locked.Drafts.Add(draft, DraftHash);
+		}
+
+		repository.Write($"rfc/{RfcJson.LockFileName}", RfcJson.Serialize(locked));
+	}
+
+	[Test]
+	public async Task Update_KeepsTheDraftInTheRfcEditorQueue_AndChecksItsReferencesToRfcSections()
+	{
+		using TestRepository repository = Repository();
+		const string pinned = "draft-ietf-tls-mlkem-11";
+		Pin(repository, pinned);
+		Requirement requirement = TestRepository.Valid($"{pinned}-1-1");
+		requirement.Sections = ["rfc9999#4"];
+		repository.Write(new RequirementFile { Rfc = DocumentId.FromDraft(pinned), Title = "Test draft", Requirements = [requirement] });
+		FakeUpstream upstream = new();
+
+		(int exit, string output) = await RunAsync(repository, upstream, update: true);
+
+		await Assert.That(exit).IsEqualTo(0);
+		await Assert.That(output).Contains($"Requirements: {requirement.Id}, 9999-4-1, 9999-4.2.1-1.");
+		await Assert.That(ReadLock(repository).Drafts?.GetValueOrDefault(pinned)).IsEqualTo(DraftHash);
+		(int after, string summary) = await RunAsync(repository, upstream);
+		await Assert.That(after).IsEqualTo(0);
+		await Assert.That(summary).Contains("1 Internet-Draft");
+	}
+
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task NewDraftRevisionAndRfcPublication_RequireReview_AndNeverRewriteTheLock(bool update)
+	{
+		using TestRepository repository = Repository();
+		Pin(repository, "draft-ietf-tls-mlkem-10", "draft-ietf-tls-ecdhe-mlkem-05");
+		string locked = repository.Read($"rfc/{RfcJson.LockFileName}");
+
+		(int exit, string output) = await RunAsync(repository, new FakeUpstream(), update);
+
+		await Assert.That(exit).IsEqualTo(1);
+		await Assert.That(output).Contains("Latest revision [draft-ietf-tls-mlkem-11]");
+		await Assert.That(output).Contains("https://author-tools.ietf.org/iddiff?url1=draft-ietf-tls-mlkem-10&url2=draft-ietf-tls-mlkem-11");
+		await Assert.That(output).Contains("Published as [RFC 10024]");
+		await Assert.That(output).Contains("https://author-tools.ietf.org/iddiff?url1=draft-ietf-tls-ecdhe-mlkem-05&url2=rfc10024");
+		await Assert.That(output).Contains("`--update` writes nothing while drafts differ.");
+		await Assert.That(repository.Read($"rfc/{RfcJson.LockFileName}")).IsEqualTo(locked);
+	}
+
+	[Test]
+	[Arguments("""{"name":"draft-other","rev":"11","state":"Active"}""")]
+	[Arguments("""{"name":"draft-ietf-tls-mlkem","rev":11,"state":"Active"}""")]
+	[Arguments("""{"name":"draft-ietf-tls-mlkem","rev":"11","state":"RFC","rev_history":[]}""")]
+	public async Task InvalidDatatrackerMetadata_IsAnError(string metadata)
+	{
+		using TestRepository repository = Repository();
+		Pin(repository, "draft-ietf-tls-mlkem-11");
+		FakeUpstream upstream = new();
+		upstream.Files[Mlkem] = metadata;
+
+		(int exit, string output) = await RunAsync(repository, upstream, update: true);
+
+		await Assert.That(exit).IsEqualTo(2);
+		await Assert.That(output).Contains($"Could not fetch or read {Mlkem}");
 	}
 
 	[Test]

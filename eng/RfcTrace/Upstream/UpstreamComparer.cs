@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using RfcTrace.Model;
 using RfcTrace.Text;
 using System.Globalization;
@@ -5,11 +6,11 @@ using System.Text;
 
 namespace RfcTrace.Upstream;
 
-/// <summary>What upstream fetched: the index entries and errata of the locked RFCs, and the registries by <see cref="UpstreamComparer.Key"/>.</summary>
-internal sealed record UpstreamSnapshot(Dictionary<int, RfcIndexEntry> Index, List<Erratum> Errata, Dictionary<string, IanaRegistry> Registries);
+/// <summary>What upstream fetched: the index entries and errata, latest documents by pinned draft, and registries by <see cref="UpstreamComparer.Key"/>.</summary>
+internal sealed record UpstreamSnapshot(Dictionary<int, RfcIndexEntry> Index, List<Erratum> Errata, Dictionary<string, DocumentId> Drafts, Dictionary<string, IanaRegistry> Registries);
 
-/// <summary>A difference from the lock file, listed under its heading: an RFC or a registry.</summary>
-internal sealed record UpstreamChange(string Heading, string Text);
+/// <summary>A difference from the lock file, listed under its heading: an RFC, a draft or a registry.</summary>
+internal sealed record UpstreamChange(string Heading, string Text, bool RequiresManualUpdate = false);
 
 /// <summary>Compares what upstream fetched with the lock file, and makes the lock file that upstream --update writes.</summary>
 /// <remarks>
@@ -74,6 +75,16 @@ internal static class UpstreamComparer
 			}
 		}
 
+		foreach ((string pinned, DocumentId latest) in now.Drafts)
+		{
+			if (latest.Draft != pinned)
+			{
+				string label = latest.Number is null ? "Latest revision" : "Published as";
+				string diff = $"https://author-tools.ietf.org/iddiff?url1={pinned}&url2={latest.FileStem}";
+				changes.Add(new UpstreamChange(pinned, $"{label} [{latest.Display}]({locked.GetTextUrl(latest)}). [Compare texts]({diff}).", RequiresManualUpdate: true));
+			}
+		}
+
 		foreach (LockedRegistry registry in locked.Registries ?? [])
 		{
 			string heading = $"IANA {registry.Title} ({registry.Id})";
@@ -127,7 +138,7 @@ internal static class UpstreamComparer
 	/// </summary>
 	public static UpstreamLock Update(UpstreamLock locked, UpstreamSnapshot now, Dictionary<TrackedRegistry, List<CodePoint>> code, List<string> notes)
 	{
-		UpstreamLock updated = new() { TextUrl = locked.TextUrl };
+		UpstreamLock updated = new() { TextUrl = locked.TextUrl, Drafts = locked.Drafts };
 		foreach ((int number, LockedRfc rfc) in locked.Rfcs)
 		{
 			RfcIndexEntry? entry = now.Index.GetValueOrDefault(number);
@@ -201,11 +212,12 @@ internal static class UpstreamComparer
 	}
 
 	/// <summary>The Markdown of the changes, for the console and the job summary.</summary>
-	public static string ToMarkdown(List<UpstreamChange> changes, bool updated, int rfcs, int registries, List<string> notes)
+	public static string ToMarkdown(List<UpstreamChange> changes, bool updated, UpstreamLock locked, List<string> notes)
 	{
 		StringBuilder markdown = new();
 		markdown.Append("## Upstream check\n\n");
-		string compared = $"the RFC index and the errata of {Plural.Of(rfcs, "RFC", "RFCs")}, and {Plural.Of(registries, "IANA registry", "IANA registries")}";
+		string drafts = locked.Drafts is { Count: > 0 } pinned ? $", {Plural.Of(pinned.Count, "Internet-Draft", "Internet-Drafts")}" : "";
+		string compared = $"the RFC index and the errata of {Plural.Of(locked.Rfcs.Count, "RFC", "RFCs")}{drafts}, and {Plural.Of(locked.Registries?.Count ?? 0, "IANA registry", "IANA registries")}";
 		string lockFile = $"`{Workspace.DataDirectory}/{RfcJson.LockFileName}`";
 		if (changes.Count is 0)
 		{
@@ -217,7 +229,10 @@ internal static class UpstreamComparer
 		}
 		else
 		{
-			markdown.Append(CultureInfo.InvariantCulture, $"{Plural.Of(changes.Count, "change", "changes")} since {lockFile}, comparing {compared}. Once reviewed, `dotnet run --project eng/RfcTrace -- upstream --update` records them.\n");
+			string advice = changes.Any(change => change.RequiresManualUpdate)
+				? "Review the changed drafts and their requirements, then update the pins and hashes manually. `--update` writes nothing while drafts differ."
+				: "Once reviewed, `dotnet run --project eng/RfcTrace -- upstream --update` records them.";
+			markdown.Append(CultureInfo.InvariantCulture, $"{Plural.Of(changes.Count, "change", "changes")} since {lockFile}, comparing {compared}. {advice}\n");
 		}
 
 		foreach (IGrouping<string, UpstreamChange> group in changes.GroupBy(change => change.Heading))

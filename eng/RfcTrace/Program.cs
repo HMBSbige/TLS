@@ -8,16 +8,16 @@ internal static class Program
 		Usage: dotnet run --project eng/RfcTrace -- [command] [arguments] [--root <path>]
 
 		Commands:
-		  check                           Checks rfc/, anchors, test tags, RFC texts, BoGo configurations, documents and comments (the default).
+		  check                           Checks rfc/, anchors, test tags, source texts, BoGo configurations, documents and comments (the default).
 		  report                          Writes the report to artifacts/rfc-reports.
 		  format                          Rewrites the JSON files of rfc/ in their canonical form.
-		  upstream [--update]             Compares the RFC index, errata and IANA registries with the lock file, which --update rewrites.
+		  upstream [--update]             Compares the RFC index, errata, draft revisions and IANA registries with the lock file. --update never replaces draft pins.
 		  impact [--base <ref> | --staged] [--output <path>]
 		                                  Lists the requirements whose code changed since the merge base of ref (main, else origin/main)
 		                                  and HEAD, in the working tree; or between HEAD and the index.
 		  diff [--base <ref>] [--output <path>]
 		                                  Compares the report with that of the merge base of ref (main, else origin/main) and HEAD.
-		  extract rfcNNNN                 Drafts requirements for the sentences with BCP 14 keywords that none covers.
+		  extract rfcNNNN|draft-name-NN   Drafts requirements for the sentences with BCP 14 keywords that none covers.
 
 		--root defaults to the nearest directory up from the current one that has .git.
 		""";

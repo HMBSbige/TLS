@@ -1,10 +1,10 @@
 {
 	"$schema": "../eng/RfcTrace/index.schema.json",
-	"title": "RFC conformance index",
+	"title": "RFC and Internet-Draft conformance index",
 	"prose": [
 		{
 			"body": [
-				"Each requirement file under `rfc/` lists the sentences of one RFC that carry BCP 14 keywords (MUST, SHOULD, MAY and so on). For each it gives the applicability, the status, the implementation locations and the covering tests. In an RFC that cites RFC 2119 alone, lowercase must, should and shall may be keywords too. Such sentences are listed as conventions where they constrain the library, and excluded with a reason where they do not. The lock file `rfc/upstream.lock.json` records the SHA-256 of each RFC text, its Updates, Updated by and Obsoleted by, its errata, and the IANA registry entries that the library uses. A changed text is reported at once, and a weekly check reports changes to the rest.",
+				"Each requirement file under `rfc/` lists the sentences of one RFC or pinned Internet-Draft that carry BCP 14 keywords (MUST, SHOULD, MAY and so on). For each it gives the applicability, the status, the implementation locations and the covering tests. In an RFC that cites RFC 2119 alone, lowercase must, should and shall may be keywords too. Such sentences are listed as conventions where they constrain the library, and excluded with a reason where they do not. The lock file `rfc/upstream.lock.json` records the SHA-256 of each source text, RFC updates, obsoletions and errata, and the IANA registry entries that the library uses. A changed text is reported at once, and a weekly check reports new draft revisions, RFC publication and changes to the other upstream data.",
 				"",
 				"The library runs TLS over streams and DTLS over datagrams on one core, so each requirement is judged for each protocol it concerns. The files of DTLS RFCs (RFC 9147, 6347, 9146, 9853, 5764 and 7714) concern DTLS alone, and that of RFC 8998 concerns TLS alone. A sentence that by its own words concerns one protocol, such as a rule on DTLS 1.0, concerns that one alone. Where TLS differs, a requirement has a separate TLS assessment with its own status, reason and notes. The reports give a status column and counts for each protocol. A test counts only for the protocols it runs: those of its `TestProtocol` arguments, or else of its `[RunsTls]` and `[RunsDtls]`, or else DTLS. Many TLS requirements are tested over DTLS only, because the core is shared. The reports list them as such, and the check reports each until a TLS test covers it.",
 				"",

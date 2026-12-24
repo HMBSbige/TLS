@@ -33,11 +33,11 @@ internal static partial class ExtractCommand
 	{
 		if (arguments is not [string argument] || RfcArgument.Match(argument) is not { Success: true } match)
 		{
-			await output.WriteLineAsync("Usage: extract rfcNNNN");
+			await output.WriteLineAsync("Usage: extract rfcNNNN | draft-name-NN");
 			return 2;
 		}
 
-		int rfc = int.Parse(match.Groups["n"].Value, CultureInfo.InvariantCulture);
+		DocumentId rfc = DocumentId.Parse(match.Groups["n"].Value);
 		string lockPath = Path.Combine(root, Workspace.DataDirectory, RfcJson.LockFileName);
 		if (!File.Exists(lockPath))
 		{
@@ -46,7 +46,7 @@ internal static partial class ExtractCommand
 		}
 
 		UpstreamLock upstreamLock = RfcJson.ParseLock(await File.ReadAllTextAsync(lockPath));
-		if (!upstreamLock.Rfcs.ContainsKey(rfc) && !await LockAsync(root, upstreamLock, lockPath, rfc, download, output))
+		if (upstreamLock.Hash(rfc) is null && !await LockAsync(root, upstreamLock, lockPath, rfc, download, output))
 		{
 			return 2;
 		}
@@ -55,11 +55,11 @@ internal static partial class ExtractCommand
 		if (workspace.HasUnreadableFiles || workspace.Rfcs.Get(rfc) is not RfcText text)
 		{
 			workspace.Problems.Print(output);
-			await output.WriteLineAsync(workspace.HasUnreadableFiles ? "Nothing extracted: a file of rfc/ does not parse." : $"Nothing extracted: the text of RFC {rfc} did not load.");
+			await output.WriteLineAsync(workspace.HasUnreadableFiles ? "Nothing extracted: a file of rfc/ does not parse." : $"Nothing extracted: the text of {rfc.Display} did not load.");
 			return 1;
 		}
 
-		string relative = $"{Workspace.DataDirectory}/rfc{rfc}.json";
+		string relative = $"{Workspace.DataDirectory}/{rfc.FileStem}.json";
 		RequirementFile file;
 		if (workspace.Files.FirstOrDefault(loaded => loaded.Content.Rfc == rfc) is LoadedFile loaded)
 		{
@@ -74,11 +74,11 @@ internal static partial class ExtractCommand
 		}
 		else
 		{
-			string raw = await File.ReadAllTextAsync(Path.Combine(root, RfcLibrary.CacheDirectory, $"rfc{rfc}.txt"));
+			string raw = await File.ReadAllTextAsync(Path.Combine(root, RfcLibrary.CacheDirectory, $"{rfc.FileStem}.txt"));
 			file = new RequirementFile
 			{
 				Rfc = rfc,
-				Title = FindTitle(raw) ?? $"RFC {rfc}",
+				Title = FindTitle(raw) ?? rfc.Display,
 				Scope = new Scope { Include = [text.Sections is [string first, .., string last] ? $"{first}-{last}" : text.Sections.FirstOrDefault() ?? "1"] }
 			};
 		}
@@ -110,7 +110,7 @@ internal static partial class ExtractCommand
 	/// <summary>
 	/// Drafts a requirement per sentence, numbered after the highest number of its section among <paramref name="ids"/>, requirements and conventions (RFC-section-Cnumber) apart.
 	/// </summary>
-	public static List<Requirement> Draft(int rfc, IEnumerable<KeywordSentence> sentences, IEnumerable<string> ids)
+	public static List<Requirement> Draft(DocumentId rfc, IEnumerable<KeywordSentence> sentences, IEnumerable<string> ids)
 	{
 		Dictionary<string, int> highest = new(StringComparer.Ordinal);
 		Dictionary<string, int> highestConvention = new(StringComparer.Ordinal);
@@ -143,7 +143,7 @@ internal static partial class ExtractCommand
 	{
 		string[] lines = text.ReplaceLineEndings("\n").Split('\n');
 		int end = Array.FindIndex(lines, line => line.StartsWith("Abstract", StringComparison.Ordinal) || line.StartsWith("Status of", StringComparison.OrdinalIgnoreCase));
-		while (end > 0 && string.IsNullOrWhiteSpace(lines[end - 1]))
+		while (end > 0 && (string.IsNullOrWhiteSpace(lines[end - 1]) || DocumentId.IsDraft(lines[end - 1].Trim())))
 		{
 			--end;
 		}
@@ -158,7 +158,7 @@ internal static partial class ExtractCommand
 	}
 
 	/// <summary>Downloads the text of an RFC that the lock file does not list, caches it and adds its SHA-256 to the lock file.</summary>
-	private static async Task<bool> LockAsync(string root, UpstreamLock upstreamLock, string lockPath, int rfc, RfcDownloader download, TextWriter output)
+	private static async Task<bool> LockAsync(string root, UpstreamLock upstreamLock, string lockPath, DocumentId rfc, RfcDownloader download, TextWriter output)
 	{
 		Uri url = new(upstreamLock.GetTextUrl(rfc));
 		byte[] bytes;
@@ -168,19 +168,28 @@ internal static partial class ExtractCommand
 		}
 		catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException)
 		{
-			await output.WriteLineAsync($"RFC {rfc} is not in {RfcJson.LockFileName}, and downloading {url} failed: {exception.Message}");
+			await output.WriteLineAsync($"{rfc.Display} is not in {RfcJson.LockFileName}, and downloading {url} failed: {exception.Message}");
 			return false;
 		}
 
 		string cache = Path.Combine(root, RfcLibrary.CacheDirectory);
 		Directory.CreateDirectory(cache);
-		await File.WriteAllBytesAsync(Path.Combine(cache, $"rfc{rfc}.txt"), bytes);
-		upstreamLock.Rfcs[rfc] = new LockedRfc { Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
+		await File.WriteAllBytesAsync(Path.Combine(cache, $"{rfc.FileStem}.txt"), bytes);
+		string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+		if (rfc.Draft is string draft)
+		{
+			(upstreamLock.Drafts ??= new(StringComparer.Ordinal))[draft] = hash;
+		}
+		else
+		{
+			upstreamLock.Rfcs[rfc.Number!.Value] = new LockedRfc { Sha256 = hash };
+		}
+
 		await File.WriteAllTextAsync(lockPath, RfcJson.Serialize(upstreamLock));
-		await output.WriteLineAsync($"Added RFC {rfc} to {Workspace.DataDirectory}/{RfcJson.LockFileName}, from {url}.");
+		await output.WriteLineAsync($"Added {rfc.Display} to {Workspace.DataDirectory}/{RfcJson.LockFileName}, from {url}.");
 		return true;
 	}
 
-	[GeneratedRegex(@"^(?:rfc|RFC)?(?<n>\d{4,5})(?:\.json)?$")]
+	[GeneratedRegex(@"\A(?:(?:rfc|RFC)?(?<n>\d{4,5})|(?<n>" + DocumentId.DraftPattern + @"))(?:\.json)?\z")]
 	private static partial Regex RfcArgument { get; }
 }

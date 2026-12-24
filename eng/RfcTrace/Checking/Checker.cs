@@ -88,7 +88,7 @@ internal sealed class Checker
 
 				if (parsed.Rfc != file.Content.Rfc)
 				{
-					_problems.Add(ProblemCategory.Id, file.Path, id, $"The ID is not of RFC {file.Content.Rfc}, the RFC of the file.");
+					_problems.Add(ProblemCategory.Id, file.Path, id, $"The ID is not of {file.Content.Rfc.Display}, the document of the file.");
 				}
 				else if (parsed.Section is string section && (requirement.Sections is not [string firstText, ..] || SectionRef.Parse(firstText) is not SectionRef firstSection || firstSection.RfcOr(file.Content.Rfc) != parsed.Rfc || firstSection.Section != section))
 				{
@@ -231,7 +231,7 @@ internal sealed class Checker
 		CompletenessResult result = Completeness.Find(text, scope, _workspace.Requirements.Values);
 		foreach (string section in result.UnknownSections)
 		{
-			_problems.Add(ProblemCategory.Completeness, file.Path, "scope", $"RFC {file.Content.Rfc} has no {Sections.Format(section)}.");
+			_problems.Add(ProblemCategory.Completeness, file.Path, "scope", $"{file.Content.Rfc.Display} has no {Sections.Format(section)}.");
 		}
 
 		foreach (string quote in result.UnmatchedQuotes)
@@ -242,8 +242,8 @@ internal sealed class Checker
 		foreach (KeywordSentence sentence in result.Uncovered)
 		{
 			string message = sentence.Lowercase
-				? $"No requirement quotes \"{sentence.Text}\", whose lowercase \"{sentence.Keywords[0].Value}\" may be meant as a keyword, since RFC {file.Content.Rfc} cites RFC 2119 alone; run extract rfc{file.Content.Rfc} to draft a convention, or exclude it in the scope."
-				: $"No requirement quotes \"{sentence.Text}\"; run extract rfc{file.Content.Rfc} to draft one, or exclude it in the scope.";
+				? $"No requirement quotes \"{sentence.Text}\", whose lowercase \"{sentence.Keywords[0].Value}\" may be meant as a keyword, since {file.Content.Rfc.Display} cites RFC 2119 alone; run extract {file.Content.Rfc.FileStem} to draft a convention, or exclude it in the scope."
+				: $"No requirement quotes \"{sentence.Text}\"; run extract {file.Content.Rfc.FileStem} to draft one, or exclude it in the scope.";
 			_problems.Add(ProblemCategory.Completeness, file.Path, Sections.Format(sentence.Section), message);
 		}
 	}
@@ -253,7 +253,7 @@ internal sealed class Checker
 		string path = file.Path;
 		string id = requirement.Id;
 		LocatedRequirement located = new(file, requirement);
-		int rfc = located.Rfc;
+		DocumentId rfc = located.Rfc;
 		List<string> sectionTexts = [];
 		if (requirement.Sections.Count is 0)
 		{
@@ -268,10 +268,10 @@ internal sealed class Checker
 				continue;
 			}
 
-			int sectionRfc = section.RfcOr(rfc);
+			DocumentId sectionRfc = section.RfcOr(rfc);
 			if (!_workspace.Rfcs.IsLocked(sectionRfc))
 			{
-				_problems.Add(ProblemCategory.Section, path, id, $"RFC {sectionRfc} is not in rfc/{RfcJson.LockFileName}.");
+				_problems.Add(ProblemCategory.Section, path, id, $"{sectionRfc.Display} is not in rfc/{RfcJson.LockFileName}.");
 			}
 			else if (_workspace.Rfcs.Get(sectionRfc) is RfcText rfcText)
 			{
@@ -281,7 +281,7 @@ internal sealed class Checker
 				}
 				else
 				{
-					_problems.Add(ProblemCategory.Section, path, id, $"RFC {sectionRfc} has no {Sections.Format(section.Section)}.");
+					_problems.Add(ProblemCategory.Section, path, id, $"{sectionRfc.Display} has no {Sections.Format(section.Section)}.");
 				}
 			}
 		}
@@ -317,7 +317,7 @@ internal sealed class Checker
 		}
 	}
 
-	private void CheckQuote(LoadedFile file, Requirement requirement, int rfc, List<string> sectionTexts)
+	private void CheckQuote(LoadedFile file, Requirement requirement, DocumentId rfc, List<string> sectionTexts)
 	{
 		string path = file.Path;
 		string id = requirement.Id;
@@ -349,11 +349,11 @@ internal sealed class Checker
 		}
 
 		List<string> elsewhere = [];
-		foreach (int number in requirement.Sections.Select(SectionRef.Parse).OfType<SectionRef>().Select(section => section.RfcOr(rfc)).Distinct())
+		foreach (DocumentId number in requirement.Sections.Select(SectionRef.Parse).OfType<SectionRef>().Select(section => section.RfcOr(rfc)).Distinct())
 		{
 			if (_workspace.Rfcs.Get(number) is RfcText rfcText)
 			{
-				elsewhere.AddRange(rfcText.Sections.Where(section => QuoteMatcher.IsIn(quote, rfcText.GetSection(section) ?? "")).Select(section => $"RFC {number} {Sections.Format(section)}"));
+				elsewhere.AddRange(rfcText.Sections.Where(section => QuoteMatcher.IsIn(quote, rfcText.GetSection(section) ?? "")).Select(section => $"{number.Display} {Sections.Format(section)}"));
 			}
 		}
 

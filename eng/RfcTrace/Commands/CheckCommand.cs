@@ -28,7 +28,7 @@ internal static class CheckCommand
 
 		int anchors = workspace.Code.Anchors.Count;
 		int tags = workspace.Code.Tests.Tags.Count;
-		await output.WriteLineAsync($"Checked {workspace.Files.Count} requirement files with {workspace.Requirements.Count} requirements, {anchors} anchors, {workspace.Code.Tests.Tests.Count} tests with {tags} tags, and {workspace.Rfcs.Loaded.Count} RFC texts.");
+		await output.WriteLineAsync($"Checked {workspace.Files.Count} requirement files with {workspace.Requirements.Count} requirements, {anchors} anchors, {workspace.Code.Tests.Tests.Count} tests with {tags} tags, and {workspace.Rfcs.Loaded.Count} source texts.");
 		await output.WriteLineAsync(problems.Count is 0 ? "No problems." : $"{Plural.Of(problems.Count, "problem", "problems")}.");
 		return problems.Count is 0 ? 0 : 1;
 	}

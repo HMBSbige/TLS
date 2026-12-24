@@ -18,9 +18,9 @@ internal sealed record LocatedRequirement(LoadedFile File, Requirement Requireme
 	public IReadOnlyList<Protocol> Protocols => Model.Protocols.Of(File.Content, Requirement);
 
 	/// <summary>The RFC of the sections that name none (4.2.1 rather than rfc9846#4.3): that of the ID, else that of the file.</summary>
-	public int Rfc => RequirementId.Parse(Id)?.Rfc ?? File.Content.Rfc;
+	public DocumentId Rfc => RequirementId.Parse(Id)?.Rfc ?? File.Content.Rfc;
 
-	public IEnumerable<string> SectionsIn(int rfc)
+	public IEnumerable<string> SectionsIn(DocumentId rfc)
 	{
 		return Requirement.Sections.Select(SectionRef.Parse).OfType<SectionRef>().Where(section => section.RfcOr(Rfc) == rfc).Select(section => section.Section);
 	}

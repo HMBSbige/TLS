@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace RfcTrace.Text;
 
-internal readonly record struct SectionReference(int Rfc, string Section);
+internal readonly record struct SectionReference(DocumentId Rfc, string Section);
 
 /// <summary>Finds the references to sections of RFCs in text, written in Chinese or in English.</summary>
 /// <remarks>
@@ -20,10 +20,10 @@ internal readonly record struct SectionReference(int Rfc, string Section);
 /// </remarks>
 internal static partial class SectionReferences
 {
-	public static List<SectionReference> Find(string text, int? defaultRfc)
+	public static List<SectionReference> Find(string text, DocumentId? defaultRfc)
 	{
 		List<SectionReference> references = [];
-		int? current = null;
+		DocumentId? current = null;
 		int end = 0;
 		foreach (Match match in Reference.Matches(text))
 		{
@@ -36,13 +36,13 @@ internal static partial class SectionReferences
 			}
 
 			bool english = match.Groups["english"].Success;
-			int? rfc = match.Groups["of"].Success ? int.Parse(match.Groups["of"].Value, CultureInfo.InvariantCulture)
+			DocumentId? rfc = match.Groups["of"].Success ? int.Parse(match.Groups["of"].Value, CultureInfo.InvariantCulture)
 				: match.Groups["ofOther"].Success ? null
 				: current is not null && Connector.IsMatch(gap) ? current
 				: (english ? NameBeforeEnglish : NameBefore).IsMatch(gap) ? null
 				: defaultRfc;
 			current = rfc;
-			if (rfc is not int number)
+			if (rfc is not DocumentId number)
 			{
 				continue;
 			}

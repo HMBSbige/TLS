@@ -316,14 +316,14 @@ public class ReportTests
 
 			### TLS
 
-			| Report | RFC | conforming | partial | deviation | unimplemented | not-applicable | optional-unimplemented | superseded | Total | Conventions |
+			| Report | Document | conforming | partial | deviation | unimplemented | not-applicable | optional-unimplemented | superseded | Total | Conventions |
 			| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 			| [rfc9999](rfc9999.md) | 9999 | 2 | 2 | 0 | 0 | 0 | 0 | 1 | 5 | 1 |
 			| **Total** | | 2 | 2 | 0 | 0 | 0 | 0 | 1 | 5 | 1 |
 
 			### DTLS
 
-			| Report | RFC | conforming | partial | deviation | unimplemented | not-applicable | optional-unimplemented | superseded | Total | Conventions |
+			| Report | Document | conforming | partial | deviation | unimplemented | not-applicable | optional-unimplemented | superseded | Total | Conventions |
 			| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 			| [rfc9999](rfc9999.md) | 9999 | 2 | 2 | 0 | 0 | 0 | 0 | 1 | 5 | 1 |
 			| **Total** | | 2 | 2 | 0 | 0 | 0 | 0 | 1 | 5 | 1 |
@@ -351,14 +351,14 @@ public class ReportTests
 
 			### TLS
 
-			| Report | RFC | tested | tested over DTLS only | untested | untestable | Total |
+			| Report | Document | tested | tested over DTLS only | untested | untestable | Total |
 			| --- | --- | ---: | ---: | ---: | ---: | ---: |
 			| [rfc9999](rfc9999.md) | 9999 | 0 | 1 | 3 | 0 | 4 |
 			| **Total** | | 0 | 1 | 3 | 0 | 4 |
 
 			### DTLS
 
-			| Report | RFC | tested | tested over TLS only | untested | untestable | Total |
+			| Report | Document | tested | tested over TLS only | untested | untestable | Total |
 			| --- | --- | ---: | ---: | ---: | ---: | ---: |
 			| [rfc9999](rfc9999.md) | 9999 | 1 | 0 | 3 | 0 | 4 |
 			| **Total** | | 1 | 0 | 3 | 0 | 4 |
@@ -432,7 +432,7 @@ public class ReportTests
 		await Assert.That(report).Contains("| Status | DTLS requirements | DTLS conventions |\n");
 		await Assert.That(report).Contains("| ID | Status | Severity | Fix |\n| --- | --- | --- | --- |\n| 9999-1-2 | partial |");
 		await Assert.That(report).Contains("| ID | Sections | Quote | Level | Applies | DTLS status | Implementation | Tests | Notes |\n");
-		await Assert.That(index).Contains("### TLS\n\n| Report | RFC | conforming | partial | deviation | unimplemented | not-applicable | optional-unimplemented | superseded | Total | Conventions |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| **Total** | | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |\n");
+		await Assert.That(index).Contains("### TLS\n\n| Report | Document | conforming | partial | deviation | unimplemented | not-applicable | optional-unimplemented | superseded | Total | Conventions |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| **Total** | | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |\n");
 		await Assert.That(index).Contains("- TLS: 0 in all: partial 0, deviation 0, unimplemented 0.\n- DTLS: 2 in all: partial 2, deviation 0, unimplemented 0.\n");
 		await Assert.That(index).Contains("| 9999-1-2 | [rfc9999](rfc9999.md) | DTLS | partial |");
 	}
@@ -536,14 +536,14 @@ public class ReportTests
 
 			### TLS
 
-			| Report | RFC | tested | tested over DTLS only | untested | untestable | Total |
+			| Report | Document | tested | tested over DTLS only | untested | untestable | Total |
 			| --- | --- | ---: | ---: | ---: | ---: | ---: |
 			| [rfc9999](rfc9999.md) | 9999 | 2 | 1 | 0 | 1 | 4 |
 			| **Total** | | 2 | 1 | 0 | 1 | 4 |
 
 			### DTLS
 
-			| Report | RFC | tested | tested over TLS only | untested | untestable | Total |
+			| Report | Document | tested | tested over TLS only | untested | untestable | Total |
 			| --- | --- | ---: | ---: | ---: | ---: | ---: |
 			| [rfc9999](rfc9999.md) | 9999 | 3 | 1 | 0 | 0 | 4 |
 			| **Total** | | 3 | 1 | 0 | 0 | 4 |

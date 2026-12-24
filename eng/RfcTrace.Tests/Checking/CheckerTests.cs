@@ -141,7 +141,7 @@ public class CheckerTests
 
 		await Assert.That(problems.Text(ProblemCategory.Id)).IsEqualTo("""
 			rfc/rfc9999.json 9999-1: Not written RFC-section-number, RFC-section-Cnumber, RFC-Cnumber or RFC-Dnumber.
-			rfc/rfc9999.json 9998-1-1: The ID is not of RFC 9999, the RFC of the file.
+			rfc/rfc9999.json 9998-1-1: The ID is not of RFC 9999, the document of the file.
 			rfc/rfc9999.json 9999-1-1: The ID is used twice in the file.
 			rfc/rfc9999.json 9999-4-2: The first of the sections must be 4, the section of the ID.
 			""".ReplaceLineEndings("\n"));

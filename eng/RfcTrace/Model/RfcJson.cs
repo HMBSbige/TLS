@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -44,7 +45,13 @@ internal static class RfcJson
 
 	public static UpstreamLock ParseLock(string json)
 	{
-		return JsonSerializer.Deserialize(json, Context.UpstreamLock) ?? throw new JsonException("The file is null.");
+		UpstreamLock result = JsonSerializer.Deserialize(json, Context.UpstreamLock) ?? throw new JsonException("The file is null.");
+		if (result.Drafts?.Keys.Any(name => !DocumentId.IsDraft(name)) is true)
+		{
+			throw new JsonException("Expected a versioned Internet-Draft name in drafts.");
+		}
+
+		return result;
 	}
 
 	public static string Serialize(RequirementFile file)
@@ -88,5 +95,30 @@ internal static class RfcJson
 	{
 		bool mark = bytes is [0xEF, 0xBB, 0xBF, ..];
 		return (Encoding.UTF8.GetString(bytes.AsSpan(mark ? 3 : 0)), mark);
+	}
+}
+
+internal sealed class DocumentIdConverter : JsonConverter<DocumentId>
+{
+	public override DocumentId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+	{
+		return reader.TokenType switch
+		{
+			JsonTokenType.Number => reader.GetInt32(),
+			JsonTokenType.String when reader.GetString() is string name && DocumentId.IsDraft(name) => DocumentId.FromDraft(name),
+			_ => throw new JsonException("Expected an RFC number or a versioned Internet-Draft name.")
+		};
+	}
+
+	public override void Write(Utf8JsonWriter writer, DocumentId value, JsonSerializerOptions options)
+	{
+		if (value.Number is int number)
+		{
+			writer.WriteNumberValue(number);
+		}
+		else
+		{
+			writer.WriteStringValue(value.Draft);
+		}
 	}
 }

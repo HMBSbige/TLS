@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using System.Globalization;
 
 namespace RfcTrace.Model;
@@ -15,12 +16,36 @@ internal sealed class UpstreamLock
 	/// <summary>The RFCs the requirement files may quote and refer to, by number.</summary>
 	public SortedDictionary<int, LockedRfc> Rfcs { get; set; } = [];
 
+	/// <summary>SHA-256 hashes keyed by versioned Internet-Draft names.</summary>
+	public SortedDictionary<string, string>? Drafts { get; set; }
+
+	public IEnumerable<DocumentId> Documents()
+	{
+		foreach (int number in Rfcs.Keys)
+		{
+			yield return number;
+		}
+
+		if (Drafts is not null)
+		{
+			foreach (string name in Drafts.Keys)
+			{
+				yield return DocumentId.FromDraft(name);
+			}
+		}
+	}
+
+	public string? Hash(DocumentId id)
+	{
+		return id.Draft is string draft ? Drafts?.GetValueOrDefault(draft) : Rfcs.GetValueOrDefault(id.Number!.Value)?.Sha256;
+	}
+
 	/// <summary>The IANA registries with the entries the library uses (<see cref="Upstream.TrackedRegistries"/>).</summary>
 	public List<LockedRegistry>? Registries { get; set; }
 
-	public string GetTextUrl(int rfc)
+	public string GetTextUrl(DocumentId rfc)
 	{
-		return string.Format(CultureInfo.InvariantCulture, TextUrl, rfc);
+		return rfc.Draft is string draft ? $"https://www.ietf.org/archive/id/{draft}.txt" : string.Format(CultureInfo.InvariantCulture, TextUrl, rfc.Number);
 	}
 }
 

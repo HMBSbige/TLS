@@ -22,6 +22,54 @@ internal sealed record IanaRecord(string Value, long? Number, string? Name, stri
 /// <summary>A registry of an IANA registry group.</summary>
 internal sealed record IanaRegistry(string Url, string Id, string Title, List<IanaRecord> Records);
 
+/// <summary>Reads the latest revision or published RFC for an Internet-Draft from the IETF Datatracker.</summary>
+internal sealed class DatatrackerDraft(string pinned)
+{
+	// Datatracker looks up the series, without the -NN revision.
+	private readonly string _name = pinned[..^3];
+
+	public string Url => $"https://datatracker.ietf.org/doc/{_name}/doc.json";
+
+	public DocumentId Parse(byte[] json)
+	{
+		using JsonDocument document = JsonDocument.Parse(json);
+		JsonElement root = document.RootElement;
+		if (Text(root, "name") != _name || Text(root, "state") is not { Length: > 0 } state)
+		{
+			throw new JsonException($"Expected Datatracker metadata for {_name}.");
+		}
+
+		if (state is "RFC")
+		{
+			// After publication, rev still names the last draft; the RFC is in rev_history.
+			if (root.TryGetProperty("rev_history", out JsonElement history) && history.ValueKind is JsonValueKind.Array)
+			{
+				foreach (JsonElement entry in history.EnumerateArray())
+				{
+					if (Text(entry, "name") is ['r', 'f', 'c', .. string digits] && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number > 0)
+					{
+						return number;
+					}
+				}
+			}
+
+			throw new JsonException($"Datatracker reports {_name} as published but gives no RFC number.");
+		}
+
+		if (Text(root, "rev") is not [>= '0' and <= '9', >= '0' and <= '9'] revision)
+		{
+			throw new JsonException($"Invalid revision for {_name}.");
+		}
+
+		return DocumentId.FromDraft($"{_name}-{revision}");
+	}
+
+	private static string? Text(JsonElement item, string property)
+	{
+		return item.ValueKind is JsonValueKind.Object && item.TryGetProperty(property, out JsonElement value) && value.ValueKind is JsonValueKind.String ? value.GetString() : null;
+	}
+}
+
 /// <summary>Reads https://www.rfc-editor.org/rfc-index.xml.</summary>
 internal static class RfcIndex
 {

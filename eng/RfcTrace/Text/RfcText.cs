@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -14,7 +15,7 @@ internal sealed partial class RfcText
 
 	private readonly Lazy<NormativeText> _normative;
 
-	private RfcText(int number, List<string> order, Dictionary<string, string> sections, string text)
+	private RfcText(DocumentId number, List<string> order, Dictionary<string, string> sections, string text)
 	{
 		Number = number;
 		Sections = order;
@@ -22,7 +23,7 @@ internal sealed partial class RfcText
 		_normative = new Lazy<NormativeText>(() => NormativeText.Parse(text));
 	}
 
-	public int Number { get; }
+	public DocumentId Number { get; }
 
 	/// <summary>The sections in the order of the text: "1", "4.2.1", "A", "A.1".</summary>
 	public IReadOnlyList<string> Sections { get; }
@@ -41,7 +42,7 @@ internal sealed partial class RfcText
 		return _sections.GetValueOrDefault(section);
 	}
 
-	public static RfcText Parse(int number, string text)
+	public static RfcText Parse(DocumentId number, string text)
 	{
 		List<string> order = [];
 		Dictionary<string, StringBuilder> builders = new(StringComparer.Ordinal);
@@ -102,7 +103,7 @@ internal sealed partial class RfcText
 	[GeneratedRegex(@"\[Page \d+\]\s*$", RegexOptions.IgnoreCase)]
 	private static partial Regex PageFooter { get; }
 
-	[GeneratedRegex(@"^\f?RFC \d+ ", RegexOptions.IgnoreCase)]
+	[GeneratedRegex(@"^\f?(?:RFC \d+ |Internet-Draft\s{2,})", RegexOptions.IgnoreCase)]
 	private static partial Regex PageHeader { get; }
 
 	[GeneratedRegex(@"^\s*\|\s?|\s\|\s*$")]

@@ -24,14 +24,14 @@ internal static class ReportLayout
 		RequirementFile content = file.Content;
 		if (content.Reports is not { Count: > 0 } parts)
 		{
-			return [new ReportDefinition(file, $"rfc{content.Rfc}", $"RFC {content.Rfc}: {content.Title}", null)];
+			return [new ReportDefinition(file, content.Rfc.FileStem, $"{content.Rfc.Display}: {content.Title}", null)];
 		}
 
-		return [.. parts.Select(part => new ReportDefinition(file, part.Name, $"RFC {content.Rfc} {part.Title}", part))];
+		return [.. parts.Select(part => new ReportDefinition(file, part.Name, $"{content.Rfc.Display} {part.Title}", part))];
 	}
 
 	/// <summary>The section of its own RFC that places a requirement in a report: the first of its sections in that RFC, else that of its ID.</summary>
-	public static string? GetPlacingSection(Requirement requirement, int rfc)
+	public static string? GetPlacingSection(Requirement requirement, DocumentId rfc)
 	{
 		foreach (string text in requirement.Sections)
 		{

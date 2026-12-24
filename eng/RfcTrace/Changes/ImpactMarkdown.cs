@@ -60,7 +60,7 @@ internal static class ImpactMarkdown
 		{
 			Requirement requirement = located.Requirement;
 			string?[] details = [requirement.Level, requirement.Kind is RequirementKind kind ? Names.Of(kind) : null, requirement.Applies is Applicability applies ? "applies to " + Names.Of(applies) : null];
-			List<string> where = [$"RFC {located.File.Content.Rfc}", string.Join(", ", requirement.Sections.Select(section => MarkdownReport.FormatSection(section, located.File.Content.Rfc))), .. details.OfType<string>()];
+			List<string> where = [$"{located.File.Content.Rfc.Display}", string.Join(", ", requirement.Sections.Select(section => MarkdownReport.FormatSection(section, located.File.Content.Rfc))), .. details.OfType<string>()];
 			markdown.Append($"- {string.Join(", ", where)}\n");
 			markdown.Append($"- Status: {Status(affected)}\n");
 			markdown.Append($"- Tests: {Tests(affected.Tests, located.Protocols)}");

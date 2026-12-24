@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using RfcTrace.Checking;
 using RfcTrace.Model;
 using System.Security.Cryptography;
@@ -8,7 +9,7 @@ namespace RfcTrace.Text;
 /// <summary>Downloads a file from upstream: the text of an RFC, the RFC index, the errata or an IANA registry.</summary>
 internal delegate Task<byte[]> RfcDownloader(Uri url, CancellationToken cancellationToken);
 
-/// <summary>The texts of the RFCs that the lock file lists, cached in artifacts/rfc.</summary>
+/// <summary>The source texts that the lock file lists, cached in artifacts/rfc.</summary>
 /// <remarks>
 /// A text missing from the cache is downloaded from the URL of the lock file.
 /// A failed download or hash mismatch is reported and excludes the text from quote and section-reference checks.
@@ -18,9 +19,9 @@ internal sealed class RfcLibrary
 {
 	public const string CacheDirectory = "artifacts/rfc";
 
-	private readonly Dictionary<int, RfcText> _texts;
+	private readonly Dictionary<DocumentId, RfcText> _texts;
 
-	private RfcLibrary(UpstreamLock? upstreamLock, Dictionary<int, RfcText> texts)
+	private RfcLibrary(UpstreamLock? upstreamLock, Dictionary<DocumentId, RfcText> texts)
 	{
 		Lock = upstreamLock;
 		this._texts = texts;
@@ -28,14 +29,14 @@ internal sealed class RfcLibrary
 
 	public UpstreamLock? Lock { get; }
 
-	public IReadOnlyCollection<int> Loaded => _texts.Keys;
+	public IReadOnlyCollection<DocumentId> Loaded => _texts.Keys;
 
-	public bool IsLocked(int rfc)
+	public bool IsLocked(DocumentId rfc)
 	{
-		return Lock?.Rfcs.ContainsKey(rfc) is true;
+		return Lock?.Hash(rfc) is not null;
 	}
 
-	public RfcText? Get(int rfc)
+	public RfcText? Get(DocumentId rfc)
 	{
 		return _texts.GetValueOrDefault(rfc);
 	}
@@ -45,10 +46,10 @@ internal sealed class RfcLibrary
 	public static async Task<RfcLibrary> LoadAsync(string root, UpstreamLock upstreamLock, RfcDownloader download, Problems problems, CancellationToken cancellationToken = default)
 	{
 		string cache = Path.Combine(root, CacheDirectory);
-		Dictionary<int, RfcText> texts = [];
-		foreach ((int number, LockedRfc locked) in upstreamLock.Rfcs)
+		Dictionary<DocumentId, RfcText> texts = [];
+		foreach (DocumentId document in upstreamLock.Documents())
 		{
-			string name = $"rfc{number}.txt";
+			string name = $"{document.FileStem}.txt";
 			string path = Path.Combine(cache, name);
 			string where = $"{CacheDirectory}/{name}";
 			byte[] bytes;
@@ -59,7 +60,7 @@ internal sealed class RfcLibrary
 			}
 			else
 			{
-				Uri url = new(upstreamLock.GetTextUrl(number));
+				Uri url = new(upstreamLock.GetTextUrl(document));
 				try
 				{
 					bytes = await download(url, cancellationToken);
@@ -73,11 +74,12 @@ internal sealed class RfcLibrary
 				downloaded = true;
 			}
 
+			string? expected = upstreamLock.Hash(document);
 			string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-			if (!string.Equals(hash, locked.Sha256, StringComparison.OrdinalIgnoreCase))
+			if (!string.Equals(hash, expected, StringComparison.OrdinalIgnoreCase))
 			{
 				string advice = downloaded ? " The download was not kept." : " Delete the cached file to download it again.";
-				problems.Add(ProblemCategory.RfcText, where, null, $"The SHA-256 is {hash}; rfc/{RfcJson.LockFileName} has {locked.Sha256}.{advice}");
+				problems.Add(ProblemCategory.RfcText, where, null, $"The SHA-256 is {hash}; rfc/{RfcJson.LockFileName} has {expected}.{advice}");
 				continue;
 			}
 
@@ -87,7 +89,7 @@ internal sealed class RfcLibrary
 				await File.WriteAllBytesAsync(path, bytes, cancellationToken);
 			}
 
-			texts.Add(number, RfcText.Parse(number, Encoding.UTF8.GetString(bytes)));
+			texts.Add(document, RfcText.Parse(document, Encoding.UTF8.GetString(bytes)));
 		}
 
 		return new RfcLibrary(upstreamLock, texts);

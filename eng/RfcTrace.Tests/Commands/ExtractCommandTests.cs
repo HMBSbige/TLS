@@ -132,6 +132,36 @@ public class ExtractCommandTests
 	}
 
 	[Test]
+	public async Task PinnedDraft_IsExtractedByRevision_AndRecheckedOffline()
+	{
+		using TestRepository repository = new();
+		const string draft = "draft-ietf-tls-example-07";
+		string text = NormativeTextTests.Rfc9998.Replace("RFC 9998", "Internet-Draft").Replace("Abstract", $"    {draft}\n\nAbstract");
+		byte[] bytes = Encoding.UTF8.GetBytes(text);
+		List<Uri> requested = [];
+
+		(int exit, _) = await ExtractAsync(repository, draft, (url, _) =>
+		{
+			requested.Add(url);
+			return Task.FromResult(bytes);
+		});
+
+		await Assert.That(exit).IsEqualTo(0);
+		await Assert.That(string.Join(' ', requested)).IsEqualTo($"https://www.ietf.org/archive/id/{draft}.txt");
+		RequirementFile file = RfcJson.ParseRequirements(repository.Read($"rfc/{draft}.json"));
+		await Assert.That(file.Title).IsEqualTo("Test Protocol");
+		await Assert.That(file.Rfc.Draft).IsEqualTo(draft);
+		await Assert.That(file.Requirements[^1].Id).IsEqualTo($"{draft}-2.1-2");
+		await Assert.That(file.Requirements[^3].Quote).IsEqualTo("Senders MUST retransmit lost flights.");
+		await Assert.That((await ExtractAsync(repository, draft)).Output).Contains("is covered");
+
+		repository.Write($"artifacts/rfc/{draft}.txt", text + "changed");
+		(int failed, string output) = await ExtractAsync(repository, draft);
+		await Assert.That(failed).IsEqualTo(1);
+		await Assert.That(output).Contains("SHA-256");
+	}
+
+	[Test]
 	public async Task DownloadThatFails_IsAnError()
 	{
 		using TestRepository repository = new();
@@ -159,6 +189,9 @@ public class ExtractCommandTests
 	}
 
 	[Test]
+	[Arguments("draft-ietf-tls-example")]
+	[Arguments("draft-ietf-tls-example-1")]
+	[Arguments("draft-../outside-01")]
 	[Arguments("9147-5")]
 	[Arguments("rfc")]
 	public async Task ArgumentThatIsNotAnRfc_IsAnError(string argument)

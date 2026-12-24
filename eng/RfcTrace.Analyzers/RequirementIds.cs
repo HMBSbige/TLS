@@ -45,11 +45,11 @@ internal sealed class RequirementIds
 		return _ids.Contains(id);
 	}
 
-	/// <summary>Whether an additional file is a requirement file: its name matches rfc*.json, case-sensitively, in any directory.</summary>
+	/// <summary>Whether an additional file is a requirement file: its name matches rfc*.json or draft-*.json, case-sensitively, in any directory.</summary>
 	private static bool IsRequirementFile(string path)
 	{
 		string name = Path.GetFileName(path);
-		return name.StartsWith("rfc", StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal);
+		return (name.StartsWith("rfc", StringComparison.Ordinal) || name.StartsWith("draft-", StringComparison.Ordinal)) && name.EndsWith(".json", StringComparison.Ordinal);
 	}
 
 	public static RequirementIds Load(ImmutableArray<AdditionalText> additionalFiles, CancellationToken cancellationToken)

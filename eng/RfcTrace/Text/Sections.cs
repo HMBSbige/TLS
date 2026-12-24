@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace RfcTrace.Text;
 
 /// <summary>A section a requirement names: "4.2.1", "A.1", "rfc9846#4.3", optionally followed by " table N".</summary>
-internal sealed record SectionRef(int? Rfc, string Section, int? Table)
+internal sealed record SectionRef(DocumentId? Rfc, string Section, int? Table)
 {
 	/// <summary>Parses an element of <see cref="Model.Requirement.Sections"/>, or returns null when it is not written as above.</summary>
 	public static SectionRef? Parse(string text)
@@ -21,7 +21,7 @@ internal sealed record SectionRef(int? Rfc, string Section, int? Table)
 		return new SectionRef(rfc.Success ? int.Parse(rfc.Value, CultureInfo.InvariantCulture) : null, match.Groups["section"].Value, table.Success ? int.Parse(table.Value, CultureInfo.InvariantCulture) : null);
 	}
 
-	public int RfcOr(int defaultRfc)
+	public DocumentId RfcOr(DocumentId defaultRfc)
 	{
 		return Rfc ?? defaultRfc;
 	}

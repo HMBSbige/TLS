@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace RfcTrace.Anchors;
@@ -16,16 +15,16 @@ internal sealed class RequirementId
 	/// <summary>Matches <see cref="SectionNumber"/> where no letter, digit or underscore follows it.</summary>
 	public const string SectionPattern = SectionNumber + @"(?![\w])";
 
-	private static readonly Regex Pattern = new(@"^(?<rfc>\d{4,5})-(?:(?<section>" + SectionNumber + @")-(?<c>C)?(?<number>\d+)|(?<letter>[CD])(?<number>\d+))$", RegexOptions.CultureInvariant);
+	private static readonly Regex Pattern = new(@"^(?<rfc>" + DocumentId.Pattern + @")-(?:(?<section>" + SectionNumber + @")-(?<c>C)?(?<number>\d+)|(?<letter>[CD])(?<number>\d+))$", RegexOptions.CultureInvariant);
 
-	private RequirementId(int rfc, string? section, char? letter)
+	private RequirementId(DocumentId rfc, string? section, char? letter)
 	{
 		Rfc = rfc;
 		Section = section;
 		Letter = letter;
 	}
 
-	public int Rfc { get; }
+	public DocumentId Rfc { get; }
 
 	/// <summary>The section the ID names, or none for RFC-C1 and RFC-D1.</summary>
 	public string? Section { get; }
@@ -45,6 +44,6 @@ internal sealed class RequirementId
 		Group section = match.Groups["section"];
 		Group letter = match.Groups["letter"];
 		char? mark = letter.Success ? letter.Value[0] : match.Groups["c"].Success ? 'C' : null;
-		return new RequirementId(int.Parse(match.Groups["rfc"].Value, CultureInfo.InvariantCulture), section.Success ? section.Value : null, mark);
+		return new RequirementId(DocumentId.Parse(match.Groups["rfc"].Value), section.Success ? section.Value : null, mark);
 	}
 }

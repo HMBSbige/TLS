@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using RfcTrace.Model;
 using RfcTrace.Text;
 using System.Text;
@@ -43,11 +44,14 @@ internal static partial class MarkdownReport
 		List<ReportEntry> entries = [.. data.In(report)];
 		StringBuilder markdown = new();
 		markdown.Append("# ").AppendLine(report.Title).AppendLine();
-		markdown.AppendLine($"- **RFC**: RFC {file.Rfc}, {file.Title}");
-		if (upstreamLock?.Rfcs.GetValueOrDefault(file.Rfc) is LockedRfc locked)
+		markdown.AppendLine($"- **{(file.Rfc.Draft is null ? "RFC" : "Internet-Draft")}**: {file.Rfc.Display}, {file.Title}");
+		if (upstreamLock?.Hash(file.Rfc) is string hash)
 		{
-			markdown.AppendLine($"- **Text**: <{upstreamLock.GetTextUrl(file.Rfc)}>, SHA-256 `{locked.Sha256}`");
-			markdown.AppendLine($"- **Upstream**: {DescribeUpstream(locked)}, as rfc/upstream.lock.json records them");
+			markdown.AppendLine($"- **Text**: <{upstreamLock.GetTextUrl(file.Rfc)}>, SHA-256 `{hash}`");
+			if (file.Rfc.Number is int number)
+			{
+				markdown.AppendLine($"- **Upstream**: {DescribeUpstream(upstreamLock.Rfcs[number])}, as rfc/upstream.lock.json records them");
+			}
 		}
 		else
 		{
@@ -131,7 +135,7 @@ internal static partial class MarkdownReport
 	private static void WriteReportCounts(StringBuilder markdown, ReportData data, List<ReportEntry> listed, Protocol protocol, IReadOnlyList<string> columns, Func<IEnumerable<ReportEntry>, string> counts)
 	{
 		markdown.AppendLine().Append("### ").AppendLine(Names.Display(protocol)).AppendLine();
-		markdown.AppendLine($"| Report | RFC | {string.Join(" | ", columns)} |");
+		markdown.AppendLine($"| Report | Document | {string.Join(" | ", columns)} |");
 		markdown.AppendLine($"| --- | --- |{string.Concat(columns.Select(_ => " ---: |"))}");
 		foreach (ReportDefinition report in data.Reports.Where(report => Protocols.Of(report.File.Content).Contains(protocol)))
 		{
@@ -393,7 +397,7 @@ internal static partial class MarkdownReport
 	}
 
 	/// <summary>Finds where prose with a section goes: before the first requirement in the section, else the first convention.</summary>
-	private static Dictionary<ReportEntry, List<ProseSection>> PlaceProse(List<ProseSection> prose, List<ReportEntry> requirements, List<ReportEntry> conventions, int rfc)
+	private static Dictionary<ReportEntry, List<ProseSection>> PlaceProse(List<ProseSection> prose, List<ReportEntry> requirements, List<ReportEntry> conventions, DocumentId rfc)
 	{
 		Dictionary<ReportEntry, List<ProseSection>> before = [];
 		foreach (ProseSection section in prose)
@@ -472,7 +476,7 @@ internal static partial class MarkdownReport
 	private static void WriteRow(StringBuilder markdown, ReportEntry entry, IReadOnlyList<Protocol> protocols, List<string>? viewNote = null)
 	{
 		Requirement requirement = entry.Requirement;
-		int rfc = entry.Located.File.Content.Rfc;
+		DocumentId rfc = entry.Located.File.Content.Rfc;
 		string sections = string.Join(", ", requirement.Sections.Select(text => FormatSection(text, rfc)));
 		string quote = requirement.Quote is string text ? EscapeQuote(text) : Cell(JoinSentences(requirement.Summary) ?? "—");
 		string implementation = entry.Implementation.Count is 0 ? "—" : string.Join("<br>", entry.Implementation.Select(member => $"`{member}`"));
@@ -554,7 +558,7 @@ internal static partial class MarkdownReport
 	}
 
 	/// <summary>A section of a requirement of RFC <paramref name="rfc" /> for people: §4.2.1, Appendix A.1 table 2, RFC 8446 §4.1.</summary>
-	public static string FormatSection(string text, int rfc)
+	public static string FormatSection(string text, DocumentId rfc)
 	{
 		if (SectionRef.Parse(text) is not SectionRef section)
 		{

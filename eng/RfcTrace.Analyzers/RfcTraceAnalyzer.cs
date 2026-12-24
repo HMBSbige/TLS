@@ -10,7 +10,7 @@ namespace RfcTrace.Analyzers;
 
 /// <summary>Reports, as the code is written, what check would fail on: malformed or misplaced anchors, unknown requirement IDs in anchors and coverage attributes, and unreadable requirement files.</summary>
 /// <remarks>
-/// The analyzer reads additional files whose names match rfc*.json.
+/// The analyzer reads additional files whose names match rfc*.json or draft-*.json.
 /// Anchor syntax and placement checks also run when missing or unreadable requirement files prevent ID lookups.
 /// Coverage attributes are matched by syntax alone through <see cref="TagSyntax"/>, as check matches them.
 /// </remarks>

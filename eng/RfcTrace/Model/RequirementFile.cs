@@ -1,10 +1,11 @@
+using RfcTrace.Anchors;
 using System.Text.Json.Serialization;
 
 namespace RfcTrace.Model;
 
-/// <summary>A requirement file, rfc/rfcNNNN.json: the requirements of one RFC, their scope and how its report is laid out.</summary>
+/// <summary>A requirement file: the requirements of one RFC or pinned Internet-Draft, their scope and how its report is laid out.</summary>
 /// <remarks>
-/// Every requirement in the file has an ID that starts with the number of the RFC.
+/// Every requirement in the file has an ID that starts with the RFC number or versioned draft name.
 /// Fields that hold text written by hand are a string or an array of strings (<see cref="TextConverter"/>): in requirements one sentence per element, joined with a space; in prose one Markdown line per element, joined with a line break.
 /// </remarks>
 internal sealed class RequirementFile
@@ -12,9 +13,10 @@ internal sealed class RequirementFile
 	[JsonPropertyName("$schema")]
 	public string? Schema { get; set; }
 
-	public required int Rfc { get; set; }
+	[JsonConverter(typeof(DocumentIdConverter))]
+	public required DocumentId Rfc { get; set; }
 
-	/// <summary>The title of the RFC, as the RFC Editor gives it.</summary>
+	/// <summary>The title of the source document.</summary>
 	public required string Title { get; set; }
 
 	/// <summary>The protocols that the requirements concern unless they say otherwise; none means both.</summary>
@@ -23,7 +25,7 @@ internal sealed class RequirementFile
 	/// <summary>The sections whose sentences with BCP 14 keywords the requirements must cover; none means that completeness is not checked.</summary>
 	public Scope? Scope { get; set; }
 
-	/// <summary>The reports the requirements are split into; none means a single report, named rfcNNNN.</summary>
+	/// <summary>The reports the requirements are split into; none means a single report named after the source.</summary>
 	public List<ReportPart>? Reports { get; set; }
 
 	/// <summary>File-level report prose, with section-specific prose placed in the matching part.</summary>

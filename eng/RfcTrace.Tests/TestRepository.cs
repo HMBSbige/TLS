@@ -105,7 +105,7 @@ internal sealed class TestRepository : IDisposable
 	public TestRepository Write(RequirementFile file)
 	{
 		file.Schema = RfcJson.RequirementsSchema;
-		return Write($"rfc/rfc{file.Rfc}.json", RfcJson.Serialize(file));
+		return Write($"rfc/{file.Rfc.FileStem}.json", RfcJson.Serialize(file));
 	}
 
 	public string Read(string path)

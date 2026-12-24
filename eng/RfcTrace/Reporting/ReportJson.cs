@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using RfcTrace.Model;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -20,7 +21,8 @@ internal sealed class ReportSummary
 
 	public required string Title { get; set; }
 
-	public required int Rfc { get; set; }
+	[JsonConverter(typeof(DocumentIdConverter))]
+	public required DocumentId Rfc { get; set; }
 
 	/// <summary>The requirement file, relative to the root.</summary>
 	public required string File { get; set; }
