@@ -409,11 +409,7 @@ internal sealed partial class DatagramConnection : Connection
 		}
 		else if (State is ConnectionState.Open)
 		{
-			CompleteNegotiationIfAnswered(step);
-			if (!rest.IsEmpty)
-			{
-				ReadRecords(step, rest);
-			}
+			ReadRecords(step, rest);
 		}
 
 		Rearm(step);

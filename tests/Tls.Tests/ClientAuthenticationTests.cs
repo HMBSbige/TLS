@@ -990,6 +990,28 @@ public class ClientAuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-7.1-4")]
+	public async Task Transport_NegotiationRightAfterAnother_TakesTheNextAnswer(CancellationToken cancellationToken)
+	{
+		using DtlsConfiguration clientContext = ClientContextWithCertificate();
+		using DtlsConfiguration serverContext = ServerContextTrustingTheClient();
+		// The clocks stand still, so that no timer has the client send anything between its answer and the next request.
+		(DtlsTransport client, DtlsTransport server) = await ConnectAsync(clientContext, serverContext, cancellationToken, new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() });
+		await using (client)
+		await using (server)
+		{
+			using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+			await server.NegotiateClientCertificateAsync(timeout.Token);
+			DtlsConnectionInfo? first = server.ConnectionInfo;
+			await server.NegotiateClientCertificateAsync(timeout.Token);
+
+			// The client's next answer waits for the ACK of the one before (RFC 9147, Section 7.1), which goes out once that one is validated.
+			await Assert.That(server.ConnectionInfo).IsNotSameReferenceAs(first);
+			await Assert.That(server.ConnectionInfo?.RemoteCertificate?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
+		}
+	}
+
+	[Test]
 	[Covers("9147-5.10-4")]
 	[Covers("9846-4.7.2-2")]
 	public async Task Transport_RequestThatTheServersCloseNotifyOvertook_IsAnswered_AndTheAnswerGoesOnUntilItsDeadline(CancellationToken cancellationToken)

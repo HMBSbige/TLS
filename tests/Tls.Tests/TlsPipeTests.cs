@@ -879,6 +879,38 @@ public class TlsPipeTests : ProtocolTestBase
 	}
 
 	[Test]
+	public async Task NegotiateClientCertificate_WhileMoreThanTheReadAheadWaits_CompletesThoughTheReadIsCanceledMeanwhile(CancellationToken cancellationToken)
+	{
+		using X509Certificate2 certificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(certificate, required: false);
+		HeldValidator validator = new(serverOptions.CertificateValidator ?? throw new InvalidOperationException("The server has no validator."));
+		serverOptions.CertificateValidator = validator;
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(TestProtocol.TlsPipe13, ClientOptionsWithCertificate(certificate, TestProtocol.TlsPipe13), serverOptions, cancellationToken);
+		TlsPipe server = transports.Server.GetConnection<TlsPipe>();
+		using CancellationTokenSource timeout = Within(Patience, cancellationToken);
+		// The application examines part of a message, more than the pipe and a negotiation read ahead, and leaves it in the pipe, so that only its next read lets the answer be read.
+		byte[] part = new byte[128 * 1024];
+		Task sending = transports.Client.SendAsync(part, timeout.Token).AsTask();
+		ReadResult held = await server.Input.ReadAtLeastAsync(part.Length, timeout.Token);
+		server.Input.AdvanceTo(held.Buffer.Start, held.Buffer.End);
+		await sending;
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+		Task<Exception?> reading = ProtocolTransports.CaptureAsync(server.Input.ReadAsync(stop.Token));
+		// The client's read answers the request.
+		_ = ProtocolTransports.CaptureAsync(transports.Client.ReceiveAsync(new byte[16], timeout.Token));
+		Task negotiation = server.NegotiateClientCertificateAsync(timeout.Token).AsTask();
+		await validator.Started.Task.WaitAsync(timeout.Token);
+		await stop.CancelAsync();
+		Exception? canceled = await reading;
+		validator.Release.SetResult();
+		await negotiation;
+
+		// Nothing wants a record by the time the certificate is validated, yet the engine is called once more, to take up the validation.
+		await Assert.That(canceled).IsAssignableTo<OperationCanceledException>();
+		await Assert.That(server.ConnectionInfo?.RemoteCertificate?.Thumbprint).IsEqualTo(certificate.Thumbprint);
+	}
+
+	[Test]
 	public async Task IdleConnection_HoldsNoBuffer(CancellationToken cancellationToken)
 	{
 		await using Connection connection = await ConnectAsync(cancellationToken);

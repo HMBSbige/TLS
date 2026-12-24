@@ -3045,6 +3045,49 @@ public class TransportLifecycleTests : DtlsTestBase
 		await Assert.That(log.WithId(NewClientHelloCheckFailed)).IsEmpty();
 	}
 
+	[Test]
+	[Arguments(16)]
+	[Arguments(64)]
+	public async Task ClientHelloFragmentAfterTheAnswerToANegotiation_LeavesTheNegotiationToComplete(int fragmentLength, CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(ClientOptionsWithCertificate(Cert, DtlsProtocols.Dtls13));
+		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(ServerOptionsTrusting(Cert, required: false));
+		TrailingTransport? clientSide = null;
+		// The clocks stand still, so that the client sends nothing after its answer.
+		(DtlsTransport client, DtlsTransport server) = await ConnectAsync(clientContext, serverContext, timeout.Token, new DtlsEngineOptions { TimeProvider = new ManualTimeProvider() }, wrapClient: inner => clientSide = new TrailingTransport(inner));
+		await using (client)
+		await using (server)
+		{
+			// Too short to carry the random, or with the random of another association.
+			(clientSide ?? throw new InvalidOperationException("No client transport.")).Trailer = FirstClientHelloFragment(fragmentLength);
+			await server.NegotiateClientCertificateAsync(timeout.Token);
+
+			// Only a whole datagram may start a new association (RFC 9147, Section 4): what the validation of the answer left of its datagram goes to the session, which then completes the negotiation.
+			await Assert.That(server.ConnectionInfo?.RemoteCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
+		}
+	}
+
+	/// <summary>Sends each datagram with <see cref="Trailer" /> after it.</summary>
+	private sealed class TrailingTransport(IDatagramTransport inner) : IDatagramTransport
+	{
+		public byte[] Trailer
+		{
+			get => Volatile.Read(ref field);
+			set => Volatile.Write(ref field, value);
+		} = [];
+
+		public ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			return inner.ReceiveAsync(buffer, cancellationToken);
+		}
+
+		public ValueTask SendAsync(ReadOnlyMemory<byte> datagram, CancellationToken cancellationToken = default)
+		{
+			return inner.SendAsync((byte[])[.. datagram.Span, .. Trailer], cancellationToken);
+		}
+	}
+
 	/// <summary>The event of a check of a datagram that may start a new association, which the application's code failed (event 114).</summary>
 	private const int NewClientHelloCheckFailed = 114;
 

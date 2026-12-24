@@ -76,7 +76,7 @@ internal sealed partial class DatagramConnection
 	}
 
 	/// <summary>Processes a received datagram of <paramref name="length" /> bytes, or handles end of input for -1.</summary>
-	//= 9147-5.10-1
+	//= 9147-5.10-1 9147-5.11-1
 	private Reading Received(int length)
 	{
 		using Step step = Gate.Enter();
@@ -101,7 +101,7 @@ internal sealed partial class DatagramConnection
 		{
 			AdvanceHandshake(step, datagram);
 		}
-		else if (!_readingStopped)
+		else if (!_readingStopped && !TakeNewAssociation(step, datagram))
 		{
 			ReadRecords(step, datagram);
 		}
@@ -175,22 +175,18 @@ internal sealed partial class DatagramConnection
 	/// <summary>
 	/// Reads the records of <paramref name="datagram" />.
 	/// Each application message goes to the first waiting receive, or to the queue.
-	/// A client that starts over is checked, and the return routability check follows the peer.
+	/// The return routability check follows the peer.
+	/// The engine is also called once after a pause was resolved, even with nothing left of the datagram, to take up the resolution.
 	/// </summary>
-	//= 9147-5.11-1 9846-6-1
+	//= 9846-6-1
 	private void ReadRecords(in Step step, ReadOnlyMemory<byte> datagram)
 	{
-		if (TakeNewAssociation(step, datagram))
-		{
-			return;
-		}
-
 		byte[]? plaintext = null;
 		// The engine decrypts any record that may be application data into the buffer, so all that was lent goes back cleared.
 		int lent = 0;
 		try
 		{
-			while (!datagram.IsEmpty)
+			while (true)
 			{
 				if (plaintext is null)
 				{
@@ -237,7 +233,7 @@ internal sealed partial class DatagramConnection
 							return;
 						}
 
-						break;
+						continue;
 					case TlsEngineStatus.Closed:
 						PeerClosed(step);
 						break;
@@ -247,6 +243,10 @@ internal sealed partial class DatagramConnection
 				}
 
 				CompleteNegotiationIfAnswered(step);
+				if (datagram.IsEmpty)
+				{
+					return;
+				}
 			}
 		}
 		finally
@@ -588,6 +588,7 @@ internal sealed partial class DatagramConnection
 	/// <summary>
 	/// Server: handles a restarted client's ClientHello with a stateless cookie exchange outside the existing session.
 	/// Only a verified cookie, which shows the client reachable, ends the association with <see cref="TlsError.AssociationReplaced" /> (RFC 9147, Section 5.11 and RFC 6347, Section 4.2.8).
+	/// Only a whole datagram can start a new association: its records all belong to one (RFC 9147, Section 4), so the rest of a datagram that the session began to read is the session's.
 	/// A listener routes these datagrams itself.
 	/// </summary>
 	/// <returns>Whether the datagram was taken.</returns>
