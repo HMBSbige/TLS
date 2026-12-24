@@ -94,26 +94,32 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		using TlsConfigurationBase configuration = CreateClientConfiguration(context, echConfigList, log);
 		if (@case.StaplesRevocation)
 		{
-			await ExpectRevocationAsync(context, configuration, proxy, log, cancellationToken);
+			await ExpectRevocationAsync(context, configuration, proxy, server, log, cancellationToken);
 			return;
 		}
 
+		List<TlsConnectionInfoBase> connections = [];
 		for (int connection = 0; connection < @case.Connections; connection++)
 		{
 			log.Write($"connection {connection}: connecting");
-			await using LibraryConnection library = await ConnectAsync(context, configuration, proxy, cancellationToken);
+			await using LibraryConnection library = await ConnectAsync(context, configuration, proxy, server, cancellationToken);
 			proxy?.StopDropping();
 			LogHandshake(log, library, proxy);
 			if (connection < @case.Connections - 1)
 			{
 				await ConverseAsync(library, server, peer.ServerEcho(@case), SmallSize, @case.IsDatagram, log, cancellationToken);
 				await library.ShutdownAsync(cancellationToken);
-				continue;
+			}
+			else
+			{
+				Verify(context, library, proxy);
+				await RunFeatureAsync(context, library, server, peer.ServerEcho(@case), log, cancellationToken);
 			}
 
-			Verify(context, library, proxy);
-			await RunFeatureAsync(context, library, server, peer.ServerEcho(@case), log, cancellationToken);
+			connections.Add(library.Info);
 		}
+
+		await VerifyWithPeerAsync(@case, connections, [server], log, cancellationToken);
 	}
 
 	private async Task RunLibraryServerAsync(CaseContext context, CaseLog log, List<PeerProcess> processes, CancellationToken cancellationToken)
@@ -122,6 +128,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		using TlsEncryptedClientHelloKeyRing? echKeys = @case.Feature is Feature.Ech ? CreateEchKeys(context) : null;
 		using TlsConfigurationBase configuration = CreateServerConfiguration(context, echKeys, log);
 		Server server = @case.IsDatagram ? DatagramServer.Start((DtlsConfiguration)configuration, context) : StreamServer.Start((TlsConfiguration)configuration, context);
+		List<TlsConnectionInfoBase> connections = [];
 		await using (server)
 		{
 			PeerProcess? client = null;
@@ -135,7 +142,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 					log.Write($"connection {connection}: started {client.CommandLine}");
 				}
 
-				await using LibraryConnection library = await AcceptAsync(server, client, cancellationToken);
+				await using LibraryConnection library = await NudgeUntilAsync(client, AcceptAsync(server, client, cancellationToken), cancellationToken);
 				server.Proxy?.StopDropping();
 				LogHandshake(log, library, server.Proxy);
 				if (connection < @case.Connections - 1)
@@ -149,25 +156,30 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 					}
 
 					await DrainAsync(library, log, cancellationToken);
-					continue;
+				}
+				else
+				{
+					Verify(context, library, server.Proxy);
+					await RunFeatureAsync(context, library, client, echo: null, log, cancellationToken);
+					if (@case.Feature is Feature.OcspStapling)
+					{
+						await WaitUntilAsync(() => peer.AcceptedStapledResponse(client, context), "the peer's client to accept the library's stapled OCSP response", cancellationToken);
+					}
 				}
 
-				Verify(context, library, server.Proxy);
-				await RunFeatureAsync(context, library, client, echo: null, log, cancellationToken);
-				if (@case.Feature is Feature.OcspStapling)
-				{
-					await WaitUntilAsync(() => peer.AcceptedStapledResponse(client, context), "the peer's client to accept the library's stapled OCSP response", cancellationToken);
-				}
+				connections.Add(library.Info);
 			}
 		}
+
+		await VerifyWithPeerAsync(@case, connections, processes, log, cancellationToken);
 	}
 
 	/// <summary>Expects certificate_revoked when the peer staples a revoked status.</summary>
-	private static async Task ExpectRevocationAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, CaseLog log, CancellationToken cancellationToken)
+	private async Task ExpectRevocationAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, PeerProcess server, CaseLog log, CancellationToken cancellationToken)
 	{
 		try
 		{
-			await using LibraryConnection library = await ConnectAsync(context, configuration, proxy, cancellationToken);
+			await using LibraryConnection library = await ConnectAsync(context, configuration, proxy, server, cancellationToken);
 		}
 		catch (AuthenticationException exception) when (exception.InnerException is TlsException { Alert: TlsAlertDescription.CertificateRevoked })
 		{
@@ -218,12 +230,34 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
 				break;
+			case Feature.PostHandshakeAuthentication:
+				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
+				Expect(Schemes(@case, library.Info).Client is null, "the client authenticated in the handshake");
+				if (@case.Side is LibrarySide.Server)
+				{
+					await NudgeUntilAsync(process, library.NegotiateClientCertificateAsync(cancellationToken).AsTask(), cancellationToken);
+				}
+				else if (echo is null)
+				{
+					// The library answers the request when it reads the data that the peer sends after it.
+					await process.WriteAsync(peer.ClientCertificateRequest, StepTimeout, cancellationToken);
+					await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
+				}
+				else
+				{
+					await library.SendAsync(peer.ClientCertificateRequest, cancellationToken);
+					await ReceiveUntilAsync(library, new StringBuilder(), echo(peer.ClientCertificateRequest), @case.IsDatagram, StepTimeout, cancellationToken);
+				}
+
+				// The peer has the client's answer once it has data that the library sends after it.
+				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
+				break;
 			case Feature.LibraryCloses:
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
 				await library.ShutdownAsync(cancellationToken);
 				log.Write("the library sent close_notify");
 				Task<bool> answered = ReadsCloseNotifyAsync(library, log, cancellationToken);
-				await WaitUntilAsync(() => peer.SawCloseNotify(process, @case.Side) || answered is { IsCompletedSuccessfully: true, Result: true }, "the peer to take the library's close_notify", cancellationToken);
+				await NudgeUntilAsync(process, WaitUntilAsync(() => peer.SawCloseNotify(process, @case.Side) || answered is { IsCompletedSuccessfully: true, Result: true }, "the peer to take the library's close_notify", cancellationToken), cancellationToken);
 				return;
 			case Feature.PeerCloses:
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
@@ -284,7 +318,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				Task sent = library.SendAsync(outgoing, echo is null ? int.MaxValue : peer.EchoPiece, cancellationToken).AsTask();
 				bool nudgeLibrary = echo is null && datagram && peer.GetsExtraDatagrams;
 				bool nudgeInput = echo is null && peer.WaitsOnStdin;
-				await Task.WhenAll(sent, nudgeLibrary || nudgeInput ? RepeatUntilAsync(sent, arrived, NudgeAsync, cancellationToken) : arrived);
+				await Task.WhenAll(sent, nudgeLibrary || nudgeInput ? RepeatUntilAsync(sent, arrived, NudgeAsync, TimeSpan.FromSeconds(1), cancellationToken) : arrived);
 
 				async Task NudgeAsync()
 				{
@@ -317,26 +351,25 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			return;
 		}
 
-		string incoming = Payload(fromPeer);
-		received.Clear();
+		// s_server drops the rest of a read that starts with a command, so small DTLS messages are sent again this way too.
+		// Each time they are new ones: once these arrive, the peer's stdin is empty, and a command written next starts a read.
+		int tries = datagram && fromPeer <= SmallSize ? 3 : 1;
+		TimeSpan limit = fromPeer > SmallSize ? BulkTimeout : StepTimeout / tries;
 		for (int attempt = 1; ; attempt++)
 		{
+			string incoming = Payload(fromPeer);
+			Task taken = ReceiveUntilAsync(library, new StringBuilder(), incoming, datagram, limit, cancellationToken, inputPiece is { } size ? (process, size) : null);
+			Task written = inputPiece is null ? process.WriteAsync(incoming, limit, cancellationToken) : Task.CompletedTask;
+			// s_client on Windows reads its stdin only once its socket is quiet for a second, so the extra datagrams are further apart.
+			Task nudged = datagram && peer.GetsExtraDatagrams ? RepeatUntilAsync(written, taken, () => library.SendAsync("\n", cancellationToken).AsTask(), TimeSpan.FromSeconds(2), cancellationToken) : Task.CompletedTask;
 			try
 			{
-				if (inputPiece is { } size)
-				{
-					await ReceiveUntilAsync(library, received, incoming, datagram, wait, cancellationToken, (process, size));
-				}
-				else
-				{
-					await Task.WhenAll(process.WriteAsync(incoming, wait, cancellationToken), ReceiveUntilAsync(library, received, incoming, datagram, wait, cancellationToken));
-				}
-
+				await Task.WhenAll(written, taken, nudged);
 				break;
 			}
-			catch (InteropException) when (attempt < attempts)
+			catch (InteropException) when (attempt < tries)
 			{
-				log.Write($"the peer's data did not arrive; sending it again ({attempt})");
+				log.Write($"the peer's data did not arrive; sending other data ({attempt})");
 			}
 		}
 
@@ -344,19 +377,32 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	}
 
 	/// <summary>
-	/// Once <paramref name="sent" /> completes, calls <paramref name="nudge" /> every second until <paramref name="arrived" /> completes.
-	/// A conversation nudges with an extra datagram, a line, while a peer whose <see cref="Peer.GetsExtraDatagrams" /> is set has yet to print a DTLS burst, and with a line on the stdin of a peer that <see cref="Peer.WaitsOnStdin" />.
+	/// Once <paramref name="sent" /> completes, calls <paramref name="nudge" /> every <paramref name="interval" /> until <paramref name="arrived" /> completes.
+	/// A DTLS conversation with a peer whose <see cref="Peer.GetsExtraDatagrams" /> is set nudges with an extra datagram, a line, and one with a peer that <see cref="Peer.WaitsOnStdin" /> with a line on its stdin.
 	/// The nudges send empty lines, which the checks of the data ignore.
 	/// </summary>
-	private static async Task RepeatUntilAsync(Task sent, Task arrived, Func<Task> nudge, CancellationToken cancellationToken)
+	private static async Task RepeatUntilAsync(Task sent, Task arrived, Func<Task> nudge, TimeSpan interval, CancellationToken cancellationToken)
 	{
 		await sent;
-		while (await Task.WhenAny(arrived, Task.Delay(TimeSpan.FromSeconds(1), cancellationToken)) != arrived)
+		while (await Task.WhenAny(arrived, Task.Delay(interval, cancellationToken)) != arrived)
 		{
+			cancellationToken.ThrowIfCancellationRequested();
 			await nudge();
 		}
 
 		await arrived;
+	}
+
+	/// <summary>Completes <paramref name="step" />, for which the peer has to read its socket, with a line every second on the stdin of a peer that <see cref="Peer.WaitsOnStdin" />.</summary>
+	private Task NudgeUntilAsync(PeerProcess process, Task step, CancellationToken cancellationToken)
+	{
+		return peer.WaitsOnStdin ? RepeatUntilAsync(Task.CompletedTask, step, () => process.HasExited ? Task.CompletedTask : process.WriteAsync("\n", StepTimeout, cancellationToken), TimeSpan.FromSeconds(1), cancellationToken) : step;
+	}
+
+	private async Task<T> NudgeUntilAsync<T>(PeerProcess process, Task<T> step, CancellationToken cancellationToken)
+	{
+		await NudgeUntilAsync(process, (Task)step, cancellationToken);
+		return await step;
 	}
 
 	private static async Task ReceiveUntilAsync(LibraryConnection library, StringBuilder received, string expected, bool datagram, TimeSpan timeout, CancellationToken cancellationToken, (PeerProcess Process, int Size)? input = null)
@@ -531,7 +577,12 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		}
 	}
 
-	private static async Task<LibraryConnection> ConnectAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, CancellationToken cancellationToken)
+	private Task<LibraryConnection> ConnectAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, PeerProcess server, CancellationToken cancellationToken)
+	{
+		return NudgeUntilAsync(server, HandshakeAsync(context, configuration, proxy, cancellationToken), cancellationToken);
+	}
+
+	private static async Task<LibraryConnection> HandshakeAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, CancellationToken cancellationToken)
 	{
 		if (proxy is not null)
 		{
@@ -667,7 +718,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	private static void Verify(CaseContext context, LibraryConnection library, UdpProxy? proxy)
 	{
 		InteropCase @case = context.Case;
-		TlsConnectionInfoBase info = library.Info ?? throw new InteropException("The handshake completed without connection info.");
+		TlsConnectionInfoBase info = library.Info;
 		Expect(library.Protocol == @case.Protocol, $"negotiated {library.Protocol}, not {@case.Protocol}");
 		bool server = @case.Side is LibrarySide.Server;
 		switch (@case)
@@ -677,9 +728,6 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				break;
 			case { Group: { } group }:
 				Expect(info.KeyExchangeGroup == group, $"negotiated {info.KeyExchangeGroup}, not {group}");
-				break;
-			case { Feature: Feature.HelloRetryRequest }:
-				Expect(info.KeyExchangeGroup == TlsKeyExchangeGroup.Secp256r1, $"negotiated {info.KeyExchangeGroup}, not secp256r1 after a HelloRetryRequest");
 				break;
 			case { Feature: Feature.Alpn }:
 				Expect(info.ApplicationProtocol == SslApplicationProtocol.Http11, $"negotiated ALPN '{info.ApplicationProtocol}', not http/1.1");
@@ -727,6 +775,68 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		}
 	}
 
+	/// <summary>
+	/// Checks the group and the signature schemes that the library reports for each connection against what the peer's tool itself logged, and that log against the case.
+	/// A resumed handshake has no signatures: the library then reports the peer's scheme of the original handshake, and none of its own.
+	/// </summary>
+	private async Task VerifyWithPeerAsync(InteropCase @case, List<TlsConnectionInfoBase> connections, IEnumerable<PeerProcess> processes, CaseLog log, CancellationToken cancellationToken)
+	{
+		if (!peer.Capabilities.HandshakeLog)
+		{
+			log.Write("the peer does not log its handshakes, so nothing confirms the group and the signature schemes");
+			return;
+		}
+
+		List<PeerHandshake> handshakes = [];
+		foreach (PeerProcess process in processes)
+		{
+			handshakes.AddRange(await peer.EndAsync(process, cancellationToken));
+		}
+
+		Expect(handshakes.Count == connections.Count, $"the peer logged {handshakes.Count} handshakes, not {connections.Count}");
+		foreach ((TlsConnectionInfoBase info, PeerHandshake handshake) in connections.Zip(handshakes))
+		{
+			string logged = $"the peer logged group {Name(handshake.Group)}, retry group {Name(handshake.RetryGroup)} and signature schemes [{string.Join(", ", handshake.Schemes)}]";
+			string reported = $"the library reports group {Name(info.KeyExchangeGroup)}, local scheme {Name(info.LocalSignatureScheme)} and remote scheme {Name(info.RemoteSignatureScheme)}";
+			log.Write($"{logged}; {reported}");
+			Expect(info.KeyExchangeGroup == handshake.Group, $"{reported}, but {logged}");
+			// A client that offers one group alone sends its key share in the first ClientHello, so only the HelloRetryRequest cases have a retry for it.
+			TlsKeyExchangeGroup? retryGroup = @case.Feature is Feature.HelloRetryRequest ? @case.Group : null;
+			Expect(@case.Group is null || handshake.RetryGroup == retryGroup, $"{logged}, not retry group {Name(retryGroup)}");
+			// The library sends a KeyUpdate only to answer one that asks for it.
+			bool[] updates = @case switch
+			{
+				{ Feature: Feature.KeyUpdate, Parameter: "requested" } => [true, false],
+				{ Feature: Feature.KeyUpdate } => [false],
+				_ => []
+			};
+			Expect(handshake.KeyUpdates.SetEquals(updates), $"the request_update of the KeyUpdates that the peer logged is [{string.Join(", ", handshake.KeyUpdates)}], not [{string.Join(", ", updates)}]");
+			if (info.IsResumed)
+			{
+				Expect(handshake.Schemes is [], $"a resumed handshake has signatures: {logged}");
+				Expect(info.LocalSignatureScheme is null && info.RemoteSignatureScheme == connections[0].RemoteSignatureScheme, $"{reported} for a resumed connection, whose original has the remote scheme {Name(connections[0].RemoteSignatureScheme)}");
+				continue;
+			}
+
+			(TlsSignatureScheme? server, TlsSignatureScheme? client) = Schemes(@case, info);
+			Expect((server is null) == (@case.Feature is Feature.Psk), $"{reported}, so the server signed with {Name(server)}");
+			Expect((client is null) == (@case.ClientCredential is null), $"{reported}, so the client signed with {Name(client)}");
+			Expect(handshake.Schemes.SequenceEqual(((TlsSignatureScheme?[])[server, client]).OfType<TlsSignatureScheme>()), $"{reported}, but {logged}");
+			Expect(@case.Scheme is not { } scheme || handshake.Schemes.TrueForAll(item => item == scheme), $"not {Name(@case.Scheme)}: {logged}");
+		}
+
+		static string Name<T>(T? value) where T : struct
+		{
+			return value?.ToString() ?? "none";
+		}
+	}
+
+	/// <summary>The schemes of the server's and the client's signatures, which the library reports as its own and its peer's.</summary>
+	private static (TlsSignatureScheme? Server, TlsSignatureScheme? Client) Schemes(InteropCase @case, TlsConnectionInfoBase info)
+	{
+		return @case.Side is LibrarySide.Server ? (info.LocalSignatureScheme, info.RemoteSignatureScheme) : (info.RemoteSignatureScheme, info.LocalSignatureScheme);
+	}
+
 	/// <summary>Checks that the library's validator, which has no other source of revocation status, got exactly the response that the peer staples.</summary>
 	private static void ExpectStapled(CaseContext context)
 	{
@@ -745,8 +855,8 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 
 	private static void LogHandshake(CaseLog log, LibraryConnection library, UdpProxy? proxy)
 	{
-		TlsConnectionInfoBase? info = library.Info;
-		log.Write($"handshake: {library.Protocol} {info?.CipherSuite} {info?.KeyExchangeGroup} alpn='{info?.ApplicationProtocol}' sni={info?.ServerName} resumed={info?.IsResumed} ems={info?.UsesExtendedMainSecret} mfl={info?.MaxFragmentLength} rsl={info?.RemoteRecordSizeLimit} ech={info?.IsEncryptedClientHelloAccepted} sent={library.BytesSent} received={library.BytesReceived}"
+		TlsConnectionInfoBase info = library.Info;
+		log.Write($"handshake: {library.Protocol} {info.CipherSuite} {info.KeyExchangeGroup} alpn='{info.ApplicationProtocol}' sni={info.ServerName} resumed={info.IsResumed} ems={info.UsesExtendedMainSecret} mfl={info.MaxFragmentLength} rsl={info.RemoteRecordSizeLimit} ech={info.IsEncryptedClientHelloAccepted} sent={library.BytesSent} received={library.BytesReceived}"
 			+ (proxy is null ? "" : $" proxy: clientHellos={proxy.ClientHellos} dropped={proxy.Dropped} fromServer={proxy.BytesFromServer} fromClient={proxy.BytesFromClient}"));
 	}
 

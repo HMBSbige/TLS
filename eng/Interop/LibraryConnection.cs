@@ -5,7 +5,8 @@ namespace Interop;
 
 internal abstract class LibraryConnection : IAsyncDisposable
 {
-	public abstract TlsConnectionInfoBase? Info { get; }
+	/// <summary>What the handshake settled; after post-handshake authentication, a new instance with the client's certificate.</summary>
+	public abstract TlsConnectionInfoBase Info { get; }
 
 	public abstract WireProtocol? Protocol { get; }
 
@@ -25,6 +26,9 @@ internal abstract class LibraryConnection : IAsyncDisposable
 	/// <summary>Receives the next data as text, or null after the peer's close_notify.</summary>
 	public abstract ValueTask<string?> ReceiveAsync(CancellationToken cancellationToken);
 
+	/// <summary>Server: requests a client certificate after the handshake, and completes once it is validated.</summary>
+	public abstract ValueTask NegotiateClientCertificateAsync(CancellationToken cancellationToken);
+
 	public abstract ValueTask ShutdownAsync(CancellationToken cancellationToken);
 
 	public abstract ValueTask DisposeAsync();
@@ -34,9 +38,9 @@ internal sealed class TlsLibraryConnection(TlsStream stream, CountingStream coun
 {
 	private readonly byte[] _buffer = new byte[64 * 1024];
 
-	public override TlsConnectionInfoBase? Info => stream.ConnectionInfo;
+	public override TlsConnectionInfo Info => stream.ConnectionInfo ?? throw new InteropException("The handshake completed without connection info.");
 
-	public override WireProtocol? Protocol => stream.ConnectionInfo?.Protocol switch
+	public override WireProtocol? Protocol => Info.Protocol switch
 	{
 		TlsProtocols.Tls12 => WireProtocol.Tls12,
 		TlsProtocols.Tls13 => WireProtocol.Tls13,
@@ -59,6 +63,11 @@ internal sealed class TlsLibraryConnection(TlsStream stream, CountingStream coun
 		return read is 0 ? null : Encoding.Latin1.GetString(_buffer, 0, read);
 	}
 
+	public override ValueTask NegotiateClientCertificateAsync(CancellationToken cancellationToken)
+	{
+		return stream.NegotiateClientCertificateAsync(cancellationToken);
+	}
+
 	public override ValueTask ShutdownAsync(CancellationToken cancellationToken)
 	{
 		return stream.ShutdownAsync(cancellationToken);
@@ -74,9 +83,9 @@ internal sealed class DtlsLibraryConnection(DtlsTransport transport) : LibraryCo
 {
 	private readonly byte[] _buffer = new byte[DtlsEngine.MaxPlaintextRecordSize];
 
-	public override TlsConnectionInfoBase? Info => transport.ConnectionInfo;
+	public override DtlsConnectionInfo Info => transport.ConnectionInfo ?? throw new InteropException("The handshake completed without connection info.");
 
-	public override WireProtocol? Protocol => transport.ConnectionInfo?.Protocol switch
+	public override WireProtocol? Protocol => Info.Protocol switch
 	{
 		DtlsProtocols.Dtls12 => WireProtocol.Dtls12,
 		DtlsProtocols.Dtls13 => WireProtocol.Dtls13,
@@ -108,6 +117,11 @@ internal sealed class DtlsLibraryConnection(DtlsTransport transport) : LibraryCo
 	{
 		int length = await transport.ReceiveAsync(_buffer, cancellationToken);
 		return length < 0 ? null : Encoding.Latin1.GetString(_buffer, 0, length);
+	}
+
+	public override ValueTask NegotiateClientCertificateAsync(CancellationToken cancellationToken)
+	{
+		return transport.NegotiateClientCertificateAsync(cancellationToken);
 	}
 
 	public override ValueTask ShutdownAsync(CancellationToken cancellationToken)

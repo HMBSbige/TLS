@@ -72,6 +72,8 @@ internal static class ShimFlags
 		["-curves"] = Int(static (config, value) => config.Curves.Add(checked((ushort)value))),
 		// The client maps SSL_CTX_set_verify_algorithm_prefs to SignatureAlgorithms, while server preferences require an unsupported option.
 		["-verify-prefs"] = Int(static (config, value) => config.VerifyPrefs.Add(checked((ushort)value))),
+		// SSL_set_signing_algorithm_prefs, or SSL_CREDENTIAL_set1_signing_algorithm_prefs for a credential; see ShimConfig.CheckSigningPreferences.
+		["-signing-prefs"] = CredentialText(static (credential, value) => credential.SigningPrefs.Add(ushort.Parse(value, CultureInfo.InvariantCulture)), static (config, value) => config.SigningPrefs.Add(ushort.Parse(value, CultureInfo.InvariantCulture))),
 		["-host-name"] = Text(static (config, value) => config.HostName = value),
 		["-expect-server-name"] = Text(static (config, value) => config.ExpectServerName = value),
 		["-expect-no-server-name"] = Bool(static config => config.ExpectNoServerName = true),
@@ -135,6 +137,7 @@ internal static class ShimFlags
 
 		["-expect-cipher"] = Int(static (config, value) => config.ExpectCipher = value),
 		["-expect-curve-id"] = Int(static (config, value) => config.ExpectCurveId = value),
+		["-expect-peer-signature-algorithm"] = Int(static (config, value) => config.ExpectPeerSignatureAlgorithm = value),
 		["-expect-extended-master-secret"] = Bool(static config => config.ExpectExtendedMasterSecret = true),
 		["-expect-peer-cert-file"] = Text(static (config, value) => config.ExpectPeerCertFile = value),
 		// The library's (D)TLS 1.2 client refuses a server without renegotiation_info (RFC 9325, Section 3.5), so every handshake that it completes has it.
@@ -187,7 +190,6 @@ internal static class ShimFlags
 		["-select-next-proto"] = Unsupported(Capabilities.Npn, hasValue: true),
 		["-false-start"] = Unsupported(Capabilities.FalseStart),
 		["-reverify-on-resume"] = Unsupported(Capabilities.ReverifyOnResume),
-		["-signing-prefs"] = Unsupported(Capabilities.SignatureAlgorithmPreferences, hasValue: true),
 		["-expect-peer-verify-pref"] = Unsupported(Capabilities.SignatureAlgorithmPreferences, hasValue: true),
 		["-use-ticket-callback"] = Unsupported(Capabilities.TicketCallbacks),
 		["-use-ticket-aead-callback"] = Unsupported(Capabilities.TicketCallbacks),
@@ -204,7 +206,6 @@ internal static class ShimFlags
 		["-fail-early-callback-ech-rewind"] = Unsupported(Capabilities.EchRewind),
 
 		// Unsupported: the flags of the TLS tests that need what the library lacks.
-		["-expect-peer-signature-algorithm"] = Unsupported(Capabilities.PeerSignatureAlgorithm, hasValue: true),
 		["-fips-202205"] = Unsupported(Capabilities.CompliancePolicy),
 		["-fips-202609"] = Unsupported(Capabilities.CompliancePolicy),
 		["-wpa-202304"] = Unsupported(Capabilities.CompliancePolicy),
@@ -253,8 +254,8 @@ internal static class ShimFlags
 		["-tls13-ciphers-flags"] = Unsupported(Capabilities.CipherSuite, hasValue: true),
 		["-expect-cipher-aes"] = Unsupported(Capabilities.CipherSuite, hasValue: true),
 		["-expect-cipher-no-aes"] = Unsupported(Capabilities.CipherSuite, hasValue: true),
-		["-curves-flags"] = Unsupported(Capabilities.KeyExchangeGroup, hasValue: true),
-		["-server-supported-groups-hint"] = Unsupported(Capabilities.KeyExchangeGroup, hasValue: true),
+		["-curves-flags"] = Unsupported(Capabilities.KeyExchangeGroupPreferences, hasValue: true),
+		["-server-supported-groups-hint"] = Unsupported(Capabilities.KeyExchangeGroupPreferences, hasValue: true),
 		["-key-update"] = Unsupported(Capabilities.KeyUpdateOnDemand),
 		["-export-traffic-secrets"] = Unsupported(Capabilities.TrafficSecrets),
 		["-early-write-after-message"] = Unsupported(Capabilities.EarlyData, hasValue: true),

@@ -193,7 +193,8 @@ internal sealed class PeerProcess : IAsyncDisposable
 		return ExitCode;
 	}
 
-	public async ValueTask DisposeAsync()
+	/// <summary>Kills the peer, with every process it started, and reads the rest of its output.</summary>
+	public async Task KillAsync()
 	{
 		try
 		{
@@ -209,6 +210,11 @@ internal sealed class PeerProcess : IAsyncDisposable
 
 		_boundary?.Dispose();
 		await ReadersEndedAsync(TimeSpan.FromSeconds(5));
+	}
+
+	public async ValueTask DisposeAsync()
+	{
+		await KillAsync();
 		_process.Dispose();
 	}
 
@@ -267,6 +273,7 @@ internal sealed class PeerProcess : IAsyncDisposable
 	}
 }
 
-internal sealed record PeerLaunch(string Program, IReadOnlyList<string> Arguments, string WorkingDirectory);
+/// <summary>How to start a peer's tool, and the file that the tool logs its handshakes to, if any.</summary>
+internal sealed record PeerLaunch(string Program, IReadOnlyList<string> Arguments, string WorkingDirectory, string? LogFile = null);
 
 internal sealed class InteropException(string message) : Exception(message);

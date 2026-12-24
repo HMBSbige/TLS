@@ -23,7 +23,10 @@ internal sealed partial class OpenSslPeer : Peer
 		(TlsKeyExchangeGroup.X448, "x448"),
 		(TlsKeyExchangeGroup.X25519MLKEM768, "X25519MLKEM768"),
 		(TlsKeyExchangeGroup.SecP256r1MLKEM768, "SecP256r1MLKEM768"),
-		(TlsKeyExchangeGroup.SecP384r1MLKEM1024, "SecP384r1MLKEM1024")
+		(TlsKeyExchangeGroup.SecP384r1MLKEM1024, "SecP384r1MLKEM1024"),
+		(TlsKeyExchangeGroup.MLKEM512, "MLKEM512"),
+		(TlsKeyExchangeGroup.MLKEM768, "MLKEM768"),
+		(TlsKeyExchangeGroup.MLKEM1024, "MLKEM1024")
 	];
 
 	private static readonly (TlsSignatureScheme Scheme, string Name)[] SchemeNames =
@@ -33,7 +36,10 @@ internal sealed partial class OpenSslPeer : Peer
 		(TlsSignatureScheme.EcdsaSecp256r1Sha256, "ecdsa_secp256r1_sha256"),
 		(TlsSignatureScheme.EcdsaSecp384r1Sha384, "ecdsa_secp384r1_sha384"),
 		(TlsSignatureScheme.Ed25519, "ed25519"),
-		(TlsSignatureScheme.Ed448, "ed448")
+		(TlsSignatureScheme.Ed448, "ed448"),
+		(TlsSignatureScheme.MLDsa44, "mldsa44"),
+		(TlsSignatureScheme.MLDsa65, "mldsa65"),
+		(TlsSignatureScheme.MLDsa87, "mldsa87")
 	];
 
 	/// <summary>OpenSSL suite names for the TLS and DTLS 1.2 -cipher option.</summary>
@@ -42,6 +48,9 @@ internal sealed partial class OpenSslPeer : Peer
 	/// <summary>Whether s_client takes -ocsp_check_leaf (OpenSSL 3.6 and later), which fails the handshake unless a stapled response says that the leaf is good.</summary>
 	private readonly bool _checksStapledResponse;
 
+	/// <summary>Whether a trace shows a DTLS message as it was sent: before OpenSSL 3.5.1, the header of each fragment after the first overwrites a part of the message before the trace shows it.</summary>
+	private readonly bool _tracesFragments;
+
 	private OpenSslPeer(string program, string version, PeerCapabilities capabilities, Dictionary<TlsCipherSuite, string> suiteNames, bool checksStapledResponse)
 	{
 		Location = program;
@@ -49,6 +58,7 @@ internal sealed partial class OpenSslPeer : Peer
 		Capabilities = capabilities;
 		_suiteNames = suiteNames;
 		_checksStapledResponse = checksStapledResponse;
+		_tracesFragments = System.Version.TryParse(version.Split('-')[0], out Version? number) && number >= new Version(3, 5, 1);
 	}
 
 	public override string Name => "openssl";
@@ -67,15 +77,15 @@ internal sealed partial class OpenSslPeer : Peer
 
 	public override string? CloseRequest => "CLOSE\n";
 
+	public override string ClientCertificateRequest => "c\n";
+
 	/// <summary>On Windows, the tools wait a second on their socket before each read of a piped stdin.</summary>
 	public override int MaxStdinBulk => OperatingSystem.IsWindows() ? 32 * 1024 : int.MaxValue;
 
-	/// <summary>
-	/// While s_server or s_client has yet to print a DTLS burst from the library, the runner sends it an extra datagram, an empty line, every second.
-	/// </summary>
+	/// <summary>When a handshake message arrives again, s_server and s_client read on from their blocking socket until another datagram comes, and take no stdin meanwhile.</summary>
 	public override bool GetsExtraDatagrams => true;
 
-	/// <summary>On Windows, the tools take a piped stdin as always ready once select on their socket times out after a second, and block reading it.</summary>
+	/// <summary>On Windows, the tools take a piped stdin as always ready and block reading it: s_client once its socket is quiet for a second, and s_server before each read of its socket.</summary>
 	public override bool WaitsOnStdin => OperatingSystem.IsWindows();
 
 	public override string ServerReadyMarker => "ACCEPT";
@@ -106,9 +116,9 @@ internal sealed partial class OpenSslPeer : Peer
 			}
 		}
 
-		string groups = await RunToolAsync(program, ["list", "-tls-groups"], cancellationToken);
-		HashSet<string> groupList = new(groups.Split([':', '\n', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
-
+		// OpenSSL lists its groups since 3.5, which brought ML-KEM, and its schemes since 3.4, before ML-DSA; an older one has every other name of the tables.
+		HashSet<string>? groups = await ListAsync(program, "-tls-groups", cancellationToken);
+		HashSet<string>? schemes = await ListAsync(program, "-tls-signature-algorithms", cancellationToken);
 		List<TlsCipherSuite> suites = [];
 		foreach (Match match in SuiteLine().Matches(await RunToolAsync(program, ["ciphers", "-stdname", "-s", "-tls1_3", "-ciphersuites", AllTls13Suites, "DEFAULT:" + LowestSecurityLevel], cancellationToken)))
 		{
@@ -133,11 +143,12 @@ internal sealed partial class OpenSslPeer : Peer
 		{
 			Protocols = protocols,
 			Suites = suites,
-			Groups = [.. GroupNames.Where(entry => groupList.Contains(entry.Name)).Select(static entry => entry.Group)],
-			Schemes = [.. SchemeNames.Select(static entry => entry.Scheme)],
-			CertificateCompression = [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => !disabled.Contains(algorithm.ToString()))],
+			Groups = [.. GroupNames.Where(entry => groups?.Contains(entry.Name) ?? !entry.Name.Contains("MLKEM", StringComparison.Ordinal)).Select(static entry => entry.Group)],
+			Schemes = [.. SchemeNames.Where(entry => schemes?.Contains(entry.Name) ?? !entry.Name.StartsWith("mldsa", StringComparison.Ordinal)).Select(static entry => entry.Scheme)],
+			CertificateCompression = HasOption(serverHelp, "-cert_comp") ? [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => !disabled.Contains(algorithm.ToString()))] : [],
 			Ech = help.Contains("-ech_config_list", StringComparison.Ordinal),
-			OcspStapling = HasOption(help, "-status") && HasOption(serverHelp, "-status_file")
+			OcspStapling = HasOption(help, "-status") && HasOption(serverHelp, "-status_file"),
+			HandshakeLog = HasOption(help, "-trace") && HasOption(serverHelp, "-trace")
 		};
 		return new OpenSslPeer(program, version, capabilities, suiteNames, HasOption(help, "-ocsp_check_leaf"));
 	}
@@ -148,11 +159,8 @@ internal sealed partial class OpenSslPeer : Peer
 		{
 			{ Feature: Feature.RecordSizeLimit } => "OpenSSL implements no record_size_limit (RFC 8449)",
 			{ Protocol: WireProtocol.Dtls13, Suite: TlsCipherSuite.TLS_AES_128_CCM_8_SHA256 } => "OpenSSL enables no TLS_AES_128_CCM_8_SHA256 in DTLS 1.3, where RFC 9147, Section 4.5.3 allows it only with safeguards against forgery",
-			{ Side: LibrarySide.Client } when OperatingSystem.IsWindows() && RelaysStdio(@case) => "s_server on Windows blocks on a piped stdin before it serves its socket, and the case needs its stdin or DTLSv1_listen",
-			{ Feature: Feature.Cookie, Side: LibrarySide.Client, Is13: true } => "s_server has no DTLS 1.3 cookie exchange: DTLSv1_listen, which -listen runs, takes DTLS 1.2 alone, and -stateless takes TLS alone",
 			{ Feature: Feature.PeerCloses, Side: LibrarySide.Client } when RelaysStdio(@case) => "s_server closes its socket before its close_notify when its stdin ends, and -rev, which closes properly on request, takes no DTLS",
-			{ Feature: Feature.LibraryCloses, Side: LibrarySide.Server } when OperatingSystem.IsWindows() => "s_client on Windows blocks on a piped stdin once its socket is quiet for a second, so a close_notify waits for input",
-			{ Feature: Feature.PacketLoss, Side: LibrarySide.Server, Protocol: WireProtocol.Dtls13 } when OperatingSystem.IsWindows() => "s_client on Windows blocks on a piped stdin once its socket is quiet for a second, as the lost datagrams leave it, so the handshake waits for input",
+			{ Feature: Feature.BulkData, Side: LibrarySide.Client } when OperatingSystem.IsWindows() && RelaysStdio(@case) => "s_server on Windows blocks on a piped stdin before each read of its socket, which takes one record, too slowly for bulk data",
 			_ => null
 		};
 	}
@@ -168,11 +176,18 @@ internal sealed partial class OpenSslPeer : Peer
 		}
 
 		AddCommon(arguments, context);
+		if (@case.ClientCredential is not null)
+		{
+			arguments.AddRange("-CAfile", context.Credentials.RootFile);
+			// -verify_return_error alone already has s_server 4 request a certificate in the handshake.
+			if (@case.Feature is not Feature.PostHandshakeAuthentication)
+			{
+				arguments.AddRange("-Verify", "1", "-verify_return_error");
+			}
+		}
+
 		switch (@case.Feature)
 		{
-			case Feature.HelloRetryRequest:
-				arguments.AddRange("-groups", "secp256r1");
-				break;
 			case Feature.Alpn:
 				arguments.AddRange("-alpn", "http/1.1");
 				break;
@@ -182,10 +197,8 @@ internal sealed partial class OpenSslPeer : Peer
 			case Feature.SessionIdResumption:
 				arguments.Add("-no_ticket");
 				break;
-			case Feature.MutualAuthentication:
-				arguments.AddRange("-Verify", "1", "-verify_return_error", "-CAfile", context.Credentials.RootFile);
-				break;
-			case Feature.Cookie:
+			// DTLSv1_listen, which -listen runs, takes DTLS 1.2 alone; in DTLS 1.3 s_server always sends a cookie.
+			case Feature.Cookie when !@case.Is13:
 				arguments.Add("-listen");
 				break;
 			case Feature.CertificateCompression:
@@ -199,7 +212,7 @@ internal sealed partial class OpenSslPeer : Peer
 				break;
 		}
 
-		return new PeerLaunch(Location, arguments, context.Directory);
+		return Launch(arguments, context, "trace.txt");
 	}
 
 	public override PeerLaunch Client(CaseContext context, int connection)
@@ -208,15 +221,16 @@ internal sealed partial class OpenSslPeer : Peer
 		string host = @case.Feature is Feature.Sni or Feature.Ech ? Credentials.ServerName : "localhost";
 		List<string> arguments = ["s_client", "-connect", $"127.0.0.1:{context.Port}", VersionOption(@case.Protocol), "-CAfile", context.Credentials.RootFile, "-verify_return_error", "-verify_hostname", host, "-servername", host];
 		AddCommon(arguments, context);
+		if (context.ClientCredential is { } client)
+		{
+			arguments.AddRange("-cert", client.CertificateFile, "-key", client.KeyFile);
+		}
+
 		string session = Path.Combine(context.Directory, "session.pem");
 		switch (@case.Feature)
 		{
 			case Feature.Signature:
 				arguments.AddRange("-sigalgs", string.Join(':', SchemeNames.Where(entry => entry.Scheme == @case.Scheme || entry.Scheme == @case.ChainScheme12).Select(static entry => entry.Name)));
-				break;
-			case Feature.HelloRetryRequest:
-				// Only the first group gets a key share, forcing the secp256r1-only server to request a retry.
-				arguments.AddRange("-groups", "x25519:secp256r1");
 				break;
 			case Feature.Alpn:
 				arguments.AddRange("-alpn", "x-interop,http/1.1");
@@ -229,8 +243,8 @@ internal sealed partial class OpenSslPeer : Peer
 				}
 
 				break;
-			case Feature.MutualAuthentication:
-				arguments.AddRange("-cert", context.ClientCredential.CertificateFile, "-key", context.ClientCredential.KeyFile);
+			case Feature.PostHandshakeAuthentication:
+				arguments.Add("-enable_pha");
 				break;
 			case Feature.MaxFragmentLength:
 				arguments.AddRange("-maxfraglen", "1024");
@@ -249,7 +263,7 @@ internal sealed partial class OpenSslPeer : Peer
 				break;
 		}
 
-		return new PeerLaunch(Location, arguments, context.Directory);
+		return Launch(arguments, context, $"trace-{connection}.txt");
 	}
 
 	public override (string Command, string? Done)? KeyUpdate(LibrarySide librarySide, bool requested)
@@ -281,6 +295,26 @@ internal sealed partial class OpenSslPeer : Peer
 		return session is { Exists: true, Length: > 0 };
 	}
 
+	/// <remarks>The tools write the end of a trace only as they exit, which the end of their stdin or of the last connection has them do.</remarks>
+	public override async Task<IReadOnlyList<PeerHandshake>> EndAsync(PeerProcess process, CancellationToken cancellationToken)
+	{
+		string file = process.Launch.LogFile ?? throw new InvalidOperationException("The tool traces to no file.");
+		process.CloseInput();
+		if (await process.WaitForExitAsync(ToolTimeout, cancellationToken) is null)
+		{
+			throw new InteropException($"The peer did not exit within {ToolTimeout.TotalSeconds:0} s of the last connection, so its trace is incomplete.");
+		}
+
+		// Without -verify_return_error, s_server keeps a client that it cannot verify.
+		if (process.Errors.Contains("verify error:", StringComparison.Ordinal))
+		{
+			throw new InteropException("The peer did not verify the library's certificate.");
+		}
+
+		string trace = (await File.ReadAllTextAsync(file, cancellationToken)).ReplaceLineEndings("\n");
+		return ReadHandshakes(trace, TraceEvent(), static group => (TlsKeyExchangeGroup)ushort.Parse(group, CultureInfo.InvariantCulture), static scheme => (TlsSignatureScheme)ushort.Parse(scheme, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+	}
+
 	public override async Task<byte[]> CreateEchKeyAsync(CaseContext context, CancellationToken cancellationToken)
 	{
 		string file = Path.Combine(context.Directory, "ech.pem");
@@ -290,15 +324,23 @@ internal sealed partial class OpenSslPeer : Peer
 		return block.Success ? Convert.FromBase64String(block.Groups["body"].Value) : throw new InteropException($"{file} holds no ECHCONFIG.");
 	}
 
+	/// <summary>The names that an option of openssl list prints, or null when this version lacks the option.</summary>
+	private static async Task<HashSet<string>?> ListAsync(string program, string option, CancellationToken cancellationToken)
+	{
+		return HasOption(await RunToolAsync(program, ["list", "-help"], cancellationToken), option)
+			? new((await RunToolAsync(program, ["list", option], cancellationToken)).Split([':', '\n', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase)
+			: null;
+	}
+
 	private static bool HasOption(string help, string option)
 	{
 		return Regex.IsMatch(help, $@"^\s*{option}\s", RegexOptions.Multiline);
 	}
 
-	/// <summary>Whether the server relays stdin rather than run -rev: for the KeyUpdate it sends on command, and in DTLS, which -rev does not take.</summary>
+	/// <summary>Whether the server relays stdin rather than run -rev: for the KeyUpdate or CertificateRequest it sends on command, and in DTLS, which -rev does not take.</summary>
 	private static bool RelaysStdio(InteropCase @case)
 	{
-		return @case.IsDatagram || @case.Feature is Feature.KeyUpdate;
+		return @case.IsDatagram || @case.Feature is Feature.KeyUpdate or Feature.PostHandshakeAuthentication;
 	}
 
 	private static string VersionOption(WireProtocol protocol)
@@ -310,6 +352,25 @@ internal sealed partial class OpenSslPeer : Peer
 			WireProtocol.Dtls12 => "-dtls1_2",
 			WireProtocol.Dtls13 => "-dtls1_3"
 		};
+	}
+
+	/// <summary>Has the tool trace its handshakes to a file of its own, apart from the data that it prints.</summary>
+	private PeerLaunch Launch(List<string> arguments, CaseContext context, string trace)
+	{
+		if (!Capabilities.HandshakeLog)
+		{
+			return new PeerLaunch(Location, arguments, context.Directory);
+		}
+
+		if (context.Case.IsDatagram && !_tracesFragments)
+		{
+			// Room for every message in one fragment.
+			arguments.AddRange("-mtu", "16384");
+		}
+
+		string file = Path.Combine(context.Directory, trace);
+		arguments.AddRange("-trace", "-msgfile", file);
+		return new PeerLaunch(Location, arguments, context.Directory, file);
 	}
 
 	private void AddCommon(List<string> arguments, CaseContext context)
@@ -324,7 +385,9 @@ internal sealed partial class OpenSslPeer : Peer
 				arguments.AddRange("-cipher", $"{_suiteNames[suite]}:{LowestSecurityLevel}");
 				break;
 			case { Group: { } group }:
-				arguments.AddRange("-groups", GroupNames.Single(entry => entry.Group == group).Name);
+				string name = GroupNames.Single(entry => entry.Group == group).Name;
+				// s_client sends a key share of its first group alone.
+				arguments.AddRange("-groups", @case is { Feature: Feature.HelloRetryRequest, Side: LibrarySide.Server } ? $"x25519:{name}" : name);
 				break;
 			case { Feature: Feature.Psk }:
 				arguments.AddRange("-psk", context.PskKeyHex, "-psk_identity", CaseContext.PskIdentity);
@@ -339,6 +402,14 @@ internal sealed partial class OpenSslPeer : Peer
 
 	[GeneratedRegex(@"^(?<standard>TLS_\w+)\s+-\s+(?<openssl>\S+)", RegexOptions.Multiline)]
 	private static partial Regex SuiteLine();
+
+	/// <summary>
+	/// Of a -trace, the ClientHello and Finished messages, the group in a ServerHello or ServerKeyExchange, the request_update of a KeyUpdate, and the handshake signatures.
+	/// A HelloRetryRequest is a ServerHello whose key_share, if any, is the two bytes of the group that it asks for.
+	/// Groups and schemes are read by their code points; the signature algorithm of a certificate has none there.
+	/// </summary>
+	[GeneratedRegex(@"^ +(?:(?:(?<hello>ClientHello)|(?<finished>Finished)), Length=|Server(?:Hello|KeyExchange), Length=.*\n(?:(?! +\w+, Length=) .*\n)*? +(?:extension_type=key_share\(51\), length=2\n +NamedGroup: .*\((?<retry>\d+)\)|(?:NamedGroup|named_curve): .*\((?<group>\d+)\))|update_(?:not_)?requested \((?<update>\d)\)|Signature Algorithm: .*\(0x(?<scheme>[0-9a-f]{4})\)\n +Signature \(len=\d+\): (?<signature>\w+))", RegexOptions.Multiline)]
+	private static partial Regex TraceEvent();
 
 	[GeneratedRegex(@"-----BEGIN ECHCONFIG-----(?<body>[^-]+)-----END ECHCONFIG-----")]
 	private static partial Regex EchConfigBlock();

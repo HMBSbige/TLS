@@ -1,6 +1,7 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
 using CryptoBase.Signatures.EdDsa;
+using CryptoBase.Signatures.MLDsa;
 using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Net;
@@ -101,8 +102,11 @@ internal sealed class Credentials
 		OcspResponseFile good = WriteOcspResponse(directory, "ocsp-good.der", stapled, root, rootKey, revoked: false, now);
 		OcspResponseFile revoked = WriteOcspResponse(directory, "ocsp-revoked.der", stapled, root, rootKey, revoked: true, now);
 		Credentials credentials = new(root, rootFile, servers, good, revoked);
-		credentials._clients[CredentialKind.EcdsaP256] = Issue(directory, "client-EcdsaP256", CredentialKind.EcdsaP256, root, rootKey, "client");
-		credentials._clients[CredentialKind.Rsa] = Issue(directory, "client-Rsa", CredentialKind.Rsa, root, rootKey, "client");
+		foreach (CredentialKind kind in (CredentialKind[])[CredentialKind.EcdsaP256, CredentialKind.Rsa, CredentialKind.MLDsa87])
+		{
+			credentials._clients[kind] = Issue(directory, $"client-{kind}", kind, root, rootKey, "client");
+		}
+
 		return credentials;
 	}
 
@@ -113,8 +117,11 @@ internal sealed class Credentials
 			CredentialKind.EcdsaP256 or CredentialKind.Large => EcdsaPkcs8(ECCurve.NamedCurves.nistP256),
 			CredentialKind.EcdsaP384 => EcdsaPkcs8(ECCurve.NamedCurves.nistP384),
 			CredentialKind.Rsa => RsaPkcs8(),
-			CredentialKind.Ed25519 => Ed25519Pkcs8(),
-			CredentialKind.Ed448 => Ed448Pkcs8()
+			CredentialKind.Ed25519 => Pkcs8(Ed25519.GenerateKey()),
+			CredentialKind.Ed448 => Pkcs8(Ed448.GenerateKey()),
+			CredentialKind.MLDsa44 => Pkcs8(MLDsa44.GenerateKey()),
+			CredentialKind.MLDsa65 => Pkcs8(MLDsa65.GenerateKey()),
+			CredentialKind.MLDsa87 => Pkcs8(MLDsa87.GenerateKey())
 		};
 		ISignatureKey key = ImportPkcs8(pkcs8, out byte[] subjectPublicKeyInfo);
 
@@ -254,17 +261,14 @@ internal sealed class Credentials
 		return key.ExportPkcs8PrivateKey();
 	}
 
-	private static byte[] Ed25519Pkcs8()
+	/// <summary>Exports the key and disposes it.</summary>
+	private static byte[] Pkcs8(ISignatureKey key)
 	{
-		using Ed25519 key = Ed25519.GenerateKey();
-		byte[] buffer = new byte[128];
-		return buffer.AsSpan(0, key.ExportPkcs8PrivateKey(buffer)).ToArray();
-	}
-
-	private static byte[] Ed448Pkcs8()
-	{
-		using Ed448 key = Ed448.GenerateKey();
-		byte[] buffer = new byte[128];
-		return buffer.AsSpan(0, key.ExportPkcs8PrivateKey(buffer)).ToArray();
+		using (key)
+		{
+			byte[] pkcs8 = new byte[key.Pkcs8PrivateKeyLength];
+			_ = key.ExportPkcs8PrivateKey(pkcs8);
+			return pkcs8;
+		}
 	}
 }

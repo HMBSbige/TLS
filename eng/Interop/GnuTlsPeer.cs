@@ -9,6 +9,11 @@ internal sealed partial class GnuTlsPeer : Peer
 {
 	private const string Ccm = "+AES-128-CCM:+AES-256-CCM:+AES-128-CCM-8:+AES-256-CCM-8";
 
+	/// <summary>What gnutls-serv takes from a connection as a command to request a client certificate, and what it answers once it has one.</summary>
+	private const string Reauthenticate = "**REAUTH**\n";
+
+	private const string Reauthenticated = "Successfully executed command\n";
+
 	private static readonly (WireProtocol Protocol, string Name)[] VersionNames =
 	[
 		(WireProtocol.Tls12, "VERS-TLS1.2"),
@@ -17,6 +22,7 @@ internal sealed partial class GnuTlsPeer : Peer
 		(WireProtocol.Dtls13, "VERS-DTLS1.3")
 	];
 
+	/// <remarks>GnuTLS lists GROUP-MLKEM768 and GROUP-MLKEM1024 too, but as parts of its hybrids, which TLS cannot negotiate alone.</remarks>
 	private static readonly (TlsKeyExchangeGroup Group, string Name)[] GroupNames =
 	[
 		(TlsKeyExchangeGroup.Secp256r1, "GROUP-SECP256R1"),
@@ -37,7 +43,10 @@ internal sealed partial class GnuTlsPeer : Peer
 		(TlsSignatureScheme.EcdsaSecp256r1Sha256, "SIGN-ECDSA-SHA256:+SIGN-ECDSA-SECP256R1-SHA256"),
 		(TlsSignatureScheme.EcdsaSecp384r1Sha384, "SIGN-ECDSA-SHA384:+SIGN-ECDSA-SECP384R1-SHA384"),
 		(TlsSignatureScheme.Ed25519, "SIGN-EdDSA-Ed25519"),
-		(TlsSignatureScheme.Ed448, "SIGN-EdDSA-Ed448")
+		(TlsSignatureScheme.Ed448, "SIGN-EdDSA-Ed448"),
+		(TlsSignatureScheme.MLDsa44, "SIGN-ML-DSA-44"),
+		(TlsSignatureScheme.MLDsa65, "SIGN-ML-DSA-65"),
+		(TlsSignatureScheme.MLDsa87, "SIGN-ML-DSA-87")
 	];
 
 	private readonly string _server;
@@ -58,9 +67,11 @@ internal sealed partial class GnuTlsPeer : Peer
 
 	public override PeerCapabilities Capabilities { get; }
 
+	public override string ClientCertificateRequest => Reauthenticate;
+
 	public override Func<string, string>? ServerEcho(InteropCase @case)
 	{
-		return static text => text;
+		return static text => text is Reauthenticate ? Reauthenticated : text;
 	}
 
 	/// <summary>gnutls-serv 3.8.10 reads 254 bytes at a time over UDP: MAX_BUFFER (255) of its src/udp-serv.c, less the terminating zero.</summary>
@@ -85,11 +96,13 @@ internal sealed partial class GnuTlsPeer : Peer
 			_ => throw new InteropException($"{client} --version printed no version.")
 		};
 		string list = await RunToolAsync(client, ["-l"], cancellationToken);
+		// Only a list by priority names every signature scheme, such as ML-DSA, and only it gives the code points of the suites.
+		string prioritized = await RunToolAsync(client, ["-l", "--priority", $"NORMAL:{Ccm}:+VERS-DTLS1.2"], cancellationToken);
 		string clientHelp = await RunToolAsync(client, ["--help"], cancellationToken);
 		string serverHelp = await RunToolAsync(server, ["--help"], cancellationToken);
-		HashSet<string> names = new(NameList().Matches(list).Select(static match => match.Value), StringComparer.Ordinal);
+		HashSet<string> names = new(NameList().Matches(list + prioritized).Select(static match => match.Value), StringComparer.Ordinal);
 		List<TlsCipherSuite> suites = [];
-		foreach (Match match in SuiteCode().Matches(await RunToolAsync(client, ["-l", "--priority", $"NORMAL:{Ccm}:+VERS-DTLS1.2"], cancellationToken)))
+		foreach (Match match in SuiteCode().Matches(prioritized))
 		{
 			TlsCipherSuite suite = (TlsCipherSuite)(ushort)(int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) << 8 | int.Parse(match.Groups[2].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
 			if (Matrix.Suites.Contains(suite))
@@ -106,7 +119,8 @@ internal sealed partial class GnuTlsPeer : Peer
 			Schemes = [.. SchemeNames.Where(entry => names.Contains(entry.Names.Split(":+")[^1])).Select(static entry => entry.Scheme)],
 			CertificateCompression = [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => names.Contains("COMP-" + algorithm.ToString().ToUpperInvariant()))],
 			Ech = false,
-			OcspStapling = clientHelp.Contains("--save-ocsp=", StringComparison.Ordinal) && serverHelp.Contains("--ocsp-response=", StringComparison.Ordinal)
+			OcspStapling = clientHelp.Contains("--save-ocsp=", StringComparison.Ordinal) && serverHelp.Contains("--ocsp-response=", StringComparison.Ordinal),
+			HandshakeLog = true
 		};
 		return new GnuTlsPeer(client, server, version, capabilities);
 	}
@@ -115,7 +129,7 @@ internal sealed partial class GnuTlsPeer : Peer
 	{
 		return base.Limitation(@case) ?? @case switch
 		{
-			{ Feature: Feature.PeerCloses or Feature.KeyUpdate, Side: LibrarySide.Client } => "gnutls-serv takes no commands: it cannot close a connection or send a KeyUpdate when told to",
+			{ Feature: Feature.PeerCloses or Feature.KeyUpdate, Side: LibrarySide.Client } => "gnutls-serv has no command that closes a connection or sends a KeyUpdate",
 			{ Feature: Feature.MaxFragmentLength, Side: LibrarySide.Server } => "gnutls-cli has no option that requests max_fragment_length",
 			{ Feature: Feature.LibraryCloses, Side: LibrarySide.Client, IsDatagram: true } => "gnutls-serv over UDP neither reports a close_notify nor answers one",
 			_ => null
@@ -139,9 +153,6 @@ internal sealed partial class GnuTlsPeer : Peer
 			case Feature.SessionIdResumption:
 				arguments.Add("--noticket");
 				break;
-			case Feature.MutualAuthentication:
-				arguments.AddRange("--require-client-cert", "--verify-client-cert", "--x509cafile", context.Credentials.RootFile);
-				break;
 			case Feature.Psk:
 				string passwords = Path.Combine(context.Directory, "psk.txt");
 				File.WriteAllText(passwords, $"{CaseContext.PskIdentity}:{context.PskKeyHex}\n");
@@ -158,10 +169,13 @@ internal sealed partial class GnuTlsPeer : Peer
 				break;
 		}
 
-		if (@case.Feature is not Feature.MutualAuthentication)
+		if (@case.ClientCredential is not null)
 		{
-			arguments.Add("--disable-client-cert");
+			arguments.AddRange("--verify-client-cert", "--x509cafile", context.Credentials.RootFile);
 		}
+
+		// This option is about the handshake; the command requires a certificate all the same.
+		arguments.Add(@case.ClientCredential is null || @case.Feature is Feature.PostHandshakeAuthentication ? "--disable-client-cert" : "--require-client-cert");
 
 		return new PeerLaunch(_server, arguments, context.Directory);
 	}
@@ -172,6 +186,11 @@ internal sealed partial class GnuTlsPeer : Peer
 		string host = @case.Feature is Feature.Sni ? Credentials.ServerName : "localhost";
 		List<string> arguments = ["127.0.0.1", "--port", context.Port.ToString(CultureInfo.InvariantCulture), "--x509cafile", context.Credentials.RootFile, "--verify-hostname", host, "--sni-hostname", host, "--priority", Priority(@case, client: true)];
 		AddCommon(arguments, context);
+		if (context.ClientCredential is { } client)
+		{
+			arguments.AddRange("--x509certfile", client.CertificateFile, "--x509keyfile", client.KeyFile);
+		}
+
 		switch (@case.Feature)
 		{
 			case Feature.HelloRetryRequest:
@@ -186,8 +205,8 @@ internal sealed partial class GnuTlsPeer : Peer
 			case Feature.SessionIdResumption:
 				arguments.AddRange("--resume", "--noticket");
 				break;
-			case Feature.MutualAuthentication:
-				arguments.AddRange("--x509certfile", context.ClientCredential.CertificateFile, "--x509keyfile", context.ClientCredential.KeyFile);
+			case Feature.PostHandshakeAuthentication:
+				arguments.Add("--post-handshake-auth");
 				break;
 			case Feature.KeyUpdate:
 				arguments.Add("--inline-commands");
@@ -205,7 +224,7 @@ internal sealed partial class GnuTlsPeer : Peer
 
 	public override (string Command, string? Done)? KeyUpdate(LibrarySide librarySide, bool requested)
 	{
-		return librarySide is LibrarySide.Server ? (requested ? "^rekey1^\n" : "^rekey^\n", "- Rekey was completed") : null;
+		return librarySide is LibrarySide.Server ? (requested ? "^rekey^\n" : "^rekey1^\n", "- Rekey was completed") : null;
 	}
 
 	public override bool SawCloseNotify(PeerProcess process, LibrarySide librarySide)
@@ -223,6 +242,13 @@ internal sealed partial class GnuTlsPeer : Peer
 		return File.Exists(file) && File.ReadAllBytes(file).AsSpan().SequenceEqual(context.StapledResponse.Encoded);
 	}
 
+	/// <remarks>The tools log to stderr, which is not buffered, so killing them loses nothing.</remarks>
+	public override async Task<IReadOnlyList<PeerHandshake>> EndAsync(PeerProcess process, CancellationToken cancellationToken)
+	{
+		await process.KillAsync();
+		return ReadHandshakes(process.Errors, LogEvent(), static group => GroupNames.Single(entry => entry.Name == "GROUP-" + group).Group, static scheme => SchemeNames.Single(entry => entry.Names.Split(":+").Contains("SIGN-" + scheme)).Scheme);
+	}
+
 	private static string StapledResponseFile(CaseContext context)
 	{
 		return Path.Combine(context.Directory, "ocsp.der");
@@ -234,9 +260,8 @@ internal sealed partial class GnuTlsPeer : Peer
 		priority += @case switch
 		{
 			{ Suite: { } suite } => SuitePriority(suite),
-			{ Group: { } group } => $":-GROUP-ALL:+{GroupNames.Single(entry => entry.Group == group).Name}",
-			{ Scheme: { } scheme } when client => ":-SIGN-ALL" + string.Concat(SchemeNames.Where(entry => entry.Scheme == scheme || entry.Scheme == @case.ChainScheme12).Select(static entry => $":+{entry.Names}")),
-			{ Feature: Feature.HelloRetryRequest } => client ? ":-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1" : ":-GROUP-ALL:+GROUP-SECP256R1",
+			{ Group: { } group } => $":-GROUP-ALL{(client && @case.Feature is Feature.HelloRetryRequest ? ":+GROUP-X25519" : "")}:+{GroupNames.Single(entry => entry.Group == group).Name}",
+			{ Feature: Feature.Signature, Scheme: { } scheme } when client => ":-SIGN-ALL" + string.Concat(SchemeNames.Where(entry => entry.Scheme == scheme || entry.Scheme == @case.ChainScheme12).Select(static entry => $":+{entry.Names}")),
 			// GnuTLS prefers certificates to a PSK in 1.2.
 			{ Feature: Feature.Psk } => @case.Is13 ? ":+ECDHE-PSK" : ":-KX-ALL:+ECDHE-PSK",
 			_ => ""
@@ -270,6 +295,7 @@ internal sealed partial class GnuTlsPeer : Peer
 	private static void AddCommon(List<string> arguments, CaseContext context)
 	{
 		InteropCase @case = context.Case;
+		arguments.AddRange("--debug", "4");
 		if (@case.IsDatagram)
 		{
 			arguments.Add("--udp");
@@ -291,6 +317,10 @@ internal sealed partial class GnuTlsPeer : Peer
 
 	[GeneratedRegex(@"\b(?:VERS|GROUP|SIGN|COMP)-[\w.-]+")]
 	private static partial Regex NameList();
+
+	/// <summary>Of the --debug 4 log, the ClientHello and Finished messages, the group that a HelloRetryRequest asks for, the one selected in the end, the request_update of a KeyUpdate, and the scheme of each signature made or verified.</summary>
+	[GeneratedRegex(@"HSK\[\w+\]: (?:(?<hello>CLIENT HELLO)|(?<finished>FINISHED)|Selected group (?<group>[\w-]+)) |(?:requesting retry with group|HRR key share with) (?<retry>[\w-]+)|key update \((?<update>\d)\)|(?:handshake data|cert vrfy):? (?:using|picked) (?<scheme>[\w-]+)")]
+	private static partial Regex LogEvent();
 
 	[GeneratedRegex(@"\t0x([0-9a-fA-F]{2}), 0x([0-9a-fA-F]{2})\t")]
 	private static partial Regex SuiteCode();

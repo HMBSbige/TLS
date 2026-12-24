@@ -14,7 +14,7 @@ internal static class WarmUp
 	{
 		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		timeout.CancelAfter(TimeSpan.FromSeconds(30));
-		foreach (CredentialKind kind in (CredentialKind[])[CredentialKind.EcdsaP256, CredentialKind.Rsa])
+		foreach (CredentialKind kind in (CredentialKind[])[CredentialKind.EcdsaP256, CredentialKind.Rsa, CredentialKind.MLDsa87])
 		{
 			await DatagramAsync(credentials, kind, timeout.Token);
 			await StreamAsync(credentials, kind, timeout.Token);

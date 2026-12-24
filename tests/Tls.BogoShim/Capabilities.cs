@@ -71,7 +71,9 @@ internal static class Capabilities
 
 	public static readonly Capability ReverifyOnResume = Add("reverify-on-resume", "Validating the certificate again on resumption: a resumed session keeps what the original handshake validated, and the library has no callback for it.");
 
-	public static readonly Capability SignatureAlgorithmPreferences = Add("signature-algorithm-preferences", "Ordering or restricting the signature algorithms that the shim signs with (-signing-prefs), or that a server's CertificateRequest lists (-verify-prefs on a server), which the library has no option for; a client's -verify-prefs is SignatureAlgorithms.");
+	public static readonly Capability SignatureAlgorithmPreferences = Add("signature-algorithm-preferences", "Ordering or restricting the signature algorithms that the shim signs with (-signing-prefs) or that a server's CertificateRequest lists (-verify-prefs on a server), and reporting those that the peer lists (-expect-peer-verify-pref), which the library has no option for. A client's -verify-prefs is SignatureAlgorithms, and -signing-prefs that list the only scheme of the key, as those for an ML-DSA or Ed25519 key do, restrict nothing.");
+
+	public static readonly Capability KeyExchangeGroupPreferences = Add("key-exchange-group-preferences", "Equal preference between groups of a server (-curves-flags), or key shares that a client picks by a hint of the server's groups (-server-supported-groups-hint), which the library has no option for: a server goes by the order of its KeyExchangeGroups, and InitialKeyShareGroups names a client's key shares.");
 
 	public static readonly Capability TicketCallbacks = Add("ticket-callbacks", "Session ticket callbacks, renewal and skipping: the server's ticket key stays inside its context.");
 
@@ -84,8 +86,6 @@ internal static class Capabilities
 	public static readonly Capability MessageCallback = Add("message-callback", "The message callback, which the library does not have.");
 
 	public static readonly Capability AsyncPrivateKey = Add("async-private-key", "Asynchronous private key operations: the library signs synchronously through ISignatureKey.");
-
-	public static readonly Capability PeerSignatureAlgorithm = Add("peer-signature-algorithm", "Reporting the signature algorithm that the peer signed with, which the library has no API for.");
 
 	public static readonly Capability ClientHelloCallback = Add("client-hello-callback", "Callbacks that refuse a ClientHello before the handshake (the early callback, the DDoS callback), which the library does not have.");
 
@@ -123,15 +123,15 @@ internal static class Capabilities
 
 	public static readonly Capability KeyExchangeGroup = Add("key-exchange-group", "A key exchange group that the library does not implement.");
 
-	public static readonly Capability SignatureScheme = Add("signature-scheme", "A signature scheme that TlsSignatureScheme does not define: one that the library does not implement, such as one with SHA-1 (RFC 9155), or a legacy code point of RFC 9963, which no ClientHello lists and which a server adds to its CertificateRequest itself when AllowLegacyRsaPkcs1ClientSignatures is set.");
+	public static readonly Capability SignatureScheme = Add("signature-scheme", "A signature scheme that TlsSignatureScheme does not define, as the library does not implement it, such as one with SHA-1 (RFC 9155).");
 
-	public static readonly Capability SignatureAlgorithmList = Add("signature-algorithm-list", "A -verify-prefs list that the library refuses for a client, which ShimContexts.RefusalCapability tells by the ArgumentException for SignatureAlgorithms whatever its reason: one that lists a scheme twice; one without a SHA-256 scheme while TLS 1.2 is enabled, which RFC 9325, Section 4.5 has a client request; one of rsa_pkcs1_* schemes alone while TLS 1.3 is, as those code points sign no TLS 1.3 handshake message (RFC 9846, Section 4.3.3); and an empty one, which the shim never passes, as it sets no list without -verify-prefs. A scheme that TlsSignatureScheme does not define is signature-scheme instead. BoringSSL refuses a duplicate too (sigalgs_unique in ssl/ssl_privkey.cc), but takes the other lists and fails the handshakes that need more.");
+	public static readonly Capability SignatureAlgorithmList = Add("signature-algorithm-list", "A -verify-prefs list that the library refuses for a client, which ShimContexts.RefusalCapability tells by the ArgumentException for SignatureAlgorithms whatever its reason: one that lists a scheme twice; one with a legacy code point of RFC 9963, which no ClientHello lists and which a server adds to its CertificateRequest itself when AllowLegacyRsaPkcs1ClientSignatures is set; one without a SHA-256 scheme while TLS 1.2 is enabled, which RFC 9325, Section 4.5 has a client request, except that for a list of ML-DSA alone the shim leaves out TLS 1.2 instead (ShimConfig.EnabledProtocols); one of rsa_pkcs1_* schemes alone while TLS 1.3 is, as those code points sign no TLS 1.3 handshake message (RFC 9846, Section 4.3.3); and an empty one, which the shim never passes, as it sets no list without -verify-prefs. A scheme that TlsSignatureScheme does not define is signature-scheme instead. BoringSSL refuses a duplicate too (sigalgs_unique in ssl/ssl_privkey.cc), but takes the other lists and fails the handshakes that need more.");
 
 	public static readonly Capability SrtpProfile = Add("srtp-profile", "An SRTP profile that the library does not implement.");
 
 	public static readonly Capability Version = Add("version", "A protocol version other than DTLS 1.0, 1.2 and 1.3 and TLS 1.0 to 1.3.");
 
-	public static readonly Capability CertificateKey = Add("certificate-key", "A certificate key that the library does not take: ML-DSA, which it does not implement, or RSA below 2048 bits, which RFC 9325, Section 4.5 forbids for servers' certificates and the library refuses for clients' certificates as well.");
+	public static readonly Capability CertificateKey = Add("certificate-key", "A certificate key that the library does not take: RSA below 2048 bits, which RFC 9325, Section 4.5 forbids for servers' certificates and the library refuses for clients' certificates as well.");
 
 	public static readonly Capability CredentialFormat = Add("credential-format", "A certificate or private key file that does not load.");
 

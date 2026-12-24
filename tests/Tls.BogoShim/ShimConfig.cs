@@ -37,6 +37,9 @@ internal sealed class CredentialConfig
 	/// <summary>Applies -must-match-issuer to an explicitly added X.509 credential.</summary>
 	public bool MustMatchIssuer { get; set; }
 
+	/// <summary>-signing-prefs: the signature schemes, in preference order, that the credential signs with; see <see cref="ShimConfig.CheckSigningPreferences" />.</summary>
+	public List<ushort> SigningPrefs { get; } = [];
+
 	/// <summary>External keying material (epsk in RFC 9258).</summary>
 	public byte[]? PskKey { get; set; }
 
@@ -177,6 +180,9 @@ internal sealed class ShimConfig
 	/// <summary>-verify-prefs: the signature schemes, in preference order, that a client offers and accepts the server's signature in.</summary>
 	public List<ushort> VerifyPrefs { get; } = [];
 
+	/// <summary>-signing-prefs of the default credential; see <see cref="CheckSigningPreferences" />.</summary>
+	public List<ushort> SigningPrefs { get; } = [];
+
 	public string? HostName { get; set; }
 
 	public string? ExpectServerName { get; set; }
@@ -219,6 +225,8 @@ internal sealed class ShimConfig
 	public int ExpectCipher { get; set; }
 
 	public int ExpectCurveId { get; set; }
+
+	public int ExpectPeerSignatureAlgorithm { get; set; }
 
 	public bool ExpectExtendedMasterSecret { get; set; }
 
@@ -369,6 +377,29 @@ internal sealed class ShimConfig
 	}
 
 	/// <summary>
+	/// Checks that the -signing-prefs of each credential list the only scheme that its key signs with, as an ML-DSA or an Ed25519 key has one, so that the library, which goes by the key and the peer's list, signs with that scheme or not at all.
+	/// The runner checks the scheme of each signature.
+	/// </summary>
+	/// <exception cref="UnimplementedException">The preferences order or restrict the schemes of a key, which the library has no option for.</exception>
+	public void CheckSigningPreferences()
+	{
+		foreach ((string? keyFile, List<ushort> prefs) in Credentials.Select(static credential => (credential.KeyFile, credential.SigningPrefs)).Append((KeyFile, SigningPrefs)))
+		{
+			if (keyFile is null || prefs.Count is 0)
+			{
+				continue;
+			}
+
+			using ISignatureKey key = PemCredentials.LoadKey(keyFile);
+			TlsSignatureScheme[] schemes = Array.FindAll(Enum.GetValues<TlsSignatureScheme>(), scheme => key.Supports(SignatureSchemes.GetAlgorithm(scheme)));
+			if (prefs is not [var preferred] || schemes is not [var only] || preferred != (ushort)only)
+			{
+				throw new UnimplementedException(Capabilities.SignatureAlgorithmPreferences, "The library signs with any scheme of its key that the peer lists; it has no option for -signing-prefs, which order or restrict them.");
+			}
+		}
+	}
+
+	/// <summary>
 	/// The OCSP response that a server staples to a credential, as test_config.cc sets it up.
 	/// A credential's own response goes, the default credential's with -set-ocsp-in-callback only from a server's callback, and none once a server's callback declines OCSP.
 	/// </summary>
@@ -495,9 +526,11 @@ internal sealed class ShimConfig
 				throw new UnimplementedException(Capabilities.Tls10And11, "TLS 1.0 and 1.1 are not supported.");
 			}
 
-			// (D)TLS 1.2 ECDHE needs a classic curve.
-			// bssl_shim reaches handshake failure for this combination, while the library rejects the configuration.
-			if (Curves.Count is not 0 && !Curves.Exists(static group => group is 23 or 24 or 25 or 29) && Psk is null && protocols.HasFlag(DtlsProtocols.Dtls13))
+			// (D)TLS 1.2 ECDHE needs a classic curve, and a (D)TLS 1.2 client a SHA-256 scheme (RFC 9325, Section 4.5), which a list of ML-DSA alone, for (D)TLS 1.3 only, lacks.
+			// bssl_shim reaches handshake failure for these combinations, while the library rejects the configuration.
+			bool lacksCurve = Curves.Count is not 0 && !Curves.Exists(static group => group is 23 or 24 or 25 or 29) && Psk is null;
+			bool lacksScheme = VerifyPrefs.Count is not 0 && VerifyPrefs.TrueForAll(static scheme => (TlsSignatureScheme)scheme is TlsSignatureScheme.MLDsa44 or TlsSignatureScheme.MLDsa65 or TlsSignatureScheme.MLDsa87);
+			if ((lacksCurve || lacksScheme) && protocols.HasFlag(DtlsProtocols.Dtls13))
 			{
 				protocols &= ~DtlsProtocols.Dtls12;
 			}

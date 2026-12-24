@@ -18,28 +18,35 @@ internal static class LibraryOptions
 		options.TargetHost = @case.Feature is Feature.Sni or Feature.Ech ? Credentials.ServerName : "localhost";
 		options.CertificateValidator = context.Credentials.CreateValidator();
 		options.LoggerFactory = loggerFactory;
+		if (context.ClientCredential is { } client)
+		{
+			options.ClientCertificateContexts = [client.Context()];
+		}
+
 		switch (@case)
 		{
 			case { Suite: { } suite }:
 				options.CipherSuites = [suite];
 				break;
+			case { Feature: Feature.HelloRetryRequest, Group: { } group }:
+				// The server takes only the second group, whose share it has to ask for.
+				options.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519, group];
+				options.InitialKeyShareGroups = [TlsKeyExchangeGroup.X25519];
+				break;
 			case { Group: { } group }:
 				options.KeyExchangeGroups = [group];
 				break;
-			case { Scheme: { } scheme }:
+			case { Feature: Feature.Signature, Scheme: { } scheme }:
 				// In TLS 1.2 the client must advertise SHA-256 (RFC 9325, Section 4.5).
 				// An RSA scheme satisfies this requirement without adding a second choice for an EC or EdDSA key.
 				options.SignatureAlgorithms = @case.Is13 || scheme is TlsSignatureScheme.RsaPssRsaeSha256 or TlsSignatureScheme.RsaPkcs1Sha256 ? [scheme] : [scheme, TlsSignatureScheme.RsaPssRsaeSha256];
 				break;
-			case { Feature: Feature.HelloRetryRequest }:
-				// Offering only an X25519 share makes the secp256r1-only server request a retry.
-				options.InitialKeyShareGroups = [TlsKeyExchangeGroup.X25519];
-				break;
 			case { Feature: Feature.Alpn }:
 				options.ApplicationProtocols = [Unknown, SslApplicationProtocol.Http11];
 				break;
-			case { Feature: Feature.MutualAuthentication }:
-				options.ClientCertificateContexts = [context.ClientCredential.Context()];
+			case { Feature: Feature.Cookie, Is13: true }:
+				// The first ClientHello has the key share of its only group, so nothing but a cookie calls for a second one.
+				options.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519];
 				break;
 			case { Feature: Feature.RecordSizeLimit }:
 				options.RecordSizeLimit = 512;
@@ -76,6 +83,12 @@ internal static class LibraryOptions
 
 		options.ServerCertificateContexts = [certificate];
 		options.LoggerFactory = loggerFactory;
+		if (@case.ClientCredential is not null)
+		{
+			options.CertificateValidator = context.Credentials.CreateValidator();
+			options.ClientCertificateRequired = @case.Feature is not Feature.PostHandshakeAuthentication;
+		}
+
 		switch (@case)
 		{
 			case { Suite: { } suite }:
@@ -84,15 +97,8 @@ internal static class LibraryOptions
 			case { Group: { } group }:
 				options.KeyExchangeGroups = [group];
 				break;
-			case { Feature: Feature.HelloRetryRequest }:
-				options.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
-				break;
 			case { Feature: Feature.Alpn }:
 				options.ApplicationProtocols = [SslApplicationProtocol.Http11];
-				break;
-			case { Feature: Feature.MutualAuthentication }:
-				options.ClientCertificateRequired = true;
-				options.CertificateValidator = context.Credentials.CreateValidator();
 				break;
 			case { Feature: Feature.RecordSizeLimit }:
 				options.RecordSizeLimit = 512;

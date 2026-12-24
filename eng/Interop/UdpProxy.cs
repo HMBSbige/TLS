@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 
@@ -22,6 +23,8 @@ internal sealed class UdpProxy : IAsyncDisposable
 
 	private readonly List<Task> _loops = [];
 
+	private readonly HashSet<(EndPoint Client, ushort Sequence)> _clientHellos = [];
+
 	private readonly Lock _gate = new();
 
 	private int _fromClient;
@@ -42,7 +45,8 @@ internal sealed class UdpProxy : IAsyncDisposable
 
 	public int Port => _front.LocalEndPoint is IPEndPoint endPoint ? endPoint.Port : throw new InvalidOperationException("The proxy has no local address.");
 
-	public int ClientHellos { get; private set; }
+	/// <summary>The ClientHellos that clients sent, each counted once however many fragments and retransmissions carried it.</summary>
+	public int ClientHellos => _clientHellos.Count;
 
 	public int Dropped { get; private set; }
 
@@ -83,10 +87,13 @@ internal sealed class UdpProxy : IAsyncDisposable
 		_stopping.Dispose();
 	}
 
-	/// <summary>Whether the datagram is a plaintext ClientHello: content type 22, and handshake type 1 after the 13-byte DTLS record header.</summary>
-	private static bool IsClientHello(ReadOnlySpan<byte> datagram)
+	/// <summary>
+	/// The message_seq of the ClientHello that the datagram carries, whole or in part, or null when it carries none.
+	/// A plaintext record of content type 22 has the handshake header after its own 13 bytes: the type, 1 for a ClientHello, a length of three bytes and the message_seq.
+	/// </summary>
+	private static ushort? ClientHelloSequence(ReadOnlySpan<byte> datagram)
 	{
-		return datagram.Length > 13 && datagram[0] is 22 && datagram[13] is 1;
+		return datagram.Length >= 19 && datagram[0] is 22 && datagram[13] is 1 ? BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(17)) : null;
 	}
 
 	private async Task FrontLoopAsync()
@@ -132,9 +139,9 @@ internal sealed class UdpProxy : IAsyncDisposable
 				}
 
 				index = _fromClient++;
-				if (IsClientHello(datagram.Span))
+				if (ClientHelloSequence(datagram.Span) is { } sequence)
 				{
-					ClientHellos++;
+					_ = _clientHellos.Add((received.RemoteEndPoint, sequence));
 				}
 
 				BytesFromClient += datagram.Length;

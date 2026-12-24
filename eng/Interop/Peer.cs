@@ -1,4 +1,5 @@
 using System.Net.Security;
+using System.Text.RegularExpressions;
 using Tls;
 
 namespace Interop;
@@ -20,6 +21,25 @@ internal sealed record PeerCapabilities
 
 	/// <summary>Whether the server staples an OCSP response from a file, and the client asks for one and shows what it received.</summary>
 	public required bool OcspStapling { get; init; }
+
+	/// <summary>Whether the tools show which groups and signature schemes their handshakes use.</summary>
+	public required bool HandshakeLog { get; init; }
+}
+
+/// <summary>What the peer's tool itself logs of one handshake and of the authentication after it.</summary>
+internal sealed record PeerHandshake
+{
+	/// <summary>The group whose key share a HelloRetryRequest asked for, or null when none asked for one.</summary>
+	public TlsKeyExchangeGroup? RetryGroup { get; set; }
+
+	/// <summary>The group of the ServerHello or ServerKeyExchange, or null when the handshake exchanged no keys.</summary>
+	public TlsKeyExchangeGroup? Group { get; set; }
+
+	/// <summary>The scheme of each signature: the server's, then the client's.</summary>
+	public List<TlsSignatureScheme> Schemes { get; } = [];
+
+	/// <summary>Whether the KeyUpdates after the handshake, from either side, ask for one in return.</summary>
+	public HashSet<bool> KeyUpdates { get; } = [];
 }
 
 internal sealed class CaseContext(InteropCase @case, Credentials credentials, string directory)
@@ -45,7 +65,7 @@ internal sealed class CaseContext(InteropCase @case, Credentials credentials, st
 
 	public Credential ServerCredential => Credentials.Server(Case.ServerCredential);
 
-	public Credential ClientCredential => Credentials.Client(Case.ClientCredential);
+	public Credential? ClientCredential => Case.ClientCredential is { } kind ? Credentials.Client(kind) : null;
 
 	public OcspResponseFile StapledResponse => Case.StaplesRevocation ? Credentials.RevokedOcspResponse : Credentials.GoodOcspResponse;
 
@@ -81,6 +101,9 @@ internal abstract class Peer
 	/// <summary>Request that prompts an echo server to send close_notify, or null if unsupported.</summary>
 	public virtual string? CloseRequest => null;
 
+	/// <summary>The line that has the peer's server request a client certificate after the handshake: an echo server reads it from the connection, and any other from its stdin.</summary>
+	public abstract string ClientCertificateRequest { get; }
+
 	public abstract string ServerReadyMarker { get; }
 
 	public abstract ResumptionStyle ClientResumption { get; }
@@ -88,7 +111,7 @@ internal abstract class Peer
 	/// <summary>The most bulk data, in bytes, that the peer's tool takes on its stdin within a case's timeout.</summary>
 	public virtual int MaxStdinBulk => int.MaxValue;
 
-	/// <summary>Whether the runner sends the peer's tool an extra datagram every second while the tool has yet to print a DTLS burst.</summary>
+	/// <summary>Whether the runner sends the peer's tool extra datagrams while the data of a DTLS conversation, either way, has yet to arrive.</summary>
 	public virtual bool GetsExtraDatagrams => false;
 
 	/// <summary>Whether the peer's tool, once its socket is quiet for a second, waits for a line on its stdin before it reads the socket again.</summary>
@@ -116,7 +139,8 @@ internal abstract class Peer
 			{ Suite: { } suite } when !capabilities.Suites.Contains(suite) => $"{Name} {Version} lacks {suite}",
 			{ Group: { } group } when !capabilities.Groups.Contains(group) => $"{Name} {Version} lacks {group}",
 			{ Scheme: { } scheme } when !capabilities.Schemes.Contains(scheme) => $"{Name} {Version} lacks {scheme}",
-			{ Compression: { } compression } when !capabilities.CertificateCompression.Contains(compression) => $"{Name} {Version} was built without {compression}",
+			{ Group: not null } or { Scheme: not null } when !capabilities.HandshakeLog => $"{Name} {Version} does not show which groups and signature schemes its handshakes use",
+			{ Compression: { } compression } when !capabilities.CertificateCompression.Contains(compression) => $"{Name} {Version} lacks certificate compression with {compression}",
 			{ Feature: Feature.Ech } when !capabilities.Ech => $"{Name} {Version} lacks ECH",
 			{ Feature: Feature.OcspStapling } when !capabilities.OcspStapling => $"{Name} {Version} lacks OCSP stapling",
 			_ => null
@@ -139,10 +163,64 @@ internal abstract class Peer
 		return true;
 	}
 
+	/// <summary>
+	/// Ends the peer's tool and returns what it logged of its handshakes, in their order.
+	/// Needs <see cref="PeerCapabilities.HandshakeLog" />.
+	/// </summary>
+	public abstract Task<IReadOnlyList<PeerHandshake>> EndAsync(PeerProcess process, CancellationToken cancellationToken);
+
 	/// <summary>Generates an ECH key for the peer server and returns its ECHConfigList to the library client.</summary>
 	public virtual Task<byte[]> CreateEchKeyAsync(CaseContext context, CancellationToken cancellationToken)
 	{
 		throw new NotSupportedException($"{Name} has no ECH.");
+	}
+
+	/// <summary>Splits a log into handshakes, each of which starts with the first ClientHello after a Finished.</summary>
+	/// <param name="log">The log.</param>
+	/// <param name="events">
+	/// Matches what counts in the log, by its named groups: hello, a ClientHello; finished, a Finished; retry, the group that a HelloRetryRequest asks for; group, that of the key exchange; update, the request_update of a KeyUpdate; scheme, that of a signature; and signature, which tells one sent again over DTLS from another where the log shows both.
+	/// </param>
+	/// <param name="group">Reads a group that the log names.</param>
+	/// <param name="scheme">Reads the scheme that the log names.</param>
+	protected static IReadOnlyList<PeerHandshake> ReadHandshakes(string log, Regex events, Func<string, TlsKeyExchangeGroup> group, Func<string, TlsSignatureScheme> scheme)
+	{
+		List<PeerHandshake> handshakes = [];
+		HashSet<string> signatures = [];
+		bool finished = true;
+		foreach (Match match in events.Matches(log))
+		{
+			if (match.Groups["hello"].Success)
+			{
+				if (finished)
+				{
+					handshakes.Add(new PeerHandshake());
+				}
+
+				finished = false;
+			}
+			else if (match.Groups["finished"].Success)
+			{
+				finished = true;
+			}
+			else if (match.Groups["retry"] is { Success: true, Value: { } retry })
+			{
+				handshakes[^1].RetryGroup = group(retry);
+			}
+			else if (match.Groups["group"] is { Success: true, Value: { } name })
+			{
+				handshakes[^1].Group = group(name);
+			}
+			else if (match.Groups["update"] is { Success: true, Value: { } update })
+			{
+				_ = handshakes[^1].KeyUpdates.Add(update is "1");
+			}
+			else if (match.Groups["signature"] is not { Success: true, Value: { } signature } || signatures.Add(signature))
+			{
+				handshakes[^1].Schemes.Add(scheme(match.Groups["scheme"].Value));
+			}
+		}
+
+		return handshakes;
 	}
 
 	/// <summary>Returns combined stdout and stderr from a capability probe.</summary>

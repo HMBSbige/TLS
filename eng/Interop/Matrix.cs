@@ -37,11 +37,14 @@ internal static class Matrix
 		TlsKeyExchangeGroup.X448
 	];
 
-	private static readonly TlsKeyExchangeGroup[] HybridGroups =
+	private static readonly TlsKeyExchangeGroup[] KemGroups =
 	[
 		TlsKeyExchangeGroup.X25519MLKEM768,
 		TlsKeyExchangeGroup.SecP256r1MLKEM768,
-		TlsKeyExchangeGroup.SecP384r1MLKEM1024
+		TlsKeyExchangeGroup.SecP384r1MLKEM1024,
+		TlsKeyExchangeGroup.MLKEM512,
+		TlsKeyExchangeGroup.MLKEM768,
+		TlsKeyExchangeGroup.MLKEM1024
 	];
 
 	private static readonly TlsSignatureScheme[] Schemes =
@@ -52,6 +55,16 @@ internal static class Matrix
 		TlsSignatureScheme.Ed25519,
 		TlsSignatureScheme.Ed448
 	];
+
+	private static readonly TlsSignatureScheme[] Schemes13 =
+	[
+		.. Schemes,
+		TlsSignatureScheme.MLDsa44,
+		TlsSignatureScheme.MLDsa65,
+		TlsSignatureScheme.MLDsa87
+	];
+
+	private static readonly TlsSignatureScheme[] Schemes12 = [.. Schemes, TlsSignatureScheme.RsaPkcs1Sha256];
 
 	public static IReadOnlyList<InteropCase> All { get; } = Build();
 
@@ -77,25 +90,30 @@ internal static class Matrix
 					Add(Feature.Suite, suite.ToString());
 				}
 
-				foreach (TlsKeyExchangeGroup group in is13 ? [.. ClassicGroups, .. HybridGroups] : ClassicGroups)
+				foreach (TlsKeyExchangeGroup group in is13 ? [.. ClassicGroups, .. KemGroups] : ClassicGroups)
 				{
 					Add(Feature.Group, group.ToString());
 				}
 
-				foreach (TlsSignatureScheme scheme in is13 ? Schemes : [.. Schemes, TlsSignatureScheme.RsaPkcs1Sha256])
+				foreach (TlsSignatureScheme scheme in is13 ? Schemes13 : Schemes12)
 				{
 					Add(Feature.Signature, scheme.ToString());
 				}
 
 				if (is13)
 				{
-					Add(Feature.HelloRetryRequest);
+					Add(Feature.HelloRetryRequest, nameof(TlsKeyExchangeGroup.Secp256r1));
+					Add(Feature.HelloRetryRequest, nameof(TlsKeyExchangeGroup.MLKEM1024));
 				}
 
 				Add(Feature.Alpn);
 				Add(Feature.Sni);
 				Add(Feature.TicketResumption);
-				if (!is13)
+				if (is13)
+				{
+					Add(Feature.TicketResumption, "mldsa87");
+				}
+				else
 				{
 					Add(Feature.SessionIdResumption);
 					Add(Feature.ExtendedMainSecret);
@@ -103,6 +121,12 @@ internal static class Matrix
 
 				Add(Feature.MutualAuthentication, "ecdsa");
 				Add(Feature.MutualAuthentication, "rsa");
+				if (is13)
+				{
+					Add(Feature.MutualAuthentication, "mldsa87");
+					Add(Feature.PostHandshakeAuthentication, "mldsa87");
+				}
+
 				Add(Feature.BulkData);
 				Add(Feature.LibraryCloses);
 				Add(Feature.PeerCloses);

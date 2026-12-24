@@ -88,7 +88,7 @@
         "5246-7.4.6-1",
         "8422-3-1"
       ],
-      "Reason": "None of the shim client's credentials suits the server's request: its certificate_types or certificate type (RFC 7250), its signature algorithms or the curve of an ECDSA key, or the CAs that it names, for a credential that requires an acceptable issuer (-must-match-issuer). BoringSSL then aborts with handshake_failure, as it does whenever the caller configured a certificate credential and none fits. The library sends an empty Certificate, or a raw public key of zero length in TLS 1.2, as RFC 9846, Section 4.5.1 and RFC 5246, Section 7.4.6 require and RFC 8422, Section 3 recommends, and leaves it to the server to go on without client authentication or abort (RFC 9846, Section 4.5.1.3). The runner completes the handshake where it requests a certificate without requiring one, and ends it where it requires one: with certificate_required in TLS 1.3, as in `Client-SignDefault-*-TLS13`, and with bad_certificate in TLS 1.2, as in `Client-SignDefault-RSA_PKCS1_SHA256_LEGACY-TLS12`. There the runner lists, besides unknown values, only rsa_pkcs1_sha256_legacy, which RFC 9963 defines for the CertificateVerify of a TLS 1.3 client alone, so the key has nothing to sign with in TLS 1.2, whatever signs its chain.",
+      "Reason": "None of the shim client's credentials suits the server's request: its certificate_types or certificate type (RFC 7250), its signature algorithms or the curve of an ECDSA key, or the CAs that it names, for a credential that requires an acceptable issuer (-must-match-issuer). BoringSSL then aborts with handshake_failure, as it does whenever the caller configured a certificate credential and none fits. The library sends an empty Certificate, or a raw public key of zero length in TLS 1.2, as RFC 9846, Section 4.5.1 and RFC 5246, Section 7.4.6 require and RFC 8422, Section 3 recommends, and leaves it to the server to go on without client authentication or abort (RFC 9846, Section 4.5.1.3). The runner completes the handshake where it requests a certificate without requiring one, and ends it where it requires one: with certificate_required in TLS 1.3, as in `Client-SignDefault-*-TLS13`, and with bad_certificate in TLS 1.2, as in `Client-SignDefault-RSA_PKCS1_SHA256_LEGACY-TLS12`. There the runner lists, besides unknown values, only rsa_pkcs1_sha256_legacy, which RFC 9963 defines for the CertificateVerify of a TLS 1.3 client alone, so the key has nothing to sign with in TLS 1.2, whatever signs its chain. The ML-DSA key of `Client-Sign-ML-DSA-*-TLS12` and `Client-SignDefault-ML-DSA-*-TLS12` has nothing to sign with there either: the library signs with it in TLS 1.3 alone, and a TLS 1.2 CertificateRequest has no certificate type for such a key (`CertificateKey.KeyExchange12`).",
       "Tests": [
         "CertificateSelection-Client-CheckIssuer-MatchNone-TLS-TLS12",
         "CertificateSelection-Client-CheckIssuer-MatchNone-TLS-TLS13",
@@ -106,7 +106,13 @@
         "CertificateSelection-Client-SignatureAlgorithm-MatchNone-TLS-TLS13",
         "CertificateSelection-Client-SignatureAlgorithmECDSACurve-MatchNone-TLS-TLS13",
         "CheckClientCertificateTypes",
+        "Client-Sign-ML-DSA-44-TLS12",
+        "Client-Sign-ML-DSA-65-TLS12",
+        "Client-Sign-ML-DSA-87-TLS12",
         "Client-SignDefault-ECDSA_SHA1-TLS13",
+        "Client-SignDefault-ML-DSA-44-TLS12",
+        "Client-SignDefault-ML-DSA-65-TLS12",
+        "Client-SignDefault-ML-DSA-87-TLS12",
         "Client-SignDefault-RSA_PKCS1_SHA1-TLS13",
         "Client-SignDefault-RSA_PKCS1_SHA256-TLS13",
         "Client-SignDefault-RSA_PKCS1_SHA256_LEGACY-TLS12",
@@ -673,15 +679,35 @@
         "VersionTolerance-TLS13"
       ]
     },
-    "ed25519-enabled-by-default": {
+    "signature-schemes-enabled-by-default": {
       "Kind": "bogo-specific",
       "Requirements": [
         "9846-11-C1"
       ],
-      "Reason": "The library offers and accepts ed25519 by default, in signature_algorithms and signature_algorithms_cert, in TLS 1.3, which the tests negotiate, as in TLS 1.2: RFC 9846, Section 4.3.3 defines it, and Section 11 marks it Recommended in the SignatureScheme registry. Section 9.1 makes rsa_pkcs1_sha256, rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 mandatory and no section has the other schemes off by default; an application leaves ed25519 out through `SignatureAlgorithms`. BoringSSL disables it unless asked, which the tests check: `Ed25519DefaultDisable-NoAdvertise` expects the client not to offer it, and `Ed25519DefaultDisable-NoAccept` to refuse a server that signs with it all the same.",
+      "Reason": "By default the library accepts signatures of ed25519 and ecdsa_secp521r1_sha512 in both versions (`SignatureSchemes.Codes`): its client lists them in signature_algorithms and signature_algorithms_cert, and its server in CertificateRequest. RFC 9846, Section 4.3.3 defines both, and Section 11 marks ed25519, though not ecdsa_secp521r1_sha512, as Recommended in the SignatureScheme registry; Section 9.1 makes rsa_pkcs1_sha256, rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 mandatory, and no section has the other schemes off by default. An application leaves the schemes out of a client's list through `SignatureAlgorithms`. BoringSSL accepts neither unless asked (`kVerifySignatureAlgorithms`), which the tests check: `Ed25519DefaultDisable-NoAdvertise` expects the client not to offer ed25519, and the others expect the shim to refuse a peer that signs with the scheme all the same, where the library completes the handshake.",
       "Tests": [
+        "Client-VerifyDefault-ECDSA_P521_SHA512-TLS12",
+        "Client-VerifyDefault-ECDSA_P521_SHA512-TLS13",
+        "Client-VerifyDefault-Ed25519-TLS12",
+        "Client-VerifyDefault-Ed25519-TLS13",
         "Ed25519DefaultDisable-NoAccept",
-        "Ed25519DefaultDisable-NoAdvertise"
+        "Ed25519DefaultDisable-NoAdvertise",
+        "Server-VerifyDefault-ECDSA_P521_SHA512-TLS12",
+        "Server-VerifyDefault-ECDSA_P521_SHA512-TLS13",
+        "Server-VerifyDefault-Ed25519-TLS12",
+        "Server-VerifyDefault-Ed25519-TLS13"
+      ]
+    },
+    "tls12-client-without-sha256-scheme": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9325-4.5-6"
+      ],
+      "Reason": "The client enables TLS 1.2 and TLS 1.3 with one scheme of ML-DSA alone (-verify-prefs), and the runner's TLS 1.2 server signs with it. BoringSSL offers both versions with that list and refuses the server's certificate with illegal_parameter. RFC 9325, Section 4.5 requires a TLS 1.2 client to request SHA-256 in signature_algorithms, so the library refuses to configure a client with TLS 1.2 and no SHA-256 scheme (`ContextSettings.ValidateSignatureAlgorithms`). The TLS 1.3 tests give the shim the same flags, and for them it leaves out TLS 1.2 (`ShimConfig.EnabledProtocols`), so here the client offers TLS 1.3 alone, and the runner ends the handshake with protocol_version. `Client-VerifyDefault-ML-DSA-*-TLS12`, where the client offers its default schemes in both versions, pass: the library refuses the ML-DSA certificate of a TLS 1.2 server with illegal_parameter too.",
+      "Tests": [
+        "Client-Verify-ML-DSA-44-TLS12",
+        "Client-Verify-ML-DSA-65-TLS12",
+        "Client-Verify-ML-DSA-87-TLS12"
       ]
     },
     "key-update-per-request": {
@@ -890,7 +916,7 @@
       "local alert illegal_parameter"
     ],
     ":WRONG_CERTIFICATE_TYPE:": [
-      "local alert unsupported_certificate"
+      "local alert illegal_parameter: The server's certificate key does not fit TLS_"
     ],
     ":BAD_ECC_CERT:": [
       "local alert illegal_parameter: The curve of the server's key is not in supported_groups."

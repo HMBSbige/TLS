@@ -29,6 +29,7 @@ internal enum Feature
 	TicketResumption,
 	SessionIdResumption,
 	MutualAuthentication,
+	PostHandshakeAuthentication,
 	ExtendedMainSecret,
 	BulkData,
 	LibraryCloses,
@@ -51,6 +52,9 @@ internal enum CredentialKind
 	Rsa,
 	Ed25519,
 	Ed448,
+	MLDsa44,
+	MLDsa65,
+	MLDsa87,
 
 	/// <summary>ECDSA P-256 leaf with a large compressible private extension, for certificate compression.</summary>
 	Large
@@ -80,6 +84,7 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 		Feature.TicketResumption => "resumption-ticket",
 		Feature.SessionIdResumption => "resumption-session-id",
 		Feature.MutualAuthentication => "mutual-auth",
+		Feature.PostHandshakeAuthentication => "post-handshake-auth",
 		Feature.ExtendedMainSecret => "extended-master-secret",
 		Feature.BulkData => "bulk-data",
 		Feature.LibraryCloses => "close-by-library",
@@ -101,9 +106,16 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 
 	public TlsCipherSuite? Suite => this is { Feature: Feature.Suite, Parameter: { } name } ? Enum.Parse<TlsCipherSuite>(name) : null;
 
-	public TlsKeyExchangeGroup? Group => this is { Feature: Feature.Group, Parameter: { } name } ? Enum.Parse<TlsKeyExchangeGroup>(name) : null;
+	/// <summary>The group that the case must negotiate, or null when it leaves the group to the negotiation; in the HelloRetryRequest cases, the only one that the server takes.</summary>
+	public TlsKeyExchangeGroup? Group => this is { Feature: Feature.Group or Feature.HelloRetryRequest, Parameter: { } name } ? Enum.Parse<TlsKeyExchangeGroup>(name) : null;
 
-	public TlsSignatureScheme? Scheme => this is { Feature: Feature.Signature, Parameter: { } name } ? Enum.Parse<TlsSignatureScheme>(name) : null;
+	/// <summary>The scheme that every signature of the case's handshakes must have, or null when the case leaves it to the negotiation.</summary>
+	public TlsSignatureScheme? Scheme => this switch
+	{
+		{ Feature: Feature.Signature, Parameter: { } name } => Enum.Parse<TlsSignatureScheme>(name),
+		{ ClientCredential: CredentialKind.MLDsa87 } => TlsSignatureScheme.MLDsa87,
+		_ => null
+	};
 
 	public TlsCertificateCompressionAlgorithm? Compression => this is { Feature: Feature.CertificateCompression, Parameter: { } name } ? Enum.Parse<TlsCertificateCompressionAlgorithm>(name) : null;
 
@@ -119,6 +131,9 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 		{ Scheme: TlsSignatureScheme.EcdsaSecp384r1Sha384 } => CredentialKind.EcdsaP384,
 		{ Scheme: TlsSignatureScheme.Ed25519 } => CredentialKind.Ed25519,
 		{ Scheme: TlsSignatureScheme.Ed448 } => CredentialKind.Ed448,
+		{ Scheme: TlsSignatureScheme.MLDsa44 } => CredentialKind.MLDsa44,
+		{ Scheme: TlsSignatureScheme.MLDsa65 } => CredentialKind.MLDsa65,
+		{ Scheme: TlsSignatureScheme.MLDsa87 } => CredentialKind.MLDsa87,
 		{ Feature: Feature.CertificateCompression } => CredentialKind.Large,
 		{ Feature: Feature.OcspStapling } => Credentials.StapledKind,
 		_ => CredentialKind.EcdsaP256
@@ -134,7 +149,14 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 		_ => TlsSignatureScheme.EcdsaSecp256r1Sha256
 	};
 
-	public CredentialKind ClientCredential => Parameter is "rsa" ? CredentialKind.Rsa : CredentialKind.EcdsaP256;
+	/// <summary>The certificate that the client authenticates with, or null when it does not.</summary>
+	public CredentialKind? ClientCredential => Parameter switch
+	{
+		"ecdsa" => CredentialKind.EcdsaP256,
+		"rsa" => CredentialKind.Rsa,
+		"mldsa87" => CredentialKind.MLDsa87,
+		_ => null
+	};
 
 	/// <summary>Whether the server staples a revoked status, which the library's client must refuse.</summary>
 	public bool StaplesRevocation => this is { Feature: Feature.OcspStapling, Parameter: "revoked" };

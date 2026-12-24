@@ -14,6 +14,8 @@ internal static class Program
 		GnuTLS's gnutls-serv and gnutls-cli, with the library as the client and as the server, over TLS 1.2, TLS 1.3, DTLS 1.2 and DTLS 1.3,
 		and holds the results against eng/Interop/interop_config.json: every failure must be an ExpectedFailures entry, with its reason, and
 		every such entry must still fail where its cases run. What a peer's tools lack, as the tool detects it from them, is skipped with the reason.
+		In each handshake, the group and the signature schemes that the library reports must be those that the peer's tool itself logs, with
+		OpenSSL's -trace or GnuTLS's --debug.
 
 		Commands:
 		  run           Detects the peers, runs the cases, writes the report and checks it (the default).
@@ -28,9 +30,9 @@ internal static class Program
 		  --case <patterns>     Semicolon-separated globs of case ids, such as tls13/*/group/*;dtls12/lib-server/*; all by default.
 		  --parallel <n>        How many cases run at once; 8 or the number of processors, whichever is less, by default.
 
-		run writes artifacts/interop/results.json, report.md and a log per case under artifacts/interop/cases/, with the credentials it
-		makes under artifacts/interop/credentials/. In GitHub Actions, the report also goes to the job summary. run and check exit with 1
-		when there are problems, and with 2 when they cannot run.
+		run writes artifacts/interop/results.json, report.md and a log per case, with OpenSSL's traces, under artifacts/interop/cases/, with
+		the credentials it makes under artifacts/interop/credentials/. In GitHub Actions, the report also goes to the job summary. run and
+		check exit with 1 when there are problems, and with 2 when they cannot run.
 
 		--root defaults to the nearest directory up from the current one that has .git.
 		""";

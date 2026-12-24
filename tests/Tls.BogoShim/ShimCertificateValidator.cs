@@ -44,9 +44,6 @@ internal sealed class ShimCertificateValidator(ShimConfig config) : ICertificate
 			: CertificateValidationResult.Create([], [leaf], CertificatePathEnd.TrustAnchor);
 	}
 
-	/// <summary>
-	/// What a failed client OCSP callback refuses: the stapled response, or, when the server stapled none, the revocation status, as CryptoBase.X509 has a validator report InvalidOcspResponse only for a response that it was given.
-	/// </summary>
 	private static CertificateValidationError OcspCallbackFailure(CertificateValidationContext context)
 	{
 		return context.StapledOcspResponse.IsEmpty ? CertificateValidationError.RevocationUnknown : CertificateValidationError.InvalidOcspResponse;

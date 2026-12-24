@@ -54,6 +54,8 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		{
 			throw new UnimplementedException(Capabilities.ResumptionContext, "The resumption needs other context options, and a new context would not hold the session's tickets.");
 		}
+
+		config.CheckSigningPreferences();
 	}
 
 	/// <exception cref="UnimplementedException">The library refuses the credential or the configuration.</exception>
@@ -66,6 +68,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		try
 		{
 			config.CheckOcspCallback();
+			config.CheckSigningPreferences();
 			List<(TlsCertificateContext Context, int Index)> certificates = [];
 			foreach ((string certFile, string keyFile, bool mustMatchIssuer, string? ocspResponse, string? signedCertificateTimestamps, int index) in config.Certificates)
 			{
@@ -129,7 +132,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	}
 
 	/// <summary>
-	/// What a test needs when the library refuses its configuration by design: a cipher suite that it does not implement, such as a CBC one, a certificate key that it does not take, such as ML-DSA or RSA below 2048 bits, or a signature algorithm list that a client may not offer.
+	/// What a test needs when the library refuses its configuration by design: a cipher suite that it does not implement, such as a CBC one, an RSA certificate key below 2048 bits, or a signature algorithm list that a client may not offer.
 	/// Any other refusal is a defect of the shim or of the library.
 	/// </summary>
 	private static Capability RefusalCapability(Exception exception)
@@ -145,9 +148,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 			return Capabilities.CipherSuite;
 		}
 
-		return message.StartsWith("The certificate key must be ", StringComparison.Ordinal) || message.Contains(" RSA key has ", StringComparison.Ordinal)
-			? Capabilities.CertificateKey
-			: Capabilities.LibraryRefusal;
+		return message.Contains(" RSA key has ", StringComparison.Ordinal) ? Capabilities.CertificateKey : Capabilities.LibraryRefusal;
 	}
 
 	private static TlsConfigurationBase CreateClient(TlsClientOptionsBase options)

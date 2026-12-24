@@ -229,6 +229,12 @@ internal sealed class ShimConnection : IDisposable
 			throw new ShimException($"Cipher ID was {(int)_session.NegotiatedCipherSuite:x4}, wanted {_config.ExpectCipher:x4}.");
 		}
 
+		int peerScheme = (int)(_session.RemoteSignatureScheme ?? 0);
+		if (_config.ExpectPeerSignatureAlgorithm is not 0 && peerScheme != _config.ExpectPeerSignatureAlgorithm)
+		{
+			throw new ShimException($"Peer signature algorithm was {peerScheme:x4}, wanted {_config.ExpectPeerSignatureAlgorithm:x4}.");
+		}
+
 		if (_config.ExpectCurveId is not 0 && (int)(_session.NegotiatedKeyExchangeGroup ?? 0) != _config.ExpectCurveId)
 		{
 			throw new ShimException($"Curve ID was {(int)(_session.NegotiatedKeyExchangeGroup ?? 0)}, wanted {_config.ExpectCurveId}.");
