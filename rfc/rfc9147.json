@@ -112,7 +112,7 @@
 					"atEnd": true,
 					"body": [
 						"- **Empty ACK** (RFC 9147, Section 7.1): the library resends its flight when it receives a plaintext empty ACK (`EngineCore.Dispatch`), but it sends none itself for records that it cannot decrypt before the ServerHello, because it finds no key for them (`EngineCore.ProcessUnifiedRecord`).",
-						"- **ACK list** (RFC 9147, Section 7): the next handshake flight clears the list, and after the handshake the list keeps as many record numbers as the handshake MTU holds at 16 bytes each, evicting acknowledged ones first. One ACK lists fewer when the record overhead, or the peer's record size limit, leaves less room; the records it has no room for go into the next ACK. See 9147-7-3, 9147-7-4, 9147-7.1-9 and 9147-7.1-10.",
+						"- **ACK list** (RFC 9147, Section 7): the next handshake flight clears the list, and after the handshake the list keeps 1024 record numbers, or as many as the handshake MTU holds at 16 bytes each when that is more, evicting acknowledged ones first. One ACK lists what fits in a record and datagram, and the records it has no room for go into the next ACK. See 9147-7-3, 9147-7-4, 9147-7.1-9 and 9147-7.1-10.",
 						"- **Answer to a repeated flight** (RFC 9147, Section 5.8.1): the library resends its own flight at most once per half retransmission timer, because a repeated flight spans several datagrams and can be forged (`EngineCore.MayAnswerPeerRetransmission`).",
 						"- **Independent state machines** (RFC 9147, Section 5.8.4): each kind of post-handshake message has its own state machine (`Engine/OutgoingFlights.cs`), and the kinds do not wait for each other. The exception is a pending KeyUpdate, which holds the other kinds back until its keys apply, as erratum 8047 has it (`EngineCore.SendWhenIdle`)."
 					]
@@ -1664,7 +1664,10 @@
 			"quote": "Unless implementations have deployment-specific and/or external information about the round trip time, implementations SHOULD use an initial timer value of 1000 ms and double the value at each retransmission, up to no less than 60 seconds",
 			"level": "SHOULD",
 			"applies": "both",
-			"note": "The initial timer is 1 second by default and doubles at each retransmission up to 60 seconds."
+			"note": [
+				"The initial timer is 1 second by default and doubles up to 60 seconds, each time that the timer starts a flight over.",
+				"The parts of a flight of more than 10 records follow each other at one interval, as together they send it once (`EngineCore.RetransmitDue`)."
+			]
 		},
 		{
 			"id": "9147-5.8.2-2",
@@ -1770,7 +1773,9 @@
 			"level": "SHOULD NOT",
 			"applies": "both",
 			"note": [
-				"A DTLS 1.3 transmission has at most 10 records, and the rest goes out when an ACK acknowledges part of it or at the next timer expiry (`EngineCore.RetransmitDue`, `EngineCore.SendGathered`).",
+				"A DTLS 1.3 transmission has at most 10 records, and the rest goes out when an ACK acknowledges part of it, when the peer repeats its flight, or at the next timer expiry (`EngineCore.SendGathered`, `EngineCore.EndInput`, `EngineCore.RetransmitDue`).",
+				"When a flight takes several transmissions, the second repeats a ServerHello that the client has not acknowledged, as the client can read nothing else of the flight without it (`OutgoingFlight.ServerHelloToRepeat`).",
+				"It leaves the ServerHello out if the rest of the flight fits in it only then, as a client that acknowledges only the whole flight would otherwise wait one timer more even when nothing is lost (`FlightPacker.FitsOnlyWithout`). A client that repeats its own flight still gets the ServerHello again.",
 				"Flights due together take turns at the 10 records, so no flight holds back the others (`FlightTests.FlightsDueAtOneExpiry_TakeTurnsAtItsTenRecords`).",
 				"DTLS 1.2 has no ACK, so its flights go out whole."
 			]
@@ -2010,7 +2015,8 @@
 			"level": "MAY",
 			"applies": "both",
 			"note": [
-				"After the handshake, the ACK list is not cleared, and it keeps as many record numbers as the handshake MTU holds at 16 bytes each (`HandshakeMtu / RecordNumberSize`), evicting acknowledged ones first when full.",
+				"After the handshake, the ACK list is not cleared, and it keeps 1024 record numbers, or as many as the handshake MTU holds at 16 bytes each when that is more (`EngineCore.AckListLimit`), evicting acknowledged ones first when full.",
+				"A 64 KiB message in records of 200 bytes takes some 330 of them, so a peer that resends whole messages, as OpenSSL does, gets an ACK of each.",
 				"One ACK holds fewer: what fits in one record and datagram after the record overhead, within the peer's record size limit (`EngineCore.SendAck`).",
 				"During the handshake, the next flight clears the list, because it implicitly acknowledges the peer's flight."
 			]
@@ -2216,8 +2222,9 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"note": [
-				"After a partial acknowledgment, the rest is resent at once and the timer restarts.",
-				"An ACK that acknowledges no new bytes resends nothing (`EngineCore.AcknowledgeRecords`, `AcknowledgementTests.LateAckOfACopyWhoseBytesAreAcknowledged_ResendsNothing`)."
+				"After a partial acknowledgment, the rest of the newest transmission that the ACK lists a record of, and of those before it, is resent at once and the timer restarts (`OutgoingFlight.Acknowledge`).",
+				"What went out later may still be on the way and waits for an ACK of its own or the timer. Otherwise a peer that sends several ACKs in a row, such as one for each record, would have the same records resent for each of them (`AcknowledgementTests.AcksOfOneRecordEach_HaveNoPartOfTheFlightSentMoreThanTwice`).",
+				"An ACK that acknowledges no new bytes still shows such a loss when it lists a record of a transmission not yet taken for lost; otherwise it resends nothing (`AcknowledgementTests.AckOfCopiesWhoseBytesAreAcknowledged_HasTheRestOfTheirTransmissionResent_ButIsNoProgress`, `AcknowledgementTests.LateAckOfACopyWhoseBytesAreAcknowledged_ResendsNothing`)."
 			]
 		},
 		{
@@ -2238,7 +2245,10 @@
 			"quote": "Implementations MUST treat a record as having been acknowledged if it appears in any ACK",
 			"level": "MUST",
 			"applies": "both",
-			"note": "Acknowledged ranges stay recorded on the message, so a later ACK that omits them does not undo them."
+			"note": [
+				"Acknowledged ranges stay recorded on the message, so a later ACK that omits them does not undo them.",
+				"A record resent after a loss still counts when a later ACK lists it, until another loss shows (`OutgoingFlight.TakeForLost`), so several ACKs may list a flight between them (`AcknowledgementTests.AcksThatTogetherListAWholeFlight_AcknowledgeIt`)."
+			]
 		},
 		{
 			"id": "9147-7.2-5",

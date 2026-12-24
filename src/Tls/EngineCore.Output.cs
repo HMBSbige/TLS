@@ -56,6 +56,14 @@ internal sealed partial class EngineCore
 	//= 7925-A.1-1 9147-4.3-3
 	private int HandshakeMtu => _mtuBackedOff ? Math.Min(_datagramMtu, BackoffMtu) : _datagramMtu;
 
+	/// <summary>How many record numbers the ACK list keeps: at least those that one ACK holds, and enough for a flight of long messages in short records.</summary>
+	/// <remarks>
+	/// The ACKs that follow list what one had no room for (<see cref="Acknowledgements.RetainUnlisted" />), but a record that the list dropped looks lost.
+	/// A peer that resends a message until every record of it is acknowledged, as OpenSSL does, would then never stop.
+	/// </remarks>
+	//= 9147-7-3 9147-7-4
+	private int AckListLimit => Math.Max(1024, HandshakeMtu / RecordNumberSize);
+
 	/// <summary>Sends a flight and, in DTLS, retains it for retransmission in place of the previous flight of its category (RFC 9147, Section 5.8.1).</summary>
 	/// <remarks>
 	/// A handshake flight implicitly acknowledges the peer's previous flight, so pending ACK records are dropped (RFC 9147, Section 7).
@@ -96,7 +104,7 @@ internal sealed partial class EngineCore
 			return;
 		}
 
-		Transmit(flight, time);
+		Transmit(flight, lossShown: false, time);
 		flight.RetransmitAt = flight.ArmsTimer ? _timer.Deadline(time) : null;
 	}
 
@@ -136,7 +144,7 @@ internal sealed partial class EngineCore
 	}
 
 	/// <summary>
-	/// Sends what an acknowledgement released (the rest of partly acknowledged flights, RFC 9147, Section 7.2, and the flights it started) in one transmission of at most <see cref="MaxRecordsPerTransmission" /> records (Section 5.8.3).
+	/// Sends what an acknowledgement released (what is left of partly acknowledged flights, RFC 9147, Section 7.2, and the flights it started) in one transmission of at most <see cref="MaxRecordsPerTransmission" /> records (Section 5.8.3).
 	/// The timers of these flights restart: a flight left out goes at the next expiry, not at once, which would send ten more records for the same acknowledgement.
 	/// </summary>
 	/// <param name="flights">One bit per category.</param>
@@ -149,7 +157,7 @@ internal sealed partial class EngineCore
 		}
 
 		long now = TimeProvider.GetTimestamp();
-		TransmitInTurn(flights, resume: false, now);
+		TransmitInTurn(flights, resume: true, now);
 		long deadline = _timer.Deadline(now);
 		ReadOnlySpan<OutgoingFlight?> all = _flights.All;
 		for (int i = 0; i < all.Length; ++i)
@@ -369,9 +377,11 @@ internal sealed partial class EngineCore
 		return false;
 	}
 
-	/// <summary>Resends the flights whose timer fired, in one transmission, and doubles the timer (RFC 9147, Sections 5.8.1 and 5.8.2).</summary>
+	/// <summary>Resends the flights whose timer fired, in one transmission, and doubles the timer when one of them starts over (RFC 9147, Sections 5.8.1 and 5.8.2).</summary>
 	/// <remarks>
 	/// The flights take turns at the <see cref="MaxRecordsPerTransmission" /> records (Section 5.8.3, <see cref="TransmitInTurn" />).
+	/// The parts of a longer flight follow each other at one interval, as together they send it once.
+	/// A peer that sends no ACK before it has the whole flight gets them by the timer alone, and doubling it at each part would outlast the handshake.
 	/// Only flights that send records count as retransmitted for MTU backoff and round-trip measurement.
 	/// A flight left out resends at the next expiry, whose turn starts with it, rather than at once, which would send ten more records on each call.
 	/// </remarks>
@@ -380,11 +390,13 @@ internal sealed partial class EngineCore
 	{
 		ReadOnlySpan<OutgoingFlight?> flights = _flights.All;
 		int due = 0;
+		int unfinished = 0;
 		for (int i = 0; i < flights.Length; ++i)
 		{
 			if (flights[i] is { IsAcknowledged: false, RetransmitAt: { } at } flight && now >= at)
 			{
 				due |= 1 << i;
+				unfinished |= flight.HasUnsent ? 1 << i : 0;
 				// RFC 9147, Section 4.4: unanswered retransmissions with an unknown path MTU suggest smaller records may get through.
 				// A timer that early application data brought forward is no such sign, as the data shows the flight arrived.
 				if (!flight.BroughtForward && flight.TimerRetransmissions >= RetransmissionsBeforeBackoff)
@@ -413,7 +425,11 @@ internal sealed partial class EngineCore
 			}
 		}
 
-		_timer.BackOff();
+		if ((sent & ~unfinished) is not 0)
+		{
+			_timer.BackOff();
+		}
+
 		_logger.FlightsRetransmitted(count, PeerEndPoint, _timer.Value);
 		long deadline = _timer.Deadline(now);
 		for (int i = 0; i < flights.Length; ++i)
@@ -496,8 +512,8 @@ internal sealed partial class EngineCore
 	/// The whole transmission uses the caller's clock reading, so the deadlines the caller arms agree.
 	/// </remarks>
 	/// <param name="due">One bit per category (<see cref="OutgoingFlights.All" />).</param>
-	/// <param name="resume">As for <see cref="Transmit(FlightPacker, OutgoingFlight, bool, long)" />.</param>
-	/// <param name="now">As for <see cref="Transmit(FlightPacker, OutgoingFlight, bool, long)" />.</param>
+	/// <param name="resume">As for <see cref="Transmit(FlightPacker, OutgoingFlight, bool, bool, long)" />.</param>
+	/// <param name="now">As for <see cref="Transmit(FlightPacker, OutgoingFlight, bool, bool, long)" />.</param>
 	/// <returns>The flights that sent at least one record, one bit each.</returns>
 	//= 9147-5.8.3-1
 	private int TransmitInTurn(int due, bool resume, long now)
@@ -520,7 +536,7 @@ internal sealed partial class EngineCore
 				continue;
 			}
 
-			Transmit(packer, flight, resume, now);
+			Transmit(packer, flight, resume, lossShown: false, now);
 			sent |= 1 << i;
 		}
 
@@ -530,10 +546,10 @@ internal sealed partial class EngineCore
 	}
 
 	//= 9147-4.2.1-5 9147-5.8.3-1
-	private void Transmit(OutgoingFlight flight, long now)
+	private void Transmit(OutgoingFlight flight, bool lossShown, long now)
 	{
 		FlightPacker packer = CreatePacker();
-		Transmit(packer, flight, resume: false, now);
+		Transmit(packer, flight, resume: true, lossShown, now);
 		packer.Finish();
 	}
 
@@ -542,14 +558,14 @@ internal sealed partial class EngineCore
 	/// Callers check <see cref="FlightPacker.IsFull" /> so only flights that send a record count as retransmissions.
 	/// </summary>
 	/// <remarks>
-	/// <paramref name="resume" /> continues the flight where its round of transmissions stopped, as on a timer, rather than starting over; the rest goes out on the next timer or as ACKs arrive (RFC 9147, Section 5.8.3).
+	/// <paramref name="resume" /> goes on with what is left of the flight rather than starting over (<see cref="OutgoingFlight.BeginTransmission" />); the rest goes out on the next timer, as ACKs arrive, or as the peer repeats its flight (RFC 9147, Section 5.8.3).
+	/// <paramref name="lossShown" /> tells that the peer asks for the flight again, as one does that lacks the ServerHello.
 	/// <paramref name="now" /> is the transmission's clock reading, which a first transmission records as the flight's start.
 	/// </remarks>
 	//= 9147-4.2.1-5 9147-5.8.3-1
-	private void Transmit(FlightPacker packer, OutgoingFlight flight, bool resume, long now)
+	private void Transmit(FlightPacker packer, OutgoingFlight flight, bool resume, bool lossShown, long now)
 	{
-		bool first = flight.SentAt is null;
-		if (first)
+		if (flight.SentAt is null)
 		{
 			flight.SentAt = flight.ProgressedAt = now;
 		}
@@ -558,9 +574,11 @@ internal sealed partial class EngineCore
 			flight.Retransmitted = true;
 		}
 
-		if (first || !resume || !flight.HasUnsent)
+		flight.BeginTransmission(resume);
+		// Unless the peer shows a loss, the ServerHello must not put off the end of the flight by a timer: a peer that sends no ACK before it has the whole flight (RFC 9147, Section 7.3) would wait for it even when nothing is lost.
+		if (flight.ServerHelloToRepeat is { } serverHello && (lossShown || !packer.FitsOnlyWithout(serverHello, flight)))
 		{
-			flight.StartRound();
+			serverHello.MarkUnsent();
 		}
 
 		// DTLS 1.2 has no ACK, so nothing reads which fragments a record carried.
@@ -679,7 +697,7 @@ internal sealed partial class EngineCore
 		ulong ackEpoch = _writeEpochs.Application?.Epoch ?? _writeEpochs.Highest;
 		int capacity = Math.Max(0, (Math.Min(HandshakeMtu - _writeEpochs.GetOverhead(ackEpoch), _writeEpochs.GetMaxContentLength(ackEpoch)) - 2) / RecordNumberSize);
 		// Held records go into this ACK unless they wait for their messages to be processed.
-		_acknowledgements.ListBuffered(HandshakeMtu / RecordNumberSize);
+		_acknowledgements.ListBuffered(AckListLimit);
 		long now = TimeProvider.GetTimestamp();
 		byte[] ack = ArrayPool<byte>.Shared.Rent(_acknowledgements.GetLength(capacity));
 		try

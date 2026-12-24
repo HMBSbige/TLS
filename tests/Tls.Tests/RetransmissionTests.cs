@@ -153,6 +153,39 @@ public class RetransmissionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-5.8.3-1")]
+	public async Task PeerFlightRepeatedBeforeTheRestOfOursWentOut_DrawsTheRest()
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateLong(6000);
+		ManualTimeProvider clientTime = new();
+		ManualTimeProvider serverTime = new();
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
+		serverOptions.CertificateDecompressionAlgorithms = [];
+		using DtlsEngine client = ClientEngine(ClientOptionsWithCertificate(clientCertificate, DtlsProtocols.Dtls13), new DtlsEngineOptions { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = clientTime });
+		using DtlsEngine server = ServerEngine(serverOptions, new DtlsEngineOptions { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = serverTime });
+		client.Handshake([], out _);
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		SessionPump.Receive(client, SessionPump.Drain(server));
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		SessionPump.Receive(client, SessionPump.Drain(server));
+
+		// The client's certificate takes three transmissions, and before each next one is due on the client's timer of 100 ms, the server repeats its own flight, as a peer does that has no whole message yet.
+		List<byte[]> sent = SessionPump.Drain(client);
+		for (int repeat = 0; repeat < 3; ++repeat)
+		{
+			serverTime.Advance(server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+			server.HandleTimeout();
+			clientTime.Advance(TimeSpan.FromMilliseconds(90));
+			SessionPump.Receive(client, SessionPump.Drain(server));
+			sent.AddRange(SessionPump.Drain(client));
+		}
+
+		// RFC 9147, Section 5.8.1: a repeated flight has the client resend its own; at ten records a time (Section 5.8.3), each transmission must go on where the last one ended, or the rest never goes out.
+		SessionPump.Receive(server, sent);
+		await Assert.That(server.IsHandshakeComplete).IsTrue();
+	}
+
+	[Test]
 	public async Task PeerFlightRepeatedInSeveralDatagrams_IsAnsweredOnce()
 	{
 		using DtlsConfiguration clientContext = ClientContext(DtlsProtocols.Dtls13);

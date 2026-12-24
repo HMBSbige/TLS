@@ -455,6 +455,24 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-7-3")]
+	[Covers("9147-7-4")]
+	public async Task MoreTicketsAtOnceThanAnAckLists_AreEachAcknowledged()
+	{
+		ManualTimeProvider time = new();
+		using PskOnlyConnection connection = new(new DtlsEngineOptions { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = time }, new DtlsEngineOptions { TimeProvider = time });
+		connection.Handshake(time);
+		List<(ulong Sequence, byte[] Datagram)> tickets = SendTicketRecords(connection, 40);
+
+		// All arrive before the ACK timer runs; an ACK of 256 bytes lists fourteen records.
+		List<List<ulong>> acks = AcksOf(connection, time, tickets.Select(static ticket => ticket.Datagram));
+
+		// 9147-7-3: "For post-handshake messages, ACKs SHOULD be sent once for each received and processed handshake record": the ACK timer sends one ACK after another until each ticket is listed.
+		// A peer that resends a message until all its records are acknowledged, as OpenSSL does, would otherwise resend it until it gives up.
+		await Assert.That(acks.SelectMany(static ack => ack).Distinct().Order()).IsSequenceEqualTo(tickets.Select(static ticket => ticket.Sequence).Order());
+	}
+
+	[Test]
 	[Covers("9147-7.1-10")]
 	public async Task TicketsArrivingAfterLaterAcknowledgedOnes_GoIntoTheNextAck()
 	{
@@ -473,6 +491,36 @@ public class Rfc9147PostHandshakeTests : DtlsTestBase
 		await Assert.That(first.SelectMany(static ack => ack)).Contains(sent[2]).And.Contains(sent[3]).And.Contains(sent[4]);
 		await Assert.That(second).HasSingleItem();
 		await Assert.That(second[0]).Contains(sent[0]).And.Contains(sent[1]);
+	}
+
+	[Test]
+	[Covers("9147-7-3")]
+	[Covers("9147-7.1-3")]
+	public async Task PartOfALongTicket_IsAcknowledgedWhole()
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = time };
+		using PskOnlyConnection connection = new(options, options);
+		connection.Handshake(time);
+		connection.Server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [1], Ticket = new byte[8000] }.Encode13());
+		List<byte[]> part = SessionPump.Drain(connection.Server);
+		// Nothing acknowledges the flight, so each timeout brings ten more of its records.
+		for (int timeout = 0; timeout < 2; ++timeout)
+		{
+			time.Advance(connection.Server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+			connection.Server.HandleTimeout();
+			part.AddRange(SessionPump.Drain(connection.Server));
+		}
+
+		List<ulong> sent = [.. connection.ServerApplicationKeys.OpenAll(part).Select(static record => record.Sequence)];
+
+		// All arrive before the ACK timer runs, and the ticket is still incomplete.
+		List<List<ulong>> acks = AcksOf(connection, time, part);
+
+		// 9147-7.1-3: the client acknowledges the part that it has, and drops none of its records before an ACK lists it.
+		// A peer that resends a flight whole until all its records are acknowledged, as OpenSSL does, would otherwise resend it until it gives up.
+		await Assert.That(sent).Count().IsEqualTo(30);
+		await Assert.That(acks.SelectMany(static ack => ack).Distinct().Order()).IsSequenceEqualTo(sent.Order());
 	}
 
 	/// <summary>Has the server send <paramref name="count" /> tickets and returns each of their records, in order, as a datagram of its own.</summary>

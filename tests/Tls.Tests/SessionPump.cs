@@ -5,7 +5,7 @@ namespace Tls.Tests;
 /// <summary>Exchanges datagrams between two DTLS engines, resolves handshake suspensions, and records both directions.</summary>
 internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : HandshakeResolver
 {
-	/// <summary>The rounds after which <see cref="Handshake" /> and <see cref="Exchange" /> report an exchange that does not end.</summary>
+	/// <summary>The rounds after which <see cref="Exchange" /> reports an exchange that does not end.</summary>
 	private const int MaxRounds = 64;
 
 	private readonly Queue<byte[]> _toServer = new();
@@ -18,29 +18,15 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 	/// <summary>The clock of both engines; when set, <see cref="Exchange" /> advances it to the delayed ACK deadlines (RFC 9147, Section 7.1), so held ACKs go out too.</summary>
 	public ManualTimeProvider? Time { get; init; }
 
+	/// <summary>Completes both handshakes, as <see cref="Exchange" /> delivers their datagrams.</summary>
 	/// <exception cref="InvalidOperationException">The handshake did not complete, or the exchange did not end.</exception>
 	public void Handshake()
 	{
 		client.Handshake([], out _);
-		Drain(client, _toServer, ClientDatagrams);
-		for (int round = 0; round < MaxRounds && !(client.IsHandshakeComplete && server.IsHandshakeComplete && _toServer.Count is 0 && _toClient.Count is 0); ++round)
-		{
-			DeliverQueued();
-		}
-
+		Exchange();
 		if (!client.IsHandshakeComplete || !server.IsHandshakeComplete)
 		{
 			throw new InvalidOperationException("The handshake did not complete.");
-		}
-
-		if (_toServer.Count is not 0 || _toClient.Count is not 0)
-		{
-			throw Unsettled("handshake");
-		}
-
-		if (Time is not null)
-		{
-			Exchange();
 		}
 	}
 
@@ -54,16 +40,11 @@ internal sealed class SessionPump(DtlsEngine client, DtlsEngine server) : Handsh
 		{
 			if (round == MaxRounds)
 			{
-				throw Unsettled("exchange");
+				throw new InvalidOperationException($"The exchange did not end within {MaxRounds} rounds: {_toServer.Count} datagrams wait for the server and {_toClient.Count} for the client; the client {Describe(client)}; the server {Describe(server)}.");
 			}
 
 			DeliverQueued();
 		}
-	}
-
-	private InvalidOperationException Unsettled(string exchange)
-	{
-		return new InvalidOperationException($"The {exchange} did not end within {MaxRounds} rounds: {_toServer.Count} datagrams wait for the server and {_toClient.Count} for the client; the client {Describe(client)}; the server {Describe(server)}.");
 	}
 
 	private static string Describe(DtlsEngine session)

@@ -66,10 +66,12 @@ public class FlightTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-5.8.3-1")]
-	public async Task Dtls13Transmission_HoldsAtMostTenRecordsAndTheTimerSendsTheRest()
+	[Arguments(EngineCore.MinDatagramMtu, TwentyRecords, 0, 2)]
+	[Arguments(1200, 810, 2, 4)]
+	public async Task Dtls13Transmission_HoldsAtMostTenRecordsAndTheTimerSendsTheRest(int mtu, int names, int lost, int needed)
 	{
-		using X509Certificate2 certificate = CreateLargeCertificate();
-		(DtlsEngine client, DtlsEngine server, ManualTimeProvider time) = StartWithSmallDatagrams(certificate, DtlsProtocols.Dtls13);
+		using X509Certificate2 certificate = CreateLargeCertificate(names);
+		(DtlsEngine client, DtlsEngine server, ManualTimeProvider time) = StartHandshake(certificate, DtlsProtocols.Dtls13, mtu);
 		using (client)
 		using (server)
 		{
@@ -84,14 +86,104 @@ public class FlightTests : DtlsTestBase
 
 				List<byte[]> datagrams = SessionPump.Drain(server);
 				transmissions.Add(CountRecords(datagrams));
-				SessionPump.Receive(client, datagrams);
+				if (round >= lost)
+				{
+					SessionPump.Receive(client, datagrams);
+				}
 			}
 
 			// RFC 9147, Section 5.8.3: no transmission carries more than ten records, and the next timer sends the rest of the flight.
+			// The server hears nothing in between, as from OpenSSL's client, so a ServerHello beside a rest that needs the whole transmission would have the client wait for one more.
+			// The longer flight goes out twice, and its last transmission in smaller records, as nothing answers (Section 4.4).
+			await Assert.That(transmissions).Count().IsEqualTo(needed);
 			await Assert.That(transmissions[0]).IsEqualTo(10);
 			await Assert.That(transmissions.Max()).IsLessThanOrEqualTo(10);
 			await Assert.That(client.IsHandshakeComplete).IsTrue();
 		}
+	}
+
+	[Test]
+	[Covers("9147-5.8.3-1")]
+	[Arguments(70)]
+	[Arguments(200)]
+	public async Task PartOfTheServerHelloThatIsLost_ComesWithTheNextTransmission(int names)
+	{
+		// The second transmission has just room for the ServerHello beside the rest of the shorter flight, and the longer one takes a third anyway.
+		using X509Certificate2 certificate = CreateLargeCertificate(names);
+		(DtlsEngine client, DtlsEngine server, ManualTimeProvider time) = StartHandshake(certificate, DtlsProtocols.Dtls13);
+		using (client)
+		using (server)
+		{
+			// The flight takes more than one transmission, and the first datagram of the first, with the start of the ServerHello, is lost.
+			List<byte[]> first = SessionPump.Drain(server);
+			SessionPump.Receive(client, first.Skip(1));
+			List<byte[]> answeredFirst = SessionPump.Drain(client);
+			time.Advance(server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+			server.HandleTimeout();
+			List<byte[]> second = SessionPump.Drain(server);
+			SessionPump.Receive(client, second);
+			List<byte[]> answeredSecond = SessionPump.Drain(client);
+
+			// Without the ServerHello the client can read nothing else of the flight, let alone acknowledge it, so the next transmission carries the ServerHello again beside the next part of the flight, within the ten records of RFC 9147, Section 5.8.3.
+			// The client then acknowledges what it has, and the server goes on from there at once.
+			await Assert.That(answeredFirst).IsEmpty();
+			await Assert.That(answeredSecond).IsNotEmpty();
+			await Assert.That(CountRecords(first)).IsEqualTo(10);
+			await Assert.That(CountRecords(second)).IsLessThanOrEqualTo(10);
+		}
+	}
+
+	[Test]
+	[Covers("9147-5.8.3-1")]
+	public async Task ServerHello_ComesAgainForAClientThatRepeatsItsClientHello()
+	{
+		using X509Certificate2 certificate = CreateLargeCertificate(TwentyRecords);
+		(DtlsEngine client, DtlsEngine server, ManualTimeProvider time) = StartHandshake(certificate, DtlsProtocols.Dtls13);
+		using (client)
+		using (server)
+		{
+			// The first transmission is lost, and the client's timer fires ahead of the server's.
+			SessionPump.Drain(server);
+			time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+			client.HandleTimeout();
+			SessionPump.Receive(server, SessionPump.Drain(client));
+			List<byte[]> second = SessionPump.Drain(server);
+
+			// The client asks for the flight again because it lacks the ServerHello, so it gets that first, although the rest of the flight then takes a third transmission.
+			await Assert.That(PlaintextRecords(second)).IsNotEmpty();
+			await Assert.That(CountRecords(second)).IsEqualTo(10);
+		}
+	}
+
+	[Test]
+	[Covers("9147-5.8.2-1")]
+	[Covers("9147-5.8.3-1")]
+	public async Task PartsOfAFlight_FollowAtOneInterval_AndTheTimerDoublesWhenTheFlightStartsOver()
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = time };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, options);
+		using DtlsEngine server = ServerEngine(options: options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+
+		// A ticket of more than twenty records and no more than thirty; all that the server sends is lost.
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [1], Ticket = new byte[6000] }.Encode13());
+		List<int> transmissions = [CountRecords(SessionPump.Drain(server))];
+		List<TimeSpan> timers = [];
+		for (int expiry = 0; expiry < 7; ++expiry)
+		{
+			TimeSpan timer = server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed.");
+			timers.Add(timer);
+			time.Advance(timer);
+			server.HandleTimeout();
+			transmissions.Add(CountRecords(SessionPump.Drain(server)));
+		}
+
+		// RFC 9147, Section 5.8.2: the timer doubles at each retransmission, and the parts that Section 5.8.3 makes of a flight are one transmission of it.
+		// A peer need not acknowledge a part (Section 7.3), and doubling at each would take a long flight past the time limit of any handshake.
+		await Assert.That(transmissions.Take(3).Sum()).IsBetween(21, 30);
+		await Assert.That(transmissions.Take(3)).IsSequenceEqualTo(transmissions.Skip(3).Take(3));
+		await Assert.That(timers.Select(static timer => timer.TotalMilliseconds)).IsSequenceEqualTo([100d, 100d, 100d, 200d, 200d, 200d, 400d]);
 	}
 
 	[Test]
@@ -341,8 +433,8 @@ public class FlightTests : DtlsTestBase
 	[Test]
 	public async Task Dtls12Flight_GoesOutWhole()
 	{
-		using X509Certificate2 certificate = CreateLargeCertificate();
-		(DtlsEngine client, DtlsEngine server, _) = StartWithSmallDatagrams(certificate, DtlsProtocols.Dtls12);
+		using X509Certificate2 certificate = CreateLargeCertificate(TwentyRecords);
+		(DtlsEngine client, DtlsEngine server, _) = StartHandshake(certificate, DtlsProtocols.Dtls12);
 		using (client)
 		using (server)
 		{
@@ -355,26 +447,29 @@ public class FlightTests : DtlsTestBase
 		}
 	}
 
-	/// <summary>A localhost certificate with enough further names that its flight takes more than ten records of 256 bytes.</summary>
-	private static X509Certificate2 CreateLargeCertificate()
+	/// <summary>The names of a certificate whose DTLS 1.3 flight takes twenty records of 256 bytes, six of them for the ServerHello.</summary>
+	private const int TwentyRecords = 150;
+
+	/// <summary>A localhost certificate with that many further names.</summary>
+	private static X509Certificate2 CreateLargeCertificate(int names)
 	{
-		return TestCertificateFactory.CreateEcdsaSelfSigned("CN=localhost", static names =>
+		return TestCertificateFactory.CreateEcdsaSelfSigned("CN=localhost", alternativeNames =>
 		{
-			names.AddDnsName("localhost");
-			for (int i = 0; i < 150; ++i)
+			alternativeNames.AddDnsName("localhost");
+			for (int i = 0; i < names; ++i)
 			{
-				names.AddDnsName($"host{i}.example");
+				alternativeNames.AddDnsName($"host{i}.example");
 			}
 		});
 	}
 
-	/// <summary>Starts a handshake in 256-byte datagrams, up to the server flight that follows the cookie exchange.</summary>
-	private static (DtlsEngine Client, DtlsEngine Server, ManualTimeProvider Time) StartWithSmallDatagrams(X509Certificate2 certificate, DtlsProtocols protocol)
+	/// <summary>Starts a handshake up to the server flight that follows the cookie exchange, without certificate compression.</summary>
+	private static (DtlsEngine Client, DtlsEngine Server, ManualTimeProvider Time) StartHandshake(X509Certificate2 certificate, DtlsProtocols protocol, int mtu = EngineCore.MinDatagramMtu)
 	{
-		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(certificate), EnabledProtocols = protocol });
+		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(certificate), EnabledProtocols = protocol, CertificateDecompressionAlgorithms = [] });
 		using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(certificate)] });
 		ManualTimeProvider time = new();
-		DtlsEngineOptions options = new() { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = time };
+		DtlsEngineOptions options = new() { DatagramMtu = mtu, TimeProvider = time };
 		DtlsEngine client = new(clientContext, options);
 		DtlsEngine server = new(serverContext, options);
 		client.Handshake([], out _);

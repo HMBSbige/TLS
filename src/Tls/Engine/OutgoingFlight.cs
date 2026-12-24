@@ -20,13 +20,17 @@ internal sealed class OutgoingFlight(FlightCategory category)
 {
 	/// <summary>The sent records an ACK may still refer to, keyed by record number.</summary>
 	/// <remarks>
-	/// A record whose bytes are all acknowledged is dropped.
-	/// Starting a round drops records older than the previous round, because an ACK lists the newest records that reached the peer (RFC 9147, Section 7.1).
-	/// So the map holds each unacknowledged byte at most twice, however often the flight is resent.
+	/// A record taken for lost stays until the next loss, as its ACK may still be on the way.
+	/// One whose bytes the ACK of another copy covered stays as long, as its own ACK still shows what is lost.
+	/// So the map holds each byte at most twice, and those of a ServerHello at most four times, however often the flight is resent.
 	/// </remarks>
 	private readonly Dictionary<(ulong Epoch, ulong Sequence), TrackedRecord> _records = [];
 
-	private int _round;
+	/// <summary>The number of the last transmission; 0 before the first.</summary>
+	private int _transmission;
+
+	/// <summary>The last transmission taken for lost; what later ones carried may still be on the way.</summary>
+	private int _lostThrough;
 
 	public FlightCategory Category { get; } = category;
 
@@ -146,40 +150,81 @@ internal sealed class OutgoingFlight(FlightCategory category)
 
 	public bool HasUnsent => Messages.Exists(static message => message.HasUnsent);
 
-	/// <summary>Starts a round that resends every unacknowledged byte, and drops records older than the previous round.</summary>
-	public void StartRound()
+	/// <summary>
+	/// Begins a transmission, which goes on with the pass over the flight, or starts a new pass over every unacknowledged byte when nothing is left to send or <paramref name="resume" /> is false.
+	/// </summary>
+	public void BeginTransmission(bool resume)
 	{
-		foreach (FlightMessage message in Messages)
+		if (!resume || !HasUnsent)
 		{
-			message.StartRound();
+			TakeForLost(_transmission);
 		}
 
-		++_round;
+		++_transmission;
+	}
+
+	/// <summary>The ServerHello, while it is unacknowledged and the transmission is the second of a pass, which is the one to repeat it; otherwise null.</summary>
+	/// <remarks>
+	/// Without the ServerHello the peer can read nothing else of the flight, so a lost part of it should not wait for the next pass.
+	/// Later transmissions leave it out: at the smallest MTU a ServerHello with a large key share takes most of the records of a transmission, so the rest of the flight would hardly advance.
+	/// </remarks>
+	public FlightMessage? ServerHelloToRepeat => _transmission == _lostThrough + 2 && Messages is [{ Type: HandshakeType.ServerHello, IsAcknowledged: false } serverHello, ..] ? serverHello : null;
+
+	/// <summary>Takes the transmissions up to a number for lost: what they carried goes out again, unless it is acknowledged or a later one carries it.</summary>
+	private void TakeForLost(int transmission)
+	{
+		if (transmission <= _lostThrough)
+		{
+			return;
+		}
+
+		foreach (FlightMessage message in Messages)
+		{
+			message.MarkUnsent();
+		}
+
 		foreach (((ulong Epoch, ulong Sequence) number, TrackedRecord record) in _records)
 		{
-			if (record.Round < _round - 1)
+			if (record.Transmission <= _lostThrough)
 			{
 				_records.Remove(number);
 			}
+			else if (record.Transmission > transmission)
+			{
+				foreach ((int message, int start, int end) in record.Fragments)
+				{
+					Messages[message].MarkSent(start, end);
+				}
+			}
 		}
+
+		_lostThrough = transmission;
 	}
 
 	public void TrackRecord(ulong epoch, ulong sequence, (int Message, int Start, int End)[] fragments)
 	{
-		_records[(epoch, sequence)] = new TrackedRecord(_round, fragments);
+		_records[(epoch, sequence)] = new TrackedRecord(_transmission, fragments);
 	}
 
 	public IEnumerable<(ulong Epoch, ulong Sequence)> UnacknowledgedRecords => _records.Keys;
 
-	/// <returns>Whether the records acknowledged any bytes that were not acknowledged before.</returns>
-	//= 9147-7.2-1 9147-7.2-4
-	public bool Acknowledge(AckRecordNumbers recordNumbers)
+	/// <summary>Takes the records that an ACK lists.</summary>
+	/// <remarks>
+	/// The ACK shows the rest of the newest transmission that it lists a record of to be lost, and that of the transmissions before; what went out later may still be on the way.
+	/// Resending that too would answer each of several ACKs in a row, such as one for each record (RFC 9147, Section 7), with the same records again.
+	/// An ACK of records whose bytes other copies brought before shows that loss too, but it is no progress (<see cref="ProgressedAt" />).
+	/// </remarks>
+	/// <returns>Whether the ACK acknowledges bytes that were not acknowledged before, or shows a loss that was not known.</returns>
+	//= 9147-5.10-3 9147-7.2-1 9147-7.2-2 9147-7.2-4
+	public bool Acknowledge(AckRecordNumbers recordNumbers, long now)
 	{
 		bool acknowledged = false;
+		int newest = 0;
 		foreach ((ulong Epoch, ulong Sequence) number in recordNumbers)
 		{
 			if (_records.Remove(number, out TrackedRecord record))
 			{
+				newest = Math.Max(newest, record.Transmission);
 				foreach ((int message, int start, int end) in record.Fragments)
 				{
 					acknowledged |= Messages[message].Acknowledge(start, end);
@@ -187,7 +232,11 @@ internal sealed class OutgoingFlight(FlightCategory category)
 			}
 		}
 
-		if (!acknowledged)
+		if (acknowledged)
+		{
+			ProgressedAt = now;
+		}
+		else if (newest <= _lostThrough)
 		{
 			return false;
 		}
@@ -199,27 +248,7 @@ internal sealed class OutgoingFlight(FlightCategory category)
 			return true;
 		}
 
-		foreach (((ulong Epoch, ulong Sequence) number, TrackedRecord record) in _records)
-		{
-			if (Covers(record))
-			{
-				_records.Remove(number);
-			}
-		}
-
-		return true;
-	}
-
-	private bool Covers(TrackedRecord record)
-	{
-		foreach ((int message, int start, int end) in record.Fragments)
-		{
-			if (!Messages[message].IsAcknowledgedRange(start, end))
-			{
-				return false;
-			}
-		}
-
+		TakeForLost(newest);
 		return true;
 	}
 
@@ -240,14 +269,14 @@ internal sealed class OutgoingFlight(FlightCategory category)
 		_records.TrimExcess();
 	}
 
-	private readonly record struct TrackedRecord(int Round, (int Message, int Start, int End)[] Fragments);
+	private readonly record struct TrackedRecord(int Transmission, (int Message, int Start, int End)[] Fragments);
 }
 
 internal sealed class FlightMessage(ContentType contentType, HandshakeType type, ushort sequence, byte[] body, ulong epoch)
 {
 	private readonly RangeSet _acknowledged = new();
 
-	/// <summary>Bytes acknowledged or already sent in the current round.</summary>
+	/// <summary>Bytes acknowledged, or sent in a transmission not taken for lost.</summary>
 	private readonly RangeSet _covered = new();
 
 	public ContentType ContentType { get; } = contentType;
@@ -263,10 +292,25 @@ internal sealed class FlightMessage(ContentType contentType, HandshakeType type,
 
 	public bool IsAcknowledged => ContentType is not ContentType.Handshake || _acknowledged.Covers(0, Body.Length);
 
-	/// <summary>Whether the current round still has part of the message to send; an empty message counts as one fragment.</summary>
+	/// <summary>Whether part of the message is left to send; an empty message counts as one fragment.</summary>
 	public bool HasUnsent => Body.Length is 0 ? !_covered.Covers(0, 0) : NextUnsent(0) is (var start, var end) && start < end;
 
-	/// <summary>The first range from <paramref name="offset" /> neither acknowledged nor sent in this round; empty when none.</summary>
+	/// <summary>The bytes left to send.</summary>
+	public int UnsentLength
+	{
+		get
+		{
+			int length = 0;
+			for ((int start, int end) = NextUnsent(0); start < end; (start, end) = NextUnsent(end))
+			{
+				length += end - start;
+			}
+
+			return length;
+		}
+	}
+
+	/// <summary>The first range from <paramref name="offset" /> that is left to send; empty when none.</summary>
 	//= 6347-4.2.3-3 6347-4.2.3-4 9147-5.5-1 9147-5.8.1-1 9147-7.2-1
 	public (int Start, int End) NextUnsent(int offset)
 	{
@@ -292,13 +336,9 @@ internal sealed class FlightMessage(ContentType contentType, HandshakeType type,
 		return true;
 	}
 
-	public bool IsAcknowledgedRange(int start, int end)
-	{
-		return _acknowledged.Covers(start, end);
-	}
-
+	/// <summary>Leaves everything but the acknowledged bytes to send.</summary>
 	//= 9147-5.5-5
-	public void StartRound()
+	public void MarkUnsent()
 	{
 		_covered.CopyFrom(_acknowledged);
 	}

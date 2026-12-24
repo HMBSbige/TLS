@@ -565,11 +565,11 @@ internal sealed partial class EngineCore
 		bool held = listed && _protocol is Versions.V13 && IsHandshakeComplete;
 		if (held)
 		{
-			_acknowledgements.Hold(epoch, sequence, outcome.FirstMessage, outcome.LastMessage, outcome.Matched, HandshakeMtu / RecordNumberSize);
+			_acknowledgements.Hold(epoch, sequence, outcome.FirstMessage, outcome.LastMessage, outcome.Matched, AckListLimit);
 		}
 		else if (listed)
 		{
-			_acknowledgements.Add(epoch, sequence, HandshakeMtu / RecordNumberSize);
+			_acknowledgements.Add(epoch, sequence, AckListLimit);
 		}
 
 		// RFC 9147, Section 7.2: any record of the answering flight acknowledges ours.
@@ -643,7 +643,7 @@ internal sealed partial class EngineCore
 
 		// A message waiting for the application, such as the Finished of a post-handshake authentication, is not processed yet.
 		int firstUnprocessed = _reassembler.NextSequence - (_suspension is null ? 0 : 1);
-		if (_acknowledgements.ListProcessed(firstUnprocessed, HandshakeMtu / RecordNumberSize) || _acknowledgements.HoldsBuffered)
+		if (_acknowledgements.ListProcessed(firstUnprocessed, AckListLimit) || _acknowledgements.HoldsBuffered)
 		{
 			ScheduleAck();
 		}
@@ -938,19 +938,19 @@ internal sealed partial class EngineCore
 
 	/// <summary>
 	/// Completes the flights that the ACK covers whole.
-	/// The rest of partly covered flights is resent at once (RFC 9147, Section 7.2) in one transmission (<see cref="SendGathered" />), and their progress deadline counts from now.
-	/// An ACK that acknowledges no new bytes changes nothing.
+	/// Of the others, what it shows to be lost and what has not gone out yet follows at once (RFC 9147, Section 7.2) in one transmission (<see cref="SendGathered" />).
+	/// An ACK that acknowledges no new bytes and shows no new loss changes nothing.
 	/// </summary>
 	//= 9147-5.8.3-1 9147-7.2-2 9147-7.2-3 9846-4.7.2-7
 	private void AcknowledgeRecords(AckRecordNumbers numbers)
 	{
 		ReadOnlySpan<OutgoingFlight?> flights = _flights.All;
-		long? now = null;
-		int inPart = 0;
+		long now = TimeProvider.GetTimestamp();
+		int unsent = 0;
 		using FlightGathering gathering = GatherFlights();
 		for (int i = 0; i < flights.Length; ++i)
 		{
-			if (flights[i] is not { IsAcknowledged: false } flight || !flight.Acknowledge(numbers))
+			if (flights[i] is not { IsAcknowledged: false } flight || !flight.Acknowledge(numbers, now))
 			{
 				continue;
 			}
@@ -959,15 +959,13 @@ internal sealed partial class EngineCore
 			{
 				CompleteFlight(flight);
 			}
-			else
+			else if (flight.HasUnsent)
 			{
-				//= 9147-5.10-3
-				flight.ProgressedAt = now ??= TimeProvider.GetTimestamp();
-				inPart |= 1 << i;
+				unsent |= 1 << i;
 			}
 		}
 
-		gathering.Send(inPart);
+		gathering.Send(unsent);
 	}
 
 	/// <summary>Sends what the processed input calls for: a retransmission or an ACK.</summary>
@@ -987,7 +985,7 @@ internal sealed partial class EngineCore
 			if (_flights[FlightCategory.Handshake] is { IsAcknowledged: false } flight && TimeProvider.GetTimestamp() is var now && MayAnswerPeerRetransmission(now))
 			{
 				_logger.FlightResent(PeerEndPoint);
-				Transmit(flight, now);
+				Transmit(flight, lossShown: true, now);
 				if (flight.ArmsTimer)
 				{
 					flight.RetransmitAt = _timer.Deadline(now);

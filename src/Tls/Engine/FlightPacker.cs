@@ -63,7 +63,7 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 	public bool IsFull => _records >= maxRecords;
 
 	/// <summary>
-	/// Packs what <paramref name="flight" /> has yet to send in the current round, within the record budget.
+	/// Packs what <paramref name="flight" /> has left to send, within the record budget.
 	/// <paramref name="trackRecords" /> notes each record's fragments for ACKs; DTLS 1.2 has no ACKs.
 	/// </summary>
 	//= 5246-6.2.1-1 5246-7.1-1 6347-4.2.3-3 6347-4.2.3-4 6347-4.2.5-1 9147-4.2.1-5 9147-4.3-1 9147-4.3-2 9147-4.3-4 9147-5.5-1 9147-5.8.1-1
@@ -80,6 +80,53 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 			_spreading = false;
 			_datagramBody = 0;
 		}
+	}
+
+	/// <summary>Whether a transmission holds all that <paramref name="flight" /> has left to send, but not beside <paramref name="repeated" />, a message that it would carry again.</summary>
+	//= 9147-5.8.3-1
+	public bool FitsOnlyWithout(FlightMessage repeated, OutgoingFlight flight)
+	{
+		return Fits(flight, repeated: null) && !Fits(flight, repeated);
+	}
+
+	/// <summary>Whether what <paramref name="flight" /> has left to send, and the whole of <paramref name="repeated" />, take no more records than a transmission may have, by the layout of <see cref="PackMessages" />.</summary>
+	/// <remarks>
+	/// What a message has left counts as one fragment, so the count lacks the headers of further fragments where ACKs left gaps.
+	/// A spread flight counts at least the datagrams it has left, as the choice that the answer decides must not show the length they hide.
+	/// </remarks>
+	private bool Fits(OutgoingFlight flight, FlightMessage? repeated)
+	{
+		int records = 0;
+		int unprotected = 0;
+		int used = 0;
+		int room = 0;
+		ulong epoch = 0;
+		foreach (FlightMessage message in flight.Messages)
+		{
+			int left = message == repeated ? message.Body.Length : message.UnsentLength;
+			while (left > 0)
+			{
+				if (message.Epoch != epoch || room <= HandshakeMessage.HeaderSize)
+				{
+					if (++records > maxRecords)
+					{
+						return false;
+					}
+
+					epoch = message.Epoch;
+					room = GetCapacity(epoch, minimumBody: 1, ref used);
+					used += epochs.GetOverhead(epoch);
+					unprotected += epoch is 0 ? 1 : 0;
+				}
+
+				int length = Math.Min(room, HandshakeMessage.HeaderSize + left);
+				room -= length;
+				used += length;
+				left -= length - HandshakeMessage.HeaderSize;
+			}
+		}
+
+		return unprotected + GetSpread(flight).Datagrams <= maxRecords;
 	}
 
 	/// <summary>Writes the last record, queues the last datagram and ends the record-layer write.</summary>
@@ -169,17 +216,23 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 	/// <summary>The current datagram's share of the spread flight: the remaining body over the datagrams left, rounded up.</summary>
 	private int DatagramShare => (_spreadBody + _spreadDatagrams - 1) / _spreadDatagrams;
 
-	/// <summary>
-	/// Starts spreading the unsent padded fragments of a <see cref="OutgoingFlight.PaddedDatagrams" /> flight over a proportional share of its datagrams.
-	/// </summary>
-	//= 9846-5.4-1
+	/// <summary>Starts spreading the fragments of a <see cref="OutgoingFlight.PaddedDatagrams" /> flight.</summary>
 	private void BeginSpread(OutgoingFlight flight)
 	{
-		_spreading = false;
+		(_spreadBody, _spreadDatagrams) = GetSpread(flight);
+		_spreading = _spreadBody is not 0;
 		_datagramBody = 0;
+	}
+
+	/// <summary>
+	/// The unsent padded body of a <see cref="OutgoingFlight.PaddedDatagrams" /> flight, and the proportional share of its datagrams to spread it over; zeros when nothing is spread.
+	/// </summary>
+	//= 9846-5.4-1
+	private (int Body, int Datagrams) GetSpread(OutgoingFlight flight)
+	{
 		if (flight.PaddedDatagrams is 0)
 		{
-			return;
+			return default;
 		}
 
 		int total = 0;
@@ -192,20 +245,10 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 			}
 
 			total += message.Body.Length;
-			for ((int start, int end) = message.NextUnsent(0); start < end; (start, end) = message.NextUnsent(end))
-			{
-				unsent += end - start;
-			}
+			unsent += message.UnsentLength;
 		}
 
-		if (unsent is 0)
-		{
-			return;
-		}
-
-		_spreading = true;
-		_spreadBody = unsent;
-		_spreadDatagrams = (int)((((long)flight.PaddedDatagrams * unsent) + total - 1) / total);
+		return unsent is 0 ? default : (unsent, (int)((((long)flight.PaddedDatagrams * unsent) + total - 1) / total));
 	}
 
 	private bool WriteChangeCipherSpec(FlightMessage message)
@@ -251,17 +294,11 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 				return -1;
 			}
 
-			int overhead = epochs.GetOverhead(epoch);
-			if (mtu - _used - overhead < HandshakeMessage.HeaderSize + minimumBody)
+			int used = _used;
+			int capacity = GetCapacity(epoch, minimumBody, ref used);
+			if (used is 0)
 			{
 				Flush();
-			}
-
-			// A record holds at most 2^14 bytes (RFC 9846, Section 5.1), or less under a negotiated limit, whatever room the datagram has.
-			int capacity = Math.Min(mtu - _used - overhead, epochs.GetMaxContentLength(epoch));
-			if (capacity < HandshakeMessage.HeaderSize + minimumBody)
-			{
-				throw AlertException.InternalError("The datagram size leaves no room for a handshake fragment.");
 			}
 
 			++_records;
@@ -274,6 +311,20 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 		}
 
 		return _recordCapacity - _recordLength - HandshakeMessage.HeaderSize;
+	}
+
+	/// <summary>The content that fits in a record after <paramref name="used" /> bytes of its datagram; if they leave no room for a fragment, the record starts a new datagram and they become 0.</summary>
+	private int GetCapacity(ulong epoch, int minimumBody, ref int used)
+	{
+		int overhead = epochs.GetOverhead(epoch);
+		if (mtu - used - overhead < HandshakeMessage.HeaderSize + minimumBody)
+		{
+			used = 0;
+		}
+
+		// A record holds at most 2^14 bytes (RFC 9846, Section 5.1), or less under a negotiated limit, whatever room the datagram has.
+		int capacity = Math.Min(mtu - used - overhead, epochs.GetMaxContentLength(epoch));
+		return capacity >= HandshakeMessage.HeaderSize + minimumBody ? capacity : throw AlertException.InternalError("The datagram size leaves no room for a handshake fragment.");
 	}
 
 	//= 5246-6.2.1-3 9147-5.5-1 9147-5.5-5 9846-5.1-5 9846-5.4-3

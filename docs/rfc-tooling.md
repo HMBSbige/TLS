@@ -6,7 +6,7 @@ For each RFC, `rfc/rfcNNNN.json` records sentence by sentence how the library im
 
 ```csharp
 //= 9147-5.5-5
-public void StartRound()
+public void MarkUnsent()
 
 [Test]
 [Covers("9147-5.5-5")]
