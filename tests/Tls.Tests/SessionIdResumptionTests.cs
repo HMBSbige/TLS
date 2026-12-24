@@ -632,8 +632,7 @@ public class SessionIdResumptionTests : DtlsTestBase
 			ReceivedAt = session.ReceivedAt,
 			AuthenticatedAt = session.AuthenticatedAt,
 			ExpiresAt = session.ExpiresAt,
-			PeerChain = session.PeerChain,
-			PeerCertificateType = session.PeerCertificateType,
+			Peer = session.Peer,
 			RoundTrip = session.RoundTrip
 		};
 	}

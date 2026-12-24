@@ -34,7 +34,7 @@
 				"Two things are not as the text has them.",
 				"",
 				"- 8998-3.3.1.2-6 is a **deviation**: a server with no suite in common answers handshake_failure as RFC 9846 requires, not illegal_parameter.",
-				"- The application's validator verifies certificate signatures, so the identifier of 8998-3.2.1-4 is the validator's concern. `TrustAnchorCertificateValidator` verifies SM2 chains, but the platform's `X509Chain` on Windows does not, so a client of these suites sets `CertificateValidator`."
+				"- The application's validator verifies certificate signatures, so the identifier of 8998-3.2.1-4 is the validator's concern. `TrustAnchorCertificateValidator` verifies SM2 chains, but the platform's `X509Chain` does not, so a client of these suites sets `CertificateValidator`."
 			]
 		},
 		{
@@ -109,7 +109,7 @@
 				"CryptoBase.X509's `TrustAnchorCertificateValidator` verifies an SM2 signature through `ISignatureKey.Verify` with `SignatureAlgorithm.SM2SM3`, which takes 1234567812345678, `SM2Key.DefaultId`."
 			],
 			"note": [
-				"The platform's `X509Chain` on Windows cannot build an SM2 chain, so such a configuration sets `CertificateValidator`.",
+				"The platform's `X509Chain` does not verify an SM2 chain, so such a configuration sets `CertificateValidator`.",
 				"The checks that the library makes of local chains take the same identifier (8998-3.2.1-5)."
 			]
 		},
@@ -151,7 +151,7 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"A client that lists one of the suites adds sm2sig_sm3 to `EngineCore.ClientHandshake.DefaultSignatureSchemes`, and `ContextSettings.ValidateSignatureAlgorithms` refuses a list without it.",
+				"A client that lists one of the suites adds sm2sig_sm3 to its default schemes (`ContextSettings.WithShangMi`), and `ContextSettings.ValidateSignatureAlgorithms` refuses a list without it.",
 				"The server takes such a suite only when the ClientHello lists the scheme."
 			]
 		},
@@ -164,7 +164,7 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"By default the client sends signature_algorithms_cert with sm2sig_sm3 (`ContextSettings.ValidateCertificateSignatureAlgorithms`), which also refuses a non-empty list without it.",
+				"By default the client sends signature_algorithms_cert with sm2sig_sm3 (`ContextSettings.WithShangMi`), and `ContextSettings.ValidateCertificateSignatureAlgorithms` refuses a non-empty list without it.",
 				"An empty `CertificateSignatureAlgorithms` sends no such extension."
 			]
 		},
@@ -424,7 +424,7 @@
 			"quote": "This section specifies the use of the SM2 signature algorithm as the authentication method for a TLS 1.3 handshake.",
 			"applies": "both",
 			"note": [
-				"`SignatureSchemes.Fits` and `CertificateKey.Authenticates` limit SM2 keys to TLS 1.3.",
+				"`SignatureSchemes.Fits` and `CertificateKey.KeyExchange12` limit SM2 keys to TLS 1.3.",
 				"A DTLS configuration refuses `Sm2SigSm3` and SM2 credentials."
 			]
 		},

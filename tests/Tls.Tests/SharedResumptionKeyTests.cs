@@ -62,6 +62,41 @@ public class SharedResumptionKeyTests : DtlsTestBase
 	}
 
 	[Test]
+	[MatrixDataSource]
+	public async Task TicketWithoutTheClientCredentialThatTheServerRequires_DoesNotResume([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool withRawPublicKey)
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		using TlsResumptionKeyRing ring = new([KeyFrom(time, TimeSpan.Zero)], time);
+		using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(Cert, protocol);
+		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(key)];
+		using TlsConfigurationBase client = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+		DtlsServerOptions issuingOptions = Sharing(ring);
+		if (withRawPublicKey)
+		{
+			issuingOptions.ClientCertificateRequired = true;
+			issuingOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+			issuingOptions.RawPublicKeyValidationCallback = static (_, _) => true;
+		}
+
+		using TlsConfigurationBase issuing = ProtocolPeers.CreateServerConfiguration(protocol, issuingOptions);
+		DtlsServerOptions requiringOptions = Sharing(ring);
+		requiringOptions.ClientCertificateRequired = true;
+		requiringOptions.CertificateValidator = Trusting(Cert);
+		using TlsConfigurationBase requiring = ProtocolPeers.CreateServerConfiguration(protocol, requiringOptions);
+		Handshake(protocol, client, issuing, options);
+
+		using ProtocolPeers peers = new(protocol, client, requiring, options);
+		peers.Handshake();
+
+		// The scope should have changed with client authentication, and names both servers here all the same.
+		// A resumption asks for no certificate, so a server that requires one still takes only a session whose client gave one of a type that it takes.
+		await Assert.That(peers.Server.IsResumed).IsFalse();
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(Cert.Thumbprint);
+	}
+
+	[Test]
 	[Covers("9325-3.4-3")]
 	[Arguments(DtlsProtocols.Dtls12)]
 	[Arguments(DtlsProtocols.Dtls13)]
@@ -469,8 +504,8 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		gcm.Decrypt(ticket.AsSpan(18, 12), ticket.AsSpan(30, state.Length), ticket.AsSpan(30 + state.Length), state, associatedData);
 
 		await Assert.That(ticket.AsMemory(2, 16)).IsSequenceEqualTo(name);
-		// The state starts with its format, 6.
-		await Assert.That(state[0]).IsEqualTo((byte)6);
+		// The state starts with its format, 7.
+		await Assert.That(state[0]).IsEqualTo((byte)7);
 	}
 
 	[Test]

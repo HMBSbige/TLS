@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Buffers.Binary;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -269,7 +270,7 @@ public class ResumptionTests : DtlsTestBase
 				ReceivedAt = issued.ReceivedAt,
 				AuthenticatedAt = issued.AuthenticatedAt,
 				ExpiresAt = issued.ExpiresAt,
-				PeerChain = issued.PeerChain
+				Peer = issued.Peer
 			}, TimeProvider.System);
 		}
 		finally
@@ -289,11 +290,13 @@ public class ResumptionTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-4.4.2-8")]
-	[Arguments(TestProtocol.Tls12)]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls12)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task ClientCertificateChain_IsRestoredOnTheResumedServerAsItsLeafAlone(TestProtocol protocol)
+	[Arguments(TestProtocol.Tls12, true)]
+	[Arguments(TestProtocol.Tls12, false)]
+	[Arguments(TestProtocol.Tls13, true)]
+	[Arguments(TestProtocol.Dtls12, true)]
+	[Arguments(TestProtocol.Dtls12, false)]
+	[Arguments(TestProtocol.Dtls13, true)]
+	public async Task CertificateChain_IsRestoredOnTheResumedClientWhole_AndOnTheServerAsItsLeafAlone(TestProtocol protocol, bool tickets)
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using ECDsa rootKey = TestCertificateFactory.PrivateEcdsaKey(root) ?? throw new InvalidOperationException("No ECDSA key.");
@@ -302,9 +305,13 @@ public class ResumptionTests : DtlsTestBase
 		using X509Certificate2 leaf = TestCertificateFactory.WithPrivateKey(issued, key);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.ClientCertificateContexts = [TestCredentials.Context(leaf, [root])];
+		clientOptions.CertificateValidator = Trusting(root);
 		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.ServerCertificateContexts = [TestCredentials.Context(leaf, [root])];
 		serverOptions.ClientCertificateRequired = true;
 		serverOptions.CertificateValidator = Trusting(root);
+		// Without tickets the server keeps the sessions of 1.2 itself, by their session IDs.
+		serverOptions.TicketsPerHandshake = tickets ? 2 : 0;
 		using ProtocolEndpoints endpoints = new(protocol, clientOptions, serverOptions);
 		int validated;
 		using (ProtocolPeers first = endpoints.Connect())
@@ -319,6 +326,8 @@ public class ResumptionTests : DtlsTestBase
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await Assert.That(peers.Server.GetRemoteCertificates()?.Count).IsEqualTo(1);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(leaf.Thumbprint);
+		await Assert.That(peers.Client.GetRemoteCertificates()?.Count).IsEqualTo(2);
+		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(leaf.Thumbprint);
 	}
 
 	[Test]
@@ -375,7 +384,7 @@ public class ResumptionTests : DtlsTestBase
 		byte[] longName = Issue("a-name-of-many-more-letters.example").Encode();
 		SessionTicketState? decoded = SessionTicketState.Decode(longName);
 		SessionTicketState? decodedNone = SessionTicketState.Decode(none);
-		byte[] earlier = [3, .. shortName.AsSpan(1)];
+		byte[] earlier = [6, .. shortName.AsSpan(1)];
 
 		await Assert.That(shortName.Length).IsEqualTo(none.Length);
 		await Assert.That(longName.Length).IsEqualTo(none.Length);
@@ -391,6 +400,7 @@ public class ResumptionTests : DtlsTestBase
 	public async Task TicketLength_IsKnownBeforeSealing()
 	{
 		using TicketProtector tickets = new(TimeSpan.FromHours(1));
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateLong(1000);
 		SessionTicketState state = new()
 		{
 			Protocol = Versions.V13,
@@ -400,7 +410,7 @@ public class ResumptionTests : DtlsTestBase
 			ResumableUntil = 3,
 			Secret = new byte[32],
 			ServerNameHash = SessionTicketState.HashServerName("localhost"),
-			PeerCertificate = new byte[1000],
+			Peer = new PeerAuthentication(new PeerIdentity([Certificate.Decode(clientCertificate.RawData)]), TlsSignatureScheme.EcdsaSecp256r1Sha256),
 			MaxFragmentLength = 512,
 			ResumptionIdentity = new byte[SessionTicketState.ResumptionIdentityLength]
 		};
@@ -1596,7 +1606,7 @@ public class ResumptionTests : DtlsTestBase
 				ReceivedAt = now,
 				AuthenticatedAt = now,
 				ExpiresAt = now + TimeSpan.FromHours(1),
-				PeerChain = []
+				Peer = null
 			}, time);
 		Func<int> count = ofTheServer ? () => sessions.Count : () => tickets.Count;
 		Task<bool> countedInTime;

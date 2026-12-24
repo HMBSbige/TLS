@@ -68,11 +68,10 @@ internal sealed partial class EngineCore
 			return null;
 		}
 
-		_clientAuthentication.Release();
 		if (_suspension is TlsEngineStatus.NeedsCertificateValidation)
 		{
 			// The answer replaced the peer credential for a validation that did not take place.
-			_context.TakePeerCredential(null);
+			_context.TakePeer(null);
 		}
 
 		// Anything queued now would reach the client after close_notify, so it is dropped.
@@ -168,6 +167,8 @@ internal sealed partial class EngineCore
 				// The answer always carries a Certificate, possibly empty (RFC 9846, Section 4.7.2).
 				OutgoingFlight flight = new(FlightCategory.ClientAuthentication) { NeedsAck = true, Padded = _session.Client.PadsSensitiveFlights };
 				_session.Client.AddCertificateAnswer13(flight, request, epoch, transcript);
+				// The answer, which may have waited since the request, replaces the credential sent before, by none if it is empty.
+				_session.ConnectionInfoVersion++;
 				// The Finished key comes from the current client application traffic secret (RFC 9846, Section 4.5).
 				_session.AddMessage(flight, HandshakeType.Finished, _context.Finished13(_context.ClientApplicationSecret, transcript), epoch);
 				// The answer acknowledges the request implicitly (RFC 9147, Section 7.1).
@@ -197,21 +198,20 @@ internal sealed partial class EngineCore
 					}
 
 					// The negotiated type still applies, not the identity restored from a session (RFC 9846, Section 4.5.1).
-					pending.Credential = chain.Count is 0 ? null : _session.Server.ReadClientCredential(chain);
-					pending.Expected = pending.Credential is null ? HandshakeType.Finished : HandshakeType.CertificateVerify;
+					_context.HoldPeerCredential(chain.Count is 0 ? null : _session.Server.ReadClientCredential(chain));
+					pending.Expected = chain.Count is 0 ? HandshakeType.Finished : HandshakeType.CertificateVerify;
 					break;
-				case HandshakeType.CertificateVerify when pending is { Expected: HandshakeType.CertificateVerify, Credential.Key: var key }:
-					HandshakeContext.VerifySignature(key, SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false, pending.Transcript), _session._protocol, pending.SignatureSchemes);
+				case HandshakeType.CertificateVerify when pending.Expected is HandshakeType.CertificateVerify:
+					pending.Peer = _context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false, pending.Transcript), _session._protocol, pending.SignatureSchemes);
 					pending.Expected = HandshakeType.Finished;
 					break;
 				case HandshakeType.Finished when pending.Expected is HandshakeType.Finished:
 					_context.VerifyFinished(_context.Finished13(_context.ClientApplicationSecret, pending.Transcript), message.Body);
 					_pending = null;
-					// The answer ends the exchange, so its ACK goes out at once.
-					_session._acknowledgements.Hurry();
 					// Validation also observes an empty client Certificate.
-					_context.TakePeerCredential(pending.Credential);
-					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation);
+					_context.TakePeer(pending.Peer);
+					// The answer ends the exchange, so its ACK goes out at once, but only after the validation: an ACK that leaves this Finished out has the client resend it (RFC 9147, Section 7.2).
+					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation, _session._acknowledgements.Hurry);
 					return true;
 				default:
 					return false;
@@ -219,12 +219,6 @@ internal sealed partial class EngineCore
 
 			pending.Transcript.Add(message);
 			return true;
-		}
-
-		public void Release()
-		{
-			_pending?.Credential?.Key.Dispose();
-			_pending = null;
 		}
 
 		private sealed class PendingRequest(byte[] context, List<ushort> signatureSchemes, Transcript transcript)
@@ -238,7 +232,8 @@ internal sealed partial class EngineCore
 
 			public HandshakeType Expected { get; set; } = HandshakeType.Certificate;
 
-			public HandshakeContext.PeerCredential? Credential { get; set; }
+			/// <summary>What the answer's signature proved, which replaces the peer's only once its Finished verifies.</summary>
+			public PeerAuthentication? Peer { get; set; }
 		}
 	}
 }

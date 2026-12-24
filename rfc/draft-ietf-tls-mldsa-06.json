@@ -1,0 +1,80 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": "draft-ietf-tls-mldsa-06",
+	"title": "Use of ML-DSA in TLS 1.3",
+	"scope": {
+		"include": [
+			"1-6"
+		]
+	},
+	"prose": [
+		{
+			"body": "- **How the draft applies**: TLS and DTLS 1.3 share the signature schemes for CertificateVerify and for certificate chains. RFC 9881 defines the certificate encodings. The choice of hedged or deterministic signing belongs to the key provider, not the handshake."
+		}
+	],
+	"requirements": [
+		{
+			"id": "draft-ietf-tls-mldsa-06-3-C1",
+			"kind": "convention",
+			"sections": [
+				"3 table 1"
+			],
+			"summary": "The code points 0x0904, 0x0905 and 0x0906 identify ML-DSA-44, ML-DSA-65 and ML-DSA-87 respectively, with the matching RFC 9881 identifiers.",
+			"applies": "both",
+			"note": "When offering 1.3, the default ClientHello and CertificateRequest list all three schemes in both `signature_algorithms` and `signature_algorithms_cert`. A 1.2-only offer lists none."
+		},
+		{
+			"id": "draft-ietf-tls-mldsa-06-3-C2",
+			"kind": "convention",
+			"sections": [
+				"3"
+			],
+			"summary": "The schemes use pure ML-DSA, not HashML-DSA.",
+			"applies": "both",
+			"note": "The ML-DSA algorithms of `ISignatureKey` take the whole message. A HashML-DSA signature over its SHA-512 digest fails verification."
+		},
+		{
+			"id": "draft-ietf-tls-mldsa-06-3.1-C1",
+			"kind": "convention",
+			"sections": [
+				"3.1"
+			],
+			"summary": "For certificate signatures each scheme signals support for the corresponding AlgorithmIdentifier in Table 1.",
+			"applies": "both",
+			"note": "`CertificateSignatures.GetSchemes` maps the issuer's signature to its ML-DSA scheme independently of the subject's key. An ECDSA leaf signed by an ML-DSA-65 CA therefore matches 0x0905 for certificates."
+		},
+		{
+			"id": "draft-ietf-tls-mldsa-06-3.2-1",
+			"sections": [
+				"3.2"
+			],
+			"quote": "the signature MUST be computed and verified ...",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`HandshakeContext.CertificateVerifyContent13` builds the signed input of RFC 9846, Section 4.5.2: 64 spaces, the role-specific context string, a zero byte and the transcript hash.",
+				"`CertificateKey.Sign` and `CertificateKey.Verify` pass that input to the key for ML-DSA.Sign and ML-DSA.Verify (FIPS 204, Algorithms 2 and 3)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-mldsa-06-3.2-2",
+			"sections": [
+				"3.2"
+			],
+			"quote": "The context (ctx) parameter MUST be the empty string.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase's ML-DSA algorithms use an empty FIPS 204 context. The TLS context string is part of the message, not the ML-DSA context."
+		},
+		{
+			"id": "draft-ietf-tls-mldsa-06-3.2-3",
+			"sections": [
+				"3.2"
+			],
+			"quote": "certificate MUST use the corresponding AlgorithmIdentifier ... in its SubjectPublicKeyInfo.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Each scheme takes only the leaf key of its own parameter set. The sender selects from the schemes of that key and the receiver rejects a mismatch with illegal_parameter before verifying the signature."
+		}
+	]
+}

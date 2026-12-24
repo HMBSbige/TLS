@@ -452,7 +452,7 @@
 			"level": "SHOULD",
 			"applies": "server",
 			"note": [
-				"The server resumes only with psk_dhe_ke, so every resumption does ECDHE.",
+				"The server resumes only with psk_dhe_ke, so every resumption does a new key exchange, with ECDHE, ML-KEM or both.",
 				"An offer with only psk_ke and no key_share ends with handshake_failure."
 			]
 		},
@@ -465,7 +465,7 @@
 			"level": "MAY",
 			"applies": "server",
 			"status": "optional-unimplemented",
-			"reason": "Every resumption does ECDHE, which is more conservative."
+			"reason": "Every resumption does a new key exchange, which is more conservative."
 		},
 		{
 			"id": "9325-3.5-1",
@@ -716,7 +716,7 @@
 			"quote": "Implementations SHOULD NOT negotiate cipher suites that use algorithms offering less than 128 bits of security.",
 			"level": "SHOULD NOT",
 			"applies": "both",
-			"note": "As above; every group is at least as strong as X25519 or P-256."
+			"note": "As above; every group counts as at least 128 bits, as X25519, P-256 and ML-KEM-512 do."
 		},
 		{
 			"id": "9325-4.1-5",
@@ -1005,7 +1005,7 @@
 			"level": "MUST NOT",
 			"applies": "both",
 			"note": [
-				"Only x25519, x448, P-256, P-384, P-521 and hybrids of them are supported.",
+				"The curves of the supported groups, hybrid ones included, are x25519, x448, P-256, P-384, P-521 and curveSM2, all of at least 255 bits.",
 				"The server ignores secp192r1 and answers handshake_failure when it is the only group offered."
 			]
 		},
@@ -1030,7 +1030,7 @@
 			"quote": "In addition, the use of the SHA-256 hash algorithm is RECOMMENDED",
 			"level": "RECOMMENDED",
 			"applies": "both",
-			"note": "SHA-256 comes first in each family; in (D)TLS 1.3, ECDSA binds the hash to the curve."
+			"note": "SHA-256 comes first in each family that has it, which EdDSA and ML-DSA do not; in (D)TLS 1.3, ECDSA binds the hash to the curve."
 		},
 		{
 			"id": "9325-4.5-5",
@@ -1055,7 +1055,7 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"The default list puts the SHA-256 scheme first in each algorithm family that has one, which EdDSA does not (`SignatureSchemes.Handshake13`, `SignatureSchemes.Handshake12`), and an explicit `SignatureAlgorithms` is sent in its own order.",
+				"The default list puts the SHA-256 scheme first in each algorithm family that has one, which EdDSA and ML-DSA do not (`SignatureSchemes.Codes13`, `SignatureSchemes.Codes12`), and an explicit `SignatureAlgorithms` is sent in its own order.",
 				"When `TlsOptionsBase.UseGrease` covers `TlsGreaseFields.SignatureAlgorithms`, a GREASE scheme goes before either list (RFC 8701, Section 3.1).",
 				"With (D)TLS 1.2 enabled, an explicit list must hold a SHA-256 scheme (`ContextSettings.ValidateSignatureAlgorithms`).",
 				"For (D)TLS 1.3 this section refers to RFC 8446, now RFC 9846, which requires sending the extension (9846-4.3.3-2) and, in the absence of an application profile that says otherwise, supporting those schemes (9846-9.1-4 to 9846-9.1-6), not listing them, so an explicit list without SHA-256 is accepted there."

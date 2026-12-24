@@ -1,0 +1,239 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": 9881,
+	"title": "Internet X.509 Public Key Infrastructure -- Algorithm Identifiers for the Module-Lattice-Based Digital Signature Algorithm (ML-DSA)",
+	"scope": {
+		"include": [
+			"1-D"
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"Both (D)TLS endpoints import leaf keys and identify certificate signatures through CryptoBase.X509.",
+				"ML-DSA signs handshakes only in (D)TLS 1.3.",
+				"The configured validator checks the certification path; recognizing an algorithm does not imply that the operating system or a custom validator supports it.",
+				"The TLS engine neither issues certificates nor processes CRLs."
+			]
+		},
+		{
+			"body": [
+				"Both verified errata correct Appendix A.",
+				"Erratum 8699 brings the ML-DSA-87 public key length into line with Section 4: 2592 octets, not 2602.",
+				"Erratum 8700 corrects the name of the nistAlgorithm arc without changing its number."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "9881-2-1",
+			"sections": [
+				"2"
+			],
+			"quote": "The contents of the parameters component for each algorithm MUST be absent.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase.X509 recognizes ML-DSA public keys and signatures only with absent parameters, not even ASN.1 NULL."
+		},
+		{
+			"id": "9881-3-1",
+			"sections": [
+				"3"
+			],
+			"quote": "The parameters of these signature algorithms MUST be absent, as explained in Section 2.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "An ML-DSA signature identifier with parameters maps to no certificate signature scheme."
+		},
+		{
+			"id": "9881-3-2",
+			"sections": [
+				"3"
+			],
+			"quote": "the AlgorithmIdentifier SHALL be a SEQUENCE of one component, the OID id-ml-dsa-*, where * is 44, 65, or 87",
+			"level": "SHALL",
+			"applies": "both",
+			"note": "CryptoBase.X509 matches the DER of the complete AlgorithmIdentifier, not just its OID."
+		},
+		{
+			"id": "9881-3-3",
+			"sections": [
+				"3"
+			],
+			"quote": "Conforming Certification Authority (CA) implementations MUST specify the algorithms explicitly by using the OIDs specified in Section 2 when encoding ML-DSA signatures in certificates and CRLs.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Neither endpoint issues certificates or CRLs."
+		},
+		{
+			"id": "9881-3-4",
+			"sections": [
+				"3"
+			],
+			"quote": "Conforming client implementations that process certificates and CRLs using ML-DSA MUST recognize the corresponding OIDs.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Either endpoint can be the relying party and maps the OIDs of ML-DSA-44, -65 and -87 to distinct certificate signature schemes in (D)TLS 1.3."
+		},
+		{
+			"id": "9881-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "The seed format is RECOMMENDED as it efficiently stores both the private and public key.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The caller supplies a signing key, not an ASN.1 private key."
+		},
+		{
+			"id": "9881-5-1",
+			"sections": [
+				"5"
+			],
+			"quote": "This means that the keyUsage extension MUST have at least one of the following bits set:",
+			"level": "MUST",
+			"applies": "both",
+			"note": "Of digitalSignature, nonRepudiation, keyCertSign and cRLSign, the TLS leaf needs digitalSignature specifically if keyUsage is present."
+		},
+		{
+			"id": "9881-5-2",
+			"sections": [
+				"5"
+			],
+			"quote": "ML-DSA subject public keys cannot be used to establish keys or encrypt data, so the keyUsage extension MUST NOT have any of the following bits set:",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library enforces this certificate profile on local and peer leaves: keyEncipherment, dataEncipherment, keyAgreement, encipherOnly and decipherOnly are forbidden even alongside digitalSignature."
+		},
+		{
+			"id": "9881-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "When encoding an ML-DSA private key in a OneAsymmetricKey object, any of these three formats may be used, though the seed format is RECOMMENDED for storage efficiency.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Neither endpoint encodes private keys in OneAsymmetricKey."
+		},
+		{
+			"id": "9881-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "NOTE: While the private key can be stored in multiple formats, the seed-only format is RECOMMENDED as it is the most compact representation.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not store private key encodings."
+		},
+		{
+			"id": "9881-6-3",
+			"sections": [
+				"6"
+			],
+			"quote": "While the publicKey field and expandedKey format are technically redundant when using the seed-only format, they MAY be included to enable keypair consistency checks during import operations.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not package key pairs for import or export."
+		},
+		{
+			"id": "9881-8.1-1",
+			"sections": [
+				"8.1"
+			],
+			"quote": "An ML-DSA.KeyGen seed (ξ) represents the RECOMMENDED format for storing and transmitting ML-DSA private keys.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library neither stores nor transmits ML-DSA private key encodings."
+		},
+		{
+			"id": "9881-8.1-2",
+			"sections": [
+				"8.1"
+			],
+			"quote": "For this reason, it is RECOMMENDED that implementations retain and export the seed, even when also exporting the expanded private key.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library never exports the caller's private key."
+		},
+		{
+			"id": "9881-8.1-3",
+			"sections": [
+				"8.1"
+			],
+			"quote": "When encoding an ML-DSA private key in a OneAsymmetricKey object, any of these three formats may be used, though the seed format is RECOMMENDED for storage efficiency.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "Neither endpoint encodes private keys in OneAsymmetricKey."
+		},
+		{
+			"id": "9881-8.2-1",
+			"sections": [
+				"8.2"
+			],
+			"quote": "When receiving a private key that contains both the seed and the expandedKey, the recipient SHOULD perform a seed consistency check to ensure that the sender properly generated the private key.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library accepts an ISignatureKey, not a seed and an expanded key."
+		},
+		{
+			"id": "9881-8.2-2",
+			"sections": [
+				"8.2"
+			],
+			"quote": "If the check is done and the seed and the expandedKey are not consistent, the recipient MUST reject the private key as malformed.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library does not import encoded private keys or compare seeds with expanded keys."
+		},
+		{
+			"id": "9881-8.3-1",
+			"sections": [
+				"8.3"
+			],
+			"quote": "The HashML-DSA mode defined in Section 5.4 of [FIPS204] MUST NOT be used;",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "The library neither maps HashML-DSA signatures to a certificate signature scheme nor verifies them."
+		},
+		{
+			"id": "9881-8.3-2",
+			"sections": [
+				"8.3"
+			],
+			"quote": "public keys identified by id-hash-ml-dsa-44-with-sha512, id-hash-ml-dsa-65-with-sha512, and id-hash-ml-dsa-87-with-sha512 MUST NOT be in X.509 certificates used for CRLs, OCSP, certificate issuance, and related PKIX protocols.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "A leaf with a HashML-DSA public key cannot authenticate either endpoint."
+		},
+		{
+			"id": "9881-3-C1",
+			"kind": "convention",
+			"sections": [
+				"3"
+			],
+			"quote": "The optional context string (ctx) parameter as defined in Section 5.2 of [FIPS204] is left to its default value: the empty string.",
+			"applies": "both",
+			"note": "When the library verifies a certificate signature itself, CryptoBase verifies pure ML-DSA over the DER of TBSCertificate with an empty context."
+		},
+		{
+			"id": "9881-4-C1",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "When used in a SubjectPublicKeyInfo type, the subjectPublicKey BIT STRING contains this raw byte string encoding of the public key.",
+			"applies": "both",
+			"note": "CryptoBase imports the raw bytes of the BIT STRING and checks the length for the OID: 1312, 1952 or 2592 octets for ML-DSA-44, -65 or -87 respectively."
+		}
+	]
+}

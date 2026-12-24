@@ -186,7 +186,7 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate:
-					_context.TakePeerCredential(ReadServerCertificate12(message.Body));
+					_context.HoldPeerCredential(ReadServerCertificate12(message.Body));
 					_serverCertificateReceived = true;
 					break;
 				//= 6066-1.1-1
@@ -197,6 +197,7 @@ internal sealed partial class EngineCore
 				case HandshakeType.ServerKeyExchange:
 					if (ReadServerKeyExchange12(message.Body) is { } agreed)
 					{
+						_context.TakePeer(agreed.Peer);
 						// Negotiating 1.2 releases the unused 1.3 key shares.
 						// The ClientKeyExchange only needs the public key of this share; its private key is gone.
 						_context.DisposeKeyShares();
@@ -236,7 +237,7 @@ internal sealed partial class EngineCore
 		/// </summary>
 		/// <returns>The credential; the caller takes or disposes its key.</returns>
 		//= 7925-6-2 7925-6-3 8422-2.1-1 8422-5.3-2 8422-5.3-3
-		private HandshakeContext.PeerCredential ReadServerCertificate12(ReadOnlySpan<byte> body)
+		private PeerCredential ReadServerCertificate12(ReadOnlySpan<byte> body)
 		{
 			List<byte[]> entries = ParseServerCertificate12(body);
 			if (entries.Count is 0)
@@ -244,14 +245,14 @@ internal sealed partial class EngineCore
 				throw AlertException.BadCertificate("The server sent no certificate.");
 			}
 
-			HandshakeContext.PeerCredential credential = _context.ReadPeerCredential(entries);
+			PeerCredential credential = _context.ReadPeerCredential(entries);
 			try
 			{
 				// ECDHE_ECDSA accepts ECDSA or EdDSA keys, and ECDHE_RSA requires RSA (RFC 8422, Section 5.3).
 				CipherSuiteInfo suite = _context.Suite;
-				if (!credential.Key.Authenticates(suite.KeyExchange))
+				if (credential.Key.KeyExchange12 != suite.KeyExchange)
 				{
-					throw AlertException.UnsupportedCertificate($"The server's certificate key does not fit {suite.Id}.");
+					throw AlertException.IllegalParameter($"The server's certificate key does not fit {suite.Id}.");
 				}
 
 				// RFC 8422, Section 5.3: an ECDSA key must lie on a curve of supported_groups; EdDSA keys name no curve.
@@ -277,10 +278,10 @@ internal sealed partial class EngineCore
 		/// A plain PSK suite sends only an identity hint, which this client ignores (RFC 4279, Section 2).
 		/// </summary>
 		/// <returns>
-		/// The client's public key and group for the ClientKeyExchange, and the shared secret, which the caller takes or erases; null for plain PSK.
+		/// What the server authenticated with, null for a PSK suite; the client's public key and group for the ClientKeyExchange; and the shared secret, which the caller takes or erases. Null for plain PSK.
 		/// </returns>
 		//= 4279-5.2-2 5489-2-1 7748-6.1-2 7925-9-1 8422-2.1-2 8422-5.10-2 8422-5.11-1 8701-3.1-16 8701-3.1-17 9155-4-2 9846-7.1-1 9847-D6
-		private (byte[] PublicKey, TlsKeyExchangeGroup Group, byte[] SharedSecret)? ReadServerKeyExchange12(ReadOnlySpan<byte> body)
+		private (PeerAuthentication? Peer, byte[] PublicKey, TlsKeyExchangeGroup Group, byte[] SharedSecret)? ReadServerKeyExchange12(ReadOnlySpan<byte> body)
 		{
 			CipherSuiteInfo suite = _context.Suite;
 			if (suite.KeyExchange is KeyExchangeKind.Psk)
@@ -297,13 +298,11 @@ internal sealed partial class EngineCore
 				throw AlertException.IllegalParameter("The server chose an unoffered group.");
 			}
 
-			if (signature is { } signed)
-			{
-				_context.VerifyPeerSignature(signed, [.. _context.ClientRandom, .. _context.ServerRandom, .. parameters], _session._protocol, OfferedSignatureSchemes);
-			}
-
+			PeerAuthentication? peer = signature is { } signed
+				? _context.AuthenticatePeer(signed, [.. _context.ClientRandom, .. _context.ServerRandom, .. parameters], _session._protocol, _offeredSignatureSchemes)
+				: null;
 			using KeyShare share = KeyShare.Generate((TlsKeyExchangeGroup)group);
-			return (share.PublicKey, share.Group, share.DeriveSharedSecret(publicKey) ?? throw AlertException.IllegalParameter("Invalid server key share."));
+			return (peer, share.PublicKey, share.Group, share.DeriveSharedSecret(publicKey) ?? throw AlertException.IllegalParameter("Invalid server key share."));
 		}
 
 		/// <summary>Reads the server's 1.2 CertificateStatus (RFC 6066, Section 8), which <see cref="TakesInServerFlight12" /> has placed after the Certificate.</summary>
@@ -336,10 +335,6 @@ internal sealed partial class EngineCore
 				signing = SelectClientCredential(request);
 				// Declining either type sends an empty 24-bit vector, even though RFC 7250, Section 3 only defines nonempty keys.
 				_session.AddMessage(flight, HandshakeType.Certificate, signing?.Credential.Encode12() ?? BufferWriter.EncodeVector([], 3), 0);
-				if (signing is { } sent)
-				{
-					UseCredential(sent.Credential);
-				}
 			}
 
 			if (suite.KeyExchange is KeyExchangeKind.Psk)
@@ -387,7 +382,7 @@ internal sealed partial class EngineCore
 			_serverSessionId = ticket.SessionId;
 			_session._recordSizeLimits.Resume12(ticket.MaxFragmentLength);
 			_session.InstallKeys(_context.CreateKeys12());
-			_context.RestorePeerCredential(ticket.PeerCertificateType, ticket.PeerChain);
+			_context.TakePeer(ticket.Peer);
 			_state = ClientState.Wait12ResumedFinished;
 		}
 

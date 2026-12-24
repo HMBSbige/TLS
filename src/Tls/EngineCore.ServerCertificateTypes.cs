@@ -73,7 +73,7 @@ internal sealed partial class EngineCore
 		/// <summary>A raw public key has neither a name nor an issuer, so both checks pass.</summary>
 		private readonly record struct RankedCredential(LocalCredential Credential, bool Named, bool IssuerAllowed, (int Rank, int Order) Preference = default)
 		{
-			public ServerCredentialChoice Choose(SignatureScheme scheme, CipherSuiteInfo? suite12 = null)
+			public ServerCredentialChoice Choose(TlsSignatureScheme scheme, CipherSuiteInfo? suite12 = null)
 			{
 				return new ServerCredentialChoice(new SigningCredential(Credential, scheme), Named, suite12);
 			}
@@ -304,7 +304,7 @@ internal sealed partial class EngineCore
 		/// Reads the client's credential without taking it (<see cref="HandshakeContext.ReadPeerCredential" />).
 		/// The caller takes or disposes its key.
 		/// </summary>
-		public HandshakeContext.PeerCredential ReadClientCredential(List<byte[]> entries)
+		public PeerCredential ReadClientCredential(List<byte[]> entries)
 		{
 			if (_context.PeerCertificateType is TlsCertificateType.X509 && !Settings.AcceptsPeerCertificate)
 			{

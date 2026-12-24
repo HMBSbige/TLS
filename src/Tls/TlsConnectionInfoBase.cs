@@ -7,7 +7,7 @@ namespace Tls;
 /// <remarks>
 /// <para>
 /// A transport publishes one once its handshake completes.
-/// It publishes a new instance whenever what it holds changes: after a post-handshake client authentication, on either side, and in DTLS when the connection ID that this end writes changes.
+/// It publishes a new instance whenever what it holds changes: after a post-handshake client authentication, on either side and even if the client answers with no certificate, and in DTLS when the connection ID that this end writes changes.
 /// An instance never changes, and stays valid after the connection is disposed or failed.
 /// Unlike properties that read the engine under the connection's lock, it gives a consistent view that no concurrent call, failure or disposal changes, and code running under that lock may read it.
 /// </para>
@@ -32,8 +32,10 @@ public closed class TlsConnectionInfoBase
 		RemoteRecordSizeLimit = core.RemoteRecordSizeLimit;
 		RemoteCertificates = core.GetRemoteCertificates();
 		RemoteRawPublicKey = core.GetRemoteRawPublicKey();
+		RemoteSignatureScheme = core.RemoteSignatureScheme;
 		LocalCertificate = core.LocalCertificate;
 		LocalRawPublicKey = core.LocalRawPublicKey;
+		LocalSignatureScheme = core.LocalSignatureScheme;
 		PskIdentity = core.PskIdentity;
 		ClientHello = core.ClientHelloBody;
 		ClientHelloOuter = core.ClientHelloOuterBody;
@@ -79,7 +81,7 @@ public closed class TlsConnectionInfoBase
 	public int? RemoteRecordSizeLimit { get; }
 
 	/// <summary>The peer's leaf certificate, or null when it sent a raw public key or none.</summary>
-	public Certificate? RemoteCertificate => RemoteCertificates is [var leaf, ..] ? leaf : null;
+	public Certificate? RemoteCertificate => RemoteCertificates?[0];
 
 	/// <inheritdoc cref="TlsEngineBase.GetRemoteCertificates" />
 	public IReadOnlyList<Certificate>? RemoteCertificates { get; }
@@ -87,11 +89,17 @@ public closed class TlsConnectionInfoBase
 	/// <inheritdoc cref="TlsEngineBase.GetRemoteRawPublicKey" />
 	public SubjectPublicKeyInfo? RemoteRawPublicKey { get; }
 
+	/// <inheritdoc cref="TlsEngineBase.RemoteSignatureScheme" />
+	public TlsSignatureScheme? RemoteSignatureScheme { get; }
+
 	/// <inheritdoc cref="TlsEngineBase.LocalCertificate" />
 	public Certificate? LocalCertificate { get; }
 
 	/// <inheritdoc cref="TlsEngineBase.LocalRawPublicKey" />
 	public SubjectPublicKeyInfo? LocalRawPublicKey { get; }
+
+	/// <inheritdoc cref="TlsEngineBase.LocalSignatureScheme" />
+	public TlsSignatureScheme? LocalSignatureScheme { get; }
 
 	/// <summary>
 	/// Server: the identity of the external PSK that authenticated the handshake.

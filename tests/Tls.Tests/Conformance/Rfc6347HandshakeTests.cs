@@ -124,20 +124,23 @@ public class Rfc6347HandshakeTests : DtlsTestBase
 
 	[Test]
 	[Covers("5246-7.4-1")]
-	[Arguments(TestProtocol.Tls12)]
-	[Arguments(TestProtocol.Dtls12)]
-	public async Task ClientFlightOutOfOrder_IsRefusedWithUnexpectedMessage(TestProtocol protocol)
+	[Arguments(TestProtocol.Tls12, (byte)HandshakeType.Certificate, (byte)HandshakeType.ClientKeyExchange)]
+	[Arguments(TestProtocol.Tls12, (byte)HandshakeType.ClientKeyExchange, (byte)HandshakeType.CertificateVerify)]
+	[Arguments(TestProtocol.Dtls12, (byte)HandshakeType.Certificate, (byte)HandshakeType.ClientKeyExchange)]
+	[Arguments(TestProtocol.Dtls12, (byte)HandshakeType.ClientKeyExchange, (byte)HandshakeType.CertificateVerify)]
+	public async Task ClientFlightOutOfOrder_IsRefusedWithUnexpectedMessage(TestProtocol protocol, byte earlier, byte later)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsServerOptions serverOptions = WithCookie(protocol, ServerOptionsTrusting(clientCertificate, required: true), cookieRequired: false);
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), serverOptions);
 		List<byte[]> flight = peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, peers.Start()));
-		// The CertificateVerify where the ClientKeyExchange belongs; the protected Finished is left out.
-		byte[] reordered = Swap(protocol, PlaintextMessages(protocol, flight), HandshakeType.ClientKeyExchange, HandshakeType.CertificateVerify);
+		// The protected Finished is left out.
+		byte[] reordered = Swap(protocol, PlaintextMessages(protocol, flight), (HandshakeType)earlier, (HandshakeType)later);
 
 		TlsAlertDescription? alert = Refusal(() => peers.DeliverTo(peers.Server, [reordered]));
 
 		// 5246-7.4-1: the client's flight goes Certificate, ClientKeyExchange, CertificateVerify, and the server refuses another order.
+		// One that took the ClientKeyExchange first would let a client leave out the Certificate that the server requires.
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 	}
 

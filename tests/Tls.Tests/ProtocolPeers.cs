@@ -134,12 +134,31 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 				ReceivedAt = now,
 				AuthenticatedAt = now,
 				ExpiresAt = now.AddHours(1),
-				PeerChain = []
+				Peer = null
 			}, TimeProvider.System);
 		}
 		finally
 		{
 			settings.Release();
+		}
+	}
+
+	/// <summary>Moves the tickets for localhost of one client configuration to another, as if a client had changed its options between two connections.</summary>
+	public static void MoveTickets(TlsConfigurationBase from, TlsConfigurationBase to)
+	{
+		ContextSettings source = from.AcquireSettings();
+		ContextSettings target = to.AcquireSettings();
+		try
+		{
+			while (source.ClientTickets?.Take("localhost", DateTimeOffset.UtcNow) is { } ticket)
+			{
+				target.ClientTickets?.Add("localhost", ticket, TimeProvider.System);
+			}
+		}
+		finally
+		{
+			source.Release();
+			target.Release();
 		}
 	}
 
@@ -437,7 +456,9 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 			SelectedConfiguration = SelectedConfiguration,
 			SelectConfiguration = SelectConfiguration,
 			RefusesCertificateHandshakes = RefusesCertificateHandshakes,
-			Store = Store
+			Store = Store,
+			// A clock that both engines share and only the test moves: the pump then moves it to the ACKs that a flight of more records than one transmission waits for.
+			Time = client.Core.TimeProvider.Application == server.Core.TimeProvider.Application ? client.Core.TimeProvider.Application as ManualTimeProvider : null
 		},
 		_ => throw new InvalidOperationException("Only DTLS peers have a datagram pump.")
 	};

@@ -1014,13 +1014,15 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 		await Assert.That(compressed.Alert).IsEqualTo(uncompressed.Alert);
 		await Assert.That(compressed.Thumbprint).IsEqualTo(uncompressed.Thumbprint);
 		await Assert.That(compressed.Alert is null).IsEqualTo(change is "none");
-		await Assert.That(compressed.Thumbprint).IsEqualTo(change switch { "none" => Cert.Thumbprint, "untrusted certificate" => untrusted.Thumbprint, _ => null });
+		// Of the changes, only a certificate with another key gets as far as the server's signature, which does not prove it.
+		await Assert.That(compressed.Alert is TlsAlertDescription.DecryptError).IsEqualTo(change is "untrusted certificate");
+		await Assert.That(compressed.Thumbprint).IsEqualTo(change is "none" ? Cert.Thumbprint : null);
 	}
 
 	/// <summary>
 	/// Runs a handshake of <paramref name="protocol" /> whose server Certificate <paramref name="edit" /> rewrites, before the server compresses it when <paramref name="compress" />.
 	/// </summary>
-	/// <returns>The alert the client refuses it with, whether the server sent a CompressedCertificate, and the certificate the client took.</returns>
+	/// <returns>The alert the client refuses it with, whether the server sent a CompressedCertificate, and the certificate the server authenticated with.</returns>
 	private (TlsAlertDescription? Alert, bool Compressed, string? Thumbprint) RunWithServerCertificate(TestProtocol protocol, bool compress, Func<byte[], byte[]> edit)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);

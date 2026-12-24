@@ -5,9 +5,6 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace Tls.Tests;
 
-/// <summary>
-/// An OCSP response (RFC 6960, Section 4.2.1), which neither .NET nor CryptoBase.X509 builds: by default a good status valid from an hour ago to an hour ahead, signed with SHA-256 by a responder named by subject.
-/// </summary>
 internal sealed record TestOcspResponse
 {
 	private const string BasicResponseOid = "1.3.6.1.5.5.7.48.1.1";
@@ -282,7 +279,6 @@ internal sealed record TestOcspResponse
 		}
 	}
 
-	/// <summary>The certStatus of a SingleResponse; CryptoBase.X509's <see cref="OcspCertificateStatus" /> cannot be created by a test.</summary>
 	public enum CertStatus
 	{
 		Good,

@@ -66,6 +66,35 @@ public class RetransmissionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-5.8.2-8")]
+	public async Task ClientCertificateOfSeveralDatagrams_MeasuresTheRoundTrip()
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = 256, TimeProvider = time };
+		using DtlsEngine client = ClientEngine(ClientOptionsWithCertificate(clientCertificate, DtlsProtocols.Dtls13), options);
+		using DtlsEngine server = ServerEngine(ServerOptionsTrusting(clientCertificate, required: false), options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+
+		server.RequestClientCertificate();
+		SessionPump.Receive(client, SessionPump.Drain(server));
+		List<byte[]> answer = SessionPump.Drain(client);
+		time.Advance(TimeSpan.FromMilliseconds(200));
+		SessionPump.Receive(server, answer);
+		List<byte[]> acknowledgements = SessionPump.Drain(server);
+		SessionPump.Receive(client, acknowledgements);
+		List<byte[]> resent = SessionPump.Drain(client);
+		client.Core.UpdateKeys();
+
+		// RFC 9147, Section 5.8.2: the answer went out once, so its ACK measures the round trip, and the timer of the next flight is 1.5 times it.
+		// An ACK sent before the application has validated the certificate would leave out the record of the Finished, which the client would then resend (Section 7.2).
+		await Assert.That(answer).Count().IsGreaterThan(1);
+		await Assert.That(acknowledgements).HasSingleItem();
+		await Assert.That(resent).IsEmpty();
+		await Assert.That(client.GetNextTimeout()).IsEqualTo(TimeSpan.FromMilliseconds(300));
+	}
+
+	[Test]
 	[Covers("6347-4.2.4.1-1")]
 	[Covers("7925-11-1")]
 	[Covers("9147-5.8.2-1")]

@@ -12,11 +12,7 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace Tls.Tests;
 
-/// <remarks>
-/// Certificates hold only their public key; the factory keeps each private key beside its certificate as PKCS #8, for <see cref="PrivateEcdsaKey" />, <see cref="PrivateRsaKey" /> and TestCredentials.PrivateKey.
-/// On macOS, CopyWithPrivateKey creates a temporary keychain, through securityd, for a private key that no keychain holds, and a test run creates thousands of certificates.
-/// The library signs with any ISignatureKey, so handshakes sign with CryptoBase keys, and only the tests of platform keys pair a certificate with its key.
-/// </remarks>
+// Keep private keys separate to avoid creating a temporary macOS keychain per certificate.
 internal static class TestCertificateFactory
 {
 	private const string RsassaPssOid = "1.2.840.113549.1.1.10";
@@ -147,29 +143,17 @@ internal static class TestCertificateFactory
 		return request.Create(request.SubjectName, X509SignatureGenerator.CreateForECDsa(key), now.AddMinutes(-1), now.AddDays(1), [1, 2, 3, 4]);
 	}
 
-	/// <summary>A self-signed localhost certificate made by CryptoBase.X509, as CertificateRequest takes no Ed25519 key.</summary>
 	public static Certificate CreateEd25519SelfSigned(Ed25519 key)
 	{
-		return CreateEdDsaSelfSigned(key, SignatureAlgorithm.Ed25519);
+		return CreateSelfSigned(key, SignatureAlgorithm.Ed25519);
 	}
 
-	/// <summary>A self-signed localhost certificate made by CryptoBase.X509, as CertificateRequest takes no Ed448 key.</summary>
 	public static Certificate CreateEd448SelfSigned(Ed448 key)
 	{
-		return CreateEdDsaSelfSigned(key, SignatureAlgorithm.Ed448);
+		return CreateSelfSigned(key, SignatureAlgorithm.Ed448);
 	}
 
-	private static Certificate CreateEdDsaSelfSigned(ISignatureKey key, SignatureAlgorithm algorithm)
-	{
-		DateTimeOffset now = DateTimeOffset.UtcNow;
-		return LocalhostBuilder().CreateSelfSigned(key, algorithm, now.AddMinutes(-1), now.AddDays(1));
-	}
-
-	/// <summary>
-	/// A self-signed SM2-with-SM3 localhost certificate of <paramref name="key" /> made by CryptoBase.X509 with the default signer ID, as CertificateRequest takes no SM2 key.
-	/// <paramref name="keyUsage" /> holds the usages of a critical key usage extension, or null for none.
-	/// </summary>
-	public static Certificate CreateSm2SelfSigned(SM2Key key, X509KeyUsageFlags? keyUsage = null)
+	public static Certificate CreateSelfSigned(ISignatureKey key, SignatureAlgorithm algorithm, X509KeyUsageFlags? keyUsage = null)
 	{
 		CertificateBuilder builder = LocalhostBuilder();
 		if (keyUsage is { } usages)
@@ -179,29 +163,42 @@ internal static class TestCertificateFactory
 		}
 
 		DateTimeOffset now = DateTimeOffset.UtcNow;
-		return builder.CreateSelfSigned(key, SignatureAlgorithm.SM2SM3, now.AddMinutes(-1), now.AddDays(1));
-	}
-
-	/// <summary>A self-signed CA certificate made by CryptoBase.X509.</summary>
-	public static Certificate CreateRoot(ISignatureKey key, SignatureAlgorithm algorithm)
-	{
-		X509BasicConstraintsExtension basicConstraints = new(true, false, 0, true);
-		CertificateBuilder builder = new(new X500DistinguishedName(UniqueCaName("CN=Test Root")).RawData);
-		builder.Extensions.Add(new CertificateExtension("2.5.29.19", basicConstraints.Critical, basicConstraints.RawData));
-		DateTimeOffset now = DateTimeOffset.UtcNow;
 		return builder.CreateSelfSigned(key, algorithm, now.AddMinutes(-1), now.AddDays(1));
 	}
 
-	/// <summary>A localhost certificate that <paramref name="root" /> issues by CryptoBase.X509, for keys that CertificateRequest does not take, such as SM2 ones.</summary>
-	/// <remarks>
-	/// It ends exactly when the root does, as CryptoBase.X509 rejects a leaf that outlives its issuer; a day from now, computed again, would pass the root's end whenever a second began in between.
-	/// </remarks>
-	public static Certificate CreateLeaf(Certificate root, ISignatureKey rootKey, SignatureAlgorithm algorithm, ISignatureKey key)
+	public static Certificate CreateSm2SelfSigned(SM2Key key, X509KeyUsageFlags? keyUsage = null)
 	{
-		byte[] subjectPublicKeyInfo = new byte[key.SubjectPublicKeyInfoLength];
-		int length = key.ExportSubjectPublicKeyInfo(subjectPublicKeyInfo);
+		return CreateSelfSigned(key, SignatureAlgorithm.SM2SM3, keyUsage);
+	}
+
+	public static Certificate CreateRoot(ISignatureKey key, SignatureAlgorithm algorithm)
+	{
 		DateTimeOffset now = DateTimeOffset.UtcNow;
-		return LocalhostBuilder().CreateSigned(root, rootKey, algorithm, SubjectPublicKeyInfo.Decode(subjectPublicKeyInfo.AsSpan(0, length)), now.AddMinutes(-1), root.NotAfter);
+		return CaBuilder("CN=Test Root").CreateSelfSigned(key, algorithm, now.AddMinutes(-1), now.AddDays(1));
+	}
+
+	public static Certificate CreateIntermediate(Certificate issuer, ISignatureKey issuerKey, SignatureAlgorithm algorithm, ISignatureKey key)
+	{
+		return Issue(CaBuilder("CN=Test Intermediate"), issuer, issuerKey, algorithm, key);
+	}
+
+	public static Certificate CreateLeaf(Certificate issuer, ISignatureKey issuerKey, SignatureAlgorithm algorithm, ISignatureKey key)
+	{
+		return Issue(LocalhostBuilder(), issuer, issuerKey, algorithm, key);
+	}
+
+	// Reuse the issuer's expiry: recomputing it can let the child outlive the issuer.
+	private static Certificate Issue(CertificateBuilder builder, Certificate issuer, ISignatureKey issuerKey, SignatureAlgorithm algorithm, ISignatureKey key)
+	{
+		return builder.CreateSigned(issuer, issuerKey, algorithm, TestCredentials.PublicKey(key), DateTimeOffset.UtcNow.AddMinutes(-1), issuer.NotAfter);
+	}
+
+	private static CertificateBuilder CaBuilder(string name)
+	{
+		X509BasicConstraintsExtension basicConstraints = new(true, false, 0, true);
+		CertificateBuilder builder = new(new X500DistinguishedName(UniqueCaName(name)).RawData);
+		builder.Extensions.Add(new CertificateExtension("2.5.29.19", basicConstraints.Critical, basicConstraints.RawData));
+		return builder;
 	}
 
 	private static CertificateBuilder LocalhostBuilder()

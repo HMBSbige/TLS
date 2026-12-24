@@ -11,10 +11,6 @@ using Tls.Records;
 
 namespace Tls.Tests.Primitives;
 
-/// <summary>
-/// Checks the CryptoBase primitives used by RFC 8998 against SM4-GCM and SM4-CCM vectors from the RFC and SM3 and SM2 examples from their standards.
-/// Also covers curveSM2 ECDHE and the signer identifier for sm2sig_sm3.
-/// </summary>
 [RunsTls]
 public class ShangMiPrimitiveTests
 {
@@ -108,8 +104,8 @@ public class ShangMiPrimitiveTests
 		await Assert.That(key.Verify("message digest"u8, signature)).IsTrue();
 		await Assert.That(key.Verify("message digest"u8, signature, "1234567812345678"u8)).IsTrue();
 		// RFC 8998, Section 3.2.1: the signature of a certificate takes that identifier, and the one of a TLS 1.3 handshake another, so the signature of the standard is no sm2sig_sm3 signature of its message.
-		await Assert.That(peerKey.Type).IsEqualTo(CertificateKeyType.Sm2);
-		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, "message digest"u8, signature)).IsFalse();
+		await Assert.That(peerKey.KeyAlgorithm).IsEqualTo(PublicKeyAlgorithm.SM2);
+		await Assert.That(peerKey.Verify(TlsSignatureScheme.Sm2SigSm3, "message digest"u8, signature)).IsFalse();
 	}
 
 	[Test]
@@ -121,15 +117,15 @@ public class ShangMiPrimitiveTests
 		using CertificateKey localKey = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
 		using CertificateKey peerKey = PeerKey(key);
 		byte[] content = "the content of a CertificateVerify"u8.ToArray();
-		byte[] signature = localKey.Sign(SignatureScheme.Sm2SigSm3, content);
+		byte[] signature = localKey.Sign(TlsSignatureScheme.Sm2SigSm3, content);
 		byte[] withDefaultIdentifier = new byte[SM2Key.MaxSignatureLength];
 		int length = key.Sign(content, withDefaultIdentifier);
 
 		await Assert.That(key.Verify(content, signature, "TLSv1.3+GM+Cipher+Suite"u8)).IsTrue();
 		await Assert.That(key.Verify(content, signature)).IsFalse();
-		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, content, signature)).IsTrue();
-		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, content, withDefaultIdentifier.AsSpan(0, length))).IsFalse();
-		await Assert.That(peerKey.Verify(SignatureScheme.Sm2SigSm3, "another content"u8, signature)).IsFalse();
+		await Assert.That(peerKey.Verify(TlsSignatureScheme.Sm2SigSm3, content, signature)).IsTrue();
+		await Assert.That(peerKey.Verify(TlsSignatureScheme.Sm2SigSm3, content, withDefaultIdentifier.AsSpan(0, length))).IsFalse();
+		await Assert.That(peerKey.Verify(TlsSignatureScheme.Sm2SigSm3, "another content"u8, signature)).IsFalse();
 	}
 
 	[Test]
@@ -143,16 +139,16 @@ public class ShangMiPrimitiveTests
 		using EcdsaP256 ecdsa = EcdsaP256.GenerateKey();
 		using CertificateKey sm2Key = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
 		using CertificateKey ecdsaKey = CertificateKey.FromLocalRawKey(ecdsa, nameof(ecdsa)).Key;
-		ushort[] offered = [(ushort)SignatureScheme.EcdsaSecp256r1Sha256, (ushort)SignatureScheme.Sm2SigSm3, (ushort)SignatureScheme.Ed25519];
+		ushort[] offered = [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256, (ushort)TlsSignatureScheme.Sm2SigSm3, (ushort)TlsSignatureScheme.Ed25519];
 
-		await Assert.That(SignatureSchemes.Fits(SignatureScheme.Sm2SigSm3, sm2Key, Versions.V13)).IsTrue();
-		await Assert.That(SignatureSchemes.Fits(SignatureScheme.Sm2SigSm3, sm2Key, Versions.V12)).IsFalse();
-		await Assert.That(SignatureSchemes.Fits(SignatureScheme.EcdsaSecp256r1Sha256, sm2Key, Versions.V13)).IsFalse();
-		await Assert.That(SignatureSchemes.Fits(SignatureScheme.Sm2SigSm3, ecdsaKey, Versions.V13)).IsFalse();
-		await Assert.That(SignatureSchemes.Select(offered, sm2Key, Versions.V13)).IsEqualTo(SignatureScheme.Sm2SigSm3);
+		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.Sm2SigSm3, sm2Key, Versions.V13)).IsTrue();
+		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.Sm2SigSm3, sm2Key, Versions.V12)).IsFalse();
+		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.EcdsaSecp256r1Sha256, sm2Key, Versions.V13)).IsFalse();
+		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.Sm2SigSm3, ecdsaKey, Versions.V13)).IsFalse();
+		await Assert.That(SignatureSchemes.Select(offered, sm2Key, Versions.V13)).IsEqualTo(TlsSignatureScheme.Sm2SigSm3);
 		await Assert.That(SignatureSchemes.Select(offered, sm2Key, Versions.V12)).IsNull();
-		await Assert.That(SignatureSchemes.Select([(ushort)SignatureScheme.EcdsaSecp256r1Sha256], sm2Key, Versions.V13)).IsNull();
-		await Assert.That(sm2Key.Authenticates(KeyExchangeKind.EcdheEcdsa)).IsFalse();
+		await Assert.That(SignatureSchemes.Select([(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256], sm2Key, Versions.V13)).IsNull();
+		await Assert.That(sm2Key.KeyExchange12).IsNull();
 		await Assert.That(sm2Key.Curve).IsNull();
 	}
 
@@ -237,9 +233,7 @@ public class ShangMiPrimitiveTests
 	/// <summary>The public key of <paramref name="key" /> as a handshake imports that of a peer's certificate.</summary>
 	private static CertificateKey PeerKey(SM2Key key)
 	{
-		byte[] subjectPublicKeyInfo = new byte[key.SubjectPublicKeyInfoLength];
-		int length = key.ExportSubjectPublicKeyInfo(subjectPublicKeyInfo);
-		return CertificateKey.FromSubjectPublicKeyInfo(SubjectPublicKeyInfo.Decode(subjectPublicKeyInfo.AsSpan(0, length))) ?? throw new InvalidOperationException();
+		return CertificateKey.FromSubjectPublicKeyInfo(TestCredentials.PublicKey(key)) ?? throw new InvalidOperationException();
 	}
 
 	/// <summary>SEQUENCE { r INTEGER, s INTEGER } in DER, as an SM2 signature goes.</summary>

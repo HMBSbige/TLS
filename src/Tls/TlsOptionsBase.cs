@@ -27,7 +27,7 @@ public closed class TlsOptionsBase
 	/// CCM_8 suites, PSK suites without ECDHE and the RFC 8998 suites of <see cref="TlsCipherSuites" /> are used only when listed.
 	/// Servers rank suites without forward secrecy last.
 	/// The RFC 8998 suites are TLS 1.3 only and need curveSM2 and sm2sig_sm3 (Section 3.3.1.1), which the other lists add by default.
-	/// A server with credentials needs an SM2 one. The default validator verifies no SM2 certificate on Windows.
+	/// A server with credentials needs an SM2 one. The default validator verifies no SM2 chain.
 	/// </remarks>
 	public List<TlsCipherSuite>? CipherSuites { get; set; }
 

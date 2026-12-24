@@ -34,10 +34,8 @@ internal sealed class ClientTicket
 
 	public required DateTimeOffset ExpiresAt { get; init; }
 
-	/// <summary>The server's DER chain from the original handshake, or its raw public key.</summary>
-	public required byte[][] PeerChain { get; init; }
-
-	public TlsCertificateType PeerCertificateType { get; init; }
+	/// <summary>What the server authenticated with in the original handshake, its whole chain included; null for no credential.</summary>
+	public required PeerAuthentication? Peer { get; init; }
 
 	/// <summary>The round trip measured by the connection that received the ticket.</summary>
 	public TimeSpan? RoundTrip { get; init; }

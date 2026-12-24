@@ -33,9 +33,6 @@ internal sealed partial class EngineCore
 
 		private bool _cached;
 
-		/// <summary>Client: the server's credential, which every ticket of this session shares, as it does not change after the handshake.</summary>
-		private byte[][]? _peerCredential;
-
 		public int NewSessions { get; private set; }
 
 		/// <summary>
@@ -91,8 +88,7 @@ internal sealed partial class EngineCore
 				ReceivedAt = now,
 				AuthenticatedAt = DateTimeOffset.FromUnixTimeMilliseconds(_context.AuthenticatedAt),
 				ExpiresAt = ClientTicketExpiry(now, ticket.LifetimeSeconds),
-				PeerChain = _peerCredential ??= _context.GetPeerCredentialBytes(),
-				PeerCertificateType = _context.PeerCredentialType,
+				Peer = _context.Peer,
 				RoundTrip = _session._timer.RoundTrip,
 				Source = _source
 			});
@@ -150,8 +146,7 @@ internal sealed partial class EngineCore
 				ReceivedAt = now,
 				AuthenticatedAt = DateTimeOffset.FromUnixTimeMilliseconds(_context.AuthenticatedAt),
 				ExpiresAt = expiresAt,
-				PeerChain = _peerCredential ??= _context.GetPeerCredentialBytes(),
-				PeerCertificateType = _context.PeerCredentialType,
+				Peer = _context.Peer,
 				RoundTrip = _session._timer.RoundTrip,
 				Source = _source
 			}, putBack);
@@ -445,7 +440,7 @@ internal sealed partial class EngineCore
 		/// </summary>
 		/// <remarks>
 		/// The stored resumption deadline prevents another server from extending the authenticating server's limit.
-		/// It is made outside the resumption key lock, which every sharing server's handshakes take, and once per flight: it reads the clock, hashes the server name and copies the client's leaf certificate.
+		/// It is made outside the resumption key lock, which every sharing server's handshakes take, and once per flight: it reads the clock and hashes the server name.
 		/// </remarks>
 		//= 9325-3.4-6 9846-4.7.1-21
 		private UnsealedState? SessionState(TimeSpan maxLifetime)
@@ -474,8 +469,7 @@ internal sealed partial class EngineCore
 				ResumableUntil = resumableUntil.ToUnixTimeMilliseconds(),
 				Secret = [],
 				ServerNameHash = SessionTicketState.HashServerName(_context.TargetHostName),
-				PeerCertificate = _context.GetPeerLeafBytes(),
-				PeerCertificateType = _context.PeerCredentialType,
+				Peer = _context.Peer?.WithLeafAlone(),
 				MaxFragmentLength = _session._recordSizeLimits.MaxFragmentLength,
 				// Only a (D)TLS 1.2 PSK suite authenticates with the identity, which its sessions resume with; a 1.3 server issues no tickets after an external PSK handshake.
 				PskIdentity = _context.Suite.UsesPsk ? _context.PskIdentity : [],
@@ -508,7 +502,7 @@ internal sealed partial class EngineCore
 		private DateTimeOffset ResumableUntil(long authenticatedAt, TimeSpan maxAge)
 		{
 			DateTimeOffset limit = DateTimeOffset.FromUnixTimeMilliseconds(authenticatedAt) + maxAge;
-			DateTimeOffset notAfter = _context.PeerCertificates is [var leaf, ..] ? leaf.NotAfter : DateTimeOffset.MaxValue;
+			DateTimeOffset notAfter = _context.PeerCertificates?[0].NotAfter ?? DateTimeOffset.MaxValue;
 			return notAfter < limit ? notAfter : limit;
 		}
 	}

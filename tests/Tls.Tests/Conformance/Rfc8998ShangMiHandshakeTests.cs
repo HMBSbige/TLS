@@ -22,7 +22,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 {
 	private const ushort CurveSM2 = (ushort)TlsKeyExchangeGroup.CurveSM2;
 
-	private const ushort Sm2SigSm3 = (ushort)SignatureScheme.Sm2SigSm3;
+	private const ushort Sm2SigSm3 = (ushort)TlsSignatureScheme.Sm2SigSm3;
 
 	/// <summary>The identifier of a CA that signs with another than the default 1234567812345678: the one of the examples of GB/T 32918.2-2016.</summary>
 	private static readonly byte[] CaIdentifier = "ALICE123@YAHOO.COM"u8.ToArray();
@@ -145,6 +145,29 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		await Assert.That(clientSchemes).IsEmpty();
 		await Assert.That(peers.Server.GetRemoteCertificate()).IsNull();
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuites.TLS_SM4_GCM_SM3);
+	}
+
+	[Test]
+	[Covers("7250-4.1-1")]
+	[Covers("7250-4.1-2")]
+	public async Task ClientRawPublicKeyWithAnotherKey_IsNotOfferedWithTheSuitesOfRfc8998Alone()
+	{
+		// The client's raw public key is ECDSA and its certificate SM2: with such a suite, a CertificateVerify is signed with sm2sig_sm3 (RFC 8998, Section 3.3.4), so the client cannot provide the raw public key and omits its type (RFC 7250, Section 4.1).
+		// The server takes both types and follows the client's list, so with that type there the certificate would never go.
+		using EcdsaP256 rawPublicKey = EcdsaP256.GenerateKey();
+		DtlsClientOptions clientOptions = ShangMiClient(TlsCipherSuites.TLS_SM4_GCM_SM3);
+		clientOptions.ClientRawPublicKeys = [rawPublicKey];
+		clientOptions.ClientCertificateContexts = [TlsCertificateContext.Create([_clientCertificate], _clientKey)];
+		DtlsServerOptions serverOptions = ShangMiServer(TlsCipherSuites.TLS_SM4_GCM_SM3);
+		serverOptions.ClientCertificateRequired = true;
+		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		serverOptions.CertificateValidator = TestValidators.TrustAnchor(_clientCertificate);
+		serverOptions.RawPublicKeyValidationCallback = static (_, _) => false;
+		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, serverOptions);
+		peers.Handshake();
+
+		await Assert.That(FirstClientHello(TestProtocol.Tls13, clientOptions).FindExtension(ExtensionType.ClientCertificateType)).IsNull();
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}
 
 	[Test]
@@ -376,8 +399,8 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		peers.Handshake();
 
 		ClientHello hello = ClientHello.Parse(clientMessages[0].Body, stream: true);
-		await Assert.That(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? [])).Contains((ushort)SignatureScheme.RsaPkcs1Sha256);
-		await Assert.That(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithms) ?? [])).DoesNotContain((ushort)SignatureScheme.RsaPkcs1Sha256);
+		await Assert.That(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? [])).Contains((ushort)TlsSignatureScheme.RsaPkcs1Sha256);
+		await Assert.That(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithms) ?? [])).DoesNotContain((ushort)TlsSignatureScheme.RsaPkcs1Sha256);
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(leaf.Thumbprint);
 		await AssertRoundTripAsync(peers);
@@ -460,12 +483,12 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		// The client lists ecdsa_secp256r1_sha256 too, for the other suite it offers, and the server's CertificateVerify is rewritten to name it.
 		using ProtocolPeers peers = new(TestProtocol.Tls13, ShangMiClient(TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuite.TLS_AES_128_GCM_SHA256), ShangMiServer(TlsCipherSuites.TLS_SM4_GCM_SM3));
 		List<(HandshakeType Type, byte[] Body)> clientMessages = RecordMessages(peers.Client);
-		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateVerify ? (SignedData.Parse(body) with { Scheme = (ushort)SignatureScheme.EcdsaSecp256r1Sha256 }).Encode() : body;
+		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateVerify ? (SignedData.Parse(body) with { Scheme = (ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256 }).Encode() : body;
 
 		TlsException? failure = await Assert.That(() => peers.Handshake()).Throws<TlsException>();
 
 		List<ushort> offered = ExtensionCodec.ParseUInt16List(ClientHello.Parse(clientMessages[0].Body, stream: true).FindExtension(ExtensionType.SignatureAlgorithms) ?? []);
-		await Assert.That(offered).Contains((ushort)SignatureScheme.EcdsaSecp256r1Sha256);
+		await Assert.That(offered).Contains((ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256);
 		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 		await Assert.That(failure?.Message).Contains("not offered");
@@ -481,7 +504,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		serverOptions.ClientCertificateRequired = true;
 		serverOptions.CertificateValidator = TestValidators.TrustAnchor(_clientCertificate);
 		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, serverOptions);
-		peers.Client.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateVerify ? (SignedData.Parse(body) with { Scheme = (ushort)SignatureScheme.EcdsaSecp256r1Sha256 }).Encode() : body;
+		peers.Client.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateVerify ? (SignedData.Parse(body) with { Scheme = (ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256 }).Encode() : body;
 
 		await Assert.That(Refusal(peers, peers.Server)).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
@@ -566,7 +589,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		CertificateRequestMessage request = CertificateRequestMessage.Parse13(Single(serverMessages, HandshakeType.CertificateRequest));
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
 		await Assert.That(request.SignatureSchemes.IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes13.Length);
-		await Assert.That((request.CertificateSignatureSchemes ?? []).IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.CertificateCodes.Length);
+		await Assert.That((request.CertificateSignatureSchemes ?? []).IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes.Length);
 		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}
@@ -689,7 +712,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	[CoversIndirectly("8998-3.2.1-5")]
 	public async Task SM2CertificateOfACaWithAnotherIdentifier_IsRefusedByAValidatorThatVerifiesWithTheDefaultIdentifier()
 	{
-		// The identifier goes into what an SM2 signature signs, so a validator that takes 1234567812345678 for every CA, as those of CryptoBase.X509 do, cannot verify the leaf of a CA that used another.
+		// SM2 binds the signer ID to the signature. The default ID cannot verify this CA's signature.
 		using IdentifiedSm2Key caKey = new(SM2Key.GenerateKey(), CaIdentifier);
 		Certificate root = TestCertificateFactory.CreateRoot(caKey, SignatureAlgorithm.SM2SM3);
 		Certificate leaf = TestCertificateFactory.CreateLeaf(root, caKey, SignatureAlgorithm.SM2SM3, _serverKey);

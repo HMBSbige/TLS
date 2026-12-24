@@ -166,6 +166,8 @@ public class TransportHandshakeTests : DtlsTestBase
 		// The chain beyond the leaf, as an application that authorizes by the CA under the root reads it.
 		await Assert.That(transports.Client.RemoteCertificates?.Select(static certificate => certificate.Thumbprint) ?? []).IsSequenceEqualTo([serverLeaf.Thumbprint, root.Thumbprint]);
 		await Assert.That(transports.Server.RemoteCertificates?.Select(static certificate => certificate.Thumbprint) ?? []).IsSequenceEqualTo([clientLeaf.Thumbprint, root.Thumbprint]);
+		await Assert.That(transports.Client.RemoteCertificate?.Thumbprint).IsEqualTo(serverLeaf.Thumbprint);
+		await Assert.That(transports.Server.RemoteCertificate?.Thumbprint).IsEqualTo(clientLeaf.Thumbprint);
 	}
 
 	[Test]

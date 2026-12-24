@@ -220,9 +220,13 @@ internal sealed partial class EngineCore : IDisposable
 
 	public int? RemoteRecordSizeLimit => IsHandshakeComplete ? _recordSizeLimits.RemoteRecordSizeLimit : null;
 
-	public Certificate? LocalCertificate => (_context.SentCredential as LocalIdentity)?.Certificate;
+	public Certificate? LocalCertificate => (_context.SentCredential?.Credential as LocalIdentity)?.Certificate;
 
-	public SubjectPublicKeyInfo? LocalRawPublicKey => (_context.SentCredential as LocalRawPublicKey)?.PublicKey;
+	public SubjectPublicKeyInfo? LocalRawPublicKey => (_context.SentCredential?.Credential as LocalRawPublicKey)?.PublicKey;
+
+	public TlsSignatureScheme? LocalSignatureScheme => _context.SentCredential?.Scheme;
+
+	public TlsSignatureScheme? RemoteSignatureScheme => _context.Peer?.Scheme;
 
 	public ReadOnlyMemory<byte> PskIdentity => _context.PskIdentity;
 
@@ -839,7 +843,7 @@ internal sealed partial class EngineCore : IDisposable
 	{
 		using QueryEntry query = EnterQuery();
 		EnsureSuspended(TlsEngineStatus.NeedsCertificateValidation);
-		if (_context.PeerCertificates is not { Count: > 0 } certificates)
+		if (_context.PeerCertificates is not { } certificates)
 		{
 			throw new InvalidOperationException("The peer sent no certificate to validate.");
 		}
@@ -864,7 +868,7 @@ internal sealed partial class EngineCore : IDisposable
 	//= 6962-3.3-4
 	private SignedCertificateTimestampCheck? CreateTimestampCheck(byte[] extensionTimestampList)
 	{
-		return _context.PeerCertificates is { Count: > 0 } certificates && _settings.SignedCertificateTimestampValidationCallback is { } callback
+		return _context.PeerCertificates is { } certificates && _settings.SignedCertificateTimestampValidationCallback is { } callback
 			? new SignedCertificateTimestampCheck(callback, certificates, CertificateHostName, extensionTimestampList.Length is 0 ? [] : SignedCertificateTimestampList.Read(extensionTimestampList), StapledOcspResponse, TimeProvider.GetUtcNow())
 			: null;
 	}
@@ -872,7 +876,7 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>The library's rules on the peer's credential, with the check of the timestamps of a server's certificate, read under the session's lock.</summary>
 	private CertificateValidation.Rules CreateRules()
 	{
-		TlsAlertDescription refusal = _context.PeerCredentialType is TlsCertificateType.RawPublicKey
+		TlsAlertDescription refusal = _context.Peer?.Type is TlsCertificateType.RawPublicKey
 			? TlsAlertDescription.CertificateUnknown
 			: Uses13Alerts ? TlsAlertDescription.CertificateRequired : TlsAlertDescription.HandshakeFailure;
 		return new CertificateValidation.Rules(_context.PeerCertificates, _settings.IsServer, CertificateHostName, StapledOcspResponse.Length is not 0, refusal, _client?.TimestampCheck);
@@ -897,15 +901,15 @@ internal sealed partial class EngineCore : IDisposable
 			using EngineCall.Scope call = EngineCall.Begin();
 			CertificateValidation.Rules rules = CreateRules();
 			ICertificateValidator validator = _settings.CertificateValidator;
-			return _context.Peer switch
+			return _context.Peer?.Identity switch
 			{
 				SubjectPublicKeyInfo raw => new CertificateValidation.Request.RawPublicKey(
 					_settings.RawPublicKeyValidationCallback, raw, _settings.IsServer ? null : CertificateHostName, rules),
-				IReadOnlyList<Certificate> { Count: > 0 } certificates => new CertificateValidation.Request.Certificates(
+				IReadOnlyList<Certificate> certificates => new CertificateValidation.Request.Certificates(
 					validator,
 					CreateValidationContext(certificates, validator == CertificateValidation.DefaultValidator ? TimeProvider.Validation : TimeProvider.Application),
 					rules),
-				IReadOnlyList<Certificate> or null => new CertificateValidation.Request.NoCredential(rules)
+				null => new CertificateValidation.Request.NoCredential(rules)
 			};
 		}
 		catch (Exception exception)
@@ -1186,19 +1190,19 @@ internal sealed partial class EngineCore : IDisposable
 	public SubjectPublicKeyInfo? GetRemoteRawPublicKey()
 	{
 		ObjectDisposedException.ThrowIf(_disposed, Owner);
-		return _context.Peer is SubjectPublicKeyInfo raw ? raw : null;
+		return _context.Peer?.Identity is SubjectPublicKeyInfo raw ? raw : null;
 	}
 
 	public Certificate? GetRemoteCertificate()
 	{
 		ObjectDisposedException.ThrowIf(_disposed, Owner);
-		return _context.PeerCertificates is [var leaf, ..] ? leaf : null;
+		return _context.PeerCertificates?[0];
 	}
 
 	public IReadOnlyList<Certificate>? GetRemoteCertificates()
 	{
 		ObjectDisposedException.ThrowIf(_disposed, Owner);
-		return _context.PeerCertificates is { Count: > 0 } certificates ? certificates : null;
+		return _context.PeerCertificates;
 	}
 
 	/// <summary>
@@ -1307,7 +1311,6 @@ internal sealed partial class EngineCore : IDisposable
 		ExceptionDispatchInfo? failure = DisposingSteps.Run(_settings.Release, null);
 		failure = DisposingSteps.Run(() => _routingSettings?.Release(), failure);
 		_client?.Dispose();
-		_clientAuthentication.Release();
 		_context.Dispose();
 		failure?.Throw();
 	}

@@ -188,7 +188,7 @@ public sealed class TlsCertificateContext
 	/// The context checks the order by issuer and subject names, and neither builds nor reorders the chain.
 	/// </para>
 	/// <para>
-	/// The leaf must be X.509 version 3, have digitalSignature in any key usage extension, and hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519 or Ed448 key, or an RSA key of at least 2048 bits, the minimum that RFC 9325, Section 4.5 sets for servers' certificates and that the library applies to clients' certificates as well.
+	/// The leaf must be X.509 version 3, have digitalSignature in any key usage extension, and hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519, Ed448 or ML-DSA key, or an RSA key of at least 2048 bits, the minimum that RFC 9325, Section 4.5 sets for servers' certificates and that the library applies to clients' certificates as well.
 	/// The parameters of an id-RSASSA-PSS key, if present, must name SHA-256, SHA-384 or SHA-512 with matching MGF1 and salt length (RFC 9846, Section 4.3.3).
 	/// No certificate may be signed with MD5, SHA-1, SHA-224 or DSA (RFC 9846, Sections 4.3.3 and 4.5.1.2; RFC 9325, Section 4.5), except a self-signed one at the end of the chain.
 	/// </para>
@@ -202,6 +202,7 @@ public sealed class TlsCertificateContext
 	/// An id-RSASSA-PSS key signs with rsa_pss_pss_* only.
 	/// An SM2 key signs with sm2sig_sm3 in TLS 1.3 only (RFC 8998), so a DTLS configuration refuses the context; it must be CryptoBase's SM2Key, as the signature needs the SM2 identifier.
 	/// The SM suites of <see cref="TlsCipherSuites" /> take such a certificate only when its CA signed it with SM2 and SM3.
+	/// An ML-DSA key signs in TLS 1.3 and DTLS 1.3 only, and its key usage extension, if present, must not allow key establishment or encryption (RFC 9881, Section 5).
 	/// </para>
 	/// <para>
 	/// With <paramref name="requireAcceptableIssuer" />, the context goes only to a peer that names an issuer of a certificate of the chain among the CAs it accepts: a client in certificate_authorities (RFC 9846, Section 4.3.4), a server in its CertificateRequest (RFC 5246, Section 7.4.4).

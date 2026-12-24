@@ -98,7 +98,7 @@ internal sealed partial class EngineCore
 					return;
 				}
 
-				// Tickets resume with ECDHE only (RFC 9325, Section 3.4).
+				// Tickets resume only with psk_dhe_ke, which does a new key exchange (RFC 9325, Section 3.4).
 				// After that decision the other tickets' secrets are erased; only which identities are tickets still counts.
 				bool resumed = _pskDheOffered && TryResume13(hello, body, tickets, binders, bindersSize, ref suite, suiteFixed);
 				tickets.Erase();
@@ -359,7 +359,7 @@ internal sealed partial class EngineCore
 			BufferWriter writer = new(64);
 			Extension.WriteList(writer, encrypted);
 			_session.AddMessage(flight, HandshakeType.EncryptedExtensions, writer.ToArray(), 2);
-			if (signing is (var credential, var scheme))
+			if (signing is { } signer)
 			{
 				if (Settings.ClientCertificateRequested)
 				{
@@ -368,9 +368,8 @@ internal sealed partial class EngineCore
 					_session.AddMessage(flight, HandshakeType.CertificateRequest, request.Encode13(), 2);
 				}
 
-				_session.AddCertificate13(flight, CertificateMessage.Encode13([], credential.Entries, _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
-				_session.AddMessage(flight, HandshakeType.CertificateVerify, HandshakeContext.Sign(credential.Key, scheme, fallback: null, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
-				_context.SentCredential = credential;
+				_session.AddCertificate13(flight, CertificateMessage.Encode13([], signer.Credential.Entries, _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
+				_session.AddMessage(flight, HandshakeType.CertificateVerify, _context.Sign(signer, fallback: null, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
 			}
 
 			_session.AddMessage(flight, HandshakeType.Finished, _context.Finished13(_context.ServerHandshakeSecret), 2);
@@ -399,7 +398,7 @@ internal sealed partial class EngineCore
 					_clientCertificateReceived = true;
 					if (chain.Count is not 0)
 					{
-						_context.TakePeerCredential(ReadClientCredential(chain));
+						_context.HoldPeerCredential(ReadClientCredential(chain));
 					}
 					else if (Settings.ClientCertificateRequired)
 					{
@@ -409,8 +408,7 @@ internal sealed partial class EngineCore
 
 					break;
 				case HandshakeType.CertificateVerify:
-					_context.VerifyPeerSignature(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false), _session._protocol, _requestedSignatureSchemes ?? throw new InvalidOperationException());
-					_clientCertificateVerified = true;
+					_context.TakePeer(_context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false), _session._protocol, _requestedSignatureSchemes ?? throw new InvalidOperationException()));
 					_context.Transcript.Add(message);
 					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation);
 					return;
@@ -476,7 +474,7 @@ internal sealed partial class EngineCore
 				_pskKey = tickets.Take(index).Secret;
 				_context.AuthenticatedAt = state.AuthenticatedAt;
 				_context.ResumableUntil = state.ResumableUntil;
-				_context.RestorePeerCredential(state.PeerCertificateType, state.PeerCredential);
+				_context.TakePeer(state.Peer);
 				return true;
 			}
 

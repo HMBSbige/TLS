@@ -831,6 +831,50 @@ public class CertificateValidationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task CreateCertificateValidationContext_Throws_WhenTheClientAnswersWithoutACertificate(bool raw)
+	{
+		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(Cert, DtlsProtocols.Dtls13);
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.ClientCertificateRequested = true;
+		if (raw)
+		{
+			clientOptions.ClientRawPublicKeys = [TestCredentials.PrivateKey(Cert)];
+			serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+			serverOptions.RawPublicKeyValidationCallback = static (_, _) => true;
+		}
+		else
+		{
+			// Another CA than that of the client's certificate, which it then does not send.
+			serverOptions.ClientCertificateIssuers = [new X500DistinguishedName("CN=Another CA").RawData];
+		}
+
+		Exception? refusal = null;
+		using ProtocolPeers peers = new(TestProtocol.Dtls13, clientOptions, serverOptions)
+		{
+			Validate = engine =>
+			{
+				if (!engine.IsServer)
+				{
+					engine.AcceptWithDefaultValidation();
+					return null;
+				}
+
+				refusal = ProtocolTransports.Capture(() => engine.CreateCertificateValidationContext());
+				return CertificateValidationResult.Valid;
+			}
+		};
+		peers.Handshake();
+		peers.Server.RequestClientCertificate();
+		peers.DeliverPending();
+
+		// The validation stays pending, so an application may still take the raw public key, or a client without a credential.
+		await Assert.That(refusal).IsTypeOf<InvalidOperationException>();
+		await AssertRoundTripAsync(peers);
+	}
+
+	[Test]
 	[RunsTls]
 	[RunsDtls]
 	[Covers("9846-4.5.1.2-14")]

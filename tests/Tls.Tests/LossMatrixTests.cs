@@ -1,3 +1,5 @@
+using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Signatures.MLDsa;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Protocol;
 
@@ -27,7 +29,10 @@ public class LossMatrixTests : DtlsTestBase
 		Full,
 		Resumed,
 		ClientAuthenticated,
-		Stapled
+		Stapled,
+
+		/// <summary>A server flight that takes ten records with its ML-DSA-65 certificate and signature: a longer one would wait for ACKs, which are no flight of the matrix.</summary>
+		MLDsa65
 	}
 
 	private enum Side
@@ -53,11 +58,14 @@ public class LossMatrixTests : DtlsTestBase
 	[Arguments(DtlsProtocols.Dtls13, Handshake.Resumed, 256)]
 	[Arguments(DtlsProtocols.Dtls13, Handshake.ClientAuthenticated, 256)]
 	[Arguments(DtlsProtocols.Dtls13, Handshake.Stapled, 256)]
+	[Arguments(DtlsProtocols.Dtls13, Handshake.MLDsa65, 1200)]
 	public async Task EverySingleLoss_IsRecoveredByEachSideThatMustRecoverItAlone(DtlsProtocols protocol, Handshake handshake, int mtu)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		using TestStaplingChain stapling = new();
-		Scenario scenario = new(protocol, handshake, mtu, clientCertificate, stapling);
+		using MLDsa65 key = MLDsa65.GenerateKey();
+		TlsCertificateContext mlDsa65 = TlsCertificateContext.Create([TestCertificateFactory.CreateSelfSigned(key, SignatureAlgorithm.MLDsa65)], key);
+		Scenario scenario = new(protocol, handshake, mtu, clientCertificate, stapling, mlDsa65);
 		bool resumed = handshake is Handshake.Resumed;
 		Run lossless = RunHandshake(scenario, lost: -1, Side.Client);
 		List<Flight> flights = Flights(lossless.Sent);
@@ -112,6 +120,7 @@ public class LossMatrixTests : DtlsTestBase
 		{
 			Handshake.ClientAuthenticated => (ClientOptionsWithCertificate(scenario.ClientCertificate, scenario.Protocol), ServerOptionsTrusting(scenario.ClientCertificate, required: true)),
 			Handshake.Stapled => (StaplingClientOptions(scenario), new DtlsServerOptions { ServerCertificateContexts = [scenario.Stapling.Context(scenario.Stapling.Response())] }),
+			Handshake.MLDsa65 => (new DtlsClientOptions { TargetHost = "localhost", EnabledProtocols = scenario.Protocol, CertificateValidator = TestValidators.AcceptAny }, new DtlsServerOptions { ServerCertificateContexts = [scenario.MLDsa65] }),
 			_ => (ClientOptions(scenario.Protocol), ServerOptions())
 		};
 		using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
@@ -233,8 +242,8 @@ public class LossMatrixTests : DtlsTestBase
 		return string.Concat(sent.Select(static datagram => datagram.From is Side.Client ? 'C' : 'S'));
 	}
 
-	/// <summary>A handshake whose datagrams the matrix loses; <paramref name="Stapling" /> is the chain of a <see cref="Handshake.Stapled" /> one, whose server staples a good response for its leaf.</summary>
-	private sealed record Scenario(DtlsProtocols Protocol, Handshake Handshake, int Mtu, X509Certificate2 ClientCertificate, TestStaplingChain Stapling);
+	/// <summary>A handshake whose datagrams the matrix loses; <paramref name="Stapling" /> is the chain of a <see cref="Handshake.Stapled" /> one, whose server staples a good response for its leaf, and <paramref name="MLDsa65" /> the server certificate of a <see cref="Handshake.MLDsa65" /> one.</summary>
+	private sealed record Scenario(DtlsProtocols Protocol, Handshake Handshake, int Mtu, X509Certificate2 ClientCertificate, TestStaplingChain Stapling, TlsCertificateContext MLDsa65);
 
 	/// <summary>A datagram that one side sent; <paramref name="AfterHandshake" /> tells whether both sides had completed the handshake when it was sent, as with a NewSessionTicket of DTLS 1.3.</summary>
 	private sealed record Sent(Side From, byte[] Datagram, bool AfterHandshake);

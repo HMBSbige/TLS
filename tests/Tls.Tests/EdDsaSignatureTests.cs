@@ -11,9 +11,6 @@ namespace Tls.Tests;
 /// <summary>
 /// EdDSA keys in certificates and as raw public keys, which sign with their own scheme alone in both versions: through the ECDHE_ECDSA suites in 1.2 (RFC 8422, Sections 2.1, 5.1.3 and 5.9) and through any suite in 1.3 (RFC 9846, Section 4.3.3), over TLS and DTLS.
 /// </summary>
-/// <remarks>
-/// <paramref name="scheme" /> is the code of the key's scheme, as <see cref="SignatureScheme" /> is internal and cannot type a parameter of a public class.
-/// </remarks>
 public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, Certificate> selfSigned, ushort scheme, string publicKeyPrefix) : DtlsTestBase where TKey : ISignatureKey
 {
 	protected async Task AssertServerSignsWithItsSchemeAsync(TestProtocol protocol)
@@ -56,8 +53,8 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 	{
 		using TKey serverKey = generate();
 		using TKey clientKey = generate();
-		byte[] serverPublicKey = ExportPublicKey(serverKey);
-		byte[] clientPublicKey = ExportPublicKey(clientKey);
+		byte[] serverPublicKey = TestCredentials.PublicKey(serverKey).Encoded.ToArray();
+		byte[] clientPublicKey = TestCredentials.PublicKey(clientKey).Encoded.ToArray();
 		DtlsClientOptions clientOptions = new()
 		{
 			EnabledProtocols = protocol.Versions,
@@ -92,7 +89,7 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		// The peer verifies the handshake signature with the leaf's EdDSA key.
 		using TKey serverKey = generate();
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
-		using X509Certificate2 leaf = TestCertificateFactory.CreateCertificate(ExportPublicKey(serverKey), root);
+		using X509Certificate2 leaf = TestCertificateFactory.CreateCertificate(TestCredentials.PublicKey(serverKey).Encoded.ToArray(), root);
 		using ProtocolPeers peers = new(protocol, new DtlsClientOptions { TargetHost = "localhost", CertificateValidator = Trusting(root), EnabledProtocols = protocol.Versions }, new DtlsServerOptions { ServerCertificateContexts = [TlsCertificateContext.Create(TestCredentials.Chain(leaf), serverKey)], EnabledProtocols = protocol.Versions });
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
@@ -115,16 +112,16 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.HandshakeFailure);
 	}
 
-	private protected async Task AssertOwnSchemeOnlyAsync(DtlsProtocols protocol, CertificateKeyType type, SignatureScheme other, string publicKey)
+	private protected async Task AssertOwnSchemeOnlyAsync(DtlsProtocols protocol, PublicKeyAlgorithm type, TlsSignatureScheme other, string publicKey)
 	{
 		using CertificateKey key = PeerKey(publicKey);
 		ushort[] offered = SignatureSchemes.Codes12;
 
 		// RFC 8422, Section 5.9: neither the other EdDSA scheme nor an ECDSA one fits, even in 1.2.
-		await Assert.That(key.Type).IsEqualTo(type);
+		await Assert.That(key.KeyAlgorithm).IsEqualTo(type);
 		await Assert.That(key.Curve).IsNull();
-		await Assert.That(offered.Where(code => SignatureSchemes.Fits((SignatureScheme)code, key, (Versions)protocol))).IsSequenceEqualTo([scheme]);
-		await Assert.That(SignatureSchemes.Select(offered, key, (Versions)protocol)).IsEqualTo((SignatureScheme)scheme);
+		await Assert.That(offered.Where(code => SignatureSchemes.Fits((TlsSignatureScheme)code, key, (Versions)protocol))).IsSequenceEqualTo([scheme]);
+		await Assert.That(SignatureSchemes.Select(offered, key, (Versions)protocol)).IsEqualTo((TlsSignatureScheme)scheme);
 		await Assert.That(SignatureSchemes.Select([0x0403, 0x0503, 0x0603, (ushort)other], key, (Versions)protocol)).IsNull();
 	}
 
@@ -136,10 +133,10 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		byte[] content = Convert.FromHexString(message);
 		byte[] expected = Convert.FromHexString(signature);
 
-		await Assert.That(local.Sign((SignatureScheme)scheme, content)).IsSequenceEqualTo(expected);
-		await Assert.That(peer.Verify((SignatureScheme)scheme, content, expected)).IsTrue();
+		await Assert.That(local.Sign((TlsSignatureScheme)scheme, content)).IsSequenceEqualTo(expected);
+		await Assert.That(peer.Verify((TlsSignatureScheme)scheme, content, expected)).IsTrue();
 		expected[0] ^= 1;
-		await Assert.That(peer.Verify((SignatureScheme)scheme, content, expected)).IsFalse();
+		await Assert.That(peer.Verify((TlsSignatureScheme)scheme, content, expected)).IsFalse();
 	}
 
 	protected async Task AssertInvalidSignatureRefusedAsync(DtlsProtocols protocol, byte highBits)
@@ -147,7 +144,7 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		using TKey signer = generate();
 		(CertificateKey local, SubjectPublicKeyInfo publicKey, _) = CertificateKey.FromLocalRawKey(signer, nameof(signer));
 		using CertificateKey key = CertificateKey.FromSubjectPublicKeyInfo(publicKey) ?? throw new InvalidOperationException("The key is not supported.");
-		byte[] signature = local.Sign((SignatureScheme)scheme, "content"u8);
+		byte[] signature = local.Sign((TlsSignatureScheme)scheme, "content"u8);
 		byte[] tampered = [.. signature];
 		tampered[0] ^= 1;
 		byte[] beyondTheOrder = [.. signature];
@@ -196,12 +193,5 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		schemes.Remove(scheme);
 		hello.Extensions[index] = new Extension(ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List(schemes));
 		return hello.Encode();
-	}
-
-	private static byte[] ExportPublicKey(ISignatureKey key)
-	{
-		byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
-		Array.Resize(ref encoded, key.ExportSubjectPublicKeyInfo(encoded));
-		return encoded;
 	}
 }

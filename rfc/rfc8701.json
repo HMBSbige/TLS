@@ -203,7 +203,7 @@
 			"quote": "In particular, the client MUST fail the connection if a GREASE value appears in any of the following: … The signature algorithm in a ServerKeyExchange signature in TLS 1.2 or earlier",
 			"level": "MUST",
 			"applies": "client",
-			"note": "`VerifySignature` accepts only schemes in `Codes12`, so a GREASE scheme gets illegal_parameter."
+			"note": "`VerifySignature` accepts only the schemes that the client offers besides the GREASE value (`EngineCore.ClientHandshake.Start`), so a GREASE scheme gets illegal_parameter."
 		},
 		{
 			"id": "8701-3.1-18",

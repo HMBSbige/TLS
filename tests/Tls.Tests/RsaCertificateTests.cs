@@ -3,7 +3,6 @@ using CryptoBase.X509;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
@@ -38,7 +37,7 @@ public class RsaCertificateTests : RsaTestBase
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
 		// RFC 9846, Section 9.1 requires support for rsa_pss_rsae_sha256 unless an application profile specifies otherwise.
-		await Assert.That(schemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssRsaeSha256]);
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)TlsSignatureScheme.RsaPssRsaeSha256]);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(RsaCertificate.Thumbprint);
 		await AssertRoundTripAsync(peers);
 	}
@@ -81,7 +80,7 @@ public class RsaCertificateTests : RsaTestBase
 	[MatrixDataSource]
 	public async Task RsaServerOf12_SignsWithTheSchemeTheClientLists(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol,
-		[Matrix((ushort)SignatureScheme.RsaPssRsaeSha256, (ushort)SignatureScheme.RsaPssRsaeSha384, (ushort)SignatureScheme.RsaPssRsaeSha512, (ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPkcs1Sha384, (ushort)SignatureScheme.RsaPkcs1Sha512)] ushort scheme)
+		[Matrix((ushort)TlsSignatureScheme.RsaPssRsaeSha256, (ushort)TlsSignatureScheme.RsaPssRsaeSha384, (ushort)TlsSignatureScheme.RsaPssRsaeSha512, (ushort)TlsSignatureScheme.RsaPkcs1Sha256, (ushort)TlsSignatureScheme.RsaPkcs1Sha384, (ushort)TlsSignatureScheme.RsaPkcs1Sha512)] ushort scheme)
 	{
 		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		OfferSchemes(peers.Client, scheme);
@@ -100,11 +99,11 @@ public class RsaCertificateTests : RsaTestBase
 	public async Task RsaServerOf12_PrefersPssToPkcs1(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
-		OfferSchemes(peers.Client, (ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPssRsaeSha256);
+		OfferSchemes(peers.Client, (ushort)TlsSignatureScheme.RsaPkcs1Sha256, (ushort)TlsSignatureScheme.RsaPssRsaeSha256);
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(peers.Server);
 		peers.Handshake();
 
-		await Assert.That(schemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssRsaeSha256]);
+		await Assert.That(schemes).IsSequenceEqualTo([(ushort)TlsSignatureScheme.RsaPssRsaeSha256]);
 	}
 
 	[Test]
@@ -112,12 +111,12 @@ public class RsaCertificateTests : RsaTestBase
 	[Covers("9846-4.5.2-4")]
 	[Covers("9846-9.1-4")]
 	[Covers("9846-9.1-5")]
-	[Arguments(TestProtocol.Tls13, 2048, (ushort)SignatureScheme.RsaPssRsaeSha256)]
-	[Arguments(TestProtocol.Tls13, 3072, (ushort)SignatureScheme.RsaPssRsaeSha384)]
-	[Arguments(TestProtocol.Tls13, 4096, (ushort)SignatureScheme.RsaPssRsaeSha512)]
-	[Arguments(TestProtocol.Dtls13, 2048, (ushort)SignatureScheme.RsaPssRsaeSha256)]
-	[Arguments(TestProtocol.Dtls13, 3072, (ushort)SignatureScheme.RsaPssRsaeSha384)]
-	[Arguments(TestProtocol.Dtls13, 4096, (ushort)SignatureScheme.RsaPssRsaeSha512)]
+	[Arguments(TestProtocol.Tls13, 2048, (ushort)TlsSignatureScheme.RsaPssRsaeSha256)]
+	[Arguments(TestProtocol.Tls13, 3072, (ushort)TlsSignatureScheme.RsaPssRsaeSha384)]
+	[Arguments(TestProtocol.Tls13, 4096, (ushort)TlsSignatureScheme.RsaPssRsaeSha512)]
+	[Arguments(TestProtocol.Dtls13, 2048, (ushort)TlsSignatureScheme.RsaPssRsaeSha256)]
+	[Arguments(TestProtocol.Dtls13, 3072, (ushort)TlsSignatureScheme.RsaPssRsaeSha384)]
+	[Arguments(TestProtocol.Dtls13, 4096, (ushort)TlsSignatureScheme.RsaPssRsaeSha512)]
 	public async Task RsaServerOf13_SignsWithRsaPssRsae(TestProtocol protocol, int keySize, ushort scheme)
 	{
 		using X509Certificate2 certificate = TestCertificateFactory.CreateRsaSelfSigned(keySize);
@@ -137,7 +136,7 @@ public class RsaCertificateTests : RsaTestBase
 	public async Task RsaServerOf13_NeverSignsWithRsaPkcs1(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
-		OfferSchemes(peers.Client, (ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPkcs1Sha384, (ushort)SignatureScheme.RsaPkcs1Sha512);
+		OfferSchemes(peers.Client, (ushort)TlsSignatureScheme.RsaPkcs1Sha256, (ushort)TlsSignatureScheme.RsaPkcs1Sha384, (ushort)TlsSignatureScheme.RsaPkcs1Sha512);
 
 		// The client offers only PKCS#1 v1.5 schemes, so the TLS 1.3 server has no eligible RSA signature scheme (RFC 9963, Section 4).
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
@@ -172,7 +171,7 @@ public class RsaCertificateTests : RsaTestBase
 		// RFC 8422, Section 3: an ECDSA client certificate works with ECDHE_RSA too, and an RSA one with ECDHE_ECDSA.
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(serverCertificate.Thumbprint);
-		await Assert.That(clientSchemes).IsSequenceEqualTo([rsaClient ? (ushort)SignatureScheme.RsaPssRsaeSha256 : (ushort)SignatureScheme.EcdsaSecp256r1Sha256]);
+		await Assert.That(clientSchemes).IsSequenceEqualTo([rsaClient ? (ushort)TlsSignatureScheme.RsaPssRsaeSha256 : (ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -188,11 +187,11 @@ public class RsaCertificateTests : RsaTestBase
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateRsaSelfSigned();
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: true));
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [(ushort)SignatureScheme.RsaPkcs1Sha256] }.Encode12() : body;
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [(ushort)TlsSignatureScheme.RsaPkcs1Sha256] }.Encode12() : body;
 		List<ushort> clientSchemes = HandshakeEdits.RecordSchemes(peers.Client);
 		peers.Handshake();
 
-		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPkcs1Sha256]);
+		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)TlsSignatureScheme.RsaPkcs1Sha256]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
 	}
 
@@ -204,11 +203,31 @@ public class RsaCertificateTests : RsaTestBase
 	{
 		// The client offers 1.2 as well, so its signature_algorithms lists RSASSA-PKCS1-v1_5.
 		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => Relabel(type, body, SignatureScheme.RsaPkcs1Sha256);
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => Relabel(type, body, TlsSignatureScheme.RsaPkcs1Sha256);
 
 		// RFC 9846, Section 4.3.3: the RSASSA-PKCS1-v1_5 code points are not defined for 1.3 handshake signatures.
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.IllegalParameter);
 		await Assert.That(peers.Server.NegotiatedProtocol).IsNull();
+	}
+
+	[Test]
+	[Covers("5246-7.4.3-4")]
+	[Arguments(TestProtocol.Tls)]
+	[Arguments(TestProtocol.Dtls)]
+	public async Task ServerKeyExchangeOf12WithMLDsa_IsRefusedWithIllegalParameter(TestProtocol protocol)
+	{
+		// The client offers 1.3 as well, so its signature_algorithms lists ML-DSA, and the server takes 1.2 alone: a 1.3 handshake has no ServerKeyExchange to relabel, and would complete.
+		DtlsServerOptions serverOptions = ServerOptionsWith(RsaCertificate);
+		serverOptions.EnabledProtocols = DtlsProtocols.Dtls12;
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), serverOptions);
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.ServerKeyExchange ? Relabel(type, body, TlsSignatureScheme.MLDsa65) : body;
+
+		TlsException? refused = await Assert.That(peers.Handshake).Throws<TlsException>();
+
+		// Earlier checks, such as that the client lists the scheme, refuse with the same alert, so the message tells which check this is.
+		await Assert.That(refused?.Alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
+		await Assert.That(refused?.Message).IsEqualTo("The signature scheme does not fit the certificate key in the negotiated version.");
+		await Assert.That(peers.Client.RemoteSignatureScheme).IsNull();
 	}
 
 	[Test]
@@ -222,7 +241,7 @@ public class RsaCertificateTests : RsaTestBase
 	{
 		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol), ServerOptionsWith(RsaCertificate));
 		// rsa_pss_pss_sha256 signs exactly as rsa_pss_rsae_sha256 does, so only the key's algorithm tells them apart.
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => Relabel(type, body, SignatureScheme.RsaPssPssSha256);
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => Relabel(type, body, TlsSignatureScheme.RsaPssPssSha256);
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* needs a key whose algorithm is id-RSASSA-PSS, and this one is rsaEncryption.
 		await Assert.That(ConformanceHandshake.Refusal(peers.Handshake)).IsEqualTo(TlsAlertDescription.IllegalParameter);
@@ -241,7 +260,7 @@ public class RsaCertificateTests : RsaTestBase
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using RSA key = RSA.Create(2048);
-		(byte[]? parameters, SignatureScheme scheme) = Pss(hash);
+		(byte[]? parameters, TlsSignatureScheme scheme) = Pss(hash);
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(key, parameters, root);
 		DtlsClientOptions clientOptions = RsaClientOptions(protocol, root);
 		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.PssContext(pss, key, parameters)] });
@@ -267,7 +286,7 @@ public class RsaCertificateTests : RsaTestBase
 	{
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using RSA key = RSA.Create(2048);
-		(byte[]? parameters, SignatureScheme scheme) = Pss("SHA-384");
+		(byte[]? parameters, TlsSignatureScheme scheme) = Pss("SHA-384");
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(key, parameters, root);
 		DtlsClientOptions clientOptions = RsaClientOptions(protocol);
 		clientOptions.ClientCertificateContexts = [TestCredentials.PssContext(pss, key, parameters)];
@@ -312,19 +331,34 @@ public class RsaCertificateTests : RsaTestBase
 	[Covers("8422-5.3-2")]
 	[Covers("8422-5.3-3")]
 	[MatrixDataSource]
-	public async Task ServerCertificateOfTheOtherKeyType_IsRefused(
-		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix] bool rsaServer)
+	public async Task ServerCertificateThatDoesNotFitTheSuiteOf12_IsRefused([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rsaServer)
 	{
-		using ProtocolPeers peers = new(protocol, new DtlsClientOptions { TargetHost = "localhost", EnabledProtocols = protocol.Versions }, ServerOptionsWith(rsaServer ? RsaCertificate : Cert));
-		// The server sends a certificate of the other key type in place of its own.
-		SendInPlaceOfItsCertificate(peers, rsaServer ? Cert : RsaCertificate);
+		X509Certificate2 certificate = rsaServer ? RsaCertificate : Cert;
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol, certificate), ServerOptionsWith(certificate));
+		// The ServerHello names a suite of the other key type.
+		TlsCipherSuite suite = rsaServer ? TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 : TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256;
+		peers.Server.Core.OutgoingMessageFilter = ConformanceHandshake.EditServerHello(hello => HandshakeEdits.With(hello, cipherSuite: (ushort)suite));
 
-		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers.Handshake);
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Client);
 
-		// In version 1.2, the server certificate must support the authentication algorithm of the negotiated suite (RFC 8422, Section 5.3).
-		// 1.3 suites take either, and the signature then fails to fit the key instead.
-		await Assert.That(alert).IsEqualTo(protocol.Versions is DtlsProtocols.Dtls12 ? TlsAlertDescription.UnsupportedCertificate : TlsAlertDescription.IllegalParameter);
+		// The certificate must support the authentication algorithm of the negotiated suite (RFC 8422, Section 5.3), and one that does not is inconsistent with the ServerHello (RFC 5246, Section 7.2.2).
+		// The client trusts it, and its key signs the ServerKeyExchange with a scheme that the client lists, so nothing else refuses it.
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
+	}
+
+	[Test]
+	[Covers("9846-4.5.2-6")]
+	[MatrixDataSource]
+	public async Task ServerCertificateOf13ThatDoesNotFitTheSignature_IsRefused([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool rsaServer)
+	{
+		X509Certificate2 other = rsaServer ? Cert : RsaCertificate;
+		using ProtocolPeers peers = new(protocol, RsaClientOptions(protocol, other), ServerOptionsWith(rsaServer ? RsaCertificate : Cert));
+		SendInPlaceOfItsCertificate(peers, other);
+
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Client);
+
+		// A suite of 1.3 takes a certificate of either key type, so only the scheme of the CertificateVerify does not fit the key.
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
 
 	[Test]
@@ -394,7 +428,6 @@ public class RsaCertificateTests : RsaTestBase
 		using RSA rsa = RSA.Create(2048);
 		using X509Certificate2 pss = TestCertificateFactory.CreatePssCertificate(rsa, TestCertificateFactory.PssParameters(hash, mgfHash, saltLength), root);
 		Certificate leaf = TestCredentials.Decode(pss);
-		// An application's own key, which takes any parameters, where CryptoBase's RsaKey may not import them.
 		using ApplicationPssKey key = new(TestCredentials.Key(rsa), leaf.PublicKeyInfo.Encoded.ToArray());
 
 		// RFC 9846, Section 4.3.3: MGF1 with the hash and a salt as long as the hash, which a peer of this library requires of the key too.
@@ -476,7 +509,6 @@ public class RsaCertificateTests : RsaTestBase
 			ContextSettings settings = serverContext.AcquireSettings();
 			try
 			{
-				// The key signs through the platform, with CryptoBase.X509's PlatformEcdsaKey or PlatformRsaKey, without exporting the private key.
 				ISignatureKey? signatureKey = settings.Identities is [var identity] ? identity.Key.Key : null;
 				await Assert.That(signatureKey?.GetType()).IsEqualTo(rsa ? typeof(PlatformRsaKey) : typeof(PlatformEcdsaKey));
 				await Assert.That(() => signatureKey?.Pkcs8PrivateKeyLength).Throws<InvalidOperationException>();
@@ -529,14 +561,14 @@ public class RsaCertificateTests : RsaTestBase
 	/// <summary>
 	/// The RSASSA-PSS-params of an id-RSASSA-PSS key that name <paramref name="hash" />, with MGF1 of it and a salt as long as it, and the scheme that the key signs with; "none" leaves them out, which allows every hash, and the key signs with SHA-256, the first in our preference order.
 	/// </summary>
-	private static (byte[]? Parameters, SignatureScheme Scheme) Pss(string hash)
+	private static (byte[]? Parameters, TlsSignatureScheme Scheme) Pss(string hash)
 	{
 		return hash switch
 		{
-			"SHA-256" => (TestCertificateFactory.PssParameters(Sha256Oid, Sha256Oid, 32), SignatureScheme.RsaPssPssSha256),
-			"SHA-384" => (TestCertificateFactory.PssParameters(Sha384Oid, Sha384Oid, 48), SignatureScheme.RsaPssPssSha384),
-			"SHA-512" => (TestCertificateFactory.PssParameters(Sha512Oid, Sha512Oid, 64), SignatureScheme.RsaPssPssSha512),
-			_ => (null, SignatureScheme.RsaPssPssSha256)
+			"SHA-256" => (TestCertificateFactory.PssParameters(Sha256Oid, Sha256Oid, 32), TlsSignatureScheme.RsaPssPssSha256),
+			"SHA-384" => (TestCertificateFactory.PssParameters(Sha384Oid, Sha384Oid, 48), TlsSignatureScheme.RsaPssPssSha384),
+			"SHA-512" => (TestCertificateFactory.PssParameters(Sha512Oid, Sha512Oid, 64), TlsSignatureScheme.RsaPssPssSha512),
+			_ => (null, TlsSignatureScheme.RsaPssPssSha256)
 		};
 	}
 
@@ -566,7 +598,7 @@ public class RsaCertificateTests : RsaTestBase
 	}
 
 	/// <summary>Labels the signature of a 1.2 ServerKeyExchange or a CertificateVerify with another scheme, as a faulty peer would.</summary>
-	private static byte[] Relabel(HandshakeType type, byte[] body, SignatureScheme scheme)
+	private static byte[] Relabel(HandshakeType type, byte[] body, TlsSignatureScheme scheme)
 	{
 		switch (type)
 		{

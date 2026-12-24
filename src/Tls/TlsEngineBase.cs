@@ -81,7 +81,7 @@ public closed class TlsEngineBase : IDisposable
 	public TlsCipherSuite NegotiatedCipherSuite => Core.NegotiatedCipherSuite;
 
 	/// <summary>
-	/// The (EC)DHE or hybrid group of the key exchange; null before the handshake completes and when it had none, as in a (D)TLS 1.2 resumption, a psk_ke handshake or a PSK suite without ECDHE.
+	/// The ECDHE, ML-KEM or hybrid group of the key exchange; null before the handshake completes and when it had none, as in a (D)TLS 1.2 resumption, a psk_ke handshake or a PSK suite without ECDHE.
 	/// </summary>
 	public TlsKeyExchangeGroup? NegotiatedKeyExchangeGroup => Core.NegotiatedKeyExchangeGroup;
 
@@ -121,6 +121,22 @@ public closed class TlsEngineBase : IDisposable
 
 	/// <summary>The raw public key (RFC 7250) this endpoint authenticated with, or null when it sent a certificate or none.</summary>
 	public SubjectPublicKeyInfo? LocalRawPublicKey => Core.LocalRawPublicKey;
+
+	/// <summary>The signature scheme with which this endpoint proved its <see cref="LocalCertificate" /> or <see cref="LocalRawPublicKey" /> on this connection, or null when it sent neither.</summary>
+	/// <remarks>
+	/// It is the scheme of the CertificateVerify, or a (D)TLS 1.2 server's ServerKeyExchange, that this endpoint signed, after any fallback to RSASSA-PKCS1-v1_5; not that of a signature in its certificate chain.
+	/// In a resumption this endpoint signs nothing, so it is null, unlike <see cref="RemoteSignatureScheme" />.
+	/// A client's answer to a post-handshake request replaces it, an answer without a certificate with null.
+	/// </remarks>
+	public TlsSignatureScheme? LocalSignatureScheme => Core.LocalSignatureScheme;
+
+	/// <summary>The signature scheme with which the peer proved its certificate or raw public key, or null when it sent neither, as with an external PSK.</summary>
+	/// <remarks>
+	/// Available at NeedsCertificateValidation, where the verified signature shows that the peer holds the private key, not that its credential is trusted.
+	/// A resumed session gives the scheme of its original handshake, as it gives the credential, unlike <see cref="LocalSignatureScheme" />.
+	/// A server's post-handshake request replaces both with the client's answer (see <see cref="GetRemoteCertificate" />).
+	/// </remarks>
+	public TlsSignatureScheme? RemoteSignatureScheme => Core.RemoteSignatureScheme;
 
 	/// <summary>
 	/// Client: the configured PSK identity, whether or not the server took it.
@@ -411,8 +427,9 @@ public closed class TlsEngineBase : IDisposable
 
 	/// <summary>The leaf certificate the peer authenticated with, or null when it sent a raw public key or none.</summary>
 	/// <remarks>
+	/// Available at NeedsCertificateValidation, once the peer's handshake signature verified.
 	/// A resumed session gives the certificate of its original handshake.
-	/// Once a server's post-handshake request has its answer validated, this and <see cref="GetRemoteRawPublicKey" /> give the new credential, of the type negotiated in client_certificate_type, or X.509 when none was, as in a resumption (RFC 9846, Section 4.5.1).
+	/// The client's answer to a server's post-handshake request replaces what this and <see cref="GetRemoteRawPublicKey" /> give, again at NeedsCertificateValidation: its credential has the type negotiated in client_certificate_type, or X.509 when none was, as in a resumption (RFC 9846, Section 4.5.1).
 	/// </remarks>
 	public Certificate? GetRemoteCertificate()
 	{

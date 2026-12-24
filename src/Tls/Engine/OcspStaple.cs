@@ -281,7 +281,7 @@ internal sealed class OcspStaple(byte[] encoded, DateTimeOffset? start, DateTime
 		}
 	}
 
-	/// <summary>Imports the key of the issuer as a CA's: of any algorithm that CryptoBase verifies certificates with, such as ML-DSA, not only one that signs handshakes.</summary>
+	/// <summary>Imports the key of the issuer as a CA's: of any algorithm that CryptoBase verifies certificates with, not only one that signs handshakes.</summary>
 	/// <exception cref="NotSupportedException">CryptoBase does not verify with the key.</exception>
 	private static ISignatureKey ImportKey(Certificate certificate)
 	{

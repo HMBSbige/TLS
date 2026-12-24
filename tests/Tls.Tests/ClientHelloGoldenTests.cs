@@ -30,7 +30,9 @@ public class ClientHelloGoldenTests : ProtocolTestBase
 		await GoldenFiles.AssertMatchesAsync($"defaults-{protocol}", ClientHelloFingerprint.Shape(hello));
 	}
 
+	// Both cases of a protocol write the same golden file.
 	[Test]
+	[NotInParallel(nameof(GreaseAndApplicationProtocols))]
 	[MatrixDataSource]
 	public async Task GreaseAndApplicationProtocols([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool allGreaseFields)
 	{

@@ -293,7 +293,7 @@ public class ResumptionCacheTests
 			ReceivedAt = now,
 			AuthenticatedAt = now,
 			ExpiresAt = now + lifetime,
-			PeerChain = [],
+			Peer = null,
 			Source = source
 		};
 	}

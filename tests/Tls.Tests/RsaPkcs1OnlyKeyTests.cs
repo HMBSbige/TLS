@@ -1,7 +1,6 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.X509;
 using System.Security.Cryptography;
-using Tls.Crypto;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
 
@@ -13,8 +12,8 @@ namespace Tls.Tests;
 /// </summary>
 public class RsaPkcs1OnlyKeyTests : RsaTestBase
 {
-	private const ushort RsaPkcs1Sha256 = (ushort)SignatureScheme.RsaPkcs1Sha256;
-	private const ushort RsaPssRsaeSha256 = (ushort)SignatureScheme.RsaPssRsaeSha256;
+	private const ushort RsaPkcs1Sha256 = (ushort)TlsSignatureScheme.RsaPkcs1Sha256;
+	private const ushort RsaPssRsaeSha256 = (ushort)TlsSignatureScheme.RsaPssRsaeSha256;
 
 	private static readonly SignatureAlgorithm[] Pkcs1Algorithms = [SignatureAlgorithm.RsaPkcs1Sha256, SignatureAlgorithm.RsaPkcs1Sha384, SignatureAlgorithm.RsaPkcs1Sha512];
 

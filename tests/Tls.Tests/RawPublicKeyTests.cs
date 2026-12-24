@@ -1,10 +1,10 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
+using CryptoBase.Signatures.MLDsa;
 using CryptoBase.X509;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
@@ -226,7 +226,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		using RSA shortRsa = RSA.Create(1024);
 		using ISignatureKey publicOnly = SignatureKey.ImportSubjectPublicKeyInfo(_serverKey.ExportSubjectPublicKeyInfo());
 		using RSA pssRsa = RSA.Create(2048);
-		// id-RSASSA-PSS with a salt shorter than the hash, which CryptoBase's RsaKey imports and TLS does not allow (RFC 9846, Section 4.3.3).
+		// TLS 1.3 forbids a PSS salt shorter than the hash (RFC 9846, Section 4.3.3).
 		using ISignatureKey shortSalt = TestCredentials.PssKey(pssRsa, TestCertificateFactory.PssParameters("2.16.840.1.101.3.4.2.1", "2.16.840.1.101.3.4.2.1", 20));
 
 		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, RpkServerOptions(shortRsa))).Throws<NotSupportedException>();
@@ -239,7 +239,6 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls)]
 	public async Task LocalKeyOnAnotherCurve_IsRefused(TestProtocol protocol)
 	{
-		// Neither CryptoBase nor CryptoBase.X509 makes a key on such a curve, so a key of the application's own reports one.
 		using ForeignCurveKey brainpool = new(BrainpoolSubjectPublicKeyInfo);
 
 		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerRawPublicKeys = [brainpool] })).Throws<NotSupportedException>();
@@ -303,6 +302,30 @@ public class RawPublicKeyTests : DtlsTestBase
 		await Assert.That(Hex(onlyClient)).IsEqualTo("0102");
 		// X.509 alone leaves server_certificate_type out (RFC 7250, Section 4.1).
 		await Assert.That(onlyServer).IsNull();
+	}
+
+	[Test]
+	[Covers("7250-4.1-1")]
+	[Covers("7250-4.1-2")]
+	[MatrixDataSource]
+	public async Task ClientOf12_LeavesOutTheTypeOfAKeyThatSigns13Alone([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rawPublicKeySigns12)
+	{
+		// RFC 7250, Section 4.1: the client omits a type without a raw public key or certificate "that it can provide to the server when requested using a certificate_request message", and ML-DSA signs no 1.2 handshake.
+		// The server takes both types and follows the client's list: with the type of an ML-DSA raw public key there, the certificate that does authenticate the client would never go.
+		using ISignatureKey mlDsa = MLDsa65.GenerateKey();
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.ClientRawPublicKeys = [rawPublicKeySigns12 ? TestCredentials.Key(_clientKey) : mlDsa];
+		clientOptions.ClientCertificateContexts = [rawPublicKeySigns12 ? TlsCertificateContext.Create([TestCertificateFactory.CreateSelfSigned(mlDsa, SignatureAlgorithm.MLDsa65)], mlDsa) : TestCredentials.Context(Cert)];
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(Cert, required: true);
+		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+
+		peers.Handshake();
+
+		await Assert.That(Hex(OfferedTypes(protocol, clientOptions).Client)).IsEqualTo(rawPublicKeySigns12 ? "0102" : null);
+		await Assert.That(Hex(peers.Server.GetRemoteRawPublicKey())).IsEqualTo(rawPublicKeySigns12 ? Hex(_clientKey) : null);
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(rawPublicKeySigns12 ? null : Cert.Thumbprint);
 	}
 
 	[Test]
@@ -696,7 +719,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	[MatrixExclusion(TestProtocol.Dtls12, "TwoEntries")]
 	public async Task MalformedRawPublicKey_IsRefused(
 		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
-		[Matrix("BER", "Garbage", "Empty", "TwoEntries", "Trailing", "Brainpool", "Rsa1024")] string edit)
+		[Matrix("BER", "Garbage", "Empty", "TwoEntries", "Trailing", "Brainpool", "Rsa504", "Rsa1024")] string edit)
 	{
 		using ProtocolPeers peers = new(protocol, RpkClientOptions(_serverKey, protocol), RpkServerOptions(_serverKey));
 		byte[] subjectPublicKeyInfo = _serverKey.ExportSubjectPublicKeyInfo();
@@ -709,6 +732,7 @@ public class RawPublicKeyTests : DtlsTestBase
 			"TwoEntries" => ([subjectPublicKeyInfo, subjectPublicKeyInfo], TlsAlertDescription.IllegalParameter),
 			"Trailing" => ([[.. subjectPublicKeyInfo, 0]], TlsAlertDescription.DecodeError),
 			"Brainpool" => ([BrainpoolSubjectPublicKeyInfo], TlsAlertDescription.UnsupportedCertificate),
+			"Rsa504" => ([Rsa504SubjectPublicKeyInfo], TlsAlertDescription.BadCertificate),
 			_ => ((byte[][])[ExportSubjectPublicKeyInfo(RSA.Create(1024))], TlsAlertDescription.BadCertificate)
 		};
 		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is not HandshakeType.Certificate ? body
@@ -739,6 +763,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Client);
 
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecryptError);
+		await Assert.That(peers.Client.GetRemoteRawPublicKey()).IsNull();
 	}
 
 	[Test]
@@ -811,8 +836,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		peers.Handshake();
 
 		// As with a certificate that holds such a key: rsa_pss_pss_* with the hash of the parameters, and SHA-256, the first, without them (RFC 9846, Section 4.3.3).
-		await Assert.That(serverSchemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssPssSha384]);
-		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)SignatureScheme.RsaPssPssSha256]);
+		await Assert.That(serverSchemes).IsSequenceEqualTo([(ushort)TlsSignatureScheme.RsaPssPssSha384]);
+		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)TlsSignatureScheme.RsaPssPssSha256]);
 		await Assert.That(peers.Client.GetRemoteRawPublicKey()?.Algorithm.Oid).IsEqualTo(RsassaPssOid);
 		await Assert.That(peers.Server.GetRemoteRawPublicKey()?.Algorithm.Oid).IsEqualTo(RsassaPssOid);
 		await AssertRoundTripAsync(peers);
@@ -1044,7 +1069,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(Cert.Thumbprint);
 		await Assert.That(peers.Client.GetRemoteRawPublicKey()).IsNull();
 		await Assert.That(tickets).IsNotEmpty();
-		await Assert.That(tickets).All(static ticket => ticket.PeerCertificateType is TlsCertificateType.X509);
+		await Assert.That(tickets).All(static ticket => ticket.Peer?.Type is TlsCertificateType.X509);
 	}
 
 	/// <summary>The server_certificate_type of the ServerHello or EncryptedExtensions among the messages a server sent, or null.</summary>
@@ -1144,6 +1169,9 @@ public class RawPublicKeyTests : DtlsTestBase
 		"305a301406072a8648ce3d020106092b240303020801010703420004"
 		+ "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262"
 		+ "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997");
+
+	/// <summary>An rsaEncryption key with a modulus of 504 bits, shorter than RSA.Create makes and than the library verifies with.</summary>
+	private static byte[] Rsa504SubjectPublicKeyInfo => [.. Convert.FromHexString("305b300d06092a864886f70d0101010500034a0030470240"), 0, 0xFF, .. new byte[61], 1, 2, 3, 1, 0, 1];
 
 	/// <summary>A key whose SubjectPublicKeyInfo names a curve the library does not take, and that signs nothing.</summary>
 	private sealed class ForeignCurveKey(byte[] subjectPublicKeyInfo) : ISignatureKey

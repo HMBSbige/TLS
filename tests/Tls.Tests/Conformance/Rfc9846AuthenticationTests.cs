@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
@@ -172,10 +173,8 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	{
 		using TlsPskOnlyConnection connection = new();
 		ProtocolPeers peers = connection.Peers;
-		byte[] serverFlight = [.. peers.DeliverTo(peers.Server, peers.Start()).SelectMany(static bytes => bytes)];
-		// The ServerHello and the ChangeCipherSpec of middlebox compatibility mode, without the protected records that follow them; then the EncryptedExtensions that the server sent, with a CertificateRequest after it, in the first record under the server's handshake keys.
-		List<TlsRecord> clear = [.. ConformanceHandshake.TlsRecords([serverFlight]).TakeWhile(static record => record.Type is not ContentType.ApplicationData)];
-		byte[] hellos = serverFlight.AsSpan(0, clear.Sum(static record => TlsRecord.HeaderLength + record.Payload.Length)).ToArray();
+		byte[] hellos = ClearRecords(peers.DeliverTo(peers.Server, peers.Start()));
+		// The EncryptedExtensions that the server sent, with a CertificateRequest after it, in the first record under the server's handshake keys.
 		byte[] messages = [.. TlsHandshakeMessage(HandshakeType.EncryptedExtensions, Single(connection.ServerMessages, HandshakeType.EncryptedExtensions)), .. TlsHandshakeMessage(HandshakeType.CertificateRequest, EmptyContextCertificateRequest())];
 
 		TlsAlertDescription? alert = Refusal(() => peers.DeliverTo(peers.Client, [hellos, connection.ServerHandshakeKeys.Seal(ContentType.Handshake, messages, 0)]));
@@ -206,6 +205,82 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 		TlsAlertDescription? alert = Refusal(() => client.Handshake(connection.ServerHandshakeKeys.Seal(ContentType.Handshake, messages, 0), out _));
 
 		// 9846-F.1-1, as over TLS.
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
+	}
+
+	[Test]
+	[Covers("9846-4-2")]
+	[Covers("9846-4.5.2-3")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task ClientCertificateWithoutCertificateVerify_IsRefusedWithUnexpectedMessage(TestProtocol protocol)
+	{
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptionsTrusting(_clientCertificate, required: true));
+		// The client sends an empty Certificate, which the test replaces, so that the client never signs.
+		peers.Client.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.Certificate ? CertificateMessage.Encode13([], [_clientCertificate.RawData]) : body;
+
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Server);
+
+		// 9846-4.5.2-3: the CertificateVerify comes "immediately after the Certificate message and immediately prior to the Finished message".
+		// A server that took the Finished in its place would complete a handshake that requires a certificate with a client that proved to hold the key of none.
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
+	}
+
+	[Test]
+	[Covers("5246-7.4-1")]
+	[Covers("9846-4-2")]
+	[Covers("9846-4.5.2-3")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task CertificateVerifyAfterAnEmptyCertificate_IsRefusedWithUnexpectedMessage(TestProtocol protocol)
+	{
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
+		serverOptions.ClientCertificateRequested = true;
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions);
+		byte[] empty = protocol.Versions is DtlsProtocols.Dtls12 ? CertificateMessage.Encode12([]) : CertificateMessage.Encode13([], []);
+		peers.Client.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.Certificate ? empty : body;
+
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Server);
+
+		// The server has no key to verify the signature with, which is the client's fault and no internal_error.
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
+	}
+
+	[Test]
+	[RunsTls]
+	[Covers("9846-4-2")]
+	public async Task ClientFinishedInPlaceOfTheRequestedCertificate_IsRefusedWithUnexpectedMessage()
+	{
+		using ProtocolPeers peers = Aes128Peers(ServerOptionsTrusting(_clientCertificate, required: true));
+		peers.DeliverTo(peers.Server, peers.Start());
+		TlsTrafficKeys keys = new(HandshakeContextOf(peers.Server).ClientHandshakeSecret ?? throw new InvalidOperationException("The server has no handshake secret."));
+
+		TlsAlertDescription? alert = Refusal(() => peers.DeliverTo(peers.Server, [keys.Seal(ContentType.Handshake, TlsHandshakeMessage(HandshakeType.Finished, new byte[32]), 0)]));
+
+		// A client without a certificate says so with an empty Certificate, which a server that requires one refuses with certificate_required (RFC 9846, Section 4.5.1.3).
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
+	}
+
+	[Test]
+	[RunsTls]
+	[Covers("9846-4-2")]
+	[Covers("9846-4.5.2-3")]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task ServerFinishedWithoutCertificateVerify_IsRefusedWithUnexpectedMessage(bool withCertificate)
+	{
+		using ProtocolPeers peers = Aes128Peers(ServerOptions());
+		List<(HandshakeType Type, byte[] Body)> sent = RecordMessages(peers.Server);
+		byte[] hellos = ClearRecords(peers.DeliverTo(peers.Server, peers.Start()));
+		TlsTrafficKeys keys = new(HandshakeContextOf(peers.Server).ServerHandshakeSecret ?? throw new InvalidOperationException("The server has no handshake secret."));
+		HandshakeType[] flight = withCertificate ? [HandshakeType.EncryptedExtensions, HandshakeType.Certificate, HandshakeType.Finished] : [HandshakeType.EncryptedExtensions, HandshakeType.Finished];
+		byte[] messages = [.. flight.SelectMany(type => TlsHandshakeMessage(type, Single(sent, type)))];
+
+		TlsAlertDescription? alert = Refusal(() => peers.DeliverTo(peers.Client, [hellos, keys.Seal(ContentType.Handshake, messages, 0)]));
+
+		// Whoever answers the ClientHello can make a Finished, so the client does not get as far as one before the CertificateVerify proves who that is.
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 	}
 
@@ -499,6 +574,20 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	private static ulong EpochBits(byte[] datagram)
 	{
 		return RecordFramer.TryRead(datagram, 0, out RawRecord record) && record.IsUnified ? record.Epoch : throw new InvalidOperationException("No DTLS 1.3 record.");
+	}
+
+	/// <summary>Peers of TLS 1.3 that agree on TLS_AES_128_GCM_SHA256, whose records <see cref="TlsTrafficKeys" /> makes.</summary>
+	private ProtocolPeers Aes128Peers(DtlsServerOptions serverOptions)
+	{
+		serverOptions.CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256];
+		return new ProtocolPeers(TestProtocol.Tls13, ClientOptions(TestProtocol.Tls13), serverOptions);
+	}
+
+	/// <summary>The records of a TLS 1.3 server's flight before the protected ones: the ServerHello, and the ChangeCipherSpec of middlebox compatibility mode.</summary>
+	private static byte[] ClearRecords(List<byte[]> flight)
+	{
+		byte[] sent = [.. flight.SelectMany(static bytes => bytes)];
+		return sent.AsSpan(0, TlsRecords([sent]).TakeWhile(static record => record.Type is not ContentType.ApplicationData).Sum(static record => TlsRecord.HeaderLength + record.Payload.Length)).ToArray();
 	}
 
 	/// <summary>The body of a CertificateRequest of the handshake: an empty certificate_request_context, and signature_algorithms.</summary>

@@ -8,10 +8,6 @@ using Tls.Crypto;
 
 namespace Tls.Tests;
 
-/// <summary>
-/// A local ECDSA key of a certificate or a raw public key signs with the caller's key itself.
-/// CryptoBase's ECDSA types, as which SignatureKey imports a PKCS #8 key, use hedged nonces derived from the private key, the hash and fresh randomness, unlike deterministic ECDSA (RFC 6979).
-/// </summary>
 [RunsTls]
 [RunsDtls]
 public class LocalEcdsaKeyTests
@@ -25,11 +21,11 @@ public class LocalEcdsaKeyTests
 	[MatrixDataSource]
 	public async Task CryptoBaseKey_SignsWithANewNonceEachTime([Matrix(256, 384, 521)] int curve, [Matrix] bool rawPublicKey)
 	{
-		(ECCurve named, Type expected, SignatureScheme scheme, HashAlgorithmName hash) = curve switch
+		(ECCurve named, Type expected, TlsSignatureScheme scheme, HashAlgorithmName hash) = curve switch
 		{
-			256 => (ECCurve.NamedCurves.nistP256, typeof(EcdsaP256), SignatureScheme.EcdsaSecp256r1Sha256, HashAlgorithmName.SHA256),
-			384 => (ECCurve.NamedCurves.nistP384, typeof(EcdsaP384), SignatureScheme.EcdsaSecp384r1Sha384, HashAlgorithmName.SHA384),
-			_ => (ECCurve.NamedCurves.nistP521, typeof(EcdsaP521), SignatureScheme.EcdsaSecp521r1Sha512, HashAlgorithmName.SHA512)
+			256 => (ECCurve.NamedCurves.nistP256, typeof(EcdsaP256), TlsSignatureScheme.EcdsaSecp256r1Sha256, HashAlgorithmName.SHA256),
+			384 => (ECCurve.NamedCurves.nistP384, typeof(EcdsaP384), TlsSignatureScheme.EcdsaSecp384r1Sha384, HashAlgorithmName.SHA384),
+			_ => (ECCurve.NamedCurves.nistP521, typeof(EcdsaP521), TlsSignatureScheme.EcdsaSecp521r1Sha512, HashAlgorithmName.SHA512)
 		};
 		using ECDsa ecdsa = ECDsa.Create(named);
 		byte[] subjectPublicKeyInfo = ecdsa.ExportSubjectPublicKeyInfo();

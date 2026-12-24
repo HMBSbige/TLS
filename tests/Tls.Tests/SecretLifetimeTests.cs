@@ -1,7 +1,9 @@
+using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net.Security;
 using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
 using Tls.Crypto;
 using Tls.Engine;
 using Tls.Protocol;
@@ -47,6 +49,23 @@ public class SecretLifetimeTests : DtlsTestBase
 
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await Assert.That(peers.Server.Core.HoldsPreSharedKey).IsFalse();
+	}
+
+	[Test]
+	[Covers("9846-7.1-1")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task SharedSecretOf13_IsZeroedOnceTheHandshakeSecretDerivesFromIt(TestProtocol protocol)
+	{
+		// In a buffer of its own, as the handshake passes it to the derivation.
+		byte[] sharedSecret = [.. Enumerable.Range(1, 32).Select(static value => (byte)value)];
+		using HandshakeContext context = new(isServer: true) { IsStream = protocol.IsStream, NegotiatedSuite = CipherSuiteInfo.Find((ushort)TlsCipherSuite.TLS_AES_128_GCM_SHA256) };
+
+		(RecordProtection write, RecordProtection read) = context.DeriveHandshakeKeys13(sharedSecret, null);
+		write.Dispose();
+		read.Dispose();
+
+		await Assert.That(sharedSecret).All(static value => value is 0);
 	}
 
 	[Test]
@@ -646,6 +665,7 @@ public class SecretLifetimeTests : DtlsTestBase
 	public async Task EncodedSessionState_IsTheOnlyCopyOfItsSecret(DtlsProtocols protocol)
 	{
 		// The master secret of 1.2 or the resumption PSK of 1.3, beside a client certificate that makes up most of the state.
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateLong(4000);
 		SessionTicketState state = new()
 		{
 			Protocol = (Versions)protocol,
@@ -654,7 +674,7 @@ public class SecretLifetimeTests : DtlsTestBase
 			ExpiresAt = 2,
 			ResumableUntil = 3,
 			Secret = [.. Enumerable.Range(1, 48).Select(static value => (byte)value)],
-			PeerCertificate = new byte[4000],
+			Peer = new PeerAuthentication(new PeerIdentity([Certificate.Decode(clientCertificate.RawData)]), TlsSignatureScheme.EcdsaSecp256r1Sha256),
 			PskIdentity = "device-1"u8.ToArray(),
 			ResumptionIdentity = new byte[SessionTicketState.ResumptionIdentityLength]
 		};

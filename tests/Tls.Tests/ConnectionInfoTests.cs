@@ -43,8 +43,11 @@ public class ConnectionInfoTests : ProtocolTestBase
 		await Assert.That(client.ServerName).IsEqualTo("localhost");
 		await Assert.That(server.ServerName).IsEqualTo("localhost");
 		await Assert.That(client.RemoteCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
+		await Assert.That(client.RemoteSignatureScheme).IsEqualTo(TlsSignatureScheme.EcdsaSecp256r1Sha256);
 		await Assert.That(server.LocalCertificate?.Thumbprint).IsEqualTo(Cert.Thumbprint);
+		await Assert.That(server.LocalSignatureScheme).IsEqualTo(TlsSignatureScheme.EcdsaSecp256r1Sha256);
 		await Assert.That(server.RemoteCertificate).IsNull();
+		await Assert.That(server.RemoteSignatureScheme ?? client.LocalSignatureScheme).IsNull();
 		await Assert.That(client.UsesExtendedMainSecret && server.UsesExtendedMainSecret).IsTrue();
 		// The last ClientHello that the client sent, which only a server receives.
 		await Assert.That(server.ClientHello).IsSequenceEqualTo(sent);

@@ -104,7 +104,7 @@ internal sealed partial class EngineCore
 			{
 				_context.Resumed = true;
 				_context.AuthenticatedAt = ticket.AuthenticatedAt.ToUnixTimeMilliseconds();
-				_context.RestorePeerCredential(ticket.PeerCertificateType, ticket.PeerChain);
+				_context.TakePeer(ticket.Peer);
 			}
 
 			_state = ClientState.Wait13EncryptedExtensions;
@@ -180,13 +180,13 @@ internal sealed partial class EngineCore
 						CheckTimestampedCredential();
 					}
 
-					_context.LoadPeerCredential(chain);
+					_context.HoldPeerCredential(_context.ReadPeerCredential(chain));
 					StapledOcspResponse = ocspResponse;
 					ExtensionTimestampList = timestampList ?? [];
 					_state = ClientState.Wait13CertificateVerify;
 					break;
 				case (ClientState.Wait13CertificateVerify, HandshakeType.CertificateVerify):
-					_context.VerifyPeerSignature(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: true), _session._protocol, ServerSignatureSchemes);
+					_context.TakePeer(_context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: true), _session._protocol, ServerSignatureSchemes));
 					_context.Transcript.Add(message);
 					_state = ClientState.Wait13Finished;
 					SuspendForValidation();
@@ -259,7 +259,10 @@ internal sealed partial class EngineCore
 				byte[] verify = SignCertificateVerify(chosen, request, _context.CertificateVerifyContent13(server: false, transcript)).Encode();
 				_session.AddMessage(flight, HandshakeType.CertificateVerify, verify, epoch);
 				transcript?.Add(HandshakeType.CertificateVerify, 0, verify);
-				UseCredential(chosen.Credential);
+			}
+			else
+			{
+				_context.SendNoCredential();
 			}
 		}
 	}

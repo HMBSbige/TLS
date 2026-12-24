@@ -52,7 +52,7 @@
 			"quote": "The TLS client MUST omit certificate types from the client_certificate_type extension in the client hello if it does not possess the corresponding raw public key or certificate that it can provide to the server when requested using a certificate_request message, or if it is not configured to use one with the given TLS server.",
 			"level": "MUST",
 			"applies": "client",
-			"note": "The client lists RawPublicKey only when `ClientRawPublicKeys` has a key, and X.509 only when `ClientCertificateContexts` has a certificate too."
+			"note": "The client lists RawPublicKey only when `ClientRawPublicKeys` has a key that signs with a cipher suite the client offers, and X.509 only when `ClientCertificateContexts` has such a certificate too."
 		},
 		{
 			"id": "7250-4.1-2",
@@ -62,7 +62,7 @@
 			"quote": "If the client has no remaining certificate types to send in the client hello, other than the default X.509 type, it MUST omit the client_certificate_type extension in the client hello.",
 			"level": "MUST",
 			"applies": "client",
-			"note": "Without a raw public key, the client does not send this extension."
+			"note": "Without a raw public key that signs with a cipher suite it offers, the client does not send this extension."
 		},
 		{
 			"id": "7250-4.1-3",

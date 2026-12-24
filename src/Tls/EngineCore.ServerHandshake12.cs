@@ -144,7 +144,6 @@ internal sealed partial class EngineCore
 			if (signing is { Credential: var credential })
 			{
 				_session.AddMessage(flight, HandshakeType.Certificate, credential.Encode12(), 0);
-				_context.SentCredential = credential;
 				//= 6066-1.1-1 6066-8-8 6066-8-C1
 				if (_ocspResponse is { } ocspResponse)
 				{
@@ -161,11 +160,11 @@ internal sealed partial class EngineCore
 				_context.KeyExchangeGroup = group;
 				byte[] parameters = KeyExchangeMessages.EncodeServerParameters((ushort)group, share.PublicKey);
 				byte[] serverKeyExchange;
-				if (signing is ({ Key: var key }, var signatureScheme))
+				if (signing is { } signer)
 				{
 					// A key that fails to sign with RSASSA-PSS falls back to an rsa_pkcs1_* scheme the client lists, as a key without PSS support would.
-					SignatureScheme? fallback = SignatureSchemes.SelectRsaPkcs1(OfferedSignatureSchemes(hello), key, Versions.V12);
-					serverKeyExchange = KeyExchangeMessages.EncodeEcdheServerKeyExchange(parameters, HandshakeContext.Sign(key, signatureScheme, fallback, [.. _context.ClientRandom, .. _context.ServerRandom, .. parameters]));
+					TlsSignatureScheme? fallback = SignatureSchemes.SelectRsaPkcs1(OfferedSignatureSchemes(hello), signer.Credential.Key, Versions.V12);
+					serverKeyExchange = KeyExchangeMessages.EncodeEcdheServerKeyExchange(parameters, _context.Sign(signer, fallback, [.. _context.ClientRandom, .. _context.ServerRandom, .. parameters]));
 				}
 				else
 				{
@@ -307,6 +306,11 @@ internal sealed partial class EngineCore
 				return NoMatchingIssuer;
 			}
 
+			if (allowed.TrueForAll(static candidate => candidate.Credential.Key.KeyExchange12 is null))
+			{
+				return "Every key signs (D)TLS 1.3 handshakes alone, as SM2 and ML-DSA keys do.";
+			}
+
 			if (allowed.TrueForAll(candidate => !ListsCurveOf(hello, candidate.Credential.Key)))
 			{
 				return "The client lists the curve of none of the certificates (RFC 8422, Section 5.3).";
@@ -314,7 +318,7 @@ internal sealed partial class EngineCore
 
 			List<ushort> schemes = OfferedCertificateSignatureSchemes(hello);
 			return allowed.TrueForAll(candidate => candidate.Credential is LocalIdentity identity && !identity.IsChainSignedWith(schemes, Versions.V12))
-				? "Every certificate chain has a certificate signed with an algorithm that the client does not list (RFC 5246, Section 7.4.2)."
+				? "Every certificate chain has a certificate signed with an algorithm that the client does not list for (D)TLS 1.2 (RFC 5246, Section 7.4.2)."
 				: "No common cipher suite.";
 		}
 
@@ -327,7 +331,7 @@ internal sealed partial class EngineCore
 			foreach (CipherSuiteInfo suite in Settings.CipherSuites)
 			{
 				if (suite is not { Protocol: Versions.V12, UsesCertificate: true } || !hello.CipherSuites.Contains((ushort)suite.Id)
-					|| SelectGroup12(hello) is null || !key.Authenticates(suite.KeyExchange))
+					|| SelectGroup12(hello) is null || key.KeyExchange12 != suite.KeyExchange)
 				{
 					continue;
 				}
@@ -378,7 +382,7 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate:
-					_context.TakePeerCredential(ReadClientCertificate12(message.Body));
+					_context.HoldPeerCredential(ReadClientCertificate12(message.Body));
 					_clientCertificateReceived = true;
 					break;
 				case HandshakeType.ClientKeyExchange when _context.Suite.KeyExchange is KeyExchangeKind.Psk:
@@ -406,8 +410,7 @@ internal sealed partial class EngineCore
 
 					return;
 				case HandshakeType.CertificateVerify:
-					VerifyCertificateVerify12(message.Body);
-					_clientCertificateVerified = true;
+					_context.TakePeer(ReadCertificateVerify12(message.Body));
 					_context.Transcript.Add(message);
 					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation);
 					return;
@@ -440,7 +443,7 @@ internal sealed partial class EngineCore
 
 		/// <summary>Reads the client's 1.2 Certificate; a required one that is missing fails with handshake_failure (RFC 5246, Section 7.4.6).</summary>
 		/// <returns>The credential, whose key the caller takes or disposes; null when the client sent none.</returns>
-		private HandshakeContext.PeerCredential? ReadClientCertificate12(ReadOnlySpan<byte> body)
+		private PeerCredential? ReadClientCertificate12(ReadOnlySpan<byte> body)
 		{
 			List<byte[]> entries = _context.PeerCertificateType is TlsCertificateType.RawPublicKey ? CertificateTypeExtension.ParseRawPublicKey12(body) : CertificateMessage.Parse12(body);
 			if (entries.Count is not 0)
@@ -461,9 +464,10 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>Verifies the client's 1.2 CertificateVerify, which signs every handshake message before it with a scheme of the CertificateRequest.</summary>
-		private void VerifyCertificateVerify12(ReadOnlySpan<byte> body)
+		/// <returns>What the client authenticated with.</returns>
+		private PeerAuthentication ReadCertificateVerify12(ReadOnlySpan<byte> body)
 		{
-			_context.VerifyPeerSignature(SignedData.Parse(body), _context.Transcript.GetBytes(Versions.V12), _session._protocol, _requestedSignatureSchemes ?? throw new InvalidOperationException());
+			return _context.AuthenticatePeer(SignedData.Parse(body), _context.Transcript.GetBytes(Versions.V12), _session._protocol, _requestedSignatureSchemes ?? throw new InvalidOperationException());
 		}
 
 		//= 5246-7.3-5 5246-7.4.9-1
@@ -556,7 +560,7 @@ internal sealed partial class EngineCore
 				_session._tickets.ResumeSession12(hello.SessionId, state.ExpiresAt);
 			}
 
-			_context.RestorePeerCredential(state.PeerCertificateType, state.PeerCredential);
+			_context.TakePeer(state.Peer);
 			_context.PskIdentity = state.PskIdentity;
 			// Only answers server_certificate_type; a resumption goes on even when no type has a credential.
 			// An external PSK session answers none, like its full handshake.

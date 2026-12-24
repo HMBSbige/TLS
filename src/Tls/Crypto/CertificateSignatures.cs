@@ -15,35 +15,13 @@ internal static class CertificateSignatures
 	/// <para>
 	/// For rsa_pss_* schemes, <see cref="AlgorithmIdentifier.TryGetSignatureAlgorithm" /> requires SHA-2, MGF1 with the same hash, a hash-length salt and trailer field 1 (RFC 9846, Section 4.3.3).
 	/// </para>
-	/// <para>
-	/// <paramref name="issuerKey" /> is the issuer's key, or null when unknown.
-	/// It picks between rsa_pss_rsae_* and rsa_pss_pss_*, and in 1.3 an ECDSA key must be on the ECDSA scheme's curve.
-	/// </para>
+	/// <para><paramref name="issuerKey" /> is the issuer's key, or null when unknown (<see cref="SignatureSchemes.OfCertificateSignature" />).</para>
 	/// </remarks>
 	/// <returns>The code points; empty when none fits.</returns>
+	//= 9881-2-1 9881-3-1 9881-3-2 9881-3-4 9881-8.3-1
 	public static ushort[] GetSchemes(Certificate certificate, SubjectPublicKeyInfo? issuerKey, Versions protocol)
 	{
-		if (!certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out SignatureAlgorithm algorithm))
-		{
-			return [];
-		}
-
-		return algorithm switch
-		{
-			SignatureAlgorithm.RsaPkcs1Sha256 => [(ushort)SignatureScheme.RsaPkcs1Sha256],
-			SignatureAlgorithm.RsaPkcs1Sha384 => [(ushort)SignatureScheme.RsaPkcs1Sha384],
-			SignatureAlgorithm.RsaPkcs1Sha512 => [(ushort)SignatureScheme.RsaPkcs1Sha512],
-			SignatureAlgorithm.EcdsaSha256 => EcdsaSchemes(SignatureScheme.EcdsaSecp256r1Sha256, PublicKeyAlgorithm.EcP256, issuerKey, protocol),
-			SignatureAlgorithm.EcdsaSha384 => EcdsaSchemes(SignatureScheme.EcdsaSecp384r1Sha384, PublicKeyAlgorithm.EcP384, issuerKey, protocol),
-			SignatureAlgorithm.EcdsaSha512 => EcdsaSchemes(SignatureScheme.EcdsaSecp521r1Sha512, PublicKeyAlgorithm.EcP521, issuerKey, protocol),
-			SignatureAlgorithm.RsaPssSha256 => PssSchemes(SignatureScheme.RsaPssRsaeSha256, SignatureScheme.RsaPssPssSha256, issuerKey),
-			SignatureAlgorithm.RsaPssSha384 => PssSchemes(SignatureScheme.RsaPssRsaeSha384, SignatureScheme.RsaPssPssSha384, issuerKey),
-			SignatureAlgorithm.RsaPssSha512 => PssSchemes(SignatureScheme.RsaPssRsaeSha512, SignatureScheme.RsaPssPssSha512, issuerKey),
-			SignatureAlgorithm.Ed25519 => [(ushort)SignatureScheme.Ed25519],
-			SignatureAlgorithm.Ed448 => [(ushort)SignatureScheme.Ed448],
-			SignatureAlgorithm.SM2SM3 => [(ushort)SignatureScheme.Sm2SigSm3],
-			_ => []
-		};
+		return certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out SignatureAlgorithm algorithm) ? SignatureSchemes.OfCertificateSignature(algorithm, issuerKey?.KeyAlgorithm, protocol) : [];
 	}
 
 	/// <summary>
@@ -87,7 +65,8 @@ internal static class CertificateSignatures
 	}
 
 	/// <summary>Whether <paramref name="key" /> verifies the signature of <paramref name="certificate" />; null when the library does not support the signature algorithm or cannot import the key.</summary>
-	/// <remarks>The key is a CA's, of any algorithm that CryptoBase verifies certificates with, such as ML-DSA, not only one that signs handshakes.</remarks>
+	/// <remarks>The key is a CA's, of any algorithm that CryptoBase verifies certificates with, not only one that signs handshakes.</remarks>
+	//= 9881-3-C1 9881-8.3-1
 	public static bool? Verifies(Certificate certificate, SubjectPublicKeyInfo key)
 	{
 		if (!certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out _))
@@ -109,39 +88,5 @@ internal static class CertificateSignatures
 		{
 			return certificate.VerifySignature(imported);
 		}
-	}
-
-	/// <summary>
-	/// The code point of an ECDSA signature with the hash of <paramref name="scheme" />; none in 1.3 when the issuer's key is on an ECDSA curve other than <paramref name="curve" />.
-	/// An issuer key that is not an ECDSA key cannot have made an ECDSA signature, so the real issuer counts as unknown.
-	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// A 1.3 ECDSA scheme names the curve as well as the hash (RFC 9846, Section 4.3.3), so a P-384 issuer's SHA-256 signature matches no scheme.
-	/// In 1.2 the pair identifies ECDSA and its hash, regardless of the issuer's curve (RFC 9846, Section 4.3.3).
-	/// </para>
-	/// <para>
-	/// An unknown issuer, such as a trust anchor the peer holds, counts as on the scheme's curve; otherwise such chains would only go as the fallback of RFC 9846, Section 4.5.1.2.
-	/// An SM2 key is not an ECDSA key here, as it signs with sm2sig_sm3.
-	/// </para>
-	/// </remarks>
-	//= 9846-4.3.3-1 9846-4.5.1.2-9
-	private static ushort[] EcdsaSchemes(SignatureScheme scheme, PublicKeyAlgorithm curve, SubjectPublicKeyInfo? issuerKey, Versions protocol)
-	{
-		return protocol is Versions.V12 || issuerKey?.KeyAlgorithm is not (PublicKeyAlgorithm.EcP256 or PublicKeyAlgorithm.EcP384 or PublicKeyAlgorithm.EcP521) || issuerKey.KeyAlgorithm == curve ? [(ushort)scheme] : [];
-	}
-
-	/// <summary>
-	/// The rsa_pss_rsae_* or rsa_pss_pss_* code point for an issuer key of that type (RFC 9846, Section 4.3.3), or both when the issuer is unknown.
-	/// An issuer key of another type cannot have made an RSASSA-PSS signature, so the real issuer counts as unknown.
-	/// </summary>
-	private static ushort[] PssSchemes(SignatureScheme rsae, SignatureScheme pss, SubjectPublicKeyInfo? issuerKey)
-	{
-		return issuerKey?.KeyAlgorithm switch
-		{
-			PublicKeyAlgorithm.Rsa => [(ushort)rsae],
-			PublicKeyAlgorithm.RsaPss => [(ushort)pss],
-			_ => [(ushort)rsae, (ushort)pss]
-		};
 	}
 }

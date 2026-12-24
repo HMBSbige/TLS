@@ -568,7 +568,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 		}
 
 		CertificateRequestMessage request = CertificateRequestMessage.Parse13(body);
-		return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = request.SignatureSchemes, CertificateSignatureSchemes = [.. SignatureSchemes.CertificateCodes], CertificateAuthorities = authorities }.Encode13();
+		return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = request.SignatureSchemes, CertificateSignatureSchemes = [.. SignatureSchemes.Codes], CertificateAuthorities = authorities }.Encode13();
 	}
 
 	/// <summary>Records the body of each CertificateRequest that <paramref name="server" /> sends.</summary>

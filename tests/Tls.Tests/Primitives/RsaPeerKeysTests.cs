@@ -16,10 +16,6 @@ public sealed record PssParametersCase(string Name, byte[]? Parameters, Signatur
 	}
 }
 
-/// <summary>
-/// Peer RSA keys, CryptoBase's <see cref="RsaKey" /> behind <see cref="RsaPeerKeys" />: id-RSASSA-PSS keys are accepted only with the parameters that TLS 1.3 allows, and RSASSA-PKCS1-v1_5 verifies as RFC 5246 and RFC 9963 require.
-/// </summary>
-/// <remarks>These test what RsaPeerKeys adds and the behavior of RsaKey that a TLS requirement rests on; CryptoBase tests the rest of RsaKey.</remarks>
 [RunsTls]
 [RunsDtls]
 public class RsaPeerKeysTests

@@ -64,7 +64,7 @@ internal static class TrackedRegistries
 		new(TlsParameters, "tls-parameters-6", ValueFormat.Decimal, "TlsAlertDescription"),
 		new(TlsParameters, "tls-parameters-7", ValueFormat.Decimal, "HandshakeType"),
 		new(TlsParameters, "tls-parameters-8", ValueFormat.Decimal, "TlsKeyExchangeGroup"),
-		new(TlsParameters, "tls-signaturescheme", ValueFormat.Hex, "SignatureScheme"),
+		new(TlsParameters, "tls-signaturescheme", ValueFormat.Hex, "TlsSignatureScheme"),
 		new(TlsExtensions, "tls-extensiontype-values-1", ValueFormat.Decimal, "ExtensionType"),
 		new(TlsExtensions, "tls-extensiontype-values-3", ValueFormat.Decimal, "TlsCertificateType"),
 		new(TlsExtensions, "tls-certificate-compression-algorithm-ids", ValueFormat.Decimal, "TlsCertificateCompressionAlgorithm"),

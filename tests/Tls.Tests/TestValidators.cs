@@ -16,9 +16,6 @@ internal static class TestValidators
 		return new PlatformCertificateValidator(Policy(roots));
 	}
 
-	/// <summary>
-	/// Validates with CryptoBase.X509 and <paramref name="certificates" /> as the only trust anchors, for signatures that platforms may not verify, such as Ed25519 on Windows, and SM2.
-	/// </summary>
 	public static TrustAnchorCertificateValidator TrustAnchor(params Certificate[] certificates)
 	{
 		return new TrustAnchorCertificateValidator(certificates, static subjectPublicKeyInfo => SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo));

@@ -43,7 +43,10 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	public bool AllowLegacyMainSecret { get; set; }
 
 	/// <summary>The key pairs of the raw public keys (RFC 7250) the client authenticates with, in preference order.</summary>
-	/// <remarks>Each is an ECDSA key on P-256, P-384 or P-521, an SM2 key (TLS only), an Ed25519 or Ed448 key, or an RSA key of at least 2048 bits.</remarks>
+	/// <remarks>
+	/// Each is an ECDSA key on P-256, P-384 or P-521, an SM2 key (TLS only), an Ed25519, Ed448 or ML-DSA key, or an RSA key of at least 2048 bits.
+	/// An SM2 or ML-DSA key signs in (D)TLS 1.3 only.
+	/// </remarks>
 	public List<ISignatureKey>? ClientRawPublicKeys { get; set; }
 
 	/// <summary>
@@ -93,19 +96,27 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 
 	/// <summary>
 	/// The signature schemes offered in signature_algorithms, in preference order; null offers ECDSA, Ed25519, Ed448 and RSASSA-PSS, plus sm2sig_sm3 for RFC 8998 suites.
-	/// The defaults include RSASSA-PKCS1-v1_5 when offering (D)TLS 1.2.
+	/// The defaults include RSASSA-PKCS1-v1_5 when offering (D)TLS 1.2, and ML-DSA when offering (D)TLS 1.3.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// A server that signs with an unlisted scheme fails with illegal_parameter.
 	/// (D)TLS 1.3 needs a scheme other than RSASSA-PKCS1-v1_5, and (D)TLS 1.2 a SHA-256 scheme (RFC 9325, Section 4.5).
+	/// </para>
+	/// <para>
+	/// A client of (D)TLS 1.2 alone leaves out the listed schemes that sign (D)TLS 1.3 handshakes only, ML-DSA and sm2sig_sm3, and refuses a list of nothing else.
+	/// RFC 9963's legacy schemes, which go in no ClientHello, are refused in any list.
+	/// </para>
 	/// </remarks>
 	public List<TlsSignatureScheme>? SignatureAlgorithms { get; set; }
 
 	/// <summary>
-	/// The signature schemes offered in signature_algorithms_cert for the server's certificates, in preference order; null offers ECDSA, Ed25519, Ed448, RSASSA-PSS and RSASSA-PKCS1-v1_5, plus sm2sig_sm3 for RFC 8998 suites, and empty sends no extension (RFC 9846, Section 4.3.3).
+	/// The signature schemes offered in signature_algorithms_cert for the server's certificates, in preference order; null offers ECDSA, Ed25519, Ed448, RSASSA-PSS and RSASSA-PKCS1-v1_5, plus ML-DSA when offering (D)TLS 1.3 and sm2sig_sm3 for RFC 8998 suites, and empty sends no extension (RFC 9846, Section 4.3.3).
 	/// </summary>
 	/// <remarks>
 	/// The list guides the server's choice of chain; <see cref="TlsOptionsBase.CertificateValidator" /> decides what is accepted.
+	/// The defaults do not depend on the validator, though <see cref="PlatformCertificateValidator" /> verifies Ed25519, Ed448 and ML-DSA only where the operating system does.
+	/// Listed schemes are left out and refused as in <see cref="SignatureAlgorithms" />.
 	/// </remarks>
 	public List<TlsSignatureScheme>? CertificateSignatureAlgorithms { get; set; }
 

@@ -31,5 +31,5 @@ internal closed class LocalCredential(CertificateKey key, byte[][] entries)
 	}
 }
 
-/// <summary>A local credential and the signature scheme selected for it in this handshake.</summary>
-internal readonly record struct SigningCredential(LocalCredential Credential, SignatureScheme Scheme);
+/// <summary>A local credential and the scheme that it signs the handshake with.</summary>
+internal readonly record struct SigningCredential(LocalCredential Credential, TlsSignatureScheme Scheme);

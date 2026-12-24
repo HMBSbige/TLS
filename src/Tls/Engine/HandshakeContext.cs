@@ -92,35 +92,29 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// <summary>The original session's resumption deadline in Unix milliseconds, preserved by the server across resumptions.</summary>
 	public long ResumableUntil { get; set; } = long.MaxValue;
 
-	/// <summary>The credential this endpoint sent, not one merely selected or considered for resumption.</summary>
-	public LocalCredential? SentCredential { get; set; }
+	/// <summary>What this endpoint authenticated with on this connection: a credential and the scheme that made its signature, not ones merely selected; null for none, as in a resumption.</summary>
+	public SigningCredential? SentCredential { get; private set; }
 
 	/// <summary>
 	/// What the peer's Certificate messages carry on this connection, post-handshake ones included: X.509 unless this handshake negotiated a raw public key (RFC 9846, Section 4.5.1).
 	/// </summary>
 	/// <remarks>
 	/// A resumption negotiates no type: it sends no Certificate, and the server answers client_certificate_type only beside a CertificateRequest (RFC 7250, Section 4.2).
-	/// Post-handshake Certificates on a resumed connection use X.509 regardless of the restored <see cref="PeerCredentialType" />.
+	/// Post-handshake Certificates on a resumed connection use X.509 regardless of the type of the restored <see cref="Peer" />.
 	/// </remarks>
 	public TlsCertificateType PeerCertificateType { get; set; }
-
-	/// <summary>The credential type stored in the session and its tickets.</summary>
-	public TlsCertificateType PeerCredentialType => Peer switch
-	{
-		SubjectPublicKeyInfo => TlsCertificateType.RawPublicKey,
-		IReadOnlyList<Certificate> or null => TlsCertificateType.X509
-	};
 
 	/// <summary>The ephemeral private keys, disposed once the shared secret exists: one per key share of the client's ClientHello, or the 1.2 server's.</summary>
 	public List<KeyShare> KeyShares { get; } = [];
 
-	/// <summary>The identity received from the peer or restored from a session, which has no verification key.</summary>
-	public PeerIdentity? Peer { get; private set; }
+	/// <summary>The credential of the peer's latest Certificate, until <see cref="TakePeer" /> settles what the peer authenticated with; this context disposes its key.</summary>
+	public PeerCredential? UnprovenPeer { get; private set; }
 
-	/// <summary>The peer's DER certificates in its order, the leaf first; entries that do not decode are left out.</summary>
-	public IReadOnlyList<Certificate>? PeerCertificates => Peer is IReadOnlyList<Certificate> certificates ? certificates : null;
+	/// <summary>What the peer authenticated with, on this connection or in the handshake that the resumed session descends from; null for no credential.</summary>
+	public PeerAuthentication? Peer { get; private set; }
 
-	public CertificateKey? PeerKey { get; private set; }
+	/// <summary>The peer's DER certificates in its order, the leaf first, without later ones that do not decode; null for a raw public key or no credential.</summary>
+	public IReadOnlyList<Certificate>? PeerCertificates => Peer?.Identity is IReadOnlyList<Certificate> certificates ? certificates : null;
 
 	/// <summary>The 1.2 master secret, which tickets carry.</summary>
 	public byte[]? MasterSecret12 => _masterSecret;
@@ -357,6 +351,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// The content signed by a 1.3 CertificateVerify (RFC 9846, Section 4.5.2).
 	/// <paramref name="transcript" /> is the handshake so far by default; a post-handshake authentication passes its own.
 	/// </summary>
+	//= draft-ietf-tls-mldsa-06-3.2-1
 	public byte[] CertificateVerifyContent13(bool server, Transcript? transcript = null)
 	{
 		KeySchedule schedule = Schedule;
@@ -488,77 +483,44 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 
 	// ----- Certificates and signatures -----
 
-	/// <summary>Loads the entries of the peer's Certificate as <see cref="PeerCertificateType" /> says: a chain, or a raw public key.</summary>
-	public void LoadPeerCredential(List<byte[]> entries)
-	{
-		TakePeerCredential(ReadPeerCredential(entries));
-	}
-
 	/// <summary>
-	/// Reads the peer's Certificate entries as <see cref="PeerCertificateType" /> says, with the checks of <see cref="LoadChain" /> or <see cref="LoadRawPublicKey" />, without adopting them; <see cref="TakePeerCredential" /> does.
+	/// Reads the peer's Certificate entries as <see cref="PeerCertificateType" /> says, with the checks of <see cref="LoadChain" /> or <see cref="LoadRawPublicKey" />, without adopting them; <see cref="HoldPeerCredential" /> does.
 	/// </summary>
-	/// <returns>The credential, whose key the caller takes or disposes.</returns>
+	/// <returns>The credential, whose key the caller hands on or disposes.</returns>
 	public PeerCredential ReadPeerCredential(List<byte[]> entries)
 	{
 		return PeerCertificateType is TlsCertificateType.RawPublicKey ? LoadRawPublicKey(entries) : LoadChain(entries);
 	}
 
-	/// <summary>Takes ownership of the peer's credential, replacing any previous one, including when a client sends none.</summary>
-	public void TakePeerCredential(PeerCredential? credential)
+	/// <summary>Takes ownership of a credential that the peer's signature is yet to prove, and lets go of the one before; null for none.</summary>
+	public void HoldPeerCredential(PeerCredential? credential)
 	{
-		PeerKey?.Dispose();
-		Peer = credential?.Identity;
-		PeerKey = credential?.Key;
+		UnprovenPeer?.Key.Dispose();
+		UnprovenPeer = credential;
 	}
 
-	/// <summary>Restores the credential of a resumed session, which its original handshake validated.</summary>
-	/// <remarks>
-	/// It leaves <see cref="PeerCertificateType" /> as this connection negotiated it, since the restored type (<see cref="PeerCredentialType" />) does not apply to post-handshake Certificates.
-	/// </remarks>
-	/// <param name="type">The credential type the session recorded.</param>
-	/// <param name="entries">The DER entries that <see cref="GetPeerCredentialBytes" /> gave: the chain, or the raw public key.</param>
-	public void RestorePeerCredential(TlsCertificateType type, byte[][] entries)
-	{
-		Peer = entries switch
-		{
-			[] => null,
-			[var raw] when type is TlsCertificateType.RawPublicKey => SubjectPublicKeyInfo.Decode(raw),
-			_ => DecodeTolerantly(entries).AsReadOnly()
-		};
-	}
-
-	/// <summary>The DER entries of the peer's credential, which the tickets of a client keep: the chain, or the raw public key.</summary>
-	public byte[][] GetPeerCredentialBytes()
-	{
-		return Peer switch
-		{
-			SubjectPublicKeyInfo raw => [raw.Encoded.ToArray()],
-			IReadOnlyList<Certificate> certificates => [.. certificates.Select(static certificate => certificate.Encoded.ToArray())],
-			null => []
-		};
-	}
-
-	/// <summary>The DER of the peer's leaf certificate or raw public key, which a server's session state keeps; empty for none.</summary>
-	public byte[] GetPeerLeafBytes()
-	{
-		return Peer switch
-		{
-			SubjectPublicKeyInfo raw => raw.Encoded.ToArray(),
-			IReadOnlyList<Certificate> { Count: > 0 } certificates => certificates[0].Encoded.ToArray(),
-			IReadOnlyList<Certificate> or null => []
-		};
-	}
-
-	/// <summary>Verifies a peer's handshake <paramref name="signature" /> over <paramref name="content" /> in the negotiated version.</summary>
+	/// <summary>Verifies a peer's handshake <paramref name="signature" /> over <paramref name="content" /> with the key of <see cref="UnprovenPeer" />, in the negotiated version.</summary>
 	/// <remarks><paramref name="offered" /> lists the schemes from the ClientHello or CertificateRequest.</remarks>
-	public void VerifyPeerSignature(SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
+	/// <returns>What the peer authenticated with, for <see cref="TakePeer" />; the context itself stays as it is.</returns>
+	public PeerAuthentication AuthenticatePeer(SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
 	{
-		VerifySignature(PeerKey ?? throw new InvalidOperationException(), signature, content, protocol, offered);
+		PeerCredential credential = UnprovenPeer ?? throw new InvalidOperationException();
+		return new PeerAuthentication(credential.Identity, VerifySignature(credential.Key, signature, content, protocol, offered));
+	}
+
+	/// <summary>Replaces what the peer authenticated with, by a verified signature, a resumed session or a post-handshake answer; null when it has no credential.</summary>
+	/// <remarks>
+	/// It leaves <see cref="PeerCertificateType" /> as this connection negotiated it, since the type of a restored credential does not apply to post-handshake Certificates.
+	/// </remarks>
+	public void TakePeer(PeerAuthentication? peer)
+	{
+		HoldPeerCredential(null);
+		Peer = peer;
 	}
 
 	/// <summary>
 	/// Loads a peer's chain.
-	/// The leaf must be X.509 version 3 with a key that may sign: ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, or RSA of either kind with at least 2048 bits.
+	/// The leaf must be X.509 version 3 with a key that may sign: ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, ML-DSA, or RSA of either kind with at least 2048 bits.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -571,8 +533,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// </para>
 	/// </remarks>
 	/// <returns>The certificates for the validator and the application, the leaf first, and the key of the leaf.</returns>
-	//= 5246-7.4.2-7 5246-7.4.6-5 7925-4.4.4-2 7925-6-2 7925-6-3 8422-5.3-1 9325-4.5-3 9325-4.5-5 9846-4.5.1-12 9846-4.5.1-13 9846-4.5.1.2-1
-	//= 9846-4.5.1.2-3 9846-4.5.1.2-14 9846-4.5.1.3-4 9846-C.2-1 10015-2-6
+	//= 7925-4.4.4-2 9846-4.5.1-12 9846-4.5.1-13
 	public static PeerCredential LoadChain(List<byte[]> chain)
 	{
 		Certificate leaf;
@@ -585,7 +546,15 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 			throw AlertException.BadCertificate($"The peer certificate is not DER: {exception.Message}");
 		}
 
-		List<Certificate> certificates = DecodeTolerantly(chain, leaf);
+		return LoadDecodedChain(DecodeTolerantly(chain, leaf));
+	}
+
+	/// <summary>Applies the handshake's certificate policy before path validation. The first certificate is the leaf.</summary>
+	//= 5246-7.4.2-7 5246-7.4.6-5 7925-6-2 7925-6-3 8422-5.3-1 9325-4.5-3 9325-4.5-5 9846-4.5.1.2-1
+	//= 9846-4.5.1.2-3 9846-4.5.1.2-14 9846-4.5.1.3-4 9846-C.2-1 10015-2-6
+	public static PeerCredential LoadDecodedChain(List<Certificate> certificates)
+	{
+		Certificate leaf = certificates[0];
 		foreach (Certificate certificate in certificates)
 		{
 			// RFC 9846, Section 4.5.1.3: a certificate whose signature would be validated with MD5 MUST abort the handshake with bad_certificate, before any validator can accept it.
@@ -613,7 +582,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		CertificateKey key;
 		try
 		{
-			key = CertificateKey.FromPeerCertificate(leaf) ?? throw AlertException.UnsupportedCertificate("The peer certificate must hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519 or Ed448 key, or an RSA key, that may sign.");
+			key = CertificateKey.FromPeerCertificate(leaf) ?? throw AlertException.UnsupportedCertificate("The peer certificate must hold an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519, Ed448 or ML-DSA key, or an RSA key, that may sign.");
 		}
 		catch (CryptographicException exception)
 		{
@@ -666,7 +635,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		CertificateKey key;
 		try
 		{
-			key = CertificateKey.FromSubjectPublicKeyInfo(decoded) ?? throw AlertException.UnsupportedCertificate("The raw public key must be an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519 or Ed448 key, or an RSA key.");
+			key = CertificateKey.FromSubjectPublicKeyInfo(decoded) ?? throw AlertException.UnsupportedCertificate("The raw public key must be an ECDSA key on P-256, P-384 or P-521, an SM2, Ed25519, Ed448 or ML-DSA key, or an RSA key.");
 		}
 		catch (CryptographicException exception)
 		{
@@ -688,11 +657,11 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		return $"{subject} an RSA key that does not decode, whose modulus is even or has more than 16384 bits, or whose public exponent is not odd, at least 3, below the modulus and of at most 33 bits.";
 	}
 
-	/// <summary>Keeps the already decoded <paramref name="leaf" />, if any, and skips non-DER entries in the rest of <paramref name="chain" />.</summary>
+	/// <summary>Keeps the already decoded <paramref name="leaf" /> and skips non-DER entries in the rest of <paramref name="chain" />.</summary>
 	/// <remarks>Only the leaf has to be DER: an implementation SHOULD be prepared to handle extraneous certificates (RFC 9846, Section 4.5.1).</remarks>
-	private static List<Certificate> DecodeTolerantly(IReadOnlyList<byte[]> chain, Certificate? leaf = null)
+	private static List<Certificate> DecodeTolerantly(List<byte[]> chain, Certificate leaf)
 	{
-		List<Certificate> certificates = leaf is null ? new(chain.Count) : [with(capacity: chain.Count), leaf];
+		List<Certificate> certificates = [with(capacity: chain.Count), leaf];
 		for (int i = certificates.Count; i < chain.Count; ++i)
 		{
 			try
@@ -717,37 +686,35 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// Any other scheme, SHA-1 included, is illegal_parameter (RFC 9155, Sections 4 and 5); a signature that does not verify is decrypt_error (RFC 9846, Section 4.5.2).
 	/// </para>
 	/// </remarks>
+	/// <returns>The scheme of the signature.</returns>
 	//= 5246-7.4.3-4 5246-7.4.8-2 5246-7.4.8-3 8422-2.1-2 8422-5.10-4 8701-3.1-17 8701-3.1-18 8701-4.1-5 8701-4.1-7 9155-1-1 9155-4-2
 	//= 9155-5-2 9846-4.3.3-1 9846-4.3.3-6 9846-4.3.3-14 9846-4.3.3-20 9846-4.5.2-7 9846-4.5.2-8 9846-4.5.2-9 9847-D7 9963-3-2 9963-3-4
 	//= 9963-4-3
-	public static void VerifySignature(CertificateKey key, SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
+	public static TlsSignatureScheme VerifySignature(CertificateKey key, SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
 	{
 		if (!offered.Contains(signature.Scheme))
 		{
 			throw AlertException.IllegalParameter("The signature scheme was not offered.");
 		}
 
-		SignatureScheme scheme = (SignatureScheme)signature.Scheme;
-		// The original rsa_pkcs1_* code points are restricted to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).
-		if (protocol is Versions.V13 && scheme.IsRsaPkcs1)
-		{
-			throw AlertException.IllegalParameter("The rsa_pkcs1_* code points sign no 1.3 handshake message (RFC 9846, Section 4.3.3).");
-		}
-
+		// A ClientHello that offers both versions lists schemes that sign the handshakes of only one: rsa_pkcs1_* and the ML-DSA ones.
+		TlsSignatureScheme scheme = (TlsSignatureScheme)signature.Scheme;
 		if (!SignatureSchemes.Fits(scheme, key, protocol))
 		{
-			throw AlertException.IllegalParameter("The signature scheme does not match the certificate key.");
+			throw AlertException.IllegalParameter("The signature scheme does not fit the certificate key in the negotiated version.");
 		}
 
 		if (!key.Verify(scheme, content, signature.Signature))
 		{
 			throw AlertException.DecryptError("Signature verification failed.");
 		}
+
+		return scheme;
 	}
 
 	/// <summary>
-	/// Signs with the local key.
-	/// If the key throws CryptographicException or NotSupportedException for an rsa_pss_rsae_* <paramref name="scheme" />, signs again with <paramref name="fallback" /> when there is one.
+	/// Signs with a local credential, which becomes <see cref="SentCredential" /> together with the scheme that made the signature.
+	/// If the key throws CryptographicException or NotSupportedException for an rsa_pss_rsae_* scheme, signs again with <paramref name="fallback" /> when there is one.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -763,33 +730,40 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// </remarks>
 	/// <exception cref="CryptographicException">The key failed to sign; a non-cryptographic cause is the inner exception.</exception>
 	//= 5246-7.4.3-2 9846-4.3.3-18 9846-6.2-2 9963-3-5 9963-3-6
-	public static SignedData Sign(CertificateKey key, SignatureScheme scheme, SignatureScheme? fallback, ReadOnlySpan<byte> content)
+	public SignedData Sign(SigningCredential signing, TlsSignatureScheme? fallback, ReadOnlySpan<byte> content)
 	{
+		(LocalCredential credential, TlsSignatureScheme scheme) = signing;
+		byte[] signature;
 		try
 		{
 			try
 			{
-				return new SignedData((ushort)scheme, key.Sign(scheme, content));
+				signature = credential.Key.Sign(scheme, content);
 			}
 			catch (Exception exception) when (exception is CryptographicException or NotSupportedException && scheme.IsRsaPssRsae && fallback is { } pkcs1)
 			{
-				return new SignedData((ushort)pkcs1, key.Sign(pkcs1, content));
+				scheme = pkcs1;
+				signature = credential.Key.Sign(scheme, content);
 			}
 		}
 		catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
 		{
 			throw new CryptographicException("The local key failed to sign.", exception);
 		}
+
+		SentCredential = new SigningCredential(credential, scheme);
+		return new SignedData((ushort)scheme, signature);
+	}
+
+	/// <summary>Records an answer to a CertificateRequest without a credential, which replaces the one sent before.</summary>
+	public void SendNoCredential()
+	{
+		SentCredential = null;
 	}
 
 	/// <summary>Disposes only the peer's key; <see cref="ClearSecrets" /> erases the secrets.</summary>
 	public void Dispose()
 	{
-		PeerKey?.Dispose();
+		HoldPeerCredential(null);
 	}
-
-	public readonly union PeerIdentity(IReadOnlyList<Certificate>, SubjectPublicKeyInfo);
-
-	/// <summary>The identity in a peer's Certificate and the key used to verify its handshake signature.</summary>
-	public readonly record struct PeerCredential(PeerIdentity Identity, CertificateKey Key);
 }

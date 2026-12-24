@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Security.Cryptography;
 using System.Text;
 using Tls.Crypto;
@@ -10,7 +11,7 @@ internal sealed record SessionTicketState
 {
 	/// <summary>Changes with the serialized layout.
 	/// State of another format does not open, so its client gets a full handshake.</summary>
-	private const byte Format = 6;
+	private const byte Format = 7;
 
 	private const int ServerNameHashLength = 32;
 
@@ -43,13 +44,11 @@ internal sealed record SessionTicketState
 	//= 9849-6.1.2-1
 	public byte[]? ServerNameHash { get; init; }
 
-	/// <summary>The client's DER certificate or raw public key, or empty.</summary>
-	public byte[] PeerCertificate { get; init; } = [];
+	/// <summary>What the client authenticated with, of a chain the leaf alone; null for no credential.</summary>
+	public PeerAuthentication? Peer { get; init; }
 
 	/// <summary>The negotiated max_fragment_length, which a 1.2 resumption keeps (RFC 6066, Section 4).</summary>
 	public int? MaxFragmentLength { get; init; }
-
-	public TlsCertificateType PeerCertificateType { get; init; }
 
 	/// <summary>The external PSK identity of a 1.2 session, reported again by its resumptions; empty for none.</summary>
 	public byte[] PskIdentity { get; init; } = [];
@@ -57,9 +56,7 @@ internal sealed record SessionTicketState
 	/// <summary>The <see cref="ContextSettings.ResumptionIdentity" /> of the configuration that authenticated the session.</summary>
 	public required byte[] ResumptionIdentity { get; init; }
 
-	public byte[][] PeerCredential => PeerCertificate.Length is 0 ? [] : [PeerCertificate];
-
-	public int EncodedLength => 1 + 2 + 2 + 8 + 8 + 8 + 1 + Secret.Length + 1 + ServerNameHashLength + 3 + PeerCertificate.Length + 2 + 1 + 2 + PskIdentity.Length + ResumptionIdentityLength;
+	public int EncodedLength => 1 + 2 + 2 + 8 + 8 + 8 + 1 + Secret.Length + 1 + ServerNameHashLength + 3 + (Peer?.Encoded.Length ?? 0) + 1 + 2 + 2 + 2 + PskIdentity.Length + ResumptionIdentityLength;
 
 	/// <remarks>Lower case, since server names compare case-insensitively (RFC 6066, Section 3).</remarks>
 	public static byte[]? HashServerName(string? name)
@@ -99,9 +96,10 @@ internal sealed record SessionTicketState
 		writer.WriteVector8(Secret);
 		writer.WriteUInt8(ServerNameHash is null ? (byte)0 : (byte)1);
 		writer.WriteBytes(ServerNameHash ?? new byte[ServerNameHashLength]);
-		writer.WriteVector24(PeerCertificate);
+		writer.WriteVector24((Peer?.Encoded ?? default).Span);
+		writer.WriteUInt8((byte)(Peer?.Type ?? default));
+		writer.WriteUInt16((ushort)(Peer?.Scheme ?? default));
 		writer.WriteUInt16((ushort)(MaxFragmentLength ?? 0));
-		writer.WriteUInt8((byte)PeerCertificateType);
 		writer.WriteVector16(PskIdentity);
 		writer.WriteBytes(ResumptionIdentity);
 		return writer.TakeBuffer();
@@ -127,13 +125,14 @@ internal sealed record SessionTicketState
 			ReadOnlySpan<byte> secret = reader.ReadVector8();
 			byte hasServerName = reader.ReadUInt8();
 			byte[] serverNameHash = reader.ReadBytes(ServerNameHashLength).ToArray();
-			byte[] peerCertificate = reader.ReadVector24().ToArray();
+			ReadOnlySpan<byte> peerCredential = reader.ReadVector24();
+			TlsCertificateType peerCredentialType = (TlsCertificateType)reader.ReadUInt8();
+			TlsSignatureScheme peerScheme = (TlsSignatureScheme)reader.ReadUInt16();
 			int maxFragmentLength = reader.ReadUInt16();
-			TlsCertificateType peerCertificateType = (TlsCertificateType)reader.ReadUInt8();
 			byte[] pskIdentity = reader.ReadVector16().ToArray();
 			byte[] resumptionIdentity = reader.ReadBytes(ResumptionIdentityLength).ToArray();
 			reader.EnsureEmpty();
-			if (suite is null || suite.Protocol != protocol || !Enum.IsDefined(peerCertificateType) || hasServerName > 1)
+			if (suite is null || suite.Protocol != protocol || hasServerName > 1 || !TryReadPeer(peerCredential, peerCredentialType, peerScheme, protocol, out PeerAuthentication? peer))
 			{
 				return null;
 			}
@@ -147,9 +146,8 @@ internal sealed record SessionTicketState
 				ResumableUntil = resumableUntil,
 				Secret = secret.ToArray(),
 				ServerNameHash = hasServerName is 1 ? serverNameHash : null,
-				PeerCertificate = peerCertificate,
+				Peer = peer,
 				MaxFragmentLength = maxFragmentLength is 0 ? null : maxFragmentLength,
-				PeerCertificateType = peerCertificateType,
 				PskIdentity = pskIdentity,
 				ResumptionIdentity = resumptionIdentity
 			};
@@ -157,6 +155,42 @@ internal sealed record SessionTicketState
 		catch (AlertException)
 		{
 			return null;
+		}
+	}
+
+	/// <summary>Reads what the client authenticated with: a credential and the scheme that proved it, or neither.</summary>
+	/// <remarks>The signature verified before the state was sealed, so it is not verified again, nor is the scheme matched to the key.</remarks>
+	/// <returns>False if one comes without the other, the scheme signs no handshake of <paramref name="protocol" />, or the credential does not decode.</returns>
+	private static bool TryReadPeer(ReadOnlySpan<byte> encoded, TlsCertificateType type, TlsSignatureScheme scheme, Versions protocol, out PeerAuthentication? peer)
+	{
+		peer = null;
+		if (encoded.IsEmpty)
+		{
+			return type is TlsCertificateType.X509 && scheme is 0;
+		}
+
+		if (!SignatureSchemes.SignsHandshakes(scheme, protocol))
+		{
+			return false;
+		}
+
+		try
+		{
+			switch (type)
+			{
+				case TlsCertificateType.X509:
+					peer = new PeerAuthentication(new PeerIdentity([Certificate.Decode(encoded)]), scheme);
+					return true;
+				case TlsCertificateType.RawPublicKey:
+					peer = new PeerAuthentication(SubjectPublicKeyInfo.Decode(encoded), scheme);
+					return true;
+				default:
+					return false;
+			}
+		}
+		catch (ArgumentException)
+		{
+			return false;
 		}
 	}
 }

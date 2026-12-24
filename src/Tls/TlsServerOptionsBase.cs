@@ -46,7 +46,8 @@ public closed class TlsServerOptionsBase : TlsOptionsBase
 
 	/// <summary>The key pairs of the raw public keys (RFC 7250) the server authenticates with, in preference order.</summary>
 	/// <remarks>
-	/// Each is an ECDSA key on P-256, P-384 or P-521, an SM2 key (TLS only), an Ed25519 or Ed448 key, or an RSA key of at least 2048 bits.
+	/// Each is an ECDSA key on P-256, P-384 or P-521, an SM2 key (TLS only), an Ed25519, Ed448 or ML-DSA key, or an RSA key of at least 2048 bits.
+	/// An SM2 or ML-DSA key signs in (D)TLS 1.3 only.
 	/// The server answers the first type in the client's server_certificate_type list that it has a usable credential of; a client that lists neither type fails with unsupported_certificate.
 	/// </remarks>
 	public List<ISignatureKey>? ServerRawPublicKeys { get; set; }

@@ -49,8 +49,8 @@ internal sealed class ContextSettings
 	/// <summary>Client: the signature_algorithms code points of every ClientHello; null for the defaults that fit the offered versions.</summary>
 	public ushort[]? SignatureAlgorithms { get; init; }
 
-	/// <summary>Client: the signature_algorithms_cert code points; empty sends no such extension.</summary>
-	public ushort[] CertificateSignatureAlgorithms { get; init; } = SignatureSchemes.CertificateCodes;
+	/// <summary>Client: the explicit signature_algorithms_cert code points; null for the library's defaults, empty for no such extension.</summary>
+	public ushort[]? CertificateSignatureAlgorithms { get; init; }
 
 	/// <summary>Whether an RFC 8998 suite is enabled, which adds curveSM2 and sm2sig_sm3 to the defaults (RFC 8998, Section 3.3.1.1).</summary>
 	public bool OffersShangMi { get; init; }
@@ -443,7 +443,7 @@ internal sealed class ContextSettings
 				PrefersShangMi = prefersShangMi,
 				TargetHost = options.TargetHost is { } host ? NormalizeHostName(host, nameof(options.TargetHost)) : null,
 				SignatureAlgorithms = ValidateSignatureAlgorithms(options.SignatureAlgorithms, protocols, stream, shangMi),
-				CertificateSignatureAlgorithms = ValidateCertificateSignatureAlgorithms(options.CertificateSignatureAlgorithms, stream, shangMi, prefersShangMi),
+				CertificateSignatureAlgorithms = ValidateCertificateSignatureAlgorithms(options.CertificateSignatureAlgorithms, protocols, stream, shangMi),
 				Identities = identities,
 				RawPublicKeys = rawPublicKeys,
 				ApplicationProtocols = CopyApplicationProtocols(options.ApplicationProtocols, greasesProtocols),
@@ -606,15 +606,13 @@ internal sealed class ContextSettings
 		{
 			(schemes, certificateSchemes) = (SignatureSchemes.ShangMiCodes, null);
 		}
-		else if (!OffersShangMi)
-		{
-			(schemes, certificateSchemes) = (SignatureSchemes.CertificateRequestCodes13(AllowLegacyRsaPkcs1ClientSignatures), SignatureSchemes.CertificateCodes);
-		}
 		else
 		{
-			ushort[] handshakeSchemes = SignatureSchemes.WithShangMi(SignatureSchemes.Codes13, PrefersShangMi);
-			schemes = [.. handshakeSchemes, .. SignatureSchemes.CertificateRequestCodes13(AllowLegacyRsaPkcs1ClientSignatures).AsSpan(SignatureSchemes.Codes13.Length)];
-			certificateSchemes = SignatureSchemes.WithShangMi(SignatureSchemes.CertificateCodes, PrefersShangMi);
+			(schemes, certificateSchemes) = (WithShangMi(SignatureSchemes.Codes13), WithShangMi(SignatureSchemes.Codes));
+			if (AllowLegacyRsaPkcs1ClientSignatures)
+			{
+				schemes = [.. schemes, .. SignatureSchemes.LegacyCodes];
+			}
 		}
 
 		return new CertificateRequestMessage
@@ -626,6 +624,16 @@ internal sealed class ContextSettings
 			CompressionAlgorithms = CertificateCompression.Offer(CertificateDecompressionAlgorithms),
 			Grease = grease
 		};
+	}
+
+	/// <summary>
+	/// <paramref name="codes" />, a default list, with sm2sig_sm3 when an RFC 8998 suite is enabled: first when the configuration prefers those suites, last otherwise.
+	/// A client offering such suites lists it in signature_algorithms and signature_algorithms_cert (RFC 8998, Section 3.3.1.1).
+	/// </summary>
+	//= 8998-3.3.1.1-2 8998-3.3.1.1-3
+	public ushort[] WithShangMi(ushort[] codes)
+	{
+		return !OffersShangMi ? codes : PrefersShangMi ? [.. SignatureSchemes.ShangMiCodes, .. codes] : [.. codes, .. SignatureSchemes.ShangMiCodes];
 	}
 
 	/// <summary>Server: checks that <see cref="ClientCertificateIssuers" /> fits every 1.3 CertificateRequest this configuration can send.</summary>
@@ -1161,14 +1169,14 @@ internal sealed class ContextSettings
 			throw new ArgumentException("List at least one signature scheme: a client that authenticates servers with certificates sends signature_algorithms (RFC 9846, Section 4.3.3; RFC 9155, Section 2).", name);
 		}
 
-		ushort[] codes = ValidateSignatureSchemes(schemes, name, stream);
+		ushort[] codes = ValidateSignatureSchemes(schemes, name, protocols, stream);
 		//= 8998-3.3.1.1-2
 		if (shangMi && Array.IndexOf(codes, (ushort)TlsSignatureScheme.Sm2SigSm3) < 0)
 		{
 			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 lists sm2sig_sm3 in signature_algorithms (RFC 8998, Section 3.3.1.1), so SignatureAlgorithms must list Sm2SigSm3 with them.", name);
 		}
 
-		if (protocols.HasFlag(Versions.V13) && Array.TrueForAll(codes, static code => ((SignatureScheme)code).IsRsaPkcs1))
+		if (protocols.HasFlag(Versions.V13) && !Array.Exists(codes, static code => SignatureSchemes.SignsHandshakes((TlsSignatureScheme)code, Versions.V13)))
 		{
 			throw new ArgumentException("A (D)TLS 1.3 server signs CertificateVerify with no RSASSA-PKCS1-v1_5 scheme (RFC 9846, Section 4.3.3), so list another one, or disable (D)TLS 1.3.", name);
 		}
@@ -1181,20 +1189,17 @@ internal sealed class ContextSettings
 		return codes;
 	}
 
-	/// <summary>
-	/// The client's signature_algorithms_cert code points; empty sends no extension.
-	/// The default is <see cref="SignatureSchemes.CertificateCodes" />, with sm2sig_sm3 for a client offering RFC 8998 suites, which lists it there "if present" (Section 3.3.1.1).
-	/// </summary>
+	/// <summary>The client's explicit signature_algorithms_cert code points; null for the library's defaults, empty for no extension.</summary>
 	//= 8998-3.3.1.1-3 9846-4.3.3-5
-	private static ushort[] ValidateCertificateSignatureAlgorithms(List<TlsSignatureScheme>? schemes, bool stream, bool shangMi, bool prefersShangMi)
+	private static ushort[]? ValidateCertificateSignatureAlgorithms(List<TlsSignatureScheme>? schemes, Versions protocols, bool stream, bool shangMi)
 	{
 		const string name = nameof(TlsClientOptionsBase.CertificateSignatureAlgorithms);
 		if (schemes is null)
 		{
-			return shangMi ? SignatureSchemes.WithShangMi(SignatureSchemes.CertificateCodes, prefersShangMi) : SignatureSchemes.CertificateCodes;
+			return null;
 		}
 
-		ushort[] codes = ValidateSignatureSchemes(schemes, name, stream);
+		ushort[] codes = ValidateSignatureSchemes(schemes, name, protocols, stream);
 		if (shangMi && codes.Length is not 0 && Array.IndexOf(codes, (ushort)TlsSignatureScheme.Sm2SigSm3) < 0)
 		{
 			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 lists sm2sig_sm3 in signature_algorithms_cert when it sends one (RFC 8998, Section 3.3.1.1), so CertificateSignatureAlgorithms must list Sm2SigSm3 with them, or be empty.", name);
@@ -1203,16 +1208,23 @@ internal sealed class ContextSettings
 		return codes;
 	}
 
-	/// <summary>Code points of a duplicate-free scheme list; sm2sig_sm3 is TLS 1.3 only (RFC 8998).</summary>
-	private static ushort[] ValidateSignatureSchemes(List<TlsSignatureScheme> schemes, string name, bool stream)
+	/// <summary>The code points of a duplicate-free scheme list; a client of 1.2 alone leaves out those that sign 1.3 handshakes alone.</summary>
+	/// <exception cref="ArgumentException">The list leaves nothing to send, unless it was empty.</exception>
+	private static ushort[] ValidateSignatureSchemes(List<TlsSignatureScheme> schemes, string name, Versions protocols, bool stream)
 	{
-		ushort[] codes = new ushort[schemes.Count];
+		List<ushort> codes = [with(capacity: schemes.Count)];
 		for (int i = 0; i < schemes.Count; ++i)
 		{
 			TlsSignatureScheme scheme = schemes[i];
 			if (!Enum.IsDefined(scheme))
 			{
 				throw new ArgumentOutOfRangeException(name, scheme, "Unsupported signature scheme.");
+			}
+
+			//= 9963-3-1
+			if (scheme.IsLegacy)
+			{
+				throw new ArgumentException($"{scheme} signs a (D)TLS 1.3 client CertificateVerify alone, and goes in no ClientHello (RFC 9963, Section 3).", name);
 			}
 
 			//= 8998-3.2.1-C1
@@ -1226,10 +1238,15 @@ internal sealed class ContextSettings
 				throw new ArgumentException($"{scheme} is listed twice.", name);
 			}
 
-			codes[i] = (ushort)scheme;
+			if (protocols.HasFlag(Versions.V13) || SignatureSchemes.SignsHandshakes(scheme, Versions.V12))
+			{
+				codes.Add((ushort)scheme);
+			}
 		}
 
-		return codes;
+		return codes.Count is 0 && schemes.Count is not 0
+			? throw new ArgumentException("Every listed scheme signs (D)TLS 1.3 handshakes alone, and this configuration offers (D)TLS 1.2 alone, so list another one, or enable (D)TLS 1.3.", name)
+			: [.. codes];
 	}
 
 	private static LocalIdentity[] LoadIdentities(List<TlsCertificateContext>? contexts, string name, bool stream)
@@ -1253,7 +1270,7 @@ internal sealed class ContextSettings
 	//= 8998-3.2.1-C1
 	private static void RefuseSm2InDtls(CertificateKey key, string name, int index, bool stream)
 	{
-		if (!stream && key.Type is CertificateKeyType.Sm2)
+		if (!stream && key.KeyAlgorithm is PublicKeyAlgorithm.SM2)
 		{
 			throw new ArgumentException($"{name} holds an SM2 key at index {index}, which signs with sm2sig_sm3 alone, and RFC 8998 defines that for TLS 1.3, not for DTLS.", name);
 		}

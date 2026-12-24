@@ -1,5 +1,7 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Rsa;
 using CryptoBase.Signatures.EdDsa;
+using CryptoBase.Signatures.MLDsa;
 using CryptoBase.SM2;
 using CryptoBase.X509;
 using System.Security.Cryptography;
@@ -20,9 +22,9 @@ public class CertificateSelectionTests : RsaTestBase
 	// A client list without rsa_pss_pss_* and SHA-1: ECDSA, rsa_pss_rsae_* and rsa_pkcs1_* with SHA-256, SHA-384 and SHA-512.
 	private static readonly ushort[] SchemesWithoutRsaPssPss = [0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601];
 
-	private static readonly ushort[] EcdsaP256Only = [(ushort)SignatureScheme.EcdsaSecp256r1Sha256];
+	private static readonly ushort[] EcdsaP256Only = [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256];
 
-	private static readonly ushort[] RsaOnly = [(ushort)SignatureScheme.RsaPssRsaeSha256, (ushort)SignatureScheme.RsaPssRsaeSha384, (ushort)SignatureScheme.RsaPssRsaeSha512, (ushort)SignatureScheme.RsaPkcs1Sha256];
+	private static readonly ushort[] RsaOnly = [(ushort)TlsSignatureScheme.RsaPssRsaeSha256, (ushort)TlsSignatureScheme.RsaPssRsaeSha384, (ushort)TlsSignatureScheme.RsaPssRsaeSha512, (ushort)TlsSignatureScheme.RsaPkcs1Sha256];
 
 	[Test]
 	[Covers("5246-7.4.2-2")]
@@ -207,7 +209,7 @@ public class CertificateSelectionTests : RsaTestBase
 			if (listed is not "default")
 			{
 				// Ed25519 alone signs neither chain.
-				EditClientHello(peers.Client, certificateSchemes: listed is "ECDSA" ? EcdsaP256Only : [(ushort)SignatureScheme.Ed25519]);
+				EditClientHello(peers.Client, certificateSchemes: listed is "ECDSA" ? EcdsaP256Only : [(ushort)TlsSignatureScheme.Ed25519]);
 			}
 
 			TlsAlertDescription? refusal = ConformanceHandshake.Refusal(peers.Handshake);
@@ -435,11 +437,14 @@ public class CertificateSelectionTests : RsaTestBase
 	}
 
 	[Test]
+	[Covers("5246-7.4.6-10")]
 	[Covers("9846-4.3.3-1")]
 	[Covers("9846-4.5.1.2-9")]
+	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
 	[Arguments(TestProtocol.Dtls13)]
-	public async Task ClientOf13_PrefersAChainWhoseEcdsaIssuersAreOnTheCurvesOfTheSchemesTheRequestLists(TestProtocol protocol)
+	public async Task Client_PrefersAChainWhoseEcdsaIssuersAreOnTheCurvesOfTheSchemesTheRequestLists(TestProtocol protocol)
 	{
 		using CurveChains chains = new(rootsSent: true);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
@@ -453,7 +458,8 @@ public class CertificateSelectionTests : RsaTestBase
 		peers.Handshake();
 
 		// RFC 9846, Section 4.3.3: of the two chains signed with SHA-256, only the one whose CA signs on P-256 is signed with the ecdsa_secp256r1_sha256 that the request lists, and goes first (Section 4.5.1.2).
-		await Assert.That(peers.Client.LocalCertificate?.Thumbprint).IsEqualTo(chains.Leaf256.Thumbprint);
+		// In 1.2 ECDSA with SHA-256 fits a CA on any curve (RFC 8422, Section 2.4), so the first chain qualifies.
+		await Assert.That(peers.Client.LocalCertificate?.Thumbprint).IsEqualTo(protocol.Versions is DtlsProtocols.Dtls12 ? chains.Leaf384.Thumbprint : chains.Leaf256.Thumbprint);
 	}
 
 	[Test]
@@ -478,6 +484,61 @@ public class CertificateSelectionTests : RsaTestBase
 		// In 1.2 ECDSA with SHA-256 fits an issuer on any curve (RFC 8422, Section 2.4).
 		bool otherCurve = tls13 && nextKey is "P-384";
 		await Assert.That(schemes).IsSequenceEqualTo(otherCurve ? [] : EcdsaP256Only);
+	}
+
+	[Test]
+	[Covers("9846-4.3.3-1")]
+	[Covers("9846-4.5.1.2-9")]
+	[RunsTls]
+	[RunsDtls]
+	[Arguments("none", new ushort[] { 0x0804, 0x0809 })]
+	[Arguments("RSA", new ushort[] { 0x0804 })]
+	[Arguments("RSASSA-PSS", new ushort[] { 0x0809 })]
+	[Arguments("P-256", new ushort[] { 0x0804, 0x0809 })]
+	public async Task RsaPssChainSignature_MatchesTheSchemeOfTheNextKeysAlgorithm(string nextKey, ushort[] expected)
+	{
+		// A CA signs the leaf with RSASSA-PSS and SHA-256, which an rsaEncryption key makes as rsa_pss_rsae_sha256 and an id-RSASSA-PSS key as rsa_pss_pss_sha256 (RFC 9846, Section 4.3.3).
+		// At the end of the chain, or before a key that is not an RSA key, the issuer is unknown, and either scheme may name the signature.
+		using RSA caKey = RSA.Create(2048);
+		using ECDsa leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		using X509Certificate2 leaf = TestCertificateFactory.Create("CN=localhost", new PublicKey(leafKey), new X500DistinguishedName("CN=Test CA"), X509SignatureGenerator.CreateForRSA(caKey, RSASignaturePadding.Pss));
+		SubjectPublicKeyInfo? issuerKey = NewPublicKey(nextKey);
+
+		await Assert.That(CertificateSignatures.GetSchemes(TestCredentials.Decode(leaf), issuerKey, Versions.V13)).IsSequenceEqualTo(expected);
+		await Assert.That(CertificateSignatures.GetSchemes(TestCredentials.Decode(leaf), issuerKey, Versions.V12)).IsSequenceEqualTo(expected);
+	}
+
+	[Test]
+	[Covers("9846-4.5.1.2-9")]
+	[Covers("9881-3-4")]
+	[Covers("draft-ietf-tls-mldsa-06-3.1-C1")]
+	[RunsTls]
+	[RunsDtls]
+	[Arguments(SignatureAlgorithm.RsaPkcs1Sha256, (ushort)0x0401, true)]
+	[Arguments(SignatureAlgorithm.RsaPkcs1Sha384, (ushort)0x0501, true)]
+	[Arguments(SignatureAlgorithm.RsaPkcs1Sha512, (ushort)0x0601, true)]
+	[Arguments(SignatureAlgorithm.SM2SM3, (ushort)0x0708, true)]
+	[Arguments(SignatureAlgorithm.MLDsa44, (ushort)0x0904, false)]
+	[Arguments(SignatureAlgorithm.MLDsa65, (ushort)0x0905, false)]
+	[Arguments(SignatureAlgorithm.MLDsa87, (ushort)0x0906, false)]
+	public async Task CaSignature_MatchesTheOneSchemeThatNamesItInCertificates(SignatureAlgorithm algorithm, ushort scheme, bool in12)
+	{
+		using ISignatureKey caKey = algorithm switch
+		{
+			SignatureAlgorithm.SM2SM3 => SM2Key.GenerateKey(),
+			SignatureAlgorithm.MLDsa44 => MLDsa44.GenerateKey(),
+			SignatureAlgorithm.MLDsa65 => MLDsa65.GenerateKey(),
+			SignatureAlgorithm.MLDsa87 => MLDsa87.GenerateKey(),
+			_ => RsaKey.GenerateKey(2048)
+		};
+		Certificate root = TestCertificateFactory.CreateRoot(caKey, algorithm);
+		ushort[] expected12 = in12 ? [scheme] : [];
+
+		// A client of both versions lists its schemes for certificates once.
+		// The rsa_pkcs1_*_legacy code points are for a 1.3 client's CertificateVerify alone (RFC 9963, Section 3), so rsa_pkcs1_* name RSASSA-PKCS1-v1_5 in certificates.
+		// In 1.2 sm2sig_sm3 still names the signature of a certificate, while the ML-DSA schemes name nothing outside 1.3 (draft-ietf-tls-mldsa-06).
+		await Assert.That(CertificateSignatures.GetSchemes(root, root.PublicKeyInfo, Versions.V13)).IsSequenceEqualTo([scheme]);
+		await Assert.That(CertificateSignatures.GetSchemes(root, root.PublicKeyInfo, Versions.V12)).IsSequenceEqualTo(expected12);
 	}
 
 	[Test]
@@ -590,8 +651,7 @@ public class CertificateSelectionTests : RsaTestBase
 			case "Ed25519" or "SM2":
 			{
 				using ISignatureKey key = type is "SM2" ? SM2Key.GenerateKey() : Ed25519.GenerateKey();
-				byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
-				return SubjectPublicKeyInfo.Decode(encoded.AsSpan(0, key.ExportSubjectPublicKeyInfo(encoded)));
+				return TestCredentials.PublicKey(key);
 			}
 			default:
 				return null;

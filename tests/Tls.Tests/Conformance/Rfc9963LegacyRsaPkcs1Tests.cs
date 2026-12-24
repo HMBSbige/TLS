@@ -108,7 +108,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 			}
 
 			CertificateRequestMessage request = CertificateRequestMessage.Parse13(body);
-			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [0x0403, .. LegacyCodes], CertificateSignatureSchemes = [.. SignatureSchemes.CertificateCodes], CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
+			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [0x0403, .. LegacyCodes], CertificateSignatureSchemes = [.. SignatureSchemes.Codes], CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
 		};
 		List<int> sentChains = [];
 		List<byte[]> verifies = [];
@@ -176,7 +176,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 
 			requests.Add(body);
 			CertificateRequestMessage request = CertificateRequestMessage.Parse13(body);
-			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [.. request.SignatureSchemes, .. LegacyCodes], CertificateSignatureSchemes = [.. SignatureSchemes.CertificateCodes], CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
+			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [.. request.SignatureSchemes, .. LegacyCodes], CertificateSignatureSchemes = [.. SignatureSchemes.Codes], CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
 		};
 		List<byte[]> verifies = Record(peers.Client, HandshakeType.CertificateVerify);
 

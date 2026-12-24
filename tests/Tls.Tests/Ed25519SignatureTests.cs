@@ -1,9 +1,9 @@
 using CryptoBase.Signatures.EdDsa;
-using Tls.Crypto;
+using CryptoBase.X509;
 
 namespace Tls.Tests;
 
-public class Ed25519SignatureTests() : EdDsaSignatureTests<Ed25519>(Ed25519.GenerateKey, TestCertificateFactory.CreateEd25519SelfSigned, (ushort)SignatureScheme.Ed25519, "302A300506032B6570032100")
+public class Ed25519SignatureTests() : EdDsaSignatureTests<Ed25519>(Ed25519.GenerateKey, TestCertificateFactory.CreateEd25519SelfSigned, (ushort)TlsSignatureScheme.Ed25519, "302A300506032B6570032100")
 {
 	[Test]
 	[Covers("8422-2.1-1")]
@@ -75,7 +75,7 @@ public class Ed25519SignatureTests() : EdDsaSignatureTests<Ed25519>(Ed25519.Gene
 	[Arguments(DtlsProtocols.Dtls13)]
 	public Task Ed25519Key_TakesItsOwnSchemeAlone(DtlsProtocols protocol)
 	{
-		return AssertOwnSchemeOnlyAsync(protocol, CertificateKeyType.Ed25519, SignatureScheme.Ed448, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+		return AssertOwnSchemeOnlyAsync(protocol, PublicKeyAlgorithm.Ed25519, TlsSignatureScheme.Ed448, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
 	}
 
 	[Test]

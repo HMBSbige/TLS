@@ -1,7 +1,6 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Rsa;
-using CryptoBase.Signatures.Ecdsa;
-using CryptoBase.Signatures.EdDsa;
+using CryptoBase.Signatures;
 using CryptoBase.SM2;
 using CryptoBase.X509;
 using System.Security.Cryptography;
@@ -32,10 +31,10 @@ internal sealed class CertificateKey : IDisposable
 	/// <summary>The algorithms that a local id-RSASSA-PSS key's parameters allow; null for other keys.</summary>
 	private readonly SignatureAlgorithm[]? _pssAlgorithms;
 
-	private CertificateKey(ISignatureKey key, CertificateKeyType type, int? rsaKeySize, bool ownsKey, SignatureAlgorithm[]? pssAlgorithms = null)
+	private CertificateKey(ISignatureKey key, PublicKeyAlgorithm algorithm, int? rsaKeySize, bool ownsKey, SignatureAlgorithm[]? pssAlgorithms = null)
 	{
 		Key = key;
-		Type = type;
+		KeyAlgorithm = algorithm;
 		RsaKeySize = rsaKeySize;
 		_ownsKey = ownsKey;
 		_pssAlgorithms = pssAlgorithms;
@@ -43,30 +42,29 @@ internal sealed class CertificateKey : IDisposable
 
 	public ISignatureKey Key { get; }
 
-	public CertificateKeyType Type { get; }
-
-	public bool IsRsa => Type is CertificateKeyType.Rsa or CertificateKeyType.RsaPss;
+	/// <summary>The algorithm that decides the key's signature schemes (RFC 9846, Section 4.3.3).</summary>
+	public PublicKeyAlgorithm KeyAlgorithm { get; }
 
 	/// <summary>The RSA modulus length in bits; null for other keys.</summary>
 	public int? RsaKeySize { get; }
 
 	/// <summary>The supported_groups value of an ECDSA key's curve, or null for other keys.</summary>
 	/// <remarks>A TLS 1.2 server's ECDSA certificate must use a listed curve when the client sends supported_groups (RFC 8422, Section 5.3).</remarks>
-	public TlsKeyExchangeGroup? Curve => Type switch
+	public TlsKeyExchangeGroup? Curve => KeyAlgorithm switch
 	{
-		CertificateKeyType.EcdsaP256 => TlsKeyExchangeGroup.Secp256r1,
-		CertificateKeyType.EcdsaP384 => TlsKeyExchangeGroup.Secp384r1,
-		CertificateKeyType.EcdsaP521 => TlsKeyExchangeGroup.Secp521r1,
+		PublicKeyAlgorithm.EcP256 => TlsKeyExchangeGroup.Secp256r1,
+		PublicKeyAlgorithm.EcP384 => TlsKeyExchangeGroup.Secp384r1,
+		PublicKeyAlgorithm.EcP521 => TlsKeyExchangeGroup.Secp521r1,
 		_ => null
 	};
 
 	/// <summary>Imports the public key of a peer's leaf certificate.</summary>
-	/// <returns>The key, or null if its algorithm or curve is unsupported or its key usage lacks digitalSignature.</returns>
+	/// <returns>The key, or null if its algorithm, curve or key usage is unsupported.</returns>
 	/// <exception cref="CryptographicException">The key is invalid, or its id-RSASSA-PSS parameters are not those TLS allows.</exception>
 	//= 7925-4.4.4-1 8422-2.2-1 9846-4.5.1.2-3 9846-4.5.1.3-7 10015-2-6
 	public static CertificateKey? FromPeerCertificate(Certificate certificate)
 	{
-		return AllowsSigning(certificate.KeyUsage) ? FromSubjectPublicKeyInfo(certificate.PublicKeyInfo) : null;
+		return KeyUsageError(certificate) is null ? FromSubjectPublicKeyInfo(certificate.PublicKeyInfo) : null;
 	}
 
 	/// <summary>Imports a peer's certificate key or raw public key (RFC 7250), without a key usage check.</summary>
@@ -75,30 +73,20 @@ internal sealed class CertificateKey : IDisposable
 	//= 7925-4.4.4-1 8422-5.3-1 9846-4.5.1.3-7
 	public static CertificateKey? FromSubjectPublicKeyInfo(SubjectPublicKeyInfo publicKey)
 	{
-		if (GetKeyType(publicKey) is not { } type)
+		if (GetHandshakeKeyAlgorithm(publicKey) is not { } algorithm)
 		{
 			return null;
 		}
 
-		ReadOnlySpan<byte> subjectPublicKeyInfo = publicKey.Encoded.Span;
 		try
 		{
-			ISignatureKey key = type switch
-			{
-				CertificateKeyType.EcdsaP256 => EcdsaP256.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
-				CertificateKeyType.EcdsaP384 => EcdsaP384.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
-				CertificateKeyType.EcdsaP521 => EcdsaP521.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
-				//= 8998-3.2.1-2 8998-3.3.3-1
-				CertificateKeyType.Sm2 => SM2Key.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
-				CertificateKeyType.Ed25519 => Ed25519.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
-				CertificateKeyType.Ed448 => Ed448.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo),
-				_ => RsaPeerKeys.ImportSubjectPublicKeyInfo(publicKey)
-			};
-			return new CertificateKey(key, type, (key as RsaKey)?.ModulusBits, ownsKey: true);
+			//= 8998-3.2.1-2 8998-3.3.3-1 9881-4-C1
+			ISignatureKey key = algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaPss ? RsaPeerKeys.ImportSubjectPublicKeyInfo(publicKey) : SignatureKey.ImportSubjectPublicKeyInfo(publicKey.Encoded.Span);
+			return new CertificateKey(key, algorithm, (key as RsaKey)?.ModulusBits, ownsKey: true);
 		}
 		catch (ArgumentException exception)
 		{
-			// EC keys refuse points off the curve, EdDSA keys non-canonical points (RFC 8032, Sections 5.1.3 and 5.2.3), and RsaPeerKeys id-RSASSA-PSS parameters that TLS forbids (RFC 9846, Section 4.3.3).
+			// EC keys refuse points off the curve, EdDSA keys non-canonical points (RFC 8032, Sections 5.1.3 and 5.2.3), ML-DSA keys another parameter set's length, and RsaPeerKeys id-RSASSA-PSS parameters that TLS forbids (RFC 9846, Section 4.3.3).
 			throw new CryptographicException("The certificate key is invalid.", exception);
 		}
 		catch (NotSupportedException exception)
@@ -111,10 +99,10 @@ internal sealed class CertificateKey : IDisposable
 	/// <summary>Checks that the key belongs to the leaf before using its SubjectPublicKeyInfo for the signing probe.</summary>
 	public static CertificateKey FromLocalCertificate(Certificate leaf, ISignatureKey privateKey)
 	{
-		CertificateKeyType type = GetLocalKeyType(leaf.PublicKeyInfo, "The certificate");
-		if (!AllowsSigning(leaf.KeyUsage))
+		PublicKeyAlgorithm algorithm = GetLocalKeyAlgorithm(leaf.PublicKeyInfo, "The certificate");
+		if (KeyUsageError(leaf) is { } error)
 		{
-			throw new NotSupportedException("The certificate's key usage extension leaves out digitalSignature; RFC 9846, Section 4.5.1.2 and RFC 5246, Sections 7.4.2 and 7.4.6 require it for the handshake signatures.");
+			throw new NotSupportedException(error);
 		}
 
 		if (!privateKey.HasPrivateKey)
@@ -125,12 +113,12 @@ internal sealed class CertificateKey : IDisposable
 		if (!HasSubjectPublicKeyInfo(privateKey, leaf.PublicKeyInfo.Encoded.Span))
 		{
 			// .NET RSA keys export rsaEncryption, so they never match an id-RSASSA-PSS certificate.
-			throw new ArgumentException(type is CertificateKeyType.RsaPss
+			throw new ArgumentException(algorithm is PublicKeyAlgorithm.RsaPss
 				? "The private key does not belong to the certificate: their SubjectPublicKeyInfo differ. The key of an id-RSASSA-PSS certificate must export the certificate's AlgorithmIdentifier, as CryptoBase's RsaKey does once imported from the PKCS #8 of such a key; one that exports rsaEncryption does not belong to it."
 				: "The private key does not belong to the certificate: their SubjectPublicKeyInfo differ.", nameof(privateKey));
 		}
 
-		return FromLocalKey(privateKey, leaf.PublicKeyInfo, type, nameof(privateKey), "The certificate's");
+		return FromLocalKey(privateKey, leaf.PublicKeyInfo, algorithm, nameof(privateKey), "The certificate's");
 	}
 
 	/// <summary>Loads a raw key, retaining the exact SubjectPublicKeyInfo checked before the signing probe for transmission.</summary>
@@ -157,14 +145,14 @@ internal sealed class CertificateKey : IDisposable
 			throw new ArgumentException($"{owner} key exports a SubjectPublicKeyInfo that is not DER.", paramName, exception);
 		}
 
-		CertificateKey loaded = FromLocalKey(key, publicKey, GetLocalKeyType(publicKey, owner), paramName, owner);
+		CertificateKey loaded = FromLocalKey(key, publicKey, GetLocalKeyAlgorithm(publicKey, owner), paramName, owner);
 		Array.Resize(ref encoded, length);
 		return (loaded, publicKey, encoded);
 	}
 
-	private static CertificateKeyType GetLocalKeyType(SubjectPublicKeyInfo key, string owner)
+	private static PublicKeyAlgorithm GetLocalKeyAlgorithm(SubjectPublicKeyInfo key, string owner)
 	{
-		return GetKeyType(key) ?? throw new NotSupportedException($"{owner} key must be ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, or RSA.");
+		return GetHandshakeKeyAlgorithm(key) ?? throw new NotSupportedException($"{owner} key must be ECDSA on P-256, P-384 or P-521, SM2, Ed25519, Ed448, ML-DSA, or RSA.");
 	}
 
 	/// <summary>Wraps a caller-owned private key for certificate or raw public key authentication (RFC 7250), using the SubjectPublicKeyInfo already exported from it or matched byte for byte.</summary>
@@ -190,17 +178,17 @@ internal sealed class CertificateKey : IDisposable
 	/// </exception>
 	/// <exception cref="ObjectDisposedException"><paramref name="key" /> has been disposed.</exception>
 	//= 5246-7.4.2-15 5246-D.3-C1 8422-5.10-3 9325-4.2-4 9325-4.5-3 9846-4.5.1.2-4 9846-C.3-1
-	private static CertificateKey FromLocalKey(ISignatureKey key, SubjectPublicKeyInfo subjectPublicKeyInfo, CertificateKeyType type, string paramName, string owner)
+	private static CertificateKey FromLocalKey(ISignatureKey key, SubjectPublicKeyInfo subjectPublicKeyInfo, PublicKeyAlgorithm algorithm, string paramName, string owner)
 	{
 		//= 8998-3.2.1-3
-		if (type is CertificateKeyType.Sm2 && key is not SM2Key)
+		if (algorithm is PublicKeyAlgorithm.SM2 && key is not SM2Key)
 		{
 			throw new NotSupportedException($"{owner} SM2 key must be CryptoBase's SM2Key: sm2sig_sm3 signs with the identifier of RFC 8998, Section 3.2.1, which ISignatureKey.Sign has no parameter for.");
 		}
 
-		SignatureAlgorithm[]? pssAlgorithms = type is CertificateKeyType.RsaPss ? GetPssAlgorithms(subjectPublicKeyInfo, owner) : null;
+		SignatureAlgorithm[]? pssAlgorithms = algorithm is PublicKeyAlgorithm.RsaPss ? GetPssAlgorithms(subjectPublicKeyInfo, owner) : null;
 		int? rsaKeySize = subjectPublicKeyInfo.GetRsaKeySize();
-		if (type is CertificateKeyType.Rsa && rsaKeySize is null)
+		if (algorithm is PublicKeyAlgorithm.Rsa && rsaKeySize is null)
 		{
 			throw new NotSupportedException($"{owner} key is rsaEncryption without the NULL parameters that RFC 3279, Section 2.3.1 requires.");
 		}
@@ -210,7 +198,7 @@ internal sealed class CertificateKey : IDisposable
 			throw new NotSupportedException($"{owner} RSA key has {bits} bits; the library requires at least {MinRsaKeySize}, the minimum that RFC 9325, Section 4.5 sets for server certificates.");
 		}
 
-		CertificateKey local = new(key, type, rsaKeySize, ownsKey: false, pssAlgorithms);
+		CertificateKey local = new(key, algorithm, rsaKeySize, ownsKey: false, pssAlgorithms);
 		ProvePrivateKey(local, paramName, owner);
 		return local;
 	}
@@ -268,7 +256,8 @@ internal sealed class CertificateKey : IDisposable
 	/// </para>
 	/// </remarks>
 	//= 5246-4.7-1 5246-4.7-2 8422-5.10-3 9963-4-1 9963-4-2
-	public byte[] Sign(SignatureScheme scheme, ReadOnlySpan<byte> content)
+	//= draft-ietf-tls-mldsa-06-3-C2 draft-ietf-tls-mldsa-06-3.2-1 draft-ietf-tls-mldsa-06-3.2-2
+	public byte[] Sign(TlsSignatureScheme scheme, ReadOnlySpan<byte> content)
 	{
 		SignatureAlgorithm algorithm = SignatureSchemes.GetAlgorithm(scheme);
 		byte[] signature;
@@ -279,7 +268,7 @@ internal sealed class CertificateKey : IDisposable
 			{
 				signature = new byte[Key.GetMaxSignatureLength(algorithm)];
 				//= 8998-3.2.1-3
-				length = scheme is SignatureScheme.Sm2SigSm3
+				length = scheme is TlsSignatureScheme.Sm2SigSm3
 					? (Key as SM2Key ?? throw new NotSupportedException("Only an SM2Key makes sm2sig_sm3 signatures.")).Sign(content, signature, Sm2HandshakeId)
 					: Key.Sign(algorithm, content, signature);
 			}
@@ -298,7 +287,8 @@ internal sealed class CertificateKey : IDisposable
 	/// A peer's RSA and SM2 keys are always an <see cref="RsaKey" /> and an <see cref="SM2Key" />.
 	/// </remarks>
 	//= 5246-4.7-3 8422-5.10-3 9963-4-1 9963-4-3
-	public bool Verify(SignatureScheme scheme, ReadOnlySpan<byte> content, ReadOnlySpan<byte> signature)
+	//= draft-ietf-tls-mldsa-06-3-C2 draft-ietf-tls-mldsa-06-3.2-1 draft-ietf-tls-mldsa-06-3.2-2
+	public bool Verify(TlsSignatureScheme scheme, ReadOnlySpan<byte> content, ReadOnlySpan<byte> signature)
 	{
 		SignatureAlgorithm algorithm = SignatureSchemes.GetAlgorithm(scheme);
 		if (scheme.IsLegacy)
@@ -307,7 +297,7 @@ internal sealed class CertificateKey : IDisposable
 		}
 
 		//= 8998-3.2.1-3
-		if (scheme is SignatureScheme.Sm2SigSm3)
+		if (scheme is TlsSignatureScheme.Sm2SigSm3)
 		{
 			return Key is SM2Key sm2 && sm2.Verify(content, signature, Sm2HandshakeId);
 		}
@@ -316,20 +306,16 @@ internal sealed class CertificateKey : IDisposable
 	}
 
 	/// <summary>
-	/// Whether a 1.2 suite authenticates with the key: ECDHE_ECDSA needs ECDSA, Ed25519 or Ed448, and ECDHE_RSA needs RSA (RFC 8422, Sections 2.1 and 5.3).
-	/// SM2 signs only TLS 1.3 handshakes (RFC 8998, Section 3.2.1).
+	/// The key exchange of the 1.2 suites that authenticate with the key: ECDHE_ECDSA for ECDSA, Ed25519 and Ed448, and ECDHE_RSA for RSA (RFC 8422, Sections 2.1 and 5.3).
+	/// Null for a key that signs 1.3 handshakes alone: SM2 (RFC 8998, Section 3.2.1) and ML-DSA.
 	/// </summary>
-	//= 5246-7.4.2-2 5246-7.4.2-8 8422-2.1-1
-	public bool Authenticates(KeyExchangeKind keyExchange)
+	//= 5246-7.4.2-2 5246-7.4.2-8 8422-2.1-1 8998-3.2.1-C1
+	public KeyExchangeKind? KeyExchange12 => KeyAlgorithm switch
 	{
-		return keyExchange switch
-		{
-			//= 8998-3.2.1-C1
-			KeyExchangeKind.EcdheEcdsa => !IsRsa && Type is not CertificateKeyType.Sm2,
-			KeyExchangeKind.EcdheRsa => IsRsa,
-			_ => false
-		};
-	}
+		PublicKeyAlgorithm.EcP256 or PublicKeyAlgorithm.EcP384 or PublicKeyAlgorithm.EcP521 or PublicKeyAlgorithm.Ed25519 or PublicKeyAlgorithm.Ed448 => KeyExchangeKind.EcdheEcdsa,
+		PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaPss => KeyExchangeKind.EcdheRsa,
+		_ => null
+	};
 
 	public void Dispose()
 	{
@@ -340,12 +326,25 @@ internal sealed class CertificateKey : IDisposable
 	}
 
 	/// <summary>
-	/// Whether a key usage extension, null when absent, allows handshake signatures (RFC 9846, Section 4.5.1.2; RFC 5246, Sections 7.4.2 and 7.4.6; RFC 5280, Section 4.2.1.3).
+	/// Why the leaf's key usage rules out handshake signatures; null if it allows them or the extension is absent.
 	/// </summary>
-	//= 7925-4.4.4-5 8422-2.2-1 9846-4.5.1.2-3 10015-2-6
-	private static bool AllowsSigning(X509KeyUsageFlags? keyUsage)
+	//= 7925-4.4.4-5 8422-2.2-1 9846-4.5.1.2-3 9881-5-1 9881-5-2 10015-2-6
+	private static string? KeyUsageError(Certificate leaf)
 	{
-		return keyUsage is not { } usages || usages.HasFlag(X509KeyUsageFlags.DigitalSignature);
+		if (leaf.KeyUsage is not { } usages)
+		{
+			return null;
+		}
+
+		if (!usages.HasFlag(X509KeyUsageFlags.DigitalSignature))
+		{
+			return "The certificate's key usage extension leaves out digitalSignature; RFC 9846, Section 4.5.1.2 and RFC 5246, Sections 7.4.2 and 7.4.6 require it for the handshake signatures.";
+		}
+
+		const X509KeyUsageFlags signing = X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation | X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign;
+		return (usages & ~signing) != 0 && leaf.PublicKeyInfo.KeyAlgorithm is PublicKeyAlgorithm.MLDsa44 or PublicKeyAlgorithm.MLDsa65 or PublicKeyAlgorithm.MLDsa87
+			? "The certificate's key usage extension allows key establishment or encryption with an ML-DSA key, which RFC 9881, Section 5 forbids."
+			: null;
 	}
 
 	/// <summary>Signs once to prove the private key, as <see cref="FromLocalKey" /> describes.</summary>
@@ -357,14 +356,14 @@ internal sealed class CertificateKey : IDisposable
 	//= 9963-3-5
 	private static void ProvePrivateKey(CertificateKey local, string paramName, string owner)
 	{
-		SignatureAlgorithm[] candidates = Array.FindAll(SignatureSchemes.AlgorithmsOf(local.Type), local.ParametersAllow);
+		SignatureAlgorithm[] candidates = Array.FindAll(SignatureSchemes.AlgorithmsOf(local.KeyAlgorithm), local.ParametersAllow);
 		SignatureAlgorithm[] supported = Array.FindAll(candidates, local.Supports);
 		if (supported.Length is 0)
 		{
 			throw new NotSupportedException($"{owner} key supports none of {string.Join(", ", candidates)}.");
 		}
 
-		int fallback = local.Type is CertificateKeyType.Rsa && IsPss(supported[0]) ? Array.FindIndex(supported, static algorithm => !IsPss(algorithm)) : -1;
+		int fallback = local.KeyAlgorithm is PublicKeyAlgorithm.Rsa && IsPss(supported[0]) ? Array.FindIndex(supported, static algorithm => !IsPss(algorithm)) : -1;
 		SignatureAlgorithm[] attempts = fallback < 0 ? [supported[0]] : [supported[0], supported[fallback]];
 		for (int i = 0; ; ++i)
 		{
@@ -408,29 +407,21 @@ internal sealed class CertificateKey : IDisposable
 	}
 
 	/// <summary>
-	/// Recognizes rsaEncryption, id-RSASSA-PSS, id-ecPublicKey on supported named curves (RFC 5480, Section 2.1.1), including sm2p256v1 (RFC 8998, Section 3.2.1), and id-Ed25519 or id-Ed448 with absent parameters (RFC 8410, Section 3).
+	/// Recognizes rsaEncryption, id-RSASSA-PSS, id-ecPublicKey on supported named curves (RFC 5480, Section 2.1.1), including sm2p256v1 (RFC 8998, Section 3.2.1), and id-Ed25519, id-Ed448 (RFC 8410, Section 3) or id-ml-dsa-44, -65 or -87 (RFC 9881, Section 2) with absent parameters.
 	/// </summary>
 	/// <remarks>
 	/// An RSA key counts by its algorithm alone: <see cref="RsaPeerKeys" /> refuses the parameters that TLS does not allow as it imports the key, so such a key is bad_certificate rather than unsupported_certificate.
 	/// </remarks>
-	/// <returns>The type, or null for another algorithm or curve.</returns>
-	//= 8422-5.3-1 8422-5.9-1 8422-5.9-2 8422-5.9-6 8998-3.2.1-1 9846-4.3.3-1 9846-4.3.3-8 9846-4.3.3-10 10015-2-6
-	private static CertificateKeyType? GetKeyType(SubjectPublicKeyInfo key)
+	/// <returns>The algorithm, or null for one that signs no handshake.</returns>
+	//= 8422-5.3-1 8422-5.9-1 8422-5.9-2 8422-5.9-6 8998-3.2.1-1 9846-4.3.3-1 9846-4.3.3-8 9846-4.3.3-10 9881-2-1 9881-8.3-2 10015-2-6
+	private static PublicKeyAlgorithm? GetHandshakeKeyAlgorithm(SubjectPublicKeyInfo key)
 	{
-		return key.Algorithm.Oid switch
+		PublicKeyAlgorithm algorithm = key.Algorithm.Oid switch
 		{
-			RsaPeerKeys.RsaEncryptionOid => CertificateKeyType.Rsa,
-			RsaPeerKeys.RsassaPssOid => CertificateKeyType.RsaPss,
-			_ => key.KeyAlgorithm switch
-			{
-				PublicKeyAlgorithm.EcP256 => CertificateKeyType.EcdsaP256,
-				PublicKeyAlgorithm.EcP384 => CertificateKeyType.EcdsaP384,
-				PublicKeyAlgorithm.EcP521 => CertificateKeyType.EcdsaP521,
-				PublicKeyAlgorithm.SM2 => CertificateKeyType.Sm2,
-				PublicKeyAlgorithm.Ed25519 => CertificateKeyType.Ed25519,
-				PublicKeyAlgorithm.Ed448 => CertificateKeyType.Ed448,
-				_ => null
-			}
+			RsaPeerKeys.RsaEncryptionOid => PublicKeyAlgorithm.Rsa,
+			RsaPeerKeys.RsassaPssOid => PublicKeyAlgorithm.RsaPss,
+			_ => key.KeyAlgorithm
 		};
+		return SignatureSchemes.IsHandshakeKey(algorithm) ? algorithm : null;
 	}
 }

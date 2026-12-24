@@ -273,8 +273,8 @@ internal static class ClientHelloVerifier
 	public static bool OffersShangMiProfile(ClientHello hello)
 	{
 		return hello.FindExtension(ExtensionType.SupportedGroups) is { } groups && ExtensionCodec.ParseUInt16List(groups).Contains((ushort)TlsKeyExchangeGroup.CurveSM2)
-			&& hello.FindExtension(ExtensionType.SignatureAlgorithms) is { } schemes && ExtensionCodec.ParseUInt16List(schemes).Contains((ushort)SignatureScheme.Sm2SigSm3)
-			&& (hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) is not { } certificateSchemes || ExtensionCodec.ParseUInt16List(certificateSchemes).Contains((ushort)SignatureScheme.Sm2SigSm3));
+			&& hello.FindExtension(ExtensionType.SignatureAlgorithms) is { } schemes && ExtensionCodec.ParseUInt16List(schemes).Contains((ushort)TlsSignatureScheme.Sm2SigSm3)
+			&& (hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) is not { } certificateSchemes || ExtensionCodec.ParseUInt16List(certificateSchemes).Contains((ushort)TlsSignatureScheme.Sm2SigSm3));
 	}
 
 	/// <summary>Whether <paramref name="suite" /> allows <paramref name="group" />: RFC 8998 suites take curveSM2 only (RFC 8998, Section 3.3.1.2).</summary>

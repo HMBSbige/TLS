@@ -13,8 +13,8 @@ extensions
   ExtendedMasterSecret empty
   RenegotiationInfo 00
   EcPointFormats 00
-  SessionTicket 197 bytes
-length 417
+  SessionTicket 199 bytes
+length 419
 ja3 771,49199-49196-49195-52393-49324-49325-49200-52392,10-13-50-0-28-23-65281-11-35,29-23-30-24-25,0
 ja3_hash 06b2ba825758a117959e6c64740de4cc
 ja4 t12d080900_8b875c3ffec5_24eb0f799108

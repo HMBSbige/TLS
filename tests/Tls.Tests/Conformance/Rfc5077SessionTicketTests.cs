@@ -194,8 +194,7 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 				ReceivedAt = session.ReceivedAt,
 				AuthenticatedAt = session.AuthenticatedAt,
 				ExpiresAt = session.ExpiresAt,
-				PeerChain = session.PeerChain,
-				PeerCertificateType = session.PeerCertificateType
+				Peer = session.Peer
 			}, TimeProvider.System);
 		}
 		finally

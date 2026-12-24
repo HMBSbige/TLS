@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Security.Cryptography;
 using Tls.Crypto;
 using Tls.Engine;
@@ -34,9 +35,9 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 
 		peers.Handshake();
 
-		// The list goes as it is, in its order and with nothing of the versions offered added or taken out, and signature_algorithms_cert keeps the library's list.
+		// The list goes in its order, as each of its schemes signs the handshakes of every version, and signature_algorithms_cert keeps the library's list for the versions offered.
 		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo((ushort[])[0x0804, 0x0807, 0x0403]);
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo(SignatureSchemes.CertificateCodes);
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo(protocol.Versions is DtlsProtocols.Dtls12 ? SignatureSchemes.Codes12 : SignatureSchemes.Codes);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -132,7 +133,7 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 
 		// signature_algorithms keeps the library's list for the versions offered.
 		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo((ushort[])[0x0503, 0x0403]);
-		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo(SignatureSchemes.Codes12);
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo(SignatureSchemes.Codes);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -155,10 +156,10 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 	[Arguments(TestProtocol.Tls, (ushort)0x0201)]
 	[Arguments(TestProtocol.Tls, (ushort)0x0203)]
 	[Arguments(TestProtocol.Dtls, (ushort)0x0201)]
-	[Arguments(TestProtocol.Dtls, (ushort)0x0420)]
+	[Arguments(TestProtocol.Dtls, (ushort)0x0203)]
 	public async Task UndefinedScheme_IsRefused(TestProtocol protocol, ushort code)
 	{
-		// rsa_pkcs1_sha1 and ecdsa_sha1, which RFC 9155, Section 2 has no client include ("Clients MUST NOT include MD5 and SHA-1 in this extension"), and rsa_pkcs1_sha256_legacy, which no ClientHello lists (RFC 9963, Section 3), have no value of TlsSignatureScheme, and a cast is refused.
+		// rsa_pkcs1_sha1 and ecdsa_sha1, which RFC 9155, Section 2 has no client include ("Clients MUST NOT include MD5 and SHA-1 in this extension"), have no value of TlsSignatureScheme, and a cast is refused.
 		DtlsClientOptions signatureOptions = ClientOptions(protocol);
 		signatureOptions.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, (TlsSignatureScheme)code];
 		DtlsClientOptions certificateOptions = ClientOptions(protocol);
@@ -166,6 +167,59 @@ public class SignatureAlgorithmOptionTests : ProtocolTestBase
 
 		await Assert.That(Refused(protocol, signatureOptions)).IsEqualTo((typeof(ArgumentOutOfRangeException), nameof(DtlsClientOptions.SignatureAlgorithms)));
 		await Assert.That(Refused(protocol, certificateOptions)).IsEqualTo((typeof(ArgumentOutOfRangeException), nameof(DtlsClientOptions.CertificateSignatureAlgorithms)));
+	}
+
+	[Test]
+	[Covers("9963-3-1")]
+	[MatrixDataSource]
+	public async Task LegacyScheme_IsRefusedInBothLists([Matrix(TestProtocol.Tls, TestProtocol.Tls13, TestProtocol.Dtls, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(TlsSignatureScheme.RsaPkcs1Sha256Legacy, TlsSignatureScheme.RsaPkcs1Sha384Legacy, TlsSignatureScheme.RsaPkcs1Sha512Legacy)] TlsSignatureScheme scheme)
+	{
+		// RFC 9963, Section 3: "Clients MUST NOT advertise these values in the signature_algorithms extension of the ClientHello", and they "are only defined for signatures in the client CertificateVerify message", so they name no certificate signature either.
+		// They stay out even for a client that may sign with them.
+		DtlsClientOptions signatureOptions = ClientOptions(protocol);
+		signatureOptions.AllowLegacyRsaPkcs1ClientSignatures = true;
+		signatureOptions.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, scheme];
+		DtlsClientOptions certificateOptions = ClientOptions(protocol);
+		certificateOptions.AllowLegacyRsaPkcs1ClientSignatures = true;
+		certificateOptions.CertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, scheme];
+
+		await Assert.That(Refused(protocol, signatureOptions)).IsEqualTo((typeof(ArgumentException), nameof(DtlsClientOptions.SignatureAlgorithms)));
+		await Assert.That(Refused(protocol, certificateOptions)).IsEqualTo((typeof(ArgumentException), nameof(DtlsClientOptions.CertificateSignatureAlgorithms)));
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task ListOfVersion12Alone_LeavesOutTheSchemesThatSign13Alone([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool narrowedBySuites)
+	{
+		// The client offers 1.2 alone because it enables 1.2 alone, or because its suites are all of 1.2.
+		// draft-ietf-tls-mldsa defines the ML-DSA schemes for TLS 1.3, so they authenticate nothing of 1.2, in signature_algorithms or in signature_algorithms_cert.
+		DtlsClientOptions options = ClientOptions(narrowedBySuites ? protocol : protocol.WithVersions(DtlsProtocols.Dtls12));
+		options.CipherSuites = narrowedBySuites ? [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256] : null;
+		options.SignatureAlgorithms = [TlsSignatureScheme.MLDsa65, TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.MLDsa44];
+		options.CertificateSignatureAlgorithms = [TlsSignatureScheme.RsaPkcs1Sha256, TlsSignatureScheme.MLDsa87, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		ClientHello hello = FirstClientHello(protocol, options);
+		using ProtocolPeers peers = new(protocol, options, ServerOptions());
+
+		peers.Handshake();
+
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo((ushort[])[0x0403]);
+		await Assert.That(Schemes(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo((ushort[])[0x0401, 0x0403]);
+		await Assert.That(peers.Client.NegotiatedProtocol).IsEqualTo(protocol.WithVersions(DtlsProtocols.Dtls12));
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task ListOf13SchemesAlone_IsRefusedWhenTheClientOffers12Alone([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol)
+	{
+		// With 1.2 alone nothing of the list would be left to send, which must not widen to the defaults or to no extension.
+		DtlsClientOptions signatureOptions = ClientOptions(protocol);
+		signatureOptions.SignatureAlgorithms = [TlsSignatureScheme.MLDsa44, TlsSignatureScheme.MLDsa65];
+		DtlsClientOptions certificateOptions = ClientOptions(protocol);
+		certificateOptions.CertificateSignatureAlgorithms = [TlsSignatureScheme.MLDsa87];
+		bool refused = protocol.Versions is DtlsProtocols.Dtls12;
+
+		await Assert.That(Refused(protocol, signatureOptions)).IsEqualTo(refused ? (typeof(ArgumentException), nameof(DtlsClientOptions.SignatureAlgorithms)) : null);
+		await Assert.That(Refused(protocol, certificateOptions)).IsEqualTo(refused ? (typeof(ArgumentException), nameof(DtlsClientOptions.CertificateSignatureAlgorithms)) : null);
 	}
 
 	[Test]
@@ -279,7 +333,7 @@ public class SignatureAlgorithmOptionEchTests : EncryptedClientHelloTestBase
 		byte[] algorithms = inner.FindExtension(ExtensionType.SignatureAlgorithms) ?? [];
 		List<ushort> innerSchemes = ExtensionCodec.ParseUInt16List(algorithms);
 		await Assert.That(algorithms).IsSequenceEqualTo(outer.FindExtension(ExtensionType.SignatureAlgorithms) ?? []);
-		await Assert.That(innerSchemes.Where(static scheme => !Grease.IsReserved(scheme))).IsSequenceEqualTo(SignatureSchemes.Codes12);
+		await Assert.That(innerSchemes.Where(static scheme => !Grease.IsReserved(scheme))).IsSequenceEqualTo(SignatureSchemes.Codes);
 		await Assert.That(innerSchemes.Exists(static scheme => Grease.IsReserved(scheme))).IsEqualTo(grease);
 		await Assert.That(innerSchemes).Contains((ushort)TlsSignatureScheme.RsaPkcs1Sha256);
 		await Assert.That(innerSchemes).Contains((ushort)TlsSignatureScheme.RsaPkcs1Sha384);

@@ -1519,7 +1519,7 @@
 			"applies": "both",
 			"note": [
 				"Local signatures use only schemes that the key supports, and a peer scheme that does not match the key gets `illegal_parameter`.",
-				"In (D)TLS 1.3, an ECDSA signature in the local chain matches a scheme only when the issuer key is on its curve (`CertificateSignatures.EcdsaSchemes`)."
+				"In (D)TLS 1.3, an ECDSA signature in the local chain matches a scheme only when the issuer key is on its curve (`SignatureSchemes.OfCertificateSignature`)."
 			]
 		},
 		{
@@ -1577,7 +1577,7 @@
 			"applies": "both",
 			"note": [
 				"This requirement covers RSASSA-PKCS1-v1_5.",
-				"By default the client lists it in `signature_algorithms` only when it offers (D)TLS 1.2, and in `signature_algorithms_cert` (`EngineCore.ClientHandshake.DefaultSignatureSchemes`).",
+				"By default the client lists it in `signature_algorithms` only when it offers (D)TLS 1.2, and in `signature_algorithms_cert` (`EngineCore.ClientHandshake.Start`).",
 				"A (D)TLS 1.3 handshake signature that uses it gets `illegal_parameter`."
 			]
 		},
@@ -2054,8 +2054,8 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"By default the client sends one key share.",
-				"Creating the context refuses a `TlsClientOptionsBase.InitialKeyShareGroups` list out of the order of `KeyExchangeGroups`, which is the order of `supported_groups`."
+				"The default key shares go in the order of `KeyExchangeGroups`, which is the order of `supported_groups`.",
+				"Creating the context refuses a `TlsClientOptionsBase.InitialKeyShareGroups` list in another order."
 			]
 		},
 		{
@@ -2076,12 +2076,12 @@
 			"level": "MAY",
 			"applies": "client",
 			"note": [
-				"The first ClientHello skips hybrid groups so that it fits in one datagram.",
+				"The first ClientHello skips the groups with ML-KEM, unless all use it, to keep its datagram small.",
 				"A remembered group (9846-4.3.7-4) or `TlsClientOptionsBase.InitialKeyShareGroups` replaces this default with a subset of `KeyExchangeGroups` in its order."
 			],
 			"tls": {
 				"note": [
-					"In TLS the first ClientHello carries shares for the first hybrid and the first classical group of `KeyExchangeGroups`.",
+					"In TLS the first ClientHello carries shares for the first group of `KeyExchangeGroups` with ML-KEM and the first one without it.",
 					"A remembered group (9846-4.3.7-4) or `TlsClientOptionsBase.InitialKeyShareGroups` replaces this default."
 				]
 			}
@@ -3268,7 +3268,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"`TlsCertificateContext.Create` accepts only ECDSA on P-256, P-384 and P-521, Ed25519, Ed448, and RSA of at least 2048 bits with PSS parameters that TLS allows.",
+				"`TlsCertificateContext.Create` accepts only ECDSA on P-256, P-384 and P-521, SM2, Ed25519, Ed448, ML-DSA, and RSA of at least 2048 bits with PSS parameters that TLS allows.",
 				"The key must support at least one scheme that the library signs with for its type (`SignatureSchemes.AlgorithmsOf`), so a KMS or HSM key restricted to one hash still works (`RestrictedRsaKeyTests`)."
 			]
 		},
@@ -3326,7 +3326,7 @@
 			"applies": "both",
 			"note": [
 				"A context with several certificates prefers, on both endpoints, a chain signed with algorithms that the peer lists (`RankServerCredentials`, `SelectClientCredential`), and falls back as 9846-4.5.1.2-11 allows when none is.",
-				"An ECDSA chain signature counts by the curve of its issuer as well as by its hash, because a scheme names both (`CertificateSignatures.EcdsaSchemes`).",
+				"An ECDSA chain signature counts by the curve of its issuer as well as by its hash, because a scheme names both (`SignatureSchemes.OfCertificateSignature`).",
 				"(D)TLS 1.2 requires a fitting chain (5246-7.4.2-13), so a chain that does not fit is not sent."
 			]
 		},
@@ -3468,7 +3468,7 @@
 			"quote": "All endpoints are RECOMMENDED to transition to SHA-256 or better as soon as possible",
 			"level": "RECOMMENDED",
 			"applies": "both",
-			"note": "Handshake signatures and signature_algorithms_cert list only SHA-256, SHA-384 and SHA-512."
+			"note": "The ECDSA and RSA schemes of signature_algorithms and signature_algorithms_cert use only SHA-256, SHA-384 and SHA-512; EdDSA and ML-DSA hash with SHA-512 or SHAKE."
 		},
 		{
 			"id": "9846-4.5.1.3-7",
@@ -3544,7 +3544,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"ECDSA schemes are bound to curves, rsa_pss_rsae needs an rsaEncryption key, and (D)TLS 1.3 does not use `rsa_pkcs1_*`.",
+				"ECDSA schemes are bound to curves, an ML-DSA scheme needs a key of its own parameter set, rsa_pss_rsae needs an rsaEncryption key, and (D)TLS 1.3 does not use `rsa_pkcs1_*`.",
 				"The `rsa_pkcs1_*_legacy` schemes of RFC 9963 also need an rsaEncryption key."
 			]
 		},
@@ -3695,6 +3695,7 @@
 			"applies": "client",
 			"note": [
 				"A ticket that does not fit in the ClientHello extensions is discarded, and the client does a full handshake (`Start` and `ForgoTicket` in `EngineCore.ClientHandshake.cs`).",
+				"So is one that would take the ClientHello that returns a DTLS cookie past one record, as a server that keeps no state takes no longer one (`RetryAllowance` in `EngineCore.ClientHandshake.cs`, `DtlsClientHelloAssembler.MaxMessageSize`).",
 				"With ECH, `BuildInnerHello` applies the same check to the ClientHelloInner and its sealed payload (`Rfc9849EchClientHelloOuterTests.TicketThatLeavesEchNoRoom_IsNotOffered`)."
 			]
 		},
@@ -5569,7 +5570,7 @@
 			"quote": "rsa_pss_rsae_sha256 (for CertificateVerify and certificates)",
 			"level": "MUST",
 			"applies": "both",
-			"note": "Both signing and verification are supported; the certificate side is in `CertificateCodes`."
+			"note": "Both signing and verification are supported; the certificate side is in `SignatureSchemes.Codes`."
 		},
 		{
 			"id": "9846-9.1-6",
@@ -5995,7 +5996,7 @@
 			"quote": "The following values are marked as \"Recommended\": ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256, rsa_pss_rsae_sha384, rsa_pss_rsae_sha512, rsa_pss_pss_sha256, rsa_pss_pss_sha384, rsa_pss_pss_sha512, and ed25519.",
 			"applies": "both",
 			"note": [
-				"By default the library offers and accepts each of these schemes, ed25519 included (`SignatureSchemes.Handshake13`, `SignatureSchemes.Handshake12`, `SignatureSchemes.CertificateCodes`).",
+				"By default the library offers and accepts each of these schemes, ed25519 included (`SignatureSchemes.Codes13`, `SignatureSchemes.Codes12`, `SignatureSchemes.Codes`).",
 				"An application turns ed25519 off by leaving it out of `SignatureAlgorithms` and `CertificateSignatureAlgorithms`."
 			]
 		},
@@ -6021,7 +6022,7 @@
 			"quote": "Values within \"obsolete_RESERVED\" ranges are used in previous versions of TLS and MUST NOT be offered or negotiated by TLS 1.3 implementations.",
 			"level": "MUST NOT",
 			"applies": "both",
-			"note": "Only groups 23 to 25, 29 and the three hybrid groups are supported; other values are refused in configuration and ignored on receipt."
+			"note": "Only the groups of `TlsKeyExchangeGroup` are supported, none of them in these ranges; other values are refused in configuration and ignored on receipt."
 		},
 		{
 			"id": "9846-C.1-1",

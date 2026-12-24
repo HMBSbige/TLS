@@ -24,7 +24,7 @@
 			"quote": "This document updates [RFC5246] in such a way that MD5 and SHA-1 MUST NOT be used for digital signatures.",
 			"level": "MUST NOT",
 			"applies": "both",
-			"note": "The library signs and accepts only schemes with SHA-256, SHA-384 or SHA-512."
+			"note": "No scheme that the library signs with or accepts uses MD5 or SHA-1."
 		},
 		{
 			"id": "9155-2-1",
@@ -54,7 +54,7 @@
 			"quote": "Servers SHOULD NOT include MD5 and SHA-1 in CertificateRequest messages.",
 			"level": "SHOULD NOT",
 			"applies": "server",
-			"note": "CertificateRequest lists `Codes12` in (D)TLS 1.2, and `Codes13` and `CertificateCodes` in (D)TLS 1.3, none of which has SHA-1 or MD5."
+			"note": "CertificateRequest lists `Codes12` in (D)TLS 1.2, and `Codes13` and `Codes` in (D)TLS 1.3, none of which has SHA-1 or MD5."
 		},
 		{
 			"id": "9155-4-1",

@@ -1430,6 +1430,21 @@
 				9147
 			]
 		},
+		"9881": {
+			"sha256": "20ae3b519bc69e32989fa6e625ab8746453eddf457e20ddbfd79d841a44237a2",
+			"errata": {
+				"8699": {
+					"status": "Verified",
+					"type": "Technical",
+					"section": "Appendix A"
+				},
+				"8700": {
+					"status": "Verified",
+					"type": "Editorial",
+					"section": "Appendix A"
+				}
+			}
+		},
 		"9954": {
 			"sha256": "db5b9f76fa7182dd02e05e1e0640f095cb51ccc8dd035fca38d66f9189d55ad0",
 			"errata": {
@@ -1470,6 +1485,7 @@
 		}
 	},
 	"drafts": {
+		"draft-ietf-tls-mldsa-06": "757d524c02e6753fcb3645cfb443e0a3d2d7533ff4000d80f4349080a1c4a587",
 		"draft-ietf-tls-mlkem-11": "4c4882d49acb16e3a997c83e5845f51c2211c39b80f3d44c803825031e1bf5cc"
 	},
 	"registries": [
@@ -2133,6 +2149,21 @@
 					"value": "0x080B",
 					"name": "rsa_pss_pss_sha512",
 					"recommended": "Y"
+				},
+				{
+					"value": "0x0904",
+					"name": "mldsa44",
+					"recommended": "N"
+				},
+				{
+					"value": "0x0905",
+					"name": "mldsa65",
+					"recommended": "N"
+				},
+				{
+					"value": "0x0906",
+					"name": "mldsa87",
+					"recommended": "N"
 				}
 			]
 		},

@@ -36,7 +36,7 @@
 			"quote": "In ECDHE_ECDSA, the server's certificate MUST contain an ECDSA- or EdDSA-capable public key.",
 			"level": "MUST",
 			"applies": "both",
-			"note": "The server considers ECDHE_ECDSA suites only for ECDSA, Ed25519 or Ed448 keys (`CertificateKey.Authenticates`), and the client answers a mismatched certificate with unsupported_certificate."
+			"note": "The server considers ECDHE_ECDSA suites only for ECDSA, Ed25519 or Ed448 keys (`CertificateKey.KeyExchange12`), and the client answers a mismatched certificate with illegal_parameter."
 		},
 		{
 			"id": "8422-2.1-2",
@@ -418,7 +418,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"`CertificateKey.GetKeyType` takes Ed25519 and Ed448 keys only in the form of RFC 8410, and refuses an invalid point with bad_certificate.",
+				"`CertificateKey.GetHandshakeKeyAlgorithm` takes Ed25519 and Ed448 keys only in the form of RFC 8410, and refuses an invalid point with bad_certificate.",
 				"The validator verifies EdDSA chain signatures; the platform validator on Windows cannot, but CryptoBase.X509's TrustAnchorCertificateValidator can."
 			]
 		},
@@ -503,7 +503,7 @@
 			"quote": "A secure hash function such as SHA-256, SHA-384, or SHA-512 from [FIPS.180-4] MUST be used.",
 			"level": "MUST",
 			"applies": "both",
-			"note": "Only schemes with SHA-256, SHA-384 and SHA-512 are used, and SHA-1 gets illegal_parameter."
+			"note": "The ECDSA schemes use only SHA-256, SHA-384 and SHA-512, and SHA-1 gets illegal_parameter."
 		},
 		{
 			"id": "8422-5.10-5",

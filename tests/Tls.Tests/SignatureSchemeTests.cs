@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -31,8 +32,13 @@ public class SignatureSchemeTests : RsaTestBase
 
 	private static readonly byte[] Content = "content"u8.ToArray();
 
-	/// <summary>The schemes a ClientHello that offers 1.2 lists, which every handshake signature these tests verify may use but for the version.</summary>
-	private static readonly ushort[] Offered = SignatureSchemes.Codes12;
+	/// <summary>The schemes a ClientHello that offers both versions lists, which every handshake signature these tests verify may use but for the version.</summary>
+	private static readonly ushort[] Offered = SignatureSchemes.Codes;
+
+	// The library's defaults: the schemes that sign the handshakes of both versions, those of 1.2 handshakes and of certificates alone, and those of 1.3 alone, in this order.
+	private static readonly ushort[] SharedDefaults = [0x0403, 0x0503, 0x0603, 0x0807, 0x0808, 0x0804, 0x0805, 0x0806, 0x0809, 0x080A, 0x080B];
+	private static readonly ushort[] Pkcs1Defaults = [0x0401, 0x0501, 0x0601];
+	private static readonly ushort[] MLDsaDefaults = [0x0904, 0x0905, 0x0906];
 
 	[Test]
 	[Covers("5246-7.4.3-4")]
@@ -84,10 +90,10 @@ public class SignatureSchemeTests : RsaTestBase
 		using CertificateKey key = PeerKey(RsaCertificate);
 		byte[] signature = rsa.SignData(Content, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
 
-		HandshakeContext.VerifySignature(key, new SignedData((ushort)SignatureScheme.RsaPssRsaeSha256, signature), Content, (Versions)protocol, Offered);
+		HandshakeContext.VerifySignature(key, new SignedData((ushort)TlsSignatureScheme.RsaPssRsaeSha256, signature), Content, (Versions)protocol, Offered);
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* needs an id-RSASSA-PSS key, although the signature is the same.
-		await Assert.That(Refusal(key, new SignedData((ushort)SignatureScheme.RsaPssPssSha256, signature), protocol)).IsEqualTo(TlsAlertDescription.IllegalParameter);
+		await Assert.That(Refusal(key, new SignedData((ushort)TlsSignatureScheme.RsaPssPssSha256, signature), protocol)).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
 
 	[Test]
@@ -107,14 +113,14 @@ public class SignatureSchemeTests : RsaTestBase
 		byte[] pssSha256 = rsa.SignData(Content, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
 		byte[] pssSha384 = rsa.SignData(Content, HashAlgorithmName.SHA384, RSASignaturePadding.Pss);
 
-		HandshakeContext.VerifySignature(key, new SignedData((ushort)SignatureScheme.RsaPssPssSha256, pssSha256), Content, (Versions)protocol, Offered);
+		HandshakeContext.VerifySignature(key, new SignedData((ushort)TlsSignatureScheme.RsaPssPssSha256, pssSha256), Content, (Versions)protocol, Offered);
 
 		// Parameters that name SHA-256 allow no other hash; without them the key takes any (RFC 9846, Section 4.3.3; RFC 4055, Section 3.1).
-		await Assert.That(Refusal(key, new SignedData((ushort)SignatureScheme.RsaPssPssSha384, pssSha384), protocol)).IsEqualTo(withParameters ? TlsAlertDescription.IllegalParameter : null);
+		await Assert.That(Refusal(key, new SignedData((ushort)TlsSignatureScheme.RsaPssPssSha384, pssSha384), protocol)).IsEqualTo(withParameters ? TlsAlertDescription.IllegalParameter : null);
 		// rsa_pss_rsae_* needs an rsaEncryption key, and an id-RSASSA-PSS key signs with RSASSA-PSS alone.
-		await Assert.That(Refusal(key, new SignedData((ushort)SignatureScheme.RsaPssRsaeSha256, pssSha256), protocol)).IsEqualTo(TlsAlertDescription.IllegalParameter);
-		await Assert.That(Refusal(key, new SignedData((ushort)SignatureScheme.RsaPkcs1Sha256, rsa.SignData(Content, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)), protocol)).IsEqualTo(TlsAlertDescription.IllegalParameter);
-		await Assert.That(key.Type).IsEqualTo(CertificateKeyType.RsaPss);
+		await Assert.That(Refusal(key, new SignedData((ushort)TlsSignatureScheme.RsaPssRsaeSha256, pssSha256), protocol)).IsEqualTo(TlsAlertDescription.IllegalParameter);
+		await Assert.That(Refusal(key, new SignedData((ushort)TlsSignatureScheme.RsaPkcs1Sha256, rsa.SignData(Content, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)), protocol)).IsEqualTo(TlsAlertDescription.IllegalParameter);
+		await Assert.That(key.KeyAlgorithm).IsEqualTo(PublicKeyAlgorithm.RsaPss);
 	}
 
 	[Test]
@@ -128,12 +134,12 @@ public class SignatureSchemeTests : RsaTestBase
 		// An application's key that reports every RSA algorithm, as the rsaEncryption key it signs with does, for an id-RSASSA-PSS key whose parameters name SHA-384.
 		using ApplicationPssKey application = new(TestCredentials.Key(rsa), TestCertificateFactory.PssSubjectPublicKeyInfo(rsa, TestCertificateFactory.PssParameters(Sha384Oid, Sha384Oid, 48)));
 		using CertificateKey key = CertificateKey.FromLocalRawKey(application, nameof(application)).Key;
-		SignatureScheme[] schemes = [.. SignatureSchemes.Handshake12, .. SignatureSchemes.Legacy];
+		TlsSignatureScheme[] schemes = Enum.GetValues<TlsSignatureScheme>();
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* with the hash of the parameters alone, and neither rsa_pss_rsae_* nor RSASSA-PKCS1-v1_5, whatever the key reports.
-		await Assert.That(schemes.Where(scheme => SignatureSchemes.Fits(scheme, key, (Versions)protocol))).IsSequenceEqualTo([SignatureScheme.RsaPssPssSha384]);
-		await Assert.That(SignatureSchemes.Select([(ushort)SignatureScheme.RsaPssPssSha256, (ushort)SignatureScheme.RsaPssRsaeSha384, (ushort)SignatureScheme.RsaPkcs1Sha384], key, (Versions)protocol)).IsNull();
-		await Assert.That(SignatureSchemes.SelectRsaPkcs1([(ushort)SignatureScheme.RsaPkcs1Sha256, (ushort)SignatureScheme.RsaPkcs1Sha256Legacy], key, (Versions)protocol)).IsNull();
+		await Assert.That(schemes.Where(scheme => SignatureSchemes.Fits(scheme, key, (Versions)protocol))).IsSequenceEqualTo([TlsSignatureScheme.RsaPssPssSha384]);
+		await Assert.That(SignatureSchemes.Select([(ushort)TlsSignatureScheme.RsaPssPssSha256, (ushort)TlsSignatureScheme.RsaPssRsaeSha384, (ushort)TlsSignatureScheme.RsaPkcs1Sha384], key, (Versions)protocol)).IsNull();
+		await Assert.That(SignatureSchemes.SelectRsaPkcs1([(ushort)TlsSignatureScheme.RsaPkcs1Sha256, (ushort)TlsSignatureScheme.RsaPkcs1Sha256Legacy], key, (Versions)protocol)).IsNull();
 	}
 
 	[Test]
@@ -147,14 +153,13 @@ public class SignatureSchemeTests : RsaTestBase
 		using CertificateKey key = PeerKey(RsaCertificate);
 		HashAlgorithmName hash = scheme switch { 0x0420 => HashAlgorithmName.SHA256, 0x0520 => HashAlgorithmName.SHA384, _ => HashAlgorithmName.SHA512 };
 		SignedData signature = new(scheme, rsa.SignData(Content, hash, RSASignaturePadding.Pkcs1));
-		ushort[] offered = SignatureSchemes.CertificateRequestCodes13(legacy: true);
+		ushort[] offered = [.. SignatureSchemes.Codes13, .. SignatureSchemes.LegacyCodes];
 
 		HandshakeContext.VerifySignature(key, signature, Content, Versions.V13, offered);
 
 		// RFC 9963, Section 3: "Servers MUST NOT accept these code points if not offered in the CertificateRequest message", and they are defined for TLS 1.3 alone, so a 1.2 handshake refuses them even when listed.
-		await Assert.That(Refusal(key, signature, DtlsProtocols.Dtls13, SignatureSchemes.CertificateRequestCodes13(legacy: false))).IsEqualTo(TlsAlertDescription.IllegalParameter);
+		await Assert.That(Refusal(key, signature, DtlsProtocols.Dtls13, SignatureSchemes.Codes13)).IsEqualTo(TlsAlertDescription.IllegalParameter);
 		await Assert.That(Refusal(key, signature, DtlsProtocols.Dtls12, offered)).IsEqualTo(TlsAlertDescription.IllegalParameter);
-		await Assert.That(SignatureSchemes.CertificateRequestCodes13(legacy: false)).IsSameReferenceAs(SignatureSchemes.Codes13);
 	}
 
 	[Test]
@@ -191,7 +196,7 @@ public class SignatureSchemeTests : RsaTestBase
 		using CertificateKey key = PeerKey(RsaCertificate);
 
 		// RFC 9846, Section 4.5.2.
-		await Assert.That(Refusal(key, new SignedData((ushort)SignatureScheme.RsaPssRsaeSha256, new byte[256]), DtlsProtocols.Dtls13)).IsEqualTo(TlsAlertDescription.DecryptError);
+		await Assert.That(Refusal(key, new SignedData((ushort)TlsSignatureScheme.RsaPssRsaeSha256, new byte[256]), DtlsProtocols.Dtls13)).IsEqualTo(TlsAlertDescription.DecryptError);
 	}
 
 	[Test]
@@ -206,11 +211,11 @@ public class SignatureSchemeTests : RsaTestBase
 		using X509Certificate2 certificate = CreateEcdsaCertificate(curve);
 		using ECDsa signer = TestCertificateFactory.PrivateEcdsaKey(certificate) ?? throw new InvalidOperationException("No private key.");
 		using CertificateKey key = PeerKey(certificate);
-		(SignatureScheme scheme, HashAlgorithmName hash, string order) = curve switch
+		(TlsSignatureScheme scheme, HashAlgorithmName hash, string order) = curve switch
 		{
-			256 => (SignatureScheme.EcdsaSecp256r1Sha256, HashAlgorithmName.SHA256, P256Order),
-			384 => (SignatureScheme.EcdsaSecp384r1Sha384, HashAlgorithmName.SHA384, P384Order),
-			_ => (SignatureScheme.EcdsaSecp521r1Sha512, HashAlgorithmName.SHA512, P521Order)
+			256 => (TlsSignatureScheme.EcdsaSecp256r1Sha256, HashAlgorithmName.SHA256, P256Order),
+			384 => (TlsSignatureScheme.EcdsaSecp384r1Sha384, HashAlgorithmName.SHA384, P384Order),
+			_ => (TlsSignatureScheme.EcdsaSecp521r1Sha512, HashAlgorithmName.SHA512, P521Order)
 		};
 		byte[] signature = signer.SignData(Content, hash, DSASignatureFormat.Rfc3279DerSequence);
 		AsnDecoder.ReadSequence(signature, AsnEncodingRules.DER, out int offset, out int length, out _);
@@ -328,9 +333,10 @@ public class SignatureSchemeTests : RsaTestBase
 	[Arguments("3045300706032B65710500033A005FD7449B59B461FD2CE787EC616AD46A1DA1342485A70E1F8A0EA75D80E96778EDF124769B46C7061BD6783DF1E50F6CD1FA1ABEAFE8256180")]
 	[Arguments("302C300706032B65700500032100D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A")]
 	[Arguments("3056301006072A8648CE3D020106052B8104000A0342000479BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8")]
+	[Arguments("302A300506032B656E0321000900000000000000000000000000000000000000000000000000000000000000")]
 	public async Task KeyOfAnotherAlgorithmOrCurve_IsUnsupported(string subjectPublicKeyInfo)
 	{
-		// Ed448 and Ed25519 with NULL parameters, which RFC 8410, Section 3 leaves absent; and ECDSA on secp256k1.
+		// Ed448 and Ed25519 with NULL parameters, which RFC 8410, Section 3 leaves absent; ECDSA on secp256k1; and X25519, which signs nothing.
 		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
 		using X509Certificate2 certificate = TestCertificateFactory.CreateCertificate(Convert.FromHexString(subjectPublicKeyInfo), root);
 
@@ -351,16 +357,38 @@ public class SignatureSchemeTests : RsaTestBase
 	[Test]
 	[Covers("9325-4.2-3")]
 	[Covers("9846-9.1-6")]
-	[Arguments(256, nameof(CertificateKeyType.EcdsaP256))]
-	[Arguments(384, nameof(CertificateKeyType.EcdsaP384))]
-	[Arguments(521, nameof(CertificateKeyType.EcdsaP521))]
-	[Arguments(2048, nameof(CertificateKeyType.Rsa))]
+	[Arguments(256, nameof(PublicKeyAlgorithm.EcP256))]
+	[Arguments(384, nameof(PublicKeyAlgorithm.EcP384))]
+	[Arguments(521, nameof(PublicKeyAlgorithm.EcP521))]
+	[Arguments(2048, nameof(PublicKeyAlgorithm.Rsa))]
 	public async Task SupportedKey_IsLoaded(int size, string expected)
 	{
 		using X509Certificate2 certificate = size is 2048 ? TestCertificateFactory.CreateRsaSelfSigned() : CreateEcdsaCertificate(size);
 		using CertificateKey key = PeerKey(certificate);
 
-		await Assert.That(key.Type.ToString()).IsEqualTo(expected);
+		await Assert.That(key.KeyAlgorithm.ToString()).IsEqualTo(expected);
+	}
+
+	[Test]
+	public async Task OnlyTheAlgorithmsOfHandshakeKeys_Sign()
+	{
+		PublicKeyAlgorithm[] expected =
+		[
+			PublicKeyAlgorithm.Rsa, PublicKeyAlgorithm.RsaPss, PublicKeyAlgorithm.EcP256, PublicKeyAlgorithm.EcP384, PublicKeyAlgorithm.EcP521, PublicKeyAlgorithm.SM2,
+			PublicKeyAlgorithm.Ed25519, PublicKeyAlgorithm.Ed448, PublicKeyAlgorithm.MLDsa44, PublicKeyAlgorithm.MLDsa65, PublicKeyAlgorithm.MLDsa87
+		];
+
+		await Assert.That(Enum.GetValues<PublicKeyAlgorithm>().Where(SignatureSchemes.IsHandshakeKey)).IsSequenceEqualTo(expected);
+	}
+
+	[Test]
+	public async Task EveryScheme_SignsSomeHandshakes()
+	{
+		// A scheme without a rule would be refused, and its signature with it, without a word from the compiler.
+		foreach (TlsSignatureScheme scheme in Enum.GetValues<TlsSignatureScheme>())
+		{
+			await Assert.That(SignatureSchemes.SignsHandshakes(scheme, Versions.V12) || SignatureSchemes.SignsHandshakes(scheme, Versions.V13)).IsTrue().Because(scheme.ToString());
+		}
 	}
 
 	[Test]
@@ -380,24 +408,26 @@ public class SignatureSchemeTests : RsaTestBase
 	[Covers("9847-D7")]
 	[Covers("9963-3-1")]
 	[Covers("9963-3-7")]
-	[Arguments(TestProtocol.Tls13, false)]
-	[Arguments(TestProtocol.Tls, true)]
-	[Arguments(TestProtocol.Tls12, true)]
-	[Arguments(TestProtocol.Dtls13, false)]
-	[Arguments(TestProtocol.Dtls, true)]
-	[Arguments(TestProtocol.Dtls12, true)]
-	public async Task ClientHello_ListsRsaPkcs1ForHandshakesOnlyWith12(TestProtocol protocol, bool pkcs1)
+	[Covers("draft-ietf-tls-mldsa-06-3-C1")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Tls)]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	[Arguments(TestProtocol.Dtls)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task ClientHello_ListsTheSchemesOfTheVersionsItOffers(TestProtocol protocol)
 	{
 		ClientHello hello = Conformance.ConformanceHandshake.FirstClientHello(protocol, ClientOptions(protocol));
 		List<ushort> handshake = ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithms) ?? []);
 		List<ushort> certificates = ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? []);
 
 		// RFC 9846, Section 4.3.3: the rsa_pkcs1_* schemes sign 1.3 certificates but not handshakes, and both kinds of RSASSA-PSS go before them.
+		// The ML-DSA schemes are of 1.3 alone (draft-ietf-tls-mldsa-06), so a client of 1.2 alone lists them for nothing.
 		// SHA-1 is left out (RFC 9155).
-		ushort[] modern = [0x0403, 0x0503, 0x0603, 0x0807, 0x0808, 0x0804, 0x0805, 0x0806, 0x0809, 0x080A, 0x080B];
-		ushort[] withPkcs1 = [.. modern, 0x0401, 0x0501, 0x0601];
-		await Assert.That(handshake).IsSequenceEqualTo(pkcs1 ? withPkcs1 : modern);
-		await Assert.That(certificates).IsSequenceEqualTo(withPkcs1);
+		ushort[] pkcs1 = protocol.Versions.HasFlag(DtlsProtocols.Dtls12) ? Pkcs1Defaults : [];
+		ushort[] mlDsa = protocol.Versions.HasFlag(DtlsProtocols.Dtls13) ? MLDsaDefaults : [];
+		await Assert.That(handshake).IsSequenceEqualTo([.. SharedDefaults, .. pkcs1, .. mlDsa]);
+		await Assert.That(certificates).IsSequenceEqualTo([.. SharedDefaults, .. Pkcs1Defaults, .. mlDsa]);
 	}
 
 	[Test]
@@ -406,6 +436,7 @@ public class SignatureSchemeTests : RsaTestBase
 	[Covers("9847-D9")]
 	[Covers("9963-3-7")]
 	[Covers("10015-2-6")]
+	[Covers("draft-ietf-tls-mldsa-06-3-C1")]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls12)]
@@ -431,17 +462,13 @@ public class SignatureSchemeTests : RsaTestBase
 		CertificateRequestMessage request = version12 ? CertificateRequestMessage.Parse12(received) : CertificateRequestMessage.Parse13(received);
 
 		// RFC 5246, Section 7.4.4 and RFC 8422, Section 5.5: rsa_sign and ecdsa_sign.
-		// Only the version 1.2 request lists rsa_pkcs1_sha256 for CertificateVerify (RFC 9846, Section 4.3.3).
 		byte[] expectedTypes = version12 ? [0x01, 0x40] : [];
 		await Assert.That(request.CertificateTypes ?? []).IsSequenceEqualTo(expectedTypes);
-		await Assert.That(request.SignatureSchemes.Contains((ushort)SignatureScheme.RsaPssRsaeSha256) && request.SignatureSchemes.Contains((ushort)SignatureScheme.RsaPssPssSha256)).IsTrue();
-		await Assert.That(request.SignatureSchemes.Contains((ushort)SignatureScheme.RsaPkcs1Sha256)).IsEqualTo(version12);
-		await Assert.That(request.SignatureSchemes.Contains(0x0201) || request.SignatureSchemes.Contains(0x0203)).IsFalse();
-		// RFC 9963, Section 3: the rsa_pkcs1_*_legacy code points are off by default, in signature_algorithms_cert too.
-		byte[]? certificateSchemes = version12 ? null : Extension.Find(Conformance.HandshakeEdits.ExtensionsOf(HandshakeType.CertificateRequest, received), ExtensionType.SignatureAlgorithmsCert);
-		List<ushort> listed = [.. request.SignatureSchemes, .. certificateSchemes is null ? [] : ExtensionCodec.ParseUInt16List(certificateSchemes)];
-		await Assert.That(version12 || certificateSchemes is not null).IsTrue();
-		await Assert.That(listed.Intersect([(ushort)0x0420, (ushort)0x0520, (ushort)0x0620])).IsEmpty();
+		// Only the version 1.2 request lists the rsa_pkcs1_* schemes for CertificateVerify (RFC 9846, Section 4.3.3), and only that of 1.3 the ML-DSA ones.
+		// Neither lists SHA-1 (RFC 9155) or, by default, the rsa_pkcs1_*_legacy code points (RFC 9963, Section 3).
+		await Assert.That(request.SignatureSchemes).IsSequenceEqualTo([.. SharedDefaults, .. version12 ? Pkcs1Defaults : MLDsaDefaults]);
+		ushort[] expectedCertificateSchemes = version12 ? [] : [.. SharedDefaults, .. Pkcs1Defaults, .. MLDsaDefaults];
+		await Assert.That(request.CertificateSignatureSchemes ?? []).IsSequenceEqualTo(expectedCertificateSchemes);
 	}
 
 	private static CertificateKey PeerKey(X509Certificate2 certificate)

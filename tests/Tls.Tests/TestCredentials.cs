@@ -1,3 +1,4 @@
+using CryptoBase.Abstractions;
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
 using CryptoBase.X509;
@@ -18,7 +19,6 @@ internal static class TestCredentials
 		return TlsCertificateContext.Create(Chain(leaf, intermediates), PrivateKey(leaf));
 	}
 
-	/// <summary>The certificates as CryptoBase.X509 decodes them, the leaf first.</summary>
 	public static Certificate[] Chain(X509Certificate2 leaf, IEnumerable<X509Certificate2>? intermediates = null)
 	{
 		return intermediates is null ? [Decode(leaf)] : [Decode(leaf), .. intermediates.Select(Decode)];
@@ -29,21 +29,16 @@ internal static class TestCredentials
 		return Certificate.Decode(certificate.RawDataMemory.Span);
 	}
 
-	/// <summary>The private key of <paramref name="certificate" />: a CryptoBase key when TestCertificateFactory keeps it, otherwise a platform key.</summary>
 	public static ISignatureKey PrivateKey(X509Certificate2 certificate)
 	{
 		return TestCertificateFactory.TryGetPrivateKey(certificate, out byte[]? pkcs8) ? SignatureKey.ImportPkcs8PrivateKey(pkcs8) : certificate.GetSignaturePrivateKey();
 	}
 
-	/// <summary>A CryptoBase copy of <paramref name="key" />.</summary>
 	public static ISignatureKey Key(AsymmetricAlgorithm key)
 	{
 		return ImportAndClear(key.ExportPkcs8PrivateKey());
 	}
 
-	/// <summary>
-	/// <paramref name="key" /> as a CryptoBase id-RSASSA-PSS key with <paramref name="parameters" />, which .NET cannot open, matching the certificate that TestCertificateFactory.CreatePssCertificate issues for them.
-	/// </summary>
 	public static ISignatureKey PssKey(RSA key, byte[]? parameters)
 	{
 		return ImportAndClear(TestCertificateFactory.PssPrivateKeyInfo(key, parameters));
@@ -77,5 +72,12 @@ internal static class TestCredentials
 	public static SubjectPublicKeyInfo PublicKey(AsymmetricAlgorithm key)
 	{
 		return SubjectPublicKeyInfo.Decode(key.ExportSubjectPublicKeyInfo());
+	}
+
+	/// <inheritdoc cref="PublicKey(AsymmetricAlgorithm)" />
+	public static SubjectPublicKeyInfo PublicKey(IDerKey key)
+	{
+		byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
+		return SubjectPublicKeyInfo.Decode(encoded.AsSpan(0, key.ExportSubjectPublicKeyInfo(encoded)));
 	}
 }

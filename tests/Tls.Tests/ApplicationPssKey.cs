@@ -2,10 +2,7 @@ using CryptoBase.Abstractions.Signatures;
 
 namespace Tls.Tests;
 
-/// <summary>
-/// An application's own key that signs with <paramref name="key" /> and exports <paramref name="subjectPublicKeyInfo" /> of an id-RSASSA-PSS key, whose parameters CryptoBase's RsaKey may not import.
-/// Over an rsaEncryption key it reports algorithms that those parameters rule out.
-/// </summary>
+// Advertise the underlying key's algorithms even when the PSS parameters forbid them.
 internal sealed class ApplicationPssKey(ISignatureKey key, byte[] subjectPublicKeyInfo) : ISignatureKey
 {
 	public bool HasPrivateKey => key.HasPrivateKey;

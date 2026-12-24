@@ -29,7 +29,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 
 	/// <summary>Whether the identity fits the RFC 8998 cipher suites: an SM2 key on a certificate signed with sm2sig_sm3 (RFC 8998, Section 3.3.3).</summary>
 	//= 8998-3.3.3-2
-	public override bool FitsShangMi { get; } = key.Type is CertificateKeyType.Sm2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [(ushort)SignatureScheme.Sm2SigSm3];
+	public override bool FitsShangMi { get; } = key.KeyAlgorithm is PublicKeyAlgorithm.SM2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [(ushort)TlsSignatureScheme.Sm2SigSm3];
 
 	/// <summary>What a server sends beside the leaf, replaced whole under <see cref="UpdateLock" />, so that a handshake reads an OCSP response and a SignedCertificateTimestampList that were checked together.</summary>
 	public IdentityAttachments Attachments

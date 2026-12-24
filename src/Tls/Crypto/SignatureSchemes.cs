@@ -1,170 +1,133 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.X509;
 
 namespace Tls.Crypto;
 
+/// <summary>What each signature scheme signs, with which key and in which versions, and the lists and choices that follow from it.</summary>
 internal static class SignatureSchemes
 {
-	/// <summary>The 1.3 handshake signature schemes in preference order.
-	/// The original rsa_pkcs1_* code points are limited to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).</summary>
-	//= 9155-1-1 9155-2-2 9325-4.2-3 9325-4.5-4 9846-4.3.3-14 9846-4.3.3-20 9846-4.5.1.3-6 9846-4.5.2-7 9846-9.1-5 9846-9.1-6 9846-11-C1
-	//= 9846-B-1 9847-D7 9963-3-1
-	public static readonly SignatureScheme[] Handshake13 =
+	private const Versions Both = Versions.V12 | Versions.V13;
+
+	/// <summary>Every scheme of the library, in preference order.</summary>
+	/// <remarks>
+	/// <para>
+	/// The original rsa_pkcs1_* code points sign 1.2 handshakes, and certificates in both versions, but no 1.3 handshake message (RFC 9846, Section 4.3.3).
+	/// The legacy ones sign a 1.3 client CertificateVerify alone (RFC 9963, Section 3).
+	/// SHA-1 is left out (RFC 9155).
+	/// </para>
+	/// <para>
+	/// rsa_pss_rsae_* need an rsaEncryption key and rsa_pss_pss_* an id-RSASSA-PSS key, and both use MGF1 with the scheme's hash and a salt of the hash length (RFC 9846, Section 4.3.3).
+	/// ed25519 and ed448 are PureEdDSA, Ed448 with the empty context (RFC 8422, Section 5.10).
+	/// </para>
+	/// <para>
+	/// draft-ietf-tls-mldsa defines the ML-DSA schemes for 1.3: pure ML-DSA with the empty context, each with a key of its own parameter set.
+	/// They name no certificate signature in 1.2 either.
+	/// </para>
+	/// </remarks>
+	//= 5246-7.4.3-4 5246-7.4.3-5 5246-7.4.8-3 5246-7.4.8-4 8422-5.9-4 8422-5.9-5 8422-5.9-6 8422-5.10-5 8422-5.10-6 8422-5.10-7 8998-3.2.1-1
+	//= 8998-3.2.1-C1 8998-3.3.4-1 9846-4.3.3-7 9846-4.3.3-8 9846-4.3.3-10 9846-4.3.3-18 9846-4.3.3-22 9846-4.5.1.2-4 9846-4.5.2-6 9846-9.1-5
+	//= 9963-3-3
+	//= draft-ietf-tls-mldsa-06-3-C1 draft-ietf-tls-mldsa-06-3-C2 draft-ietf-tls-mldsa-06-3.1-C1 draft-ietf-tls-mldsa-06-3.2-3
+	private static readonly Rule[] Rules =
 	[
-		SignatureScheme.EcdsaSecp256r1Sha256,
-		SignatureScheme.EcdsaSecp384r1Sha384,
-		SignatureScheme.EcdsaSecp521r1Sha512,
-		SignatureScheme.Ed25519,
-		SignatureScheme.Ed448,
-		SignatureScheme.RsaPssRsaeSha256,
-		SignatureScheme.RsaPssRsaeSha384,
-		SignatureScheme.RsaPssRsaeSha512,
-		SignatureScheme.RsaPssPssSha256,
-		SignatureScheme.RsaPssPssSha384,
-		SignatureScheme.RsaPssPssSha512
+		new(TlsSignatureScheme.EcdsaSecp256r1Sha256, SignatureAlgorithm.EcdsaSha256, PublicKeyAlgorithm.EcP256, Both, Both),
+		new(TlsSignatureScheme.EcdsaSecp384r1Sha384, SignatureAlgorithm.EcdsaSha384, PublicKeyAlgorithm.EcP384, Both, Both),
+		new(TlsSignatureScheme.EcdsaSecp521r1Sha512, SignatureAlgorithm.EcdsaSha512, PublicKeyAlgorithm.EcP521, Both, Both),
+		new(TlsSignatureScheme.Ed25519, SignatureAlgorithm.Ed25519, PublicKeyAlgorithm.Ed25519, Both, Both),
+		new(TlsSignatureScheme.Ed448, SignatureAlgorithm.Ed448, PublicKeyAlgorithm.Ed448, Both, Both),
+		new(TlsSignatureScheme.RsaPssRsaeSha256, SignatureAlgorithm.RsaPssSha256, PublicKeyAlgorithm.Rsa, Both, Both),
+		new(TlsSignatureScheme.RsaPssRsaeSha384, SignatureAlgorithm.RsaPssSha384, PublicKeyAlgorithm.Rsa, Both, Both),
+		new(TlsSignatureScheme.RsaPssRsaeSha512, SignatureAlgorithm.RsaPssSha512, PublicKeyAlgorithm.Rsa, Both, Both),
+		new(TlsSignatureScheme.RsaPssPssSha256, SignatureAlgorithm.RsaPssSha256, PublicKeyAlgorithm.RsaPss, Both, Both),
+		new(TlsSignatureScheme.RsaPssPssSha384, SignatureAlgorithm.RsaPssSha384, PublicKeyAlgorithm.RsaPss, Both, Both),
+		new(TlsSignatureScheme.RsaPssPssSha512, SignatureAlgorithm.RsaPssSha512, PublicKeyAlgorithm.RsaPss, Both, Both),
+		new(TlsSignatureScheme.RsaPkcs1Sha256, SignatureAlgorithm.RsaPkcs1Sha256, PublicKeyAlgorithm.Rsa, Versions.V12, Both),
+		new(TlsSignatureScheme.RsaPkcs1Sha384, SignatureAlgorithm.RsaPkcs1Sha384, PublicKeyAlgorithm.Rsa, Versions.V12, Both),
+		new(TlsSignatureScheme.RsaPkcs1Sha512, SignatureAlgorithm.RsaPkcs1Sha512, PublicKeyAlgorithm.Rsa, Versions.V12, Both),
+		new(TlsSignatureScheme.MLDsa44, SignatureAlgorithm.MLDsa44, PublicKeyAlgorithm.MLDsa44, Versions.V13, Versions.V13),
+		new(TlsSignatureScheme.MLDsa65, SignatureAlgorithm.MLDsa65, PublicKeyAlgorithm.MLDsa65, Versions.V13, Versions.V13),
+		new(TlsSignatureScheme.MLDsa87, SignatureAlgorithm.MLDsa87, PublicKeyAlgorithm.MLDsa87, Versions.V13, Versions.V13),
+		new(TlsSignatureScheme.Sm2SigSm3, SignatureAlgorithm.SM2SM3, PublicKeyAlgorithm.SM2, Versions.V13, Both, IsDefault: false),
+		new(TlsSignatureScheme.RsaPkcs1Sha256Legacy, SignatureAlgorithm.RsaPkcs1Sha256, PublicKeyAlgorithm.Rsa, Versions.V13, Versions.None, IsDefault: false),
+		new(TlsSignatureScheme.RsaPkcs1Sha384Legacy, SignatureAlgorithm.RsaPkcs1Sha384, PublicKeyAlgorithm.Rsa, Versions.V13, Versions.None, IsDefault: false),
+		new(TlsSignatureScheme.RsaPkcs1Sha512Legacy, SignatureAlgorithm.RsaPkcs1Sha512, PublicKeyAlgorithm.Rsa, Versions.V13, Versions.None, IsDefault: false)
 	];
 
-	/// <summary>
-	/// The 1.2 handshake signature schemes in preference order: those of 1.3, EdDSA included (RFC 8422, Section 5.1.3), then RSASSA-PKCS1-v1_5 (RFC 5246, Section 7.4.1.4.1).
-	/// SHA-1 is left out (RFC 9155).
-	/// </summary>
-	//= 5246-7.4.1.4.1-1 8422-5.10-4 9155-1-1 9155-2-2 9325-4.5-4 9325-4.5-5 9846-4.3.3-6 9846-4.3.3-13 9846-4.3.3-14 9846-4.3.3-18
-	//= 9846-4.3.3-20 9846-4.3.3-23 9846-4.5.1.3-6 9846-4.5.2-7 9846-B-1 9847-D7 9963-3-1
-	public static readonly SignatureScheme[] Handshake12 = [.. Handshake13, SignatureScheme.RsaPkcs1Sha256, SignatureScheme.RsaPkcs1Sha384, SignatureScheme.RsaPkcs1Sha512];
+	/// <summary>The defaults of 1.2 alone, for handshakes and certificates: EdDSA (RFC 8422, Section 5.1.3) and RSASSA-PKCS1-v1_5 (RFC 5246, Section 7.4.1.4.1) included.</summary>
+	//= 5246-7.4.1.4.1-1 8422-5.10-4 9155-1-1 9155-2-2 9325-4.5-4 9325-4.5-5 9846-4.3.3-20 9846-4.5.1.3-6 9846-B-1 9847-D7 9963-3-1
+	public static readonly ushort[] Codes12 = DefaultsOf(Versions.V12);
 
-	//= 9155-2-2 9846-4.5.1.3-6 9846-B-1 9847-D7 9963-3-1
-	public static readonly ushort[] Codes13 = Array.ConvertAll(Handshake13, static scheme => (ushort)scheme);
-
-	//= 9155-2-2 9846-4.5.1.3-6 9846-B-1 9847-D7 9963-3-1
-	public static readonly ushort[] Codes12 = Array.ConvertAll(Handshake12, static scheme => (ushort)scheme);
-
-	/// <summary>The RSASSA-PKCS1-v1_5 schemes of a 1.3 client CertificateVerify, for keys without RSASSA-PSS (RFC 9963, Section 3).</summary>
-	public static readonly SignatureScheme[] Legacy = [SignatureScheme.RsaPkcs1Sha256Legacy, SignatureScheme.RsaPkcs1Sha384Legacy, SignatureScheme.RsaPkcs1Sha512Legacy];
-
-	private static readonly SignatureScheme[] RsaPkcs1 = [SignatureScheme.RsaPkcs1Sha256, SignatureScheme.RsaPkcs1Sha384, SignatureScheme.RsaPkcs1Sha512];
-
-	private static readonly ushort[] RsaPkcs1Codes = Array.ConvertAll(RsaPkcs1, static scheme => (ushort)scheme);
-
-	/// <summary>A CertificateRequest lists <see cref="Legacy" /> last, as a client uses them only when it must.</summary>
-	//= 9963-3-3
-	private static readonly ushort[] WithLegacyCodes13 = [.. Codes13, .. Array.ConvertAll(Legacy, static scheme => (ushort)scheme)];
+	/// <summary>The defaults of 1.3 handshakes.</summary>
+	//= 9155-1-1 9155-2-2 9325-4.2-3 9325-4.5-4 9846-4.3.3-14 9846-4.3.3-20 9846-4.5.1.3-6 9846-4.5.2-7 9846-9.1-5 9846-9.1-6 9846-11-C1
+	//= 9846-B-1 9847-D7 9963-3-1
+	public static readonly ushort[] Codes13 = DefaultsOf(Versions.V13);
 
 	/// <summary>
-	/// The certificate signature schemes for signature_algorithms_cert, which differ from the 1.3 handshake schemes (RFC 9846, Section 4.3.3).
-	/// SHA-1 is left out (RFC 9155).
+	/// The defaults of a ClientHello that offers both versions, and those of signature_algorithms_cert whenever 1.3 is offered: certificates may be signed with RSASSA-PKCS1-v1_5 there, as 1.3 handshakes are not (RFC 9846, Section 4.3.3).
 	/// </summary>
 	/// <remarks>
-	/// Ed25519 and Ed448 are listed for validators that verify EdDSA certificate signatures, such as TrustAnchorCertificateValidator, though the default PlatformCertificateValidator cannot on Windows.
+	/// Ed25519, Ed448 and ML-DSA are listed for validators that verify them, such as TrustAnchorCertificateValidator, though the default PlatformCertificateValidator depends on the operating system.
 	/// </remarks>
-	//= 5246-7.4.1.4.1-1 9155-2-2 9325-4.5-5 9846-4.3.3-6 9846-4.3.3-13 9846-4.3.3-20 9846-4.5.1.3-6 9846-9.1-4 9846-9.1-5 9846-9.2-4
-	//= 9846-11-C1 9846-B-1 9847-D7 9963-3-1 9963-3-3
-	public static readonly ushort[] CertificateCodes = [.. Codes13, .. RsaPkcs1Codes];
+	//= 5246-7.4.1.4.1-1 8422-5.10-4 9155-1-1 9155-2-2 9325-4.5-4 9325-4.5-5 9846-4.3.3-6 9846-4.3.3-13 9846-4.3.3-14 9846-4.3.3-20 9846-4.3.3-23
+	//= 9846-4.5.1.3-6 9846-4.5.2-7 9846-9.1-4 9846-9.1-5 9846-9.2-4 9846-11-C1 9846-B-1 9847-D7 9963-3-1
+	public static readonly ushort[] Codes = DefaultsOf(Both);
+
+	/// <summary>The schemes that a 1.3 CertificateRequest adds for keys without RSASSA-PSS when the server allows them, last, as a client uses them only when it must (RFC 9963, Section 3).</summary>
+	//= 9963-3-3 9963-3-7
+	public static readonly ushort[] LegacyCodes = [(ushort)TlsSignatureScheme.RsaPkcs1Sha256Legacy, (ushort)TlsSignatureScheme.RsaPkcs1Sha384Legacy, (ushort)TlsSignatureScheme.RsaPkcs1Sha512Legacy];
 
 	/// <summary>
 	/// The only scheme of a handshake with an RFC 8998 cipher suite, for its CertificateRequest (Section 3.3.2) and either CertificateVerify (Section 3.3.4).
 	/// </summary>
 	//= 8998-3.3.2-2 8998-3.3.4-1
-	public static readonly ushort[] ShangMiCodes = [(ushort)SignatureScheme.Sm2SigSm3];
+	public static readonly ushort[] ShangMiCodes = [(ushort)TlsSignatureScheme.Sm2SigSm3];
 
-	/// <summary>
-	/// <paramref name="codes" /> with sm2sig_sm3, which a client offering RFC 8998 suites lists in signature_algorithms and signature_algorithms_cert (Section 3.3.1.1): first when it prefers those suites, last otherwise.
-	/// </summary>
-	//= 8998-3.3.1.1-2 8998-3.3.1.1-3
-	public static ushort[] WithShangMi(ushort[] codes, bool first)
+	extension(TlsSignatureScheme scheme)
 	{
-		return first ? [.. ShangMiCodes, .. codes] : [.. codes, .. ShangMiCodes];
-	}
-
-	/// <summary>The schemes that a 1.3 CertificateRequest lists in signature_algorithms, with <see cref="Legacy" /> when the server allows them.</summary>
-	/// <remarks>RFC 9963, Section 3: servers MAY send them in signature_algorithms; signature_algorithms_cert leaves them out, as they sign no certificate.</remarks>
-	//= 9963-3-3 9963-3-7
-	public static ushort[] CertificateRequestCodes13(bool legacy)
-	{
-		return legacy ? WithLegacyCodes13 : Codes13;
-	}
-
-	extension(SignatureScheme scheme)
-	{
-		/// <summary>Whether this is an original rsa_pkcs1_* code point, limited to certificate signatures in TLS 1.3 (RFC 9846, Section 4.3.3).</summary>
-		public bool IsRsaPkcs1 => scheme is SignatureScheme.RsaPkcs1Sha256 or SignatureScheme.RsaPkcs1Sha384 or SignatureScheme.RsaPkcs1Sha512;
-
-		/// <summary>Whether this is one of <see cref="Legacy" />, which sign a 1.3 client CertificateVerify alone (RFC 9963, Section 3).</summary>
-		public bool IsLegacy => scheme is SignatureScheme.RsaPkcs1Sha256Legacy or SignatureScheme.RsaPkcs1Sha384Legacy or SignatureScheme.RsaPkcs1Sha512Legacy;
+		/// <summary>Whether this is one of <see cref="LegacyCodes" />, which sign a 1.3 client CertificateVerify alone (RFC 9963, Section 3).</summary>
+		public bool IsLegacy => Array.IndexOf(LegacyCodes, (ushort)scheme) >= 0;
 
 		/// <summary>Whether this is RSASSA-PSS with an rsaEncryption key, which a legacy key may fail to make.</summary>
-		public bool IsRsaPssRsae => scheme is SignatureScheme.RsaPssRsaeSha256 or SignatureScheme.RsaPssRsaeSha384 or SignatureScheme.RsaPssRsaeSha512;
+		public bool IsRsaPssRsae => scheme is TlsSignatureScheme.RsaPssRsaeSha256 or TlsSignatureScheme.RsaPssRsaeSha384 or TlsSignatureScheme.RsaPssRsaeSha512;
+	}
+
+	/// <summary>Whether <paramref name="scheme" /> signs handshake messages of <paramref name="protocol" />.</summary>
+	public static bool SignsHandshakes(TlsSignatureScheme scheme, Versions protocol)
+	{
+		return Find(scheme) is { } rule && rule.Handshakes.HasFlag(protocol);
+	}
+
+	/// <summary>Whether a key of <paramref name="key" /> signs handshakes, in either version.</summary>
+	public static bool IsHandshakeKey(PublicKeyAlgorithm key)
+	{
+		return Array.Exists(Rules, rule => rule.Key == key);
 	}
 
 	/// <summary>
-	/// Whether <paramref name="key" /> signs with <paramref name="scheme" /> in <paramref name="protocol" />: its type allows the scheme and the key supports its algorithm.
+	/// Whether <paramref name="key" /> signs handshake messages of <paramref name="protocol" /> with <paramref name="scheme" />: its type allows the scheme and the key supports its algorithm.
 	/// </summary>
 	/// <remarks>
 	/// The key's support covers what its type cannot: the hashes that id-RSASSA-PSS parameters allow (RFC 9846, Section 4.3.3), and whether an RSA modulus is long enough for the hash's padding (RFC 8017, Sections 9.1.1 and 9.2).
 	/// </remarks>
 	//= 9846-4.3.3-12
-	public static bool Fits(SignatureScheme scheme, CertificateKey key, Versions protocol)
+	public static bool Fits(TlsSignatureScheme scheme, CertificateKey key, Versions protocol)
 	{
-		return FitsKeyType(scheme, key.Type, protocol is Versions.V12) && key.Supports(GetAlgorithm(scheme));
+		return Find(scheme) is { } rule && rule.Signs(key.KeyAlgorithm, protocol) && key.Supports(rule.Algorithm);
 	}
 
-	/// <summary>
-	/// The distinct algorithms of the schemes a key of <paramref name="type" /> makes in 1.2 or 1.3, in preference order: the curve-bound 1.3 scheme, then <see cref="Handshake12" />, then <see cref="Legacy" />.
-	/// </summary>
-	/// <remarks>A local key must support one of them to load, so the test signature and the handshake's scheme choice read the same list.</remarks>
-	public static SignatureAlgorithm[] AlgorithmsOf(CertificateKeyType type)
+	/// <summary>The distinct algorithms that a key of <paramref name="key" /> signs handshakes with, in either version, in preference order.</summary>
+	/// <remarks>A local key must support one of them to load, so the test signature and the handshake's scheme choice read the same rules.</remarks>
+	public static SignatureAlgorithm[] AlgorithmsOf(PublicKeyAlgorithm key)
 	{
-		List<SignatureAlgorithm> algorithms = [];
-		SignatureScheme[] schemes = ForCurve(type) is { } bound ? [bound, .. Handshake12, .. Legacy] : [.. Handshake12, .. Legacy];
-		foreach (SignatureScheme scheme in schemes)
-		{
-			SignatureAlgorithm algorithm = GetAlgorithm(scheme);
-			if ((FitsKeyType(scheme, type, dtls12: true) || FitsKeyType(scheme, type, dtls12: false)) && !algorithms.Contains(algorithm))
-			{
-				algorithms.Add(algorithm);
-			}
-		}
-
-		return [.. algorithms];
-	}
-
-	/// <summary>Whether a key of <paramref name="type" /> makes <paramref name="scheme" /> in 1.2 or 1.3, regardless of what the key supports.</summary>
-	/// <remarks>
-	/// 1.3 binds each ECDSA scheme to the key's curve; 1.2 does not (RFC 9846, Section 4.3.3).
-	/// rsa_pss_rsae_* need an rsaEncryption key and rsa_pss_pss_* an id-RSASSA-PSS key (RFC 9846, Section 4.3.3).
-	/// With an rsaEncryption key, rsa_pkcs1_* signs only 1.2 handshakes and rsa_pkcs1_*_legacy only 1.3 ones (RFC 9963, Section 3).
-	/// An EdDSA key makes only its own scheme (RFC 8422, Section 5.9).
-	/// sm2sig_sm3 needs an SM2 key and 1.3 (RFC 8998, Sections 3.2.1 and 3.3.3).
-	/// </remarks>
-	//= 5246-7.4.3-4 5246-7.4.3-5 5246-7.4.8-3 5246-7.4.8-4 8422-5.9-4 8422-5.9-5 8422-5.9-6 9846-4.3.3-1 9846-4.3.3-8 9846-4.3.3-10 9846-4.3.3-18
-	//= 9846-4.3.3-22 9846-4.3.3-23 9846-4.5.1.2-4 9846-4.5.2-6 9846-9.1-5 9963-3-3
-	private static bool FitsKeyType(SignatureScheme scheme, CertificateKeyType type, bool dtls12)
-	{
-		return type switch
-		{
-			CertificateKeyType.Rsa => scheme.IsRsaPssRsae || (dtls12 ? scheme.IsRsaPkcs1 : scheme.IsLegacy),
-			CertificateKeyType.RsaPss => scheme is SignatureScheme.RsaPssPssSha256 or SignatureScheme.RsaPssPssSha384 or SignatureScheme.RsaPssPssSha512,
-			CertificateKeyType.EcdsaP256 or CertificateKeyType.EcdsaP384 or CertificateKeyType.EcdsaP521 => scheme == ForCurve(type)
-				|| dtls12 && scheme is SignatureScheme.EcdsaSecp256r1Sha256 or SignatureScheme.EcdsaSecp384r1Sha384 or SignatureScheme.EcdsaSecp521r1Sha512,
-			//= 8998-3.2.1-1 8998-3.2.1-C1 8998-3.3.4-1
-			CertificateKeyType.Sm2 => scheme is SignatureScheme.Sm2SigSm3 && !dtls12,
-			CertificateKeyType.Ed25519 => scheme is SignatureScheme.Ed25519,
-			CertificateKeyType.Ed448 => scheme is SignatureScheme.Ed448,
-			_ => false
-		};
+		return [.. RulesOf(key, Both).Select(static rule => rule.Algorithm).Distinct()];
 	}
 
 	/// <summary>The first scheme in the library's preference order that <paramref name="key" /> makes and the peer lists; null if none.</summary>
-	/// <remarks>
-	/// The key's curve-bound scheme goes first, so a 1.2 ECDSA key prefers its curve's hash and an SM2 key gets sm2sig_sm3, which neither list holds.
-	/// </remarks>
+	/// <remarks>The legacy code points come from <see cref="SelectRsaPkcs1" /> alone.</remarks>
 	//= 5246-7.4.3-2 8701-4.2-2 9155-4-1 9155-5-1 9325-4.5-4 9846-4.5.1.2-2 9846-4.5.2-4 9846-4.5.2-6 9846-9.3-5
-	public static SignatureScheme? Select(IReadOnlyList<ushort> peerSchemes, CertificateKey key, Versions protocol)
+	public static TlsSignatureScheme? Select(IReadOnlyList<ushort> peerSchemes, CertificateKey key, Versions protocol)
 	{
-		if (ForCurve(key.Type) is { } bound && peerSchemes.Contains((ushort)bound) && Fits(bound, key, protocol))
-		{
-			return bound;
-		}
-
-		return First(protocol is Versions.V13 ? Handshake13 : Handshake12, peerSchemes, key, protocol);
+		return First(peerSchemes, key, protocol, static rule => !rule.Scheme.IsLegacy);
 	}
 
 	/// <summary>Whether <paramref name="key" /> reports that it makes RSASSA-PSS signatures with some hash; a platform key may still fail to.</summary>
@@ -175,64 +138,115 @@ internal static class SignatureSchemes
 	}
 
 	/// <summary>
-	/// The RSASSA-PKCS1-v1_5 fallback for a key that makes no RSASSA-PSS: the first rsa_pkcs1_* scheme in 1.2, or of <see cref="Legacy" /> in a 1.3 client CertificateVerify, that the key makes and the peer lists; null if none.
+	/// The RSASSA-PKCS1-v1_5 fallback for a key that makes no RSASSA-PSS: the first rsa_pkcs1_* scheme in 1.2, or of <see cref="LegacyCodes" /> in a 1.3 client CertificateVerify, that the key makes and the peer lists; null if none.
 	/// </summary>
 	/// <remarks>1.3 takes them only from a client that allows them, and with a key that makes no RSASSA-PSS signatures (RFC 9963, Section 3).</remarks>
 	//= 5246-7.4.3-2 5246-7.4.8-2 9846-4.3.3-18 9963-3-5
-	public static SignatureScheme? SelectRsaPkcs1(IReadOnlyList<ushort> peerSchemes, CertificateKey key, Versions protocol)
+	public static TlsSignatureScheme? SelectRsaPkcs1(IReadOnlyList<ushort> peerSchemes, CertificateKey key, Versions protocol)
 	{
-		return First(protocol is Versions.V13 ? Legacy : RsaPkcs1, peerSchemes, key, protocol);
+		return First(peerSchemes, key, protocol, static rule => rule.Algorithm is SignatureAlgorithm.RsaPkcs1Sha256 or SignatureAlgorithm.RsaPkcs1Sha384 or SignatureAlgorithm.RsaPkcs1Sha512);
 	}
 
-	private static SignatureScheme? First(SignatureScheme[] schemes, IReadOnlyList<ushort> peerSchemes, CertificateKey key, Versions protocol)
+	public static SignatureAlgorithm GetAlgorithm(TlsSignatureScheme scheme)
 	{
-		foreach (SignatureScheme scheme in schemes)
+		return Find(scheme)?.Algorithm ?? throw new ArgumentOutOfRangeException(nameof(scheme));
+	}
+
+	/// <summary>The code points that name a certificate signature made with <paramref name="algorithm" /> in <paramref name="protocol" />; empty when none does.</summary>
+	/// <remarks>
+	/// <para>
+	/// <paramref name="issuer" />, the algorithm of the issuer's key, tells rsa_pss_rsae_* from rsa_pss_pss_*, and in 1.3 an ECDSA scheme names the curve as well as the hash (RFC 9846, Section 4.3.3), so a P-384 issuer's SHA-256 signature matches no scheme.
+	/// In 1.2 the pair identifies ECDSA and its hash, regardless of the issuer's curve (RFC 9846, Section 4.3.3).
+	/// </para>
+	/// <para>
+	/// An issuer that is null, such as a trust anchor the peer holds, or whose key cannot have made the signature counts as unknown, and every scheme of the algorithm names it; otherwise such chains would only go as the fallback of RFC 9846, Section 4.5.1.2.
+	/// </para>
+	/// </remarks>
+	//= 9846-4.3.3-1 9846-4.5.1.2-9 draft-ietf-tls-mldsa-06-3.1-C1
+	public static ushort[] OfCertificateSignature(SignatureAlgorithm algorithm, PublicKeyAlgorithm? issuer, Versions protocol)
+	{
+		Rule[] rules = Array.FindAll(Rules, rule => rule.Algorithm == algorithm && rule.Certificates.HasFlag(protocol));
+		if (issuer is { } key && Array.Exists(rules, rule => rule.Takes(key, Both)))
 		{
-			if (peerSchemes.Contains((ushort)scheme) && Fits(scheme, key, protocol))
+			rules = Array.FindAll(rules, rule => rule.Takes(key, protocol));
+		}
+
+		return Array.ConvertAll(rules, static rule => (ushort)rule.Scheme);
+	}
+
+	private static Rule? Find(TlsSignatureScheme scheme)
+	{
+		foreach (Rule rule in Rules)
+		{
+			if (rule.Scheme == scheme)
 			{
-				return scheme;
+				return rule;
 			}
 		}
 
 		return null;
 	}
 
-	/// <summary>
-	/// The algorithm of a scheme.
-	/// RSASSA-PSS uses MGF1 with the scheme's hash and a salt of the hash length (RFC 9846, Section 4.3.3).
-	/// ed25519 and ed448 are PureEdDSA, Ed448 with the empty context (RFC 8422, Section 5.10).
-	/// </summary>
-	//= 8422-5.10-5 8422-5.10-6 8422-5.10-7 9846-4.3.3-7
-	public static SignatureAlgorithm GetAlgorithm(SignatureScheme scheme)
+	/// <summary>The rules by which a key of <paramref name="key" /> signs handshakes of <paramref name="protocols" />, in preference order, but the scheme of its own curve first.</summary>
+	private static IEnumerable<Rule> RulesOf(PublicKeyAlgorithm key, Versions protocols)
 	{
-		return scheme switch
+		foreach (Rule rule in Rules)
 		{
-			SignatureScheme.EcdsaSecp256r1Sha256 => SignatureAlgorithm.EcdsaSha256,
-			SignatureScheme.EcdsaSecp384r1Sha384 => SignatureAlgorithm.EcdsaSha384,
-			SignatureScheme.EcdsaSecp521r1Sha512 => SignatureAlgorithm.EcdsaSha512,
-			SignatureScheme.Sm2SigSm3 => SignatureAlgorithm.SM2SM3,
-			SignatureScheme.Ed25519 => SignatureAlgorithm.Ed25519,
-			SignatureScheme.Ed448 => SignatureAlgorithm.Ed448,
-			SignatureScheme.RsaPssRsaeSha256 or SignatureScheme.RsaPssPssSha256 => SignatureAlgorithm.RsaPssSha256,
-			SignatureScheme.RsaPssRsaeSha384 or SignatureScheme.RsaPssPssSha384 => SignatureAlgorithm.RsaPssSha384,
-			SignatureScheme.RsaPssRsaeSha512 or SignatureScheme.RsaPssPssSha512 => SignatureAlgorithm.RsaPssSha512,
-			SignatureScheme.RsaPkcs1Sha256 or SignatureScheme.RsaPkcs1Sha256Legacy => SignatureAlgorithm.RsaPkcs1Sha256,
-			SignatureScheme.RsaPkcs1Sha384 or SignatureScheme.RsaPkcs1Sha384Legacy => SignatureAlgorithm.RsaPkcs1Sha384,
-			SignatureScheme.RsaPkcs1Sha512 or SignatureScheme.RsaPkcs1Sha512Legacy => SignatureAlgorithm.RsaPkcs1Sha512,
-			_ => throw new ArgumentOutOfRangeException(nameof(scheme))
-		};
+			if (rule.Key == key && rule.Signs(key, protocols))
+			{
+				yield return rule;
+			}
+		}
+
+		foreach (Rule rule in Rules)
+		{
+			if (rule.Key != key && rule.Signs(key, protocols))
+			{
+				yield return rule;
+			}
+		}
 	}
 
-	/// <summary>The 1.3 scheme bound to an ECDSA key's curve, or sm2sig_sm3 for SM2 (RFC 8998, Section 3.2.1); null otherwise.</summary>
-	private static SignatureScheme? ForCurve(CertificateKeyType type)
+	private static TlsSignatureScheme? First(IReadOnlyList<ushort> peerSchemes, CertificateKey key, Versions protocol, Predicate<Rule> allowed)
 	{
-		return type switch
+		foreach (Rule rule in RulesOf(key.KeyAlgorithm, protocol))
 		{
-			CertificateKeyType.EcdsaP256 => SignatureScheme.EcdsaSecp256r1Sha256,
-			CertificateKeyType.EcdsaP384 => SignatureScheme.EcdsaSecp384r1Sha384,
-			CertificateKeyType.EcdsaP521 => SignatureScheme.EcdsaSecp521r1Sha512,
-			CertificateKeyType.Sm2 => SignatureScheme.Sm2SigSm3,
-			_ => null
-		};
+			if (allowed(rule) && peerSchemes.Contains((ushort)rule.Scheme) && key.Supports(rule.Algorithm))
+			{
+				return rule.Scheme;
+			}
+		}
+
+		return null;
+	}
+
+	private static ushort[] DefaultsOf(Versions protocols)
+	{
+		return [.. Rules.Where(rule => rule.IsDefault && (rule.Handshakes & protocols) is not Versions.None).Select(static rule => (ushort)rule.Scheme)];
+	}
+
+	/// <summary>
+	/// A scheme, its algorithm and the keys that make it, with the versions whose handshake messages it signs and those in which it names the signature of a certificate, and whether the default lists hold it.
+	/// </summary>
+	private sealed record Rule(TlsSignatureScheme Scheme, SignatureAlgorithm Algorithm, PublicKeyAlgorithm Key, Versions Handshakes, Versions Certificates, bool IsDefault = true)
+	{
+		/// <summary>Whether a key of <paramref name="key" /> signs handshake messages of any of <paramref name="protocols" /> with the scheme.</summary>
+		public bool Signs(PublicKeyAlgorithm key, Versions protocols)
+		{
+			Versions signed = Handshakes & protocols;
+			return signed is not Versions.None && Takes(key, signed);
+		}
+
+		/// <summary>Whether a key of <paramref name="key" /> makes the scheme in any of <paramref name="protocols" />: 1.3 binds an ECDSA scheme to a curve, and 1.2 does not (RFC 9846, Section 4.3.3).</summary>
+		//= 9846-4.3.3-1 9846-4.3.3-23 draft-ietf-tls-mldsa-06-3.2-3
+		public bool Takes(PublicKeyAlgorithm key, Versions protocols)
+		{
+			return key == Key || protocols.HasFlag(Versions.V12) && IsEcdsa(key) && IsEcdsa(Key);
+		}
+
+		private static bool IsEcdsa(PublicKeyAlgorithm key)
+		{
+			return key is PublicKeyAlgorithm.EcP256 or PublicKeyAlgorithm.EcP384 or PublicKeyAlgorithm.EcP521;
+		}
 	}
 }

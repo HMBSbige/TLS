@@ -14,10 +14,10 @@ extensions
   ExtendedMasterSecret empty
   RenegotiationInfo 00
   EcPointFormats 00
-  SessionTicket 197 bytes
+  SessionTicket 199 bytes
   ConnectionId cid 0 bytes
   ReturnRoutabilityCheck empty
-length 435
+length 437
 ja3 65277,49199-49196-49195-52393-49324-49325-49200-52392,10-13-50-0-28-23-65281-11-35-54-61,29-23-30-24-25,0
 ja3_hash 4d4598d1619592bf1094fcd5cab7576c
 ja4 dd2d081100_8b875c3ffec5_eba0a007d34b
@@ -38,10 +38,10 @@ extensions
   ExtendedMasterSecret empty
   RenegotiationInfo 00
   EcPointFormats 00
-  SessionTicket 197 bytes
+  SessionTicket 199 bytes
   ConnectionId cid 0 bytes
   ReturnRoutabilityCheck empty
-length 456
+length 458
 ja3 65277,49199-49196-49195-52393-49324-49325-49200-52392,10-13-50-0-28-23-65281-11-35-54-61,29-23-30-24-25,0
 ja3_hash 4d4598d1619592bf1094fcd5cab7576c
 ja4 dd2d081100_8b875c3ffec5_eba0a007d34b

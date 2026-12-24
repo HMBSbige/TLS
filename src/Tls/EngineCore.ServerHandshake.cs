@@ -27,7 +27,6 @@ internal sealed partial class EngineCore
 		private IReadOnlyList<ushort>? _requestedSignatureSchemes;
 		private bool _clientCertificateReceived;
 		private bool _clientKeyExchangeReceived;
-		private bool _clientCertificateVerified;
 
 		/// <summary>Whether the handshake used the client's server_name (RFC 6066, Section 3); a full handshake then acknowledges it with an empty one.</summary>
 		private bool _serverNameUsed;
@@ -164,7 +163,7 @@ internal sealed partial class EngineCore
 						CryptographicOperations.ZeroMemory(ReadClientKeyExchange12(message.Body).SharedSecret);
 						break;
 					case HandshakeType.CertificateVerify:
-						VerifyCertificateVerify12(message.Body);
+						_ = ReadCertificateVerify12(message.Body);
 						break;
 				}
 
@@ -187,13 +186,13 @@ internal sealed partial class EngineCore
 				// RFC 5246, Section 7.3; RFC 4279, Section 2.
 				(ServerState.Wait12ClientFlight, HandshakeType.Certificate, 0) => waitingForCertificate,
 				(ServerState.Wait12ClientFlight, HandshakeType.ClientKeyExchange, 0) => !_clientKeyExchangeReceived && !waitingForCertificate,
-				(ServerState.Wait12ClientFlight, HandshakeType.CertificateVerify, 0) => _clientKeyExchangeReceived && _context.PeerKey is not null && !_clientCertificateVerified,
-				(ServerState.Wait12ClientFlight, HandshakeType.Finished, 1) => _context.MasterSecret12 is not null && (_context.PeerKey is null || _clientCertificateVerified),
+				(ServerState.Wait12ClientFlight, HandshakeType.CertificateVerify, 0) => _clientKeyExchangeReceived && _context.UnprovenPeer is not null,
+				(ServerState.Wait12ClientFlight, HandshakeType.Finished, 1) => _context.MasterSecret12 is not null && _context.UnprovenPeer is null,
 				(ServerState.Wait12ClientFinished, HandshakeType.Finished, 1) => true,
 				// RFC 9846, Section 4.5.
 				(ServerState.Wait13ClientFlight, HandshakeType.Certificate or HandshakeType.CompressedCertificate, 2) => waitingForCertificate,
-				(ServerState.Wait13ClientFlight, HandshakeType.CertificateVerify, 2) => _context.PeerKey is not null && !_clientCertificateVerified,
-				(ServerState.Wait13ClientFlight, HandshakeType.Finished, 2) => !waitingForCertificate && (_context.PeerKey is null || _clientCertificateVerified),
+				(ServerState.Wait13ClientFlight, HandshakeType.CertificateVerify, 2) => _context.UnprovenPeer is not null,
+				(ServerState.Wait13ClientFlight, HandshakeType.Finished, 2) => !waitingForCertificate && _context.UnprovenPeer is null,
 				_ => false
 			};
 		}
@@ -700,8 +699,8 @@ internal sealed partial class EngineCore
 				&& state.ResumptionIdentity.AsSpan().SequenceEqual(Settings.ResumptionIdentity)
 				&& Settings.CipherSuites.Contains(state.Suite)
 				// A PSK suite asks for no client certificate, so a context that requires one still resumes its sessions, as it takes their full handshakes.
-				&& (state.Suite.UsesPsk || state.PeerCertificate.Length is not 0 || !Settings.ClientCertificateRequired)
-				&& (state.PeerCertificate.Length is 0 || Array.IndexOf(Settings.PeerCertificateTypes, state.PeerCertificateType) >= 0)
+				&& (state.Suite.UsesPsk || state.Peer is not null || !Settings.ClientCertificateRequired)
+				&& (state.Peer is not { Type: var type } || Settings.PeerCertificateTypes.Contains(type))
 				&& (!state.Suite.UsesPsk || Settings.HasPsk);
 		}
 

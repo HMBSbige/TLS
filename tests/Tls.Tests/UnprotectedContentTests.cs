@@ -340,12 +340,18 @@ public class UnprotectedContentTests : DtlsTestBase
 			? new(HandshakeType.ServerKeyExchange, keyExchange.MessageSequence, [.. keyExchange.Body.AsSpan(0, keyExchange.Body.Length - 1), (byte)(keyExchange.Body[^1] ^ 1)])
 			: new(HandshakeType.NewSessionTicket, (ushort)(flight[^1].MessageSequence + 1), [0, 0, 0, 0, 0]);
 
+		string? refused = null;
 		TlsAlertDescription? refusal = Refusal(() =>
 		{
 			SessionPump.Receive(client, [Record(3000, Whole(forged))]);
-			SessionPump.Receive(client, [.. flight.Select(static (message, index) => Record(4000 + (ulong)index, Whole(Message.Of(message))))]);
+			// Up to the message in whose turn the forged one is refused.
+			SessionPump.Receive(client, [.. flight.TakeWhile(message => message.MessageSequence < forged.Sequence).Select(static (message, index) => Record(4000 + (ulong)index, Whole(Message.Of(message))))]);
+			refused = $"{client.RemoteSignatureScheme is null} {client.GetRemoteCertificate() is null}";
+			SessionPump.Receive(client, [.. flight.Select(static (message, index) => Record(5000 + (ulong)index, Whole(Message.Of(message))))]);
 			new SessionPump(client, server).Exchange();
 		});
+		await Assert.That(refused).IsEqualTo(forgery is BadSignature ? "True True" : "False False");
+		await Assert.That(client.RemoteSignatureScheme).IsEqualTo(TlsSignatureScheme.EcdsaSecp256r1Sha256);
 
 		// A record that carries only later messages may be anyone's, so the client drops the forged message once it comes next, and the server's own takes its place.
 		await Assert.That(refusal).IsNull();
@@ -381,11 +387,16 @@ public class UnprotectedContentTests : DtlsTestBase
 		// The Certificate and the ClientKeyExchange, from which the server takes the keys of the Finished; the Finished, which overtakes the CertificateVerify and waits for it; and in the place of the CertificateVerify a forged one, ahead of the client's own.
 		SessionPump.Receive(server, [.. messages.Where(static message => message.Type is not HandshakeType.CertificateVerify).Select(static (message, index) => Record(5000 + (ulong)index, Whole(Message.Of(message))))]);
 		SessionPump.Receive(server, [finished]);
+		string? refused = null;
 		TlsAlertDescription? refusal = Refusal(() =>
 		{
-			SessionPump.Receive(server, [Record(3000, Whole(forged)), Record(5100, Whole(Message.Of(verify)))]);
+			SessionPump.Receive(server, [Record(3000, Whole(forged))]);
+			refused = $"{server.RemoteSignatureScheme is null} {server.GetRemoteCertificate() is null}";
+			SessionPump.Receive(server, [Record(5100, Whole(Message.Of(verify)))]);
 			new SessionPump(client, server).Exchange();
 		});
+		await Assert.That(refused).IsEqualTo("True True");
+		await Assert.That(server.RemoteSignatureScheme).IsEqualTo(TlsSignatureScheme.EcdsaSecp256r1Sha256);
 
 		// The server can discard an invalid cleartext CertificateVerify and accept the genuine message in the preceding epoch until handshake completion (RFC 6347, Section 4.1).
 		await Assert.That(refusal).IsNull();

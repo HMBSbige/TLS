@@ -367,7 +367,7 @@ public sealed class OcspResponseCheckTests : IDisposable
 	}
 
 	[Test]
-	public async Task ResponseUnderAnIssuerWhoseKeySignsNoHandshake_IsTaken()
+	public async Task ResponseUnderAnMLDsaIssuer_IsTaken()
 	{
 		using MLDsa65 rootKey = MLDsa65.GenerateKey();
 		using EcdsaP256 leafKey = EcdsaP256.GenerateKey();
@@ -386,7 +386,6 @@ public sealed class OcspResponseCheckTests : IDisposable
 
 		context.UpdateOcspResponse(response);
 
-		// The CA's ML-DSA key signs certificates, among them the responder's, but no handshake, and a client's validator verifies with any key that CryptoBase takes.
 		await Assert.That(context.OcspResponse).IsSequenceEqualTo(response);
 	}
 
@@ -585,7 +584,6 @@ public sealed class OcspResponseCheckTests : IDisposable
 		return new X509Extension("1.3.6.1.5.5.7.48.1.2", writer.Encode(), critical);
 	}
 
-	/// <summary>A public key of an algorithm that neither the library nor CryptoBase knows, of random bytes.</summary>
 	private static PublicKey UnknownPublicKey()
 	{
 		AsnWriter writer = new(AsnEncodingRules.DER);

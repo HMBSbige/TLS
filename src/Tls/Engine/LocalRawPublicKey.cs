@@ -15,7 +15,7 @@ internal sealed class LocalRawPublicKey : LocalCredential
 
 	public SubjectPublicKeyInfo PublicKey { get; }
 
-	public override bool FitsShangMi => Key.Type is CertificateKeyType.Sm2;
+	public override bool FitsShangMi => Key.KeyAlgorithm is PublicKeyAlgorithm.SM2;
 
 	/// <inheritdoc cref="CertificateKey.FromLocalRawKey" />
 	//= 7250-3-1

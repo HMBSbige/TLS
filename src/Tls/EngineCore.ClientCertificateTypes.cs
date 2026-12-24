@@ -8,13 +8,25 @@ internal sealed partial class EngineCore
 	/// <summary>The client's side of raw public keys (RFC 7250).</summary>
 	private sealed partial class ClientHandshake
 	{
-		/// <summary>Empty when the ClientHello leaves client_certificate_type out.</summary>
-		private ReadOnlySpan<TlsCertificateType> OfferedClientCertificateTypes => Settings switch
+		/// <summary>The types of the credentials that can sign; empty when the ClientHello leaves client_certificate_type out.</summary>
+		private ReadOnlySpan<TlsCertificateType> OfferedClientCertificateTypes => !Array.Exists(Settings.RawPublicKeys, CanSign) ? []
+			: Array.Exists(Settings.Identities, CanSign) ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509]
+			: [TlsCertificateType.RawPublicKey];
+
+		/// <summary>Whether the client offers a cipher suite that <paramref name="credential" /> can sign with.</summary>
+		/// <remarks>
+		/// No 1.2 suite takes an SM2 or ML-DSA key, and the suites of RFC 8998 take SM2 alone.
+		/// A server that chose the type of a credential that cannot sign would get an empty Certificate, even from a client whose credential of the other type can.
+		/// </remarks>
+		private bool CanSign(LocalCredential credential)
 		{
-			{ HasRawPublicKey: false } => [],
-			{ HasCertificate: true } => [TlsCertificateType.RawPublicKey, TlsCertificateType.X509],
-			_ => [TlsCertificateType.RawPublicKey]
-		};
+			return Settings.CipherSuites.Any(suite => IsUsableClientSuite(suite, suite.Protocol) && suite switch
+			{
+				{ Protocol: Versions.V12 } => credential.Key.KeyExchange12 is not null,
+				{ IsShangMi: true } => credential.FitsShangMi,
+				_ => true
+			});
+		}
 
 		/// <summary>What to send if asked for a client certificate; X.509 unless negotiated otherwise (RFC 7250).</summary>
 		private TlsCertificateType _clientCertificateType;
@@ -41,7 +53,7 @@ internal sealed partial class EngineCore
 		/// <summary>Takes the type a server selected, which must be one the ClientHello listed (RFC 7250, Section 4.2).</summary>
 		/// <remarks>
 		/// A server may answer server_certificate_type in a resumption too.
-		/// The answer is checked, but the session keeps its server credential type (<see cref="HandshakeContext.RestorePeerCredential" />).
+		/// The answer is checked, but the session keeps its server credential type (<see cref="HandshakeContext.TakePeer" />).
 		/// </remarks>
 		//= 7250-C6 9846-4.5.1-15
 		private void AcceptCertificateType(Extension extension, bool resumed)

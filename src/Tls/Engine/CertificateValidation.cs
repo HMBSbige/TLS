@@ -222,7 +222,7 @@ internal static class CertificateValidation
 		public Verdict Apply(CertificateValidationResult result, CancellationToken cancellationToken = default)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			if (certificates is not { Count: > 0 })
+			if (certificates is null)
 			{
 				return new Verdict(result, result.IsValid ? null : refusal, "");
 			}

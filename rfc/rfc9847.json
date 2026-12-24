@@ -81,7 +81,7 @@
 			],
 			"summary": "Supported Groups (Section 6, Table 3): 1 to 8, sect163k1 to sect239k1; 15 to 21, secp160k1 to secp224r1",
 			"note": [
-				"The library implements only secp256r1, secp384r1, secp521r1, x25519, x448 and three hybrid groups.",
+				"The library implements only the groups of `TlsKeyExchangeGroup`, which has none of these.",
 				"`KeyExchangeGroups` throws `ArgumentOutOfRangeException` for other values (`KeyExchangeGroups_AreValidated`)."
 			]
 		},
@@ -93,7 +93,7 @@
 			],
 			"summary": "HashAlgorithm (Section 9, Table 4): 1 md5, 2 sha1, 3 sha224",
 			"note": [
-				"Handshake signatures use only SHA-256, SHA-384 and SHA-512, and a peer that uses another hash gets illegal_parameter.",
+				"ECDSA and RSA handshake signatures use only SHA-256, SHA-384 and SHA-512, and a peer that uses another hash gets illegal_parameter.",
 				"Certificate signatures with MD5 are always refused, and SHA-1 and SHA-224 are refused on validated paths (9325-4.5-5).",
 				"On macOS the last certificate of an incomplete chain is checked too (`CertificateValidationTests.PartialChain_HasTheSignatureOfItsLastCertificateChecked`)."
 			]
