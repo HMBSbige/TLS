@@ -99,7 +99,7 @@ public sealed class TlsEncryptedClientHelloKeyRing : IDisposable
 	/// The ring copies each private key into pinned memory.
 	/// A nonempty set needs at least one retry config.
 	/// Each config must use a DHKEM of RFC 9180 and cipher suites that the library supports, have a valid public_name and no mandatory extension (RFC 9849, Sections 4.2 and 6.1.7), and come with the private key of its public key.
-	/// A retry config takes at most 65209 bytes, so that the first always fits in EncryptedExtensions beside the other extensions at their longest.
+	/// A retry config takes at most 65203 bytes, so that the first always fits in EncryptedExtensions beside the other extensions at their longest.
 	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">A key cannot serve, a config comes twice, the set lacks a retry config, or a retry config is too long.</exception>

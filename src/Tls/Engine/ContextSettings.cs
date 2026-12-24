@@ -1069,11 +1069,11 @@ internal sealed class ContextSettings
 			throw new ArgumentException("TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 take the key exchange on curveSM2 alone, so KeyExchangeGroups must list CurveSM2 with them (RFC 8998, Section 3.3.1).", name);
 		}
 
-		// RFC 10024 defines the hybrid groups for 1.3 only.
+		// The ML-KEM groups, alone (draft-ietf-tls-mlkem) or hybrid (RFC 10024), are for 1.3 only.
 		bool dtls12Ecdhe = protocols.HasFlag(Versions.V12) && suites.Any(static suite => suite.KeyExchange is KeyExchangeKind.EcdheEcdsa or KeyExchangeKind.EcdheRsa or KeyExchangeKind.EcdhePsk);
 		if (dtls12Ecdhe && !groups.Any(static group => KeyShare.IsEcdhe((ushort)group)))
 		{
-			throw new ArgumentException("(D)TLS 1.2 ECDHE suites need an x25519, x448, secp256r1, secp384r1 or secp521r1 group; disable (D)TLS 1.2 to use only hybrid groups.", name);
+			throw new ArgumentException("(D)TLS 1.2 ECDHE suites need an x25519, x448, secp256r1, secp384r1 or secp521r1 group; disable (D)TLS 1.2 to use only (D)TLS 1.3 groups.", name);
 		}
 
 		return [.. groups];
@@ -1081,8 +1081,8 @@ internal sealed class ContextSettings
 
 	/// <summary>
 	/// The key share groups of the first 1.3 ClientHello.
-	/// By default DTLS sends the first non-hybrid group (the first group when all are hybrid) to keep the datagram small.
-	/// TLS also sends the first hybrid group, so a server preferring either needs no HelloRetryRequest.
+	/// By default DTLS sends the first group without ML-KEM (the first group when all use it) to keep the datagram small.
+	/// TLS also sends the first group with ML-KEM, so a server preferring either needs no HelloRetryRequest.
 	/// </summary>
 	/// <remarks>
 	/// key_share lists each group once, in supported_groups order (RFC 9846, Section 4.3.8).
@@ -1093,9 +1093,9 @@ internal sealed class ContextSettings
 	{
 		if (requested is null)
 		{
-			TlsKeyExchangeGroup classical = groups.FirstOrDefault(static group => !KeyShare.IsHybrid(group), groups[0]);
-			TlsKeyExchangeGroup hybrid = stream ? groups.FirstOrDefault(KeyShare.IsHybrid, classical) : classical;
-			return [.. groups.Where(group => group == classical || group == hybrid || (shangMi && group is TlsKeyExchangeGroup.CurveSM2))];
+			TlsKeyExchangeGroup classical = groups.FirstOrDefault(static group => !KeyShare.UsesMLKem(group), groups[0]);
+			TlsKeyExchangeGroup kem = stream ? groups.FirstOrDefault(KeyShare.UsesMLKem, classical) : classical;
+			return [.. groups.Where(group => group == classical || group == kem || (shangMi && group is TlsKeyExchangeGroup.CurveSM2))];
 		}
 
 		const string name = nameof(TlsClientOptionsBase.InitialKeyShareGroups);

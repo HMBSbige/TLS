@@ -1469,6 +1469,9 @@
 			"sha256": "5efcfacef53549ec4ff57450dfec28085b34cf3f34d829c541c0ddbe19230dfe"
 		}
 	},
+	"drafts": {
+		"draft-ietf-tls-mlkem-11": "4c4882d49acb16e3a997c83e5845f51c2211c39b80f3d44c803825031e1bf5cc"
+	},
 	"registries": [
 		{
 			"url": "https://www.iana.org/assignments/tls-parameters/tls-parameters.xml",
@@ -1996,6 +1999,24 @@
 					"value": "41",
 					"name": "curveSM2",
 					"dtlsOk": "N",
+					"recommended": "N"
+				},
+				{
+					"value": "512",
+					"name": "MLKEM512",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "513",
+					"name": "MLKEM768",
+					"dtlsOk": "Y",
+					"recommended": "N"
+				},
+				{
+					"value": "514",
+					"name": "MLKEM1024",
+					"dtlsOk": "Y",
 					"recommended": "N"
 				},
 				{

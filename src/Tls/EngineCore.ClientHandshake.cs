@@ -201,7 +201,7 @@ internal sealed partial class EngineCore
 			UseCompatibilityMode();
 			if (Offered13)
 			{
-				// psk_ke needs no key share; a server that wants ECDHE asks for one with a HelloRetryRequest.
+				// psk_ke needs no key share; a server that wants a key exchange asks for one with a HelloRetryRequest.
 				if (!Settings.PskWithoutForwardSecrecy)
 				{
 					// A remembered group can avoid a HelloRetryRequest on a later connection (RFC 9846, Section 4.3.7).
@@ -372,7 +372,7 @@ internal sealed partial class EngineCore
 			bool offersEcdhe12 = offered12 && Settings.CipherSuites.Any(suite => IsUsableClientSuite(suite, Versions.V12) && suite.KeyExchange is not KeyExchangeKind.Psk);
 			if (Offered13 || offersEcdhe12)
 			{
-				// The whole preference list, so a server can choose by it (RFC 9846, Section 4.3.7); a 1.2-only offer leaves out the hybrids, which 1.2 cannot use.
+				// The whole preference list, so a server can choose by it (RFC 9846, Section 4.3.7); a 1.2-only offer leaves out the groups that 1.2 cannot use.
 				IEnumerable<TlsKeyExchangeGroup> supportedGroups = Offered13 ? Settings.KeyExchangeGroups : Settings.KeyExchangeGroups.Where(static group => KeyShare.IsEcdhe((ushort)group));
 				extensions.Add(new Extension(ExtensionType.SupportedGroups, ExtensionCodec.WriteUInt16List(WithGrease(GreaseOf(TlsGreaseFields.SupportedGroups)?.Group, supportedGroups.Select(static group => (ushort)group)))));
 			}

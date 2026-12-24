@@ -186,7 +186,7 @@ public class ShangMiPrimitiveTests
 		await Assert.That(other.TryDeriveSharedSecret(client.PublicKey, expected)).IsTrue();
 		await Assert.That(client.DeriveSharedSecret(otherPublicKey)).IsSequenceEqualTo(expected);
 		await Assert.That(KeyShare.IsEcdhe((ushort)TlsKeyExchangeGroup.CurveSM2)).IsFalse();
-		await Assert.That(KeyShare.IsHybrid(TlsKeyExchangeGroup.CurveSM2)).IsFalse();
+		await Assert.That(KeyShare.UsesMLKem(TlsKeyExchangeGroup.CurveSM2)).IsFalse();
 	}
 
 	[Test]

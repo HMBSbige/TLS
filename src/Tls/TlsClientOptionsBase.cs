@@ -76,7 +76,7 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	/// </summary>
 	/// <remarks>
 	/// Null selects the remembered group when available.
-	/// Otherwise, the client selects the first non-hybrid group, or the first group if all are hybrid, plus the first hybrid group in TLS.
+	/// Otherwise, the client selects the first group without ML-KEM, or the first group if all use it, plus the first group with ML-KEM in TLS.
 	/// RFC 8998 suites also require a curveSM2 share.
 	/// A server that prefers another group asks for it with a HelloRetryRequest.
 	/// A list turns <see cref="RememberKeyExchangeGroups" /> off.

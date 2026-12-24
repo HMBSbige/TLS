@@ -37,7 +37,8 @@ public closed class TlsOptionsBase
 	/// </summary>
 	/// <remarks>
 	/// In (D)TLS 1.2 the client's groups also limit the curves of the server's ECDSA key (RFC 8422, Section 5.3).
-	/// To require hybrid key exchange on a server, enable only (D)TLS 1.3, list only hybrid groups and leave <see cref="TlsServerOptionsBase.AllowPskWithoutForwardSecrecy" /> disabled.
+	/// MLKEM512, MLKEM768 and MLKEM1024 have no ECDHE part, need (D)TLS 1.3 and are used only when listed.
+	/// To require post-quantum key exchange on a server, enable only (D)TLS 1.3, list only groups with ML-KEM and leave <see cref="TlsServerOptionsBase.AllowPskWithoutForwardSecrecy" /> disabled.
 	/// </remarks>
 	public List<TlsKeyExchangeGroup>? KeyExchangeGroups { get; set; }
 

@@ -6,6 +6,7 @@ namespace Tls.Tests.Conformance;
 
 /// <summary>
 /// How the hybrid key shares of RFC 9954 are made: each part of each share anew, and every encapsulation with fresh randomness (Sections 2 and 3.2), over TLS and DTLS.
+/// What it asks of the KEM holds for ML-KEM alone too.
 /// </summary>
 public class Rfc9954HybridKeyExchangeTests : DtlsTestBase
 {
@@ -64,12 +65,17 @@ public class Rfc9954HybridKeyExchangeTests : DtlsTestBase
 
 	[Test]
 	[Covers("9954-2-3")]
+	[Covers("draft-ietf-tls-mlkem-11-4.2-4")]
+	[Covers("draft-ietf-tls-mlkem-11-4.2-5")]
 	// KeyShare is the key exchange of both protocols, which frame neither its shares nor its secrets (KeyShareTests).
 	[RunsTls]
 	[RunsDtls]
 	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768, 0, 0, MlKem768CiphertextLength)]
 	[Arguments(TlsKeyExchangeGroup.SecP256r1MLKEM768, 65, 32, MlKem768CiphertextLength)]
 	[Arguments(TlsKeyExchangeGroup.SecP384r1MLKEM1024, 97, 48, 1568)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM512, 0, 0, 768)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM768, 0, 0, MlKem768CiphertextLength)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM1024, 0, 0, 1568)]
 	public async Task EncapsulationsToTheSameKey_HaveDifferentCiphertexts(TlsKeyExchangeGroup group, int ciphertextOffset, int kemSecretOffset, int ciphertextLength)
 	{
 		using KeyShare client = KeyShare.Generate(group);
@@ -93,6 +99,9 @@ public class Rfc9954HybridKeyExchangeTests : DtlsTestBase
 	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768, 0, 0)]
 	[Arguments(TlsKeyExchangeGroup.SecP256r1MLKEM768, 65, 32)]
 	[Arguments(TlsKeyExchangeGroup.SecP384r1MLKEM1024, 97, 48)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM512, 0, 0)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM768, 0, 0)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM1024, 0, 0)]
 	public async Task CiphertextChangedInItsLowestBit_DecapsulatesToAnotherSecret(TlsKeyExchangeGroup group, int ciphertextOffset, int kemSecretOffset)
 	{
 		using KeyShare client = KeyShare.Generate(group);

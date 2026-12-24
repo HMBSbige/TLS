@@ -264,6 +264,51 @@ public class Rfc9849EchPaddingTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
+	[Covers("9846-5.4-1")]
+	public async Task SpreadServerFlightOfTwoTransmissions_LooksTheSameWhateverItsLength()
+	{
+		// In the smallest datagrams a ServerHello with an ML-KEM-1024 ciphertext takes eight of the ten records of a transmission, so the timer sends most of the spread flight.
+		using X509Certificate2 longCertificate = TestCertificateFactory.CreateEcdsaSelfSigned($"CN={SecretName}", static names =>
+		{
+			names.AddDnsName(SecretName);
+			for (int i = 0; i < 20; ++i)
+			{
+				names.AddDnsName($"alias-{i}.secret.example");
+			}
+		});
+
+		List<byte[]> shortRest = SecondTransmission(SecretCertificate);
+		List<byte[]> longRest = SecondTransmission(longCertificate);
+
+		// Whether the ServerHello comes again beside it depends on the datagrams that are left, not on the length that they hide.
+		await Assert.That(shortRest).Count().IsEqualTo(SpreadDatagrams - 2);
+		await Assert.That(Lengths(longRest)).IsEqualTo(Lengths(shortRest));
+
+		List<byte[]> SecondTransmission(X509Certificate2 certificate)
+		{
+			ManualTimeProvider time = new();
+			DtlsClientOptions clientOptions = ClientOptions(ConfigList, DtlsProtocols.Dtls13);
+			clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM1024];
+			using DtlsConfiguration clientContext = DtlsConfiguration.CreateClient(clientOptions);
+			using DtlsConfiguration serverContext = DtlsConfiguration.CreateServer(new DtlsServerOptions
+			{
+				ServerCertificateContexts = [TestCredentials.Context(certificate)],
+				EnabledProtocols = DtlsProtocols.Dtls13,
+				KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM1024],
+				CookieRequired = false,
+				EncryptedClientHelloKeys = new TlsEncryptedClientHelloKeyRing([Key]),
+				EncryptedClientHelloPaddedDatagramCount = SpreadDatagrams
+			});
+			using DtlsEngine client = new(clientContext);
+			using DtlsEngine server = new(serverContext, new DtlsEngineOptions { DatagramMtu = EngineCore.MinDatagramMtu, TimeProvider = time });
+			client.Handshake([], out _);
+			SessionPump.Receive(server, SessionPump.Drain(client));
+			SessionPump.Drain(server);
+			return Expire(server, time);
+		}
+	}
+
+	[Test]
 	public async Task FlightThatFillsMoreDatagramsThanAsked_KeepsThem()
 	{
 		using X509Certificate2 longCertificate = LongCertificate();

@@ -254,7 +254,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	// ----- 1.3 -----
 
 	/// <summary>Derives the handshake traffic secrets from the transcript through the ServerHello and returns the epoch 2 keys.</summary>
-	//= 9846-7.1-1 9846-A.1-1
+	//= 9846-7.1-1 9846-A.1-1 draft-ietf-tls-mlkem-11-4.3-C1
 	public (RecordProtection Write, RecordProtection Read) DeriveHandshakeKeys13(byte[] sharedSecret, byte[]? psk)
 	{
 		KeySchedule schedule = Schedule;

@@ -1,0 +1,109 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": "draft-ietf-tls-mlkem-11",
+	"title": "ML-KEM Post-Quantum Key Agreement for TLS 1.3",
+	"scope": {
+		"include": [
+			"1-7"
+		]
+	},
+	"prose": [
+		{
+			"body": "- **How the draft applies**: the three standalone ML-KEM groups are available in TLS 1.3 and DTLS 1.3 only when explicitly listed in `TlsOptionsBase.KeyExchangeGroups`. The draft marks them DTLS-OK but not Recommended. The hybrid groups of RFC 10024 share the same `KemKeyShare` implementation but have different encodings and shared secrets."
+		}
+	],
+	"requirements": [
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.2-1",
+			"sections": [
+				"4.2"
+			],
+			"quote": "For all parameter sets, the server MUST perform the encapsulation key check described in Section 7.2 of [FIPS203] on the client's encapsulation key, and abort with an illegal_parameter alert if it fails.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The server checks the length before calling CryptoBase's `ImportEncapsulationKey`.",
+				"A wrong length or an out-of-range coefficient makes the handshake answer illegal_parameter."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.2-2",
+			"sections": [
+				"4.2"
+			],
+			"quote": "For all parameter sets, the client MUST check if the ciphertext length matches the selected parameter set, and abort with an illegal_parameter alert if it fails.",
+			"level": "MUST",
+			"applies": "client",
+			"note": "CryptoBase's `TryDecapsulate` returns false for a ciphertext of the wrong length, which the handshake maps to illegal_parameter."
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.2-3",
+			"sections": [
+				"4.2"
+			],
+			"quote": "If ML-KEM decapsulation fails for any other reason, the connection MUST be aborted with an internal_error alert.",
+			"level": "MUST",
+			"applies": "client",
+			"note": [
+				"The test disposes the client's key to trigger a local decapsulation failure.",
+				"A modified ciphertext of the right length instead yields a secret by implicit rejection and does not trigger this alert."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.2-4",
+			"sections": [
+				"4.2"
+			],
+			"quote": "Implementations MUST NOT reuse randomness in the generation of ML-KEM ciphertexts",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": [
+				"Each call to `KeyShare.Respond` invokes CryptoBase's randomized encapsulation anew.",
+				"The test holds the encapsulation key fixed and checks that both the ciphertext and the secret differ; it cannot observe the random generator directly."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.2-5",
+			"sections": [
+				"4.2"
+			],
+			"quote": "ML-KEM ciphertexts also MUST NOT be reused.",
+			"level": "MUST NOT",
+			"applies": "server",
+			"note": "The server sends the ciphertext of that encapsulation, never a cached answer to the same key."
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.1-C1",
+			"kind": "convention",
+			"sections": [
+				"4.1",
+				"4",
+				"6 table 1"
+			],
+			"summary": "Negotiate MLKEM512, MLKEM768 and MLKEM1024 as NamedGroups 0x0200, 0x0201 and 0x0202 in supported_groups and key_share.",
+			"applies": "both"
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.2-C1",
+			"kind": "convention",
+			"sections": [
+				"4.2",
+				"3"
+			],
+			"quote": "For the client's share, the key_exchange value contains the pk output of the corresponding ML-KEM parameter set's KeyGen algorithm. For the server's share, the key_exchange value contains the ct output of the corresponding ML-KEM parameter set's Encaps algorithm.",
+			"applies": "both",
+			"note": "The raw encapsulation key and ciphertext occupy 800 and 768 bytes for MLKEM512, 1184 and 1088 for MLKEM768, and 1568 each for MLKEM1024."
+		},
+		{
+			"id": "draft-ietf-tls-mlkem-11-4.3-C1",
+			"kind": "convention",
+			"sections": [
+				"4.3",
+				"3"
+			],
+			"summary": "Use the same 32-byte ML-KEM secret on both sides in place of the (EC)DHE secret in the TLS 1.3 key schedule.",
+			"applies": "both",
+			"note": "The test that alters the ciphertext before both peers hash the ServerHello leaves their transcripts identical but their handshake keys different."
+		}
+	]
+}

@@ -12,7 +12,7 @@ A modern, fully managed TLS and DTLS stack for .NET.
 | Transports | `TlsStream` (over a `Stream`), `TlsPipe` (over an `IDuplexPipe`), `DtlsTransport` (over UDP or any `IDatagramTransport`), `DtlsListener` (many DTLS clients on one socket) |
 | Sans-IO | `TlsEngine` and `DtlsEngine`: state machines that do no I/O and start no timers for the session |
 | Authentication | X.509 certificates, raw public keys (RFC 7250), external PSKs (with the RFC 9258 importer), client certificates, post-handshake client authentication in 1.3 |
-| Key exchange | X25519, X448, P-256, P-384, P-521, and the post-quantum hybrids X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 |
+| Key exchange | X25519, X448, P-256, P-384, P-521, the post-quantum hybrids X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, and ML-KEM alone (opt-in) |
 | Resumption | Tickets, 1.2 session IDs, ticket keys shared across servers, a pluggable session store |
 | Privacy | Encrypted Client Hello (client, shared-mode server, split-mode backend), GREASE, ClientHello padding and extension order |
 | DTLS | Stateless cookies, connection IDs, return routability checks (RFC 9853), DTLS-SRTP, path MTU handling |
@@ -261,11 +261,12 @@ TlsClientOptions options = new()
 | --- | --- | --- |
 | TLS 1.3 / DTLS 1.3 suites | `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_CCM_SHA256` | `TLS_AES_128_CCM_8_SHA256`; in TLS 1.3 only, `TLS_SM4_GCM_SM3`, `TLS_SM4_CCM_SM3` |
 | TLS 1.2 / DTLS 1.2 suites | ECDHE_ECDSA and ECDHE_RSA with AES-GCM, ChaCha20-Poly1305 and (ECDSA) AES-CCM; ECDHE_PSK with AES-GCM, ChaCha20-Poly1305 and AES-CCM | CCM_8 suites; pure `TLS_PSK_WITH_*` suites |
-| Key exchange | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 (1.3 only), x25519, secp256r1, x448, secp384r1, secp521r1 | `curveSM2` (TLS 1.3) |
+| Key exchange | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 (1.3 only), x25519, secp256r1, x448, secp384r1, secp521r1 | MLKEM512, MLKEM768, MLKEM1024 (1.3 only), `curveSM2` (TLS 1.3) |
 | Signatures | ECDSA P-256/384/521, Ed25519, Ed448, RSASSA-PSS, RSASSA-PKCS1-v1_5 (1.2 handshakes and certificates) | `sm2sig_sm3` (TLS 1.3) |
 | Certificate compression | brotli, zlib | zstd (.NET 11) |
 
 - `CipherSuites`, `KeyExchangeGroups`, `SignatureAlgorithms` and the compression lists override the defaults.
+- MLKEM512, MLKEM768 and MLKEM1024 have no ECDHE part. The default hybrids stay secure while either part does, so list these only where a policy asks for ML-KEM alone.
 - At the AEAD usage limit the 1.3 versions update keys, and the 1.2 versions close the connection with `TlsError.KeyUsageLimitReached`. Prefer 1.3 for long-lived, high-volume connections.
 - CCM_8 suites need deployment safeguards against forgery, such as a closed network.
 - The ShangMi suites (RFC 8998) need an SM2 certificate whose key is CryptoBase's `SM2Key`.
@@ -277,7 +278,7 @@ TlsClientOptions options = new()
 | --- | --- |
 | Protocols | DTLS 1.3 (RFC 9147), DTLS 1.2 (RFC 6347), TLS 1.3 (RFC 9846), TLS 1.2 (RFC 5246) |
 | Connection IDs | RFC 9146, RFC 9147 Section 9, return routability check (RFC 9853) |
-| Key exchange | RFC 7748, RFC 8422, ECDHE-MLKEM hybrids (RFC 10024, RFC 9954) |
+| Key exchange | RFC 7748, RFC 8422, ECDHE-MLKEM hybrids (RFC 10024, RFC 9954), ML-KEM alone (draft-ietf-tls-mlkem) |
 | Signatures | RFC 8422, RFC 8032, RFC 8410, RFC 8017, RFC 4055, RFC 5756, RFC 9963 |
 | 1.2 cipher suites | RFC 5289, RFC 7251, RFC 7905, RFC 4279, RFC 5487, RFC 5489, RFC 6655, RFC 8442 |
 | ShangMi | RFC 8998 (TLS 1.3, opt-in) |

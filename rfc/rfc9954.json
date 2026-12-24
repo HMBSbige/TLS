@@ -12,7 +12,7 @@
 			"body": [
 				"- **Concatenation**: the order of Section 3.3 is set by RFC 10024, which defines its three groups in this framework; see rfc10024.md.",
 				"- **Errata**: 9136 (Verified) corrects a section number in Section 3.2 and changes no requirement.",
-				"- **How the RFC applies**: to (D)TLS 1.3. The library implements X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 with the hybrid KEMs of CryptoBase (src/Tls/Crypto/KemKeyShare.cs). By default the first ClientHello carries the key share of the remembered group or else of the first non-hybrid group, and in TLS also that of the first hybrid group; `UseGrease` adds a GREASE entry (`EngineCore.ClientHandshake.BuildHelloContents`). A server that prefers a hybrid group asks for it with a HelloRetryRequest (`EngineCore.ClientHandshake.HandleHelloRetryRequest`)."
+				"- **How the RFC applies**: to (D)TLS 1.3. The library implements X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 with the hybrid KEMs of CryptoBase (src/Tls/Crypto/KemKeyShare.cs). By default the first ClientHello carries the key share of the remembered group or else of the first group without ML-KEM, and in TLS also that of the first group with it; `UseGrease` adds a GREASE entry (`EngineCore.ClientHandshake.BuildHelloContents`). A server that prefers a hybrid group asks for it with a HelloRetryRequest (`EngineCore.ClientHandshake.HandleHelloRetryRequest`)."
 			]
 		}
 	],
@@ -26,7 +26,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"The only KEMs are ML-KEM-768 and ML-KEM-1024, which are IND-CCA2, and ECDH, which the same section says meets the condition.",
+				"The only KEMs of the hybrid groups are ML-KEM-768 and ML-KEM-1024, which are IND-CCA2, and ECDH, which the same section says meets the condition.",
 				"The test can only check one consequence of the FO transform: a changed ciphertext decapsulates to a different secret."
 			]
 		},

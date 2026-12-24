@@ -11,11 +11,11 @@
 		{
 			"body": [
 				"- **Concatenation**: the rules of Sections 4.1 to 4.3 have no keywords. The ML-KEM part comes first in X25519MLKEM768, and the ECDHE part first in the other two. `KeyShareTests.HybridClient_FollowsTheByteOrderOfRfc10024` and `KeyShareTests.HybridServer_FollowsTheByteOrderOfRfc10024` check this order against the RFC.",
-				"- **How the RFC applies**: to (D)TLS 1.3. The library implements X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 with the hybrid KEMs of CryptoBase (`KemKeyShare<TKem>`)."
+				"- **How the RFC applies**: to (D)TLS 1.3. The library implements X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 with the hybrid KEMs of CryptoBase (`KemKeyShare<TKem>`). MLKEM512, MLKEM768 and MLKEM1024, which have no ECDHE part, share that code but follow draft-ietf-tls-mlkem, not this RFC."
 			]
 		},
 		{
-			"body": "A key share that fails a check is refused at the `KeyShare` layer, and the handshake answers illegal_parameter (`Rfc10024HybridKeyExchangeTests.HybridShareThatFailsACheck_IsRefusedWithIllegalParameter`)."
+			"body": "A key share that fails a check is refused at the `KeyShare` layer, and the handshake answers illegal_parameter (`Rfc10024HybridKeyExchangeTests.ShareWithMLKemThatFailsACheck_IsRefusedWithIllegalParameter`)."
 		}
 	],
 	"requirements": [

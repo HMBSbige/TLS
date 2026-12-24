@@ -827,20 +827,24 @@ public class AlgorithmTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-4.2.1-1")]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task ServerListingOnlyHybrids_RequiresPostQuantumKeyExchange(TestProtocol protocol)
+	[Arguments(TestProtocol.Tls13, TlsKeyExchangeGroup.SecP256r1MLKEM768)]
+	[Arguments(TestProtocol.Tls13, TlsKeyExchangeGroup.MLKEM768)]
+	[Arguments(TestProtocol.Dtls13, TlsKeyExchangeGroup.SecP256r1MLKEM768)]
+	[Arguments(TestProtocol.Dtls13, TlsKeyExchangeGroup.MLKEM768)]
+	public async Task ServerListingOnlyGroupsWithMLKem_RequiresPostQuantumKeyExchange(TestProtocol protocol, TlsKeyExchangeGroup group)
 	{
 		DtlsServerOptions serverOptions = ServerOptions();
 		serverOptions.EnabledProtocols = protocol.Versions;
-		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.SecP256r1MLKEM768];
+		serverOptions.KeyExchangeGroups = [group];
+		DtlsClientOptions listingOptions = ClientOptions(protocol);
+		listingOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519, group];
 		DtlsClientOptions classicalOptions = ClientOptions(protocol);
 		classicalOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
-		using ProtocolPeers hybrid = new(protocol, ClientOptions(protocol), serverOptions);
+		using ProtocolPeers listing = new(protocol, listingOptions, serverOptions);
 		using ProtocolPeers classical = new(protocol, classicalOptions, serverOptions);
-		hybrid.Handshake();
+		listing.Handshake();
 
-		await Assert.That(hybrid.Server.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.SecP256r1MLKEM768);
+		await Assert.That(listing.Server.Core.KeyExchangeGroup).IsEqualTo(group);
 		await Assert.That(classical.Handshake).Throws<TlsException>();
 	}
 
@@ -865,21 +869,30 @@ public class AlgorithmTests : DtlsTestBase
 	[Covers("9846-4.3.8-6")]
 	[Covers("9846-4.3.8-10")]
 	[Covers("9846-9.2-6")]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task ClientKeyShare_IsItsFirstEcdheGroup_WithItsFirstHybridInTls(TestProtocol protocol)
+	[Arguments(TestProtocol.Tls13, "SecP384r1MLKEM1024,Secp521r1", "SecP384r1MLKEM1024,Secp521r1")]
+	[Arguments(TestProtocol.Tls13, "X25519,MLKEM512", "X25519,MLKEM512")]
+	[Arguments(TestProtocol.Tls13, "MLKEM768,X25519MLKEM768,X25519", "MLKEM768,X25519")]
+	[Arguments(TestProtocol.Tls13, "X25519MLKEM768,MLKEM1024,X25519,Secp256r1", "X25519MLKEM768,X25519")]
+	[Arguments(TestProtocol.Tls13, "MLKEM1024,X25519MLKEM768", "MLKEM1024")]
+	[Arguments(TestProtocol.Dtls13, "SecP384r1MLKEM1024,Secp521r1", "Secp521r1")]
+	[Arguments(TestProtocol.Dtls13, "X25519,MLKEM512", "X25519")]
+	[Arguments(TestProtocol.Dtls13, "MLKEM768,X25519MLKEM768,X25519", "X25519")]
+	[Arguments(TestProtocol.Dtls13, "MLKEM1024,X25519MLKEM768", "MLKEM1024")]
+	public async Task ClientKeyShares_AreItsFirstGroupWithoutMLKem_AndInTlsItsFirstWithIt(TestProtocol protocol, string groups, string expected)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.SecP384r1MLKEM1024, TlsKeyExchangeGroup.Secp521r1];
-		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptions());
+		clientOptions.KeyExchangeGroups = [.. groups.Split(',').Select(Enum.Parse<TlsKeyExchangeGroup>)];
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.KeyExchangeGroups = [clientOptions.KeyExchangeGroups[0], TlsKeyExchangeGroup.Secp384r1];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		peers.Handshake();
 		ClientHello hello = ClientHelloIn(protocol, peers.ClientSent);
 		List<KeyShareEntry> shares = ExtensionCodec.ParseClientKeyShares(hello.FindExtension(ExtensionType.KeyShare) ?? []);
 
-		// In DTLS the secp521r1 share keeps the first ClientHello small, and the server then asks for the hybrid both sides list; in TLS the hybrid share goes beside it, in the order of supported_groups, and the server takes it at once.
-		TlsKeyExchangeGroup[] expected = protocol.IsStream ? [TlsKeyExchangeGroup.SecP384r1MLKEM1024, TlsKeyExchangeGroup.Secp521r1] : [TlsKeyExchangeGroup.Secp521r1];
-		await Assert.That(shares.Select(static share => (TlsKeyExchangeGroup)share.Group)).IsSequenceEqualTo(expected);
-		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.SecP384r1MLKEM1024);
+		// In DTLS the share without ML-KEM keeps the first ClientHello small, and the server then asks for the group that it prefers; in TLS the share with ML-KEM goes beside it, in the order of supported_groups.
+		// Without a group that lacks ML-KEM, the first of the list goes alone.
+		await Assert.That(string.Join(',', shares.Select(static share => (TlsKeyExchangeGroup)share.Group))).IsEqualTo(expected);
+		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(clientOptions.KeyExchangeGroups[0]);
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -893,10 +906,15 @@ public class AlgorithmTests : DtlsTestBase
 	public async Task Version12_UsesTheServersFirstCommonEcdheGroup(TestProtocol protocol)
 	{
 		DtlsServerOptions serverOptions = ServerOptions();
-		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.SecP256r1MLKEM768, TlsKeyExchangeGroup.Secp521r1, TlsKeyExchangeGroup.Secp256r1];
-		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
+		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM768, TlsKeyExchangeGroup.SecP256r1MLKEM768, TlsKeyExchangeGroup.Secp521r1, TlsKeyExchangeGroup.Secp256r1];
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM768, TlsKeyExchangeGroup.Secp256r1, TlsKeyExchangeGroup.Secp521r1];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		peers.Handshake();
+		ClientHello hello = ClientHelloIn(protocol, peers.ClientSent);
 
+		// A 1.2-only ClientHello leaves out the groups with ML-KEM, which (D)TLS 1.3 alone uses, and the server passes over them.
+		await Assert.That(Convert.ToHexString(hello.FindExtension(ExtensionType.SupportedGroups) ?? [])).IsEqualTo("000400170019");
 		await Assert.That(peers.Client.Core.KeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.Secp521r1);
 		await AssertRoundTripAsync(peers);
 	}
@@ -952,21 +970,21 @@ public class AlgorithmTests : DtlsTestBase
 		// secp224r1, which this library does not implement (RFC 9847 deprecates it).
 		DtlsServerOptions unknown = ServerOptions();
 		unknown.KeyExchangeGroups = [(TlsKeyExchangeGroup)21];
-		DtlsServerOptions hybridsWith12 = ServerOptions();
-		hybridsWith12.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.SecP256r1MLKEM768];
-		DtlsClientOptions clientHybridsWith12 = ClientOptions(protocol);
-		clientHybridsWith12.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519MLKEM768];
-		DtlsServerOptions hybridsOnly = ServerOptions(DtlsProtocols.Dtls13);
-		hybridsOnly.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519MLKEM768];
+		DtlsServerOptions kemsWith12 = ServerOptions();
+		kemsWith12.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.MLKEM768];
+		DtlsClientOptions clientKemsWith12 = ClientOptions(protocol);
+		clientKemsWith12.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM1024];
+		DtlsServerOptions kemsOnly = ServerOptions(DtlsProtocols.Dtls13);
+		kemsOnly.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.MLKEM512];
 		DtlsServerOptions x25519With12 = ServerOptions();
-		x25519With12.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.X25519];
+		x25519With12.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM768, TlsKeyExchangeGroup.X25519];
 
 		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, empty)).Throws<ArgumentException>();
 		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, unknown)).Throws<ArgumentOutOfRangeException>();
-		// 1.2 ECDHE suites cannot use a hybrid group, but X25519 serves them (RFC 8422, Section 5.1.1).
-		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, hybridsWith12)).Throws<ArgumentException>();
-		await Assert.That(() => ProtocolPeers.CreateClientConfiguration(protocol, clientHybridsWith12)).Throws<ArgumentException>();
-		using TlsConfigurationBase hybridsOnlyConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, hybridsOnly);
+		// 1.2 ECDHE suites cannot use a group with ML-KEM, but X25519 serves them (RFC 8422, Section 5.1.1).
+		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, kemsWith12)).Throws<ArgumentException>();
+		await Assert.That(() => ProtocolPeers.CreateClientConfiguration(protocol, clientKemsWith12)).Throws<ArgumentException>();
+		using TlsConfigurationBase kemsOnlyConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, kemsOnly);
 		using TlsConfigurationBase x25519Configuration = ProtocolPeers.CreateServerConfiguration(protocol, x25519With12);
 	}
 

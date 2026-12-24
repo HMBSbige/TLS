@@ -115,6 +115,7 @@ public class DtlsClientHelloAssemblerTests : DtlsTestBase
 	[Covers("9846-4.7.1-2")]
 	[Arguments(DtlsProtocols.Dtls12, new[] { TlsKeyExchangeGroup.X25519 }, null, 255)]
 	[Arguments(DtlsProtocols.Dtls13, new[] { TlsKeyExchangeGroup.X25519 }, null, 6 + 255)]
+	[Arguments(DtlsProtocols.Dtls13, new[] { TlsKeyExchangeGroup.MLKEM1024 }, null, 6 + 255)]
 	[Arguments(DtlsProtocols.Dtls13, new[] { TlsKeyExchangeGroup.X25519MLKEM768, TlsKeyExchangeGroup.X25519 }, TlsKeyExchangeGroup.X25519MLKEM768, 6 + 255 + (4 + 1216) - (4 + 32))]
 	[Arguments(AllProtocols, new[] { TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.SecP384r1MLKEM1024 }, TlsKeyExchangeGroup.SecP384r1MLKEM1024, 6 + 255 + (4 + 1665) - (4 + 32))]
 	public async Task LongestTicketThatTheClientOffers_FillsTheRecordOfTheClientHelloThatReturnsTheCookie(DtlsProtocols protocols, TlsKeyExchangeGroup[] groups, TlsKeyExchangeGroup? askedFor, int added)

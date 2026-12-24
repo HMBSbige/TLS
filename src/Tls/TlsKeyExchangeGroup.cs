@@ -28,6 +28,21 @@ public enum TlsKeyExchangeGroup : ushort
 	/// <summary>X448 ECDHE (RFC 7748), in TLS 1.2 and DTLS 1.2 as RFC 8422 defines it.</summary>
 	X448 = 0x001E,
 
+	/// <summary>draft-ietf-tls-mlkem: ML-KEM-512 alone, without ECDHE.
+	/// TLS 1.3 and DTLS 1.3 only, and only when listed.</summary>
+	//= draft-ietf-tls-mlkem-11-4.1-C1
+	MLKEM512 = 0x0200,
+
+	/// <summary>draft-ietf-tls-mlkem: ML-KEM-768 alone, without ECDHE.
+	/// TLS 1.3 and DTLS 1.3 only, and only when listed.</summary>
+	//= draft-ietf-tls-mlkem-11-4.1-C1
+	MLKEM768 = 0x0201,
+
+	/// <summary>draft-ietf-tls-mlkem: ML-KEM-1024 alone, without ECDHE.
+	/// TLS 1.3 and DTLS 1.3 only, and only when listed.</summary>
+	//= draft-ietf-tls-mlkem-11-4.1-C1
+	MLKEM1024 = 0x0202,
+
 	/// <summary>RFC 10024: secp256r1 ECDHE combined with ML-KEM-768.
 	/// TLS 1.3 and DTLS 1.3 only.</summary>
 	SecP256r1MLKEM768 = 0x11EB,

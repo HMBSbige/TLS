@@ -10,7 +10,7 @@ using Tls.Protocol;
 
 namespace Tls.Tests;
 
-/// <summary>Both sides of each key exchange agree, with the sizes and the byte order RFC 10024 and RFC 9846 give.</summary>
+/// <summary>Both sides of each key exchange agree, with the sizes and the byte order that RFC 9846, RFC 10024 and draft-ietf-tls-mlkem give.</summary>
 // TLS and DTLS share this unframed key exchange.
 [RunsTls]
 [RunsDtls]
@@ -20,11 +20,16 @@ public class KeyShareTests
 	[Covers("9954-3.2-1")]
 	[Covers("9954-6-2")]
 	[Covers("10024-4.3-1")]
+	[Covers("draft-ietf-tls-mlkem-11-4.3-C1")]
 	[Arguments(TlsKeyExchangeGroup.Secp256r1, 65, 65, 32)]
 	[Arguments(TlsKeyExchangeGroup.Secp384r1, 97, 97, 48)]
 	[Arguments(TlsKeyExchangeGroup.Secp521r1, 133, 133, 66)]
 	[Arguments(TlsKeyExchangeGroup.X25519, 32, 32, 32)]
 	[Arguments(TlsKeyExchangeGroup.X448, 56, 56, 56)]
+	[Arguments(TlsKeyExchangeGroup.CurveSM2, 65, 65, 32)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM512, 800, 768, 32)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM768, 1184, 1088, 32)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM1024, 1568, 1568, 32)]
 	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768, 1184 + 32, 1088 + 32, 32 + 32)]
 	[Arguments(TlsKeyExchangeGroup.SecP256r1MLKEM768, 65 + 1184, 65 + 1088, 32 + 32)]
 	[Arguments(TlsKeyExchangeGroup.SecP384r1MLKEM1024, 97 + 1568, 97 + 1568, 48 + 32)]
@@ -38,6 +43,18 @@ public class KeyShareTests
 		await Assert.That(serverKeyExchange.Length).IsEqualTo(serverLength);
 		await Assert.That(serverSecret.Length).IsEqualTo(secretLength);
 		await Assert.That(clientSecret ?? []).IsSequenceEqualTo(serverSecret);
+	}
+
+	[Test]
+	public async Task EveryGroup_HasAKeyShareItsLengthAndAClass()
+	{
+		foreach (TlsKeyExchangeGroup group in Enum.GetValues<TlsKeyExchangeGroup>())
+		{
+			using KeyShare share = KeyShare.Generate(group);
+			await Assert.That(KeyShare.GetClientKeyExchangeLength(group)).IsEqualTo(share.PublicKey.Length).Because(group.ToString());
+			// (D)TLS 1.2 takes the ECDHE groups but curveSM2, which has suites of (D)TLS 1.3 alone (RFC 8998), and no group with ML-KEM.
+			await Assert.That(KeyShare.UsesMLKem(group)).IsEqualTo(!KeyShare.IsEcdhe((ushort)group) && group is not TlsKeyExchangeGroup.CurveSM2).Because(group.ToString());
+		}
 	}
 
 	[Test]
@@ -135,7 +152,10 @@ public class KeyShareTests
 	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768, 0, 1120)]
 	[Arguments(TlsKeyExchangeGroup.SecP256r1MLKEM768, 65, 1153)]
 	[Arguments(TlsKeyExchangeGroup.SecP384r1MLKEM1024, 97, 1665)]
-	public async Task Hybrid_RejectsAnEncapsulationKeyThatFailsTheModulusCheck(TlsKeyExchangeGroup group, int encapsulationKeyOffset, int serverLength)
+	[Arguments(TlsKeyExchangeGroup.MLKEM512, 0, 768)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM768, 0, 1088)]
+	[Arguments(TlsKeyExchangeGroup.MLKEM1024, 0, 1568)]
+	public async Task GroupWithMLKem_RejectsAnEncapsulationKeyThatFailsTheModulusCheck(TlsKeyExchangeGroup group, int encapsulationKeyOffset, int serverLength)
 	{
 		using KeyShare client = KeyShare.Generate(group);
 		byte[] tampered = client.PublicKey.ToArray();
@@ -143,7 +163,7 @@ public class KeyShareTests
 		tampered.AsSpan(encapsulationKeyOffset, 3).Fill(0xff);
 
 		await Assert.That(KeyShare.Respond(group, tampered)).IsNull();
-		// RFC 10024, Section 4.2: shares of the wrong length, the ciphertext included, are refused.
+		// RFC 10024 and draft-ietf-tls-mlkem, both in Section 4.2: shares of the wrong length, the ciphertext included, are refused.
 		await Assert.That(KeyShare.Respond(group, client.PublicKey.AsSpan(1))).IsNull();
 		await Assert.That(KeyShare.Respond(group, [.. client.PublicKey, 0])).IsNull();
 		await Assert.That(client.DeriveSharedSecret(new byte[serverLength - 1])).IsNull();
@@ -156,7 +176,7 @@ public class KeyShareTests
 	[Covers("9846-7.4.2-2")]
 	public async Task X25519_MatchesRfc7748()
 	{
-		// The X25519 that the X25519 groups take, CryptoBase's, against RFC 7748: the scalar multiplications of Section 5.2, whose scalars have bits that clamping clears and whose second u has the bit that decoding masks, and the Diffie-Hellman of Section 6.1.
+		// RFC 7748 Section 5.2 and Section 6.1: scalar clamping and masking the high bit of the u-coordinate.
 		await Assert.That(Multiply<X25519>("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4", "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")).IsEqualTo("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552");
 		await Assert.That(Multiply<X25519>("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d", "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493")).IsEqualTo("95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957");
 
@@ -177,7 +197,7 @@ public class KeyShareTests
 	[Covers("9846-7.4.2-2")]
 	public async Task X448_MatchesRfc7748()
 	{
-		// The X448 that the x448 group takes, CryptoBase's, against RFC 7748: the scalar multiplications of Section 5.2, the first with a low bit that clamping clears and the second with a top bit that clamping sets, and the Diffie-Hellman of Section 6.2.
+		// RFC 7748 Section 5.2 and Section 6.2: the scalars exercise both clamping rules.
 		await Assert.That(Multiply<X448>("3d262fddf9ec8e88495266fea19a34d28882acef045104d0d1aae121700a779c984c24f8cdd78fbff44943eba368f54b29259a4f1c600ad3", "06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada18aa7a7fb4ef8a086")).IsEqualTo("ce3e4ff95a60dc6697da1db1d85e6afbdf79b50a2412d7546d5f239fe14fbaadeb445fc66a01b0779d98223961111e21766282f73dd96b6f");
 		await Assert.That(Multiply<X448>("203d494428b8399352665ddca42f9de8fef600908e0d461cb021f8c538345dd77c3e4806e25f46d3315c44e0a5b4371282dd2c8d5be3095f", "0fbcc2f993cd56d3305b0b7d9e55d4c1a8fb5dbb52f8e9a1e9b6201b165d015894e56c4d3570bee52fe205e28a78b91cdfbde71ce8d157db")).IsEqualTo("884a02576239ff7a2f2f63b2db6a9ff37047ac13568e1e30fe63c4a7ad1b3ee3a5700df34321d62077e63633c575c1c954514e99da7c179d");
 
@@ -295,13 +315,26 @@ public class KeyShareTests
 	}
 
 	[Test]
+	[Arguments(TlsKeyExchangeGroup.MLKEM768)]
+	[Arguments(TlsKeyExchangeGroup.X25519MLKEM768)]
+	public async Task DisposedShareWithMLKem_HasNoKeyLeftToDecapsulateWith(TlsKeyExchangeGroup group)
+	{
+		KeyShare client = KeyShare.Generate(group);
+		(byte[] ciphertext, _) = KeyShare.Respond(group, client.PublicKey) ?? throw new InvalidOperationException("The server rejected a valid key share.");
+
+		client.Dispose();
+
+		await Assert.That(() => client.DeriveSharedSecret(ciphertext)).Throws<AlertException>();
+	}
+
+	[Test]
 	[Covers("10024-4.2-3")]
 	public async Task HybridKemDecapsulationThatThrows_IsAnInternalError()
 	{
 		using KemKeyShare<ThrowingKem> client = new(TlsKeyExchangeGroup.SecP256r1MLKEM768);
 		(byte[] serverKeyExchange, _) = KemKeyShare<ThrowingKem>.Encapsulate(client.PublicKey) ?? throw new InvalidOperationException("The server rejected a valid key share.");
 
-		// RFC 10024, Section 4.2: CryptoBase's hybrid KEM refuses a ciphertext of the wrong length or with a bad point by returning false, which gives illegal_parameter; a decapsulation that fails otherwise gives internal_error.
+		// RFC 10024 Section 4.2 distinguishes invalid peer input from an internal decapsulation failure.
 		AlertException? failure = await Assert.That(() => client.DeriveSharedSecret(serverKeyExchange)).Throws<AlertException>();
 
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.InternalError);
@@ -413,7 +446,6 @@ public class KeyShareTests
 		};
 	}
 
-	/// <summary>SecP256r1MLKEM768 of CryptoBase, but with a decapsulation that throws, as the KEM documents for a failure other than a public check.</summary>
 	private sealed class ThrowingKem(SecP256r1MLKem768 kem) : IKem<ThrowingKem>
 	{
 		public static int EncapsulationKeyLength => SecP256r1MLKem768.EncapsulationKeyLength;

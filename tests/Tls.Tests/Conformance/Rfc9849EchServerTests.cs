@@ -813,8 +813,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	public async Task RetryConfigs_MustEachFitBesideTheLongestOtherExtensions()
 	{
 		// RFC 9849, Section 5 places one ECHConfigList in EncryptedExtensions, with a two-byte vector length and four-byte extension header.
-		// The 65535-byte extension budget reserves up to 320 bytes for ALPN with a 255-byte name (262), nine supported groups (24), both certificate types (10), record_size_limit (6), max_fragment_length (5), server_name (4) and use_srtp (9).
-		// This leaves 65209 bytes for a retry config.
+		// The 65535-byte extension budget reserves up to 326 bytes for ALPN with a 255-byte name (262), twelve supported groups (30), both certificate types (10), record_size_limit (6), max_fragment_length (5), server_name (4) and use_srtp (9).
+		// This leaves 65203 bytes for a retry config.
 		// The configs together may take more, as the server sends only those that fit.
 		// Changing only config_id produces distinct configs for the set.
 		byte[] fitting = ConfigOfLength(7, EchKeySnapshot.MaxRetryConfigLength);
@@ -825,8 +825,8 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		// A config that the server keeps without sending it may take what an ECHConfig holds.
 		using TlsEncryptedClientHelloKeyRing kept = new([Key, new TlsEncryptedClientHelloKey(tooLong, Key.PrivateKey, isRetryConfig: false)]);
 
-		await Assert.That(EchKeySnapshot.MaxRetryConfigLength).IsEqualTo(65209);
-		await Assert.That(fitting.Length).IsEqualTo(65209);
+		await Assert.That(EchKeySnapshot.MaxRetryConfigLength).IsEqualTo(65203);
+		await Assert.That(fitting.Length).IsEqualTo(65203);
 		await Assert.That(fits.Count).IsEqualTo(2);
 		await Assert.That(refused?.ParamName).IsEqualTo("keys");
 		await Assert.That(kept.Count).IsEqualTo(2);
