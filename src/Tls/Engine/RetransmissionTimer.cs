@@ -26,8 +26,11 @@ internal sealed class RetransmissionTimer(TimeProvider time, TimeSpan initial)
 	//= 9147-5.8.2-9
 	private long? _idleSince;
 
+	/// <summary>When a flight last doubled the value; null once an acknowledgement has set it since.</summary>
+	private long? _backedOffAt;
+
 	/// <summary>The current value.
-	/// A retransmission doubles it up to <see cref="Max" />, and a flight acknowledged without one sets it to 1.5 times the round trip, bounded by <see cref="_floor" /> and <see cref="Max" />.</summary>
+	/// A retransmission doubles it up to <see cref="Max" />, and a flight acknowledged without one sets it to 1.5 times the round trip (<see cref="Measure" />), or lowers it that far (<see cref="Lower" />), bounded by <see cref="_floor" /> and <see cref="Max" />.</summary>
 	//= 9147-5.8.2-7
 	public TimeSpan Value { get; private set; } = Capped(initial);
 
@@ -81,11 +84,18 @@ internal sealed class RetransmissionTimer(TimeProvider time, TimeSpan initial)
 		}
 	}
 
-	/// <summary>Doubles the value after a retransmission, up to <see cref="Max" />.</summary>
+	/// <summary>Doubles the value, up to <see cref="Max" />, for a flight that has waited since <paramref name="since" /> in vain and goes out again at <paramref name="now" />.</summary>
+	/// <remarks>Flights that wait at the same time back off together: the value stays when another has doubled it since.</remarks>
 	//= 6347-4.2.4.1-1 7925-11-1 9147-5.8.2-1 9147-5.8.2-7
-	public void BackOff()
+	public void BackOff(long since, long now)
 	{
+		if (_backedOffAt > since)
+		{
+			return;
+		}
+
 		Value = Capped(Value * 2);
+		_backedOffAt = now;
 	}
 
 	/// <summary>Takes the round trip of a flight acknowledged without a retransmission, and sets the value to 1.5 times it, within bounds (RFC 9147, Section 5.8.2).</summary>
@@ -93,7 +103,22 @@ internal sealed class RetransmissionTimer(TimeProvider time, TimeSpan initial)
 	public void Measure(TimeSpan roundTrip)
 	{
 		RoundTrip = roundTrip;
-		SetFromRoundTrip(roundTrip);
+		EndBackOff(FromRoundTrip(roundTrip));
+	}
+
+	/// <summary>Lowers the value to 1.5 times what a flight took to be acknowledged without a retransmission, where that includes waits for ACKs between its transmissions or an ACK that the peer may have delayed (RFC 9147, Section 7.1).</summary>
+	/// <remarks>
+	/// The time is no measurement, but no less than the round trip, so it ends the backoff of earlier losses.
+	/// The backoff would otherwise grow with each later loss until the timer outlasts the time that a flight has.
+	/// </remarks>
+	//= 9147-5.8.2-7 9147-5.8.2-8
+	public void Lower(TimeSpan elapsed)
+	{
+		TimeSpan value = FromRoundTrip(elapsed);
+		if (value < Value)
+		{
+			EndBackOff(value);
+		}
 	}
 
 	/// <summary>
@@ -102,14 +127,19 @@ internal sealed class RetransmissionTimer(TimeProvider time, TimeSpan initial)
 	//= 6347-4.2.4.1-1 9147-5.8.2-6 9147-5.8.2-7 9147-5.8.2-8 9147-5.8.2-9
 	public void Assume(TimeSpan roundTrip)
 	{
-		SetFromRoundTrip(roundTrip);
-		_initial = Value;
+		Value = _initial = FromRoundTrip(roundTrip);
 	}
 
-	private void SetFromRoundTrip(TimeSpan roundTrip)
+	private void EndBackOff(TimeSpan value)
+	{
+		Value = value;
+		_backedOffAt = null;
+	}
+
+	private TimeSpan FromRoundTrip(TimeSpan roundTrip)
 	{
 		TimeSpan value = roundTrip * 1.5;
-		Value = value < _floor ? _floor : Capped(value);
+		return value < _floor ? _floor : Capped(value);
 	}
 
 	private static TimeSpan Capped(TimeSpan value)

@@ -56,6 +56,7 @@ public sealed class DtlsEngineOptions
 	/// The initial retransmission interval must be positive and is capped at 60 seconds.
 	/// Retransmission doubles the interval up to that cap.
 	/// A flight acknowledged without retransmission sets it to 1.5 times the measured round trip, with the same cap and a floor of 100 ms or the initial interval, whichever is shorter.
+	/// The time of a flight that takes several transmissions, or of a key update, a ticket or a connection ID, whose ACK the peer may delay, only lowers it.
 	/// Null takes 1 second, or 400 ms when the configuration offers DTLS-SRTP (RFC 9147, Section 5.8.2).
 	/// </summary>
 	/// <remarks>

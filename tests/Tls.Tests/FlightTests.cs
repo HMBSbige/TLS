@@ -104,9 +104,10 @@ public class FlightTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-5.8.3-1")]
-	[Arguments(70)]
-	[Arguments(200)]
-	public async Task PartOfTheServerHelloThatIsLost_ComesWithTheNextTransmission(int names)
+	[Arguments(70, 0)]
+	[Arguments(200, 0)]
+	[Arguments(70, 4)]
+	public async Task PartOfTheServerHelloThatIsLost_ComesWithTheNextTransmission(int names, int lostBefore)
 	{
 		// The second transmission has just room for the ServerHello beside the rest of the shorter flight, and the longer one takes a third anyway.
 		using X509Certificate2 certificate = CreateLargeCertificate(names);
@@ -114,6 +115,14 @@ public class FlightTests : DtlsTestBase
 		using (client)
 		using (server)
 		{
+			// The whole flight, of two transmissions, is lost twice first.
+			for (int lost = 0; lost < lostBefore; ++lost)
+			{
+				SessionPump.Drain(server);
+				time.Advance(server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+				server.HandleTimeout();
+			}
+
 			// The flight takes more than one transmission, and the first datagram of the first, with the start of the ServerHello, is lost.
 			List<byte[]> first = SessionPump.Drain(server);
 			SessionPump.Receive(client, first.Skip(1));
@@ -310,7 +319,10 @@ public class FlightTests : DtlsTestBase
 
 	[Test]
 	[Covers("9147-5.8.3-1")]
-	public async Task FlightsThatOneAckReleases_TakeTurnsAtOneTransmission()
+	[Arguments(0)]
+	[Arguments(1)]
+	[Arguments(10)]
+	public async Task FlightsThatOneAckReleases_TakeTurnsAtOneTransmission(int acknowledgedNext)
 	{
 		using X509Certificate2 certificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		ManualTimeProvider time = new();
@@ -328,26 +340,81 @@ public class FlightTests : DtlsTestBase
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		server.RequestClientCertificate();
 		bool sentWhileWaiting = server.HasPendingOutput;
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
+		byte[] acknowledgement = TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate));
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, acknowledgement)]);
 		int sentForAck = CountRecords(SessionPump.Drain(server));
 		bool connectionIdsSent = server.Core.GetUnacknowledgedRecords(FlightCategory.NewConnectionId).Length is not 0;
 		bool requestSent = server.Core.GetUnacknowledgedRecords(FlightCategory.ClientAuthentication).Length is not 0;
+		// Neither the clock, which has not moved, nor the same ACK again makes room for the CertificateRequest.
 		server.HandleTimeout();
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, acknowledgement)]);
 		bool sentAtOnce = server.HasPendingOutput;
-		// Nothing more arrives, and the retransmission timer, of 100 ms, fires; the ACK of the request for connection IDs goes out before it.
-		time.Advance(TimeSpan.FromMilliseconds(100));
-		server.HandleTimeout();
+		if (acknowledgedNext is 0)
+		{
+			// Nothing more arrives, and the retransmission timer, of 100 ms, fires; the ACK of the request for connection IDs goes out before it.
+			time.Advance(TimeSpan.FromMilliseconds(100));
+			server.HandleTimeout();
+		}
+		else
+		{
+			// The ACK of the NewConnectionId's records, or of the first of them, makes room for the next ones.
+			SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. server.Core.GetUnacknowledgedRecords(FlightCategory.NewConnectionId).Order().Take(acknowledgedNext)]))]);
+		}
+
 		SessionPump.Drain(server);
-		bool requestSentAtExpiry = server.Core.GetUnacknowledgedRecords(FlightCategory.ClientAuthentication).Length is not 0;
+		bool requestSentNext = server.Core.GetUnacknowledgedRecords(FlightCategory.ClientAuthentication).Length is not 0;
 
 		// RFC 9147, Section 5.8.4: the flights that waited for the keys of the KeyUpdate go out once it is acknowledged, and Section 5.8.3: in one transmission of ten records at most, which they take turns at as the flights that an expiry resends do.
-		// The NewConnectionId fills it, and the CertificateRequest, which it has no room for, counts from the ACK for its timer, which fires with that of the NewConnectionId rather than at once, and goes first at that expiry.
+		// The NewConnectionId fills it, and the CertificateRequest, which it has no room for, goes first in the next one: once an ACK acknowledges more, as no ACK can list a record of its own, or else at the expiry, which counts from the ACK of the KeyUpdate.
 		await Assert.That(sentWhileWaiting).IsFalse();
 		await Assert.That(sentForAck).IsEqualTo(10);
 		await Assert.That(connectionIdsSent).IsTrue();
 		await Assert.That(requestSent).IsFalse();
 		await Assert.That(sentAtOnce).IsFalse();
-		await Assert.That(requestSentAtExpiry).IsTrue();
+		await Assert.That(requestSentNext).IsTrue();
+	}
+
+	[Test]
+	[Covers("9147-5.8.3-1")]
+	public async Task FlightThatAnExpiryHadNoRoomFor_GoesWithTheNextAck_AndNotAgain()
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = 256, TimeProvider = time };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, options);
+		using DtlsEngine server = ServerEngine(options: options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+
+		// A ticket that fills the ten records of a transmission and the answer to a KeyUpdate request are lost.
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [1], Ticket = new byte[2100] }.Encode13());
+		TimeSpan expiry = server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed.");
+		client.Core.UpdateKeys(requestPeerUpdate: true);
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		SessionPump.Drain(server);
+		time.Advance(expiry);
+		server.HandleTimeout();
+		SessionPump.Drain(server);
+		int afterExpiry = UpdateRecords();
+		// Only the ticket fit at expiry. The KeyUpdate waits for a retransmission, not its first transmission, so data may follow it.
+		await Assert.That(SessionPump.Read(client, server.WriteRecord("s"u8))).IsSequenceEqualTo("s"u8.ToArray());
+		AcknowledgeNewestTicketRecord();
+		int afterAck = UpdateRecords();
+		AcknowledgeNewestTicketRecord();
+
+		// RFC 9147, Section 5.8.3: the KeyUpdate is due as well, so the ACK of the ticket, which starts the next transmission, need not leave it to the next expiry; at the ACK after that it is on the way.
+		await Assert.That(afterExpiry).IsEqualTo(1);
+		await Assert.That(afterAck).IsEqualTo(2);
+		await Assert.That(UpdateRecords()).IsEqualTo(2);
+
+		// Each transmission of the KeyUpdate is a record.
+		int UpdateRecords()
+		{
+			return server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate).Length;
+		}
+
+		void AcknowledgeNewestTicketRecord()
+		{
+			SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.NewSessionTicket).Max()))]);
+		}
 	}
 
 	[Test]

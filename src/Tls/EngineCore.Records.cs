@@ -947,6 +947,7 @@ internal sealed partial class EngineCore
 		ReadOnlySpan<OutgoingFlight?> flights = _flights.All;
 		long now = TimeProvider.GetTimestamp();
 		int unsent = 0;
+		bool acknowledged = false;
 		using FlightGathering gathering = GatherFlights();
 		for (int i = 0; i < flights.Length; ++i)
 		{
@@ -955,6 +956,7 @@ internal sealed partial class EngineCore
 				continue;
 			}
 
+			acknowledged = true;
 			if (flight.IsAcknowledged)
 			{
 				CompleteFlight(flight);
@@ -965,7 +967,10 @@ internal sealed partial class EngineCore
 			}
 		}
 
-		gathering.Send(unsent);
+		if (acknowledged)
+		{
+			gathering.Send(unsent);
+		}
 	}
 
 	/// <summary>Sends what the processed input calls for: a retransmission or an ACK.</summary>
@@ -982,14 +987,11 @@ internal sealed partial class EngineCore
 		if (_flightLossShown)
 		{
 			_flightLossShown = false;
-			if (_flights[FlightCategory.Handshake] is { IsAcknowledged: false } flight && TimeProvider.GetTimestamp() is var now && MayAnswerPeerRetransmission(now))
+			if (_flights[FlightCategory.Handshake] is { IsAcknowledged: false, CanTransmit: true } flight && TimeProvider.GetTimestamp() is var now && MayAnswerPeerRetransmission(now))
 			{
 				_logger.FlightResent(PeerEndPoint);
 				Transmit(flight, lossShown: true, now);
-				if (flight.ArmsTimer)
-				{
-					flight.RetransmitAt = _timer.Deadline(now);
-				}
+				flight.StartTimer(_timer, now);
 			}
 		}
 

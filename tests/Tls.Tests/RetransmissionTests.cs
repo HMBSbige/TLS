@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Logging;
 using System.Buffers.Binary;
 using System.Security.Cryptography.X509Certificates;
+using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
+using Tls.Tests.Conformance;
 
 namespace Tls.Tests;
 
@@ -140,6 +142,60 @@ public class RetransmissionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-5.8.2-1")]
+	[Arguments(20, null, false, new[] { 100d, 120d, 300d, 320d, 700d, 720d, 1500d, 1520d })]
+	[Arguments(0, 500, false, new[] { 100d, 300d, 700d, 900d, 1300d, 2100d })]
+	[Arguments(20, 500, false, new[] { 100d, 120d, 300d, 320d, 700d, 720d, 900d, 920d, 1300d, 1320d })]
+	[Arguments(20, 710, false, new[] { 100d, 120d, 300d, 320d, 700d, 720d, 920d, 1320d, 1500d, 2120d })]
+	[Arguments(20, 710, true, new[] { 100d, 120d, 300d, 320d, 700d, 720d, 920d, 1320d, 1500d, 2120d })]
+	public async Task FlightsThatWaitTogether_BackOffOnce(int apart, int? acknowledgedAt, bool measures, double[] expected)
+	{
+		using X509Certificate2 certificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		using DtlsEngine client = ClientEngine(ClientOptionsWithCertificate(certificate, DtlsProtocols.Dtls13), options);
+		using DtlsEngine server = ServerEngine(ServerOptionsTrusting(certificate, required: false), options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+
+		// Two flights and everything that the timer of 100 ms resends are lost, while the ACK of a third may set the timer to 100 ms again.
+		// That of a CertificateRequest measures the round trip, and that of a KeyUpdate, which the client may delay, only bounds it.
+		long start = time.GetTimestamp();
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [1], Ticket = [2] }.Encode13());
+		time.Advance(TimeSpan.FromMilliseconds(apart));
+		server.Core.SendPostHandshakeMessage(HandshakeType.RequestConnectionId, [1]);
+		List<double> expiries = [];
+		while (expiries.Count < expected.Length)
+		{
+			TimeSpan next = server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed.");
+			if (acknowledgedAt is { } at && time.GetElapsedTime(start) + next > TimeSpan.FromMilliseconds(at))
+			{
+				acknowledgedAt = null;
+				time.Advance(TimeSpan.FromMilliseconds(at) - time.GetElapsedTime(start));
+				if (measures)
+				{
+					server.RequestClientCertificate();
+				}
+				else
+				{
+					server.Core.UpdateKeys();
+				}
+
+				FlightCategory third = measures ? FlightCategory.ClientAuthentication : FlightCategory.KeyUpdate;
+				SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(third)))]);
+				continue;
+			}
+
+			time.Advance(next);
+			server.HandleTimeout();
+			expiries.Add(time.GetElapsedTime(start).TotalMilliseconds);
+		}
+
+		// RFC 9147, Section 5.8.4: independent state machines resend the flights, so the timer that they share doubles once for each resend of both; doubling it for either would soon outlast the time that a flight has.
+		// After the ACK it doubles from the value that this left, also for a flight that waited longer before.
+		await Assert.That(expiries).IsSequenceEqualTo(expected);
+	}
+
+	[Test]
 	[Covers("9147-5.8.2-6")]
 	[Arguments(DtlsProtocols.Dtls12)]
 	[Arguments(DtlsProtocols.Dtls13)]
@@ -243,6 +299,40 @@ public class RetransmissionTests : DtlsTestBase
 	}
 
 	[Test]
+	public async Task PeerFlightWhoseRepeatAlsoCompletesIt_IsAnsweredOnce()
+	{
+		using DtlsConfiguration clientContext = ClientContext(DtlsProtocols.Dtls13);
+		using DtlsConfiguration serverContext = ServerContext();
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		using (DtlsEngine first = new(clientContext, options))
+		using (DtlsEngine firstServer = new(serverContext, options))
+		{
+			new SessionPump(first, firstServer) { Time = time }.Handshake();
+		}
+
+		using DtlsEngine client = new(clientContext, options);
+		using DtlsEngine server = new(serverContext, options);
+		client.Handshake([], out _);
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		SessionPump.Receive(client, SessionPump.Drain(server));
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		List<byte[]> flight = SessionPump.Drain(server);
+
+		// The ML-KEM key share spreads the ServerHello over two datagrams, and the first is lost, so the server's timer resends both.
+		SessionPump.Receive(client, flight.Skip(1));
+		SessionPump.Drain(client);
+		time.Advance(server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+		server.HandleTimeout();
+		SessionPump.Receive(client, SessionPump.Drain(server));
+
+		// The second one repeats the end of the ServerHello and brings the Finished: the client answers the Finished, and the repeat asks for nothing that the client sent before.
+		await Assert.That(flight).Count().IsEqualTo(2);
+		await Assert.That(client.IsHandshakeComplete).IsTrue();
+		await Assert.That(SessionPump.Drain(client)).HasSingleItem();
+	}
+
+	[Test]
 	[Covers("6347-4.2.4-C1")]
 	public async Task Dtls12PartOfTheClientFlight_LeavesTheServerTimerRunning()
 	{
@@ -291,28 +381,34 @@ public class RetransmissionTests : DtlsTestBase
 		// The small MTU spreads the server's flight over several datagrams, the first of which carries the whole ServerHello.
 		using DtlsEngine server = new(serverContext, new DtlsEngineOptions { DatagramMtu = 256, TimeProvider = time });
 		client.Handshake([], out _);
-		// The cookie exchange.
+		// The cookie exchange takes 100 ms, which sets the client's timer to 150 ms.
+		time.Advance(TimeSpan.FromMilliseconds(100));
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		SessionPump.Receive(client, SessionPump.Drain(server));
+		long start = time.GetTimestamp();
 		SessionPump.Receive(server, SessionPump.Drain(client));
 
-		// Only the first datagram of the server's flight arrives.
+		// Only the first datagram of the server's flight arrives, after 120 ms.
 		List<byte[]> flight = SessionPump.Drain(server);
+		time.Advance(TimeSpan.FromMilliseconds(120));
 		SessionPump.Receive(client, flight.Take(1));
 		bool sentEarly = client.HasPendingOutput;
-		time.Advance(TimeSpan.FromSeconds(2));
-		client.HandleTimeout();
-		List<List<HandshakeType>> resent = FlightTests.PlaintextRecords(SessionPump.Drain(client));
+		List<(double At, HandshakeType Type)> resent = [];
+		for (int expiry = 0; expiry < 3; ++expiry)
+		{
+			time.Advance(client.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed."));
+			client.HandleTimeout();
+			resent.Add((time.GetElapsedTime(start).TotalMilliseconds, FlightTests.PlaintextRecords(SessionPump.Drain(client)).SelectMany(static record => record).Distinct().Single()));
+		}
 
-		// RFC 6347, Section 4.2.4: "only some of the messages in the flight" do not end the wait, so the client's timer resends its ClientHello.
+		// RFC 6347, Section 4.2.4: "only some of the messages in the flight" do not end the wait, so the client's timer resends its ClientHello, and doubles each time (Section 4.2.4.1), from the 180 ms that the round trip of the ServerHello set meanwhile.
 		List<HandshakeType> types = [.. FlightTests.PlaintextRecords(flight).SelectMany(static record => record)];
 		await Assert.That(types.Contains(HandshakeType.ServerHelloDone)).IsEqualTo(!resumed);
 		await Assert.That(types.Contains(HandshakeType.NewSessionTicket)).IsEqualTo(resumed);
 		await Assert.That(FlightTests.PlaintextRecords(flight.Take(1))[0][0]).IsEqualTo(HandshakeType.ServerHello);
 		await Assert.That(flight).Count().IsGreaterThan(1);
 		await Assert.That(sentEarly).IsFalse();
-		List<HandshakeType> record = await Assert.That(resent).HasSingleItem();
-		await Assert.That(record).IsSequenceEqualTo([HandshakeType.ClientHello]);
+		await Assert.That(resent).IsSequenceEqualTo([(150d, HandshakeType.ClientHello), (510d, HandshakeType.ClientHello), (1230d, HandshakeType.ClientHello)]);
 	}
 
 	[Test]
@@ -522,6 +618,62 @@ public class RetransmissionTests : DtlsTestBase
 		// RFC 9147, Section 5.8.2: "After a long period of idleness, no less than 10 times the current timer value, implementations MAY reset the timer to the initial value", one second.
 		await Assert.That(backedOff).IsEqualTo(TimeSpan.FromMilliseconds(1600));
 		await Assert.That(server.GetNextTimeout()).IsEqualTo(reset ? TimeSpan.FromSeconds(1) : backedOff);
+	}
+
+	[Test]
+	[Covers("9147-5.8.2-7")]
+	[Covers("9147-5.8.2-8")]
+	[Arguments(false, true, 65, 135)]
+	[Arguments(false, false, 65, 100)]
+	[Arguments(true, true, 30, 127.5)]
+	[Arguments(true, false, 50, 100)]
+	public async Task FlightThatOnlyBoundsTheRoundTrip_LowersTheTimerAlone(bool severalTransmissions, bool backedOff, int delay, double expected)
+	{
+		using X509Certificate2 certificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = 256, TimeProvider = time };
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(certificate, required: false);
+		serverOptions.ClientCertificateIssuers = [.. Enumerable.Repeat<ReadOnlyMemory<byte>>(certificate.IssuerName.RawData, 100)];
+		using DtlsEngine client = ClientEngine(ClientOptionsWithCertificate(certificate, DtlsProtocols.Dtls13), options);
+		using DtlsEngine server = ServerEngine(serverOptions, options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+		TimeSpan pathTimer = server.Core.PathValidationTimeout;
+		TimeSpan timer = TimeSpan.FromMilliseconds(100);
+		if (backedOff)
+		{
+			server.Core.UpdateKeys();
+			timer = AcknowledgeAfterLosses(server, client, time, losses: 0);
+		}
+
+		if (severalTransmissions)
+		{
+			// The issuers make the request longer than the ten records of a transmission.
+			server.RequestClientCertificate();
+		}
+		else
+		{
+			server.Core.UpdateKeys();
+		}
+
+		TimeSpan? kept = server.GetNextTimeout();
+		for (List<byte[]> sent = SessionPump.Drain(server); sent.Count is not 0; sent = SessionPump.Drain(server))
+		{
+			// The client's ACK comes a quarter of its timer of 100 ms after what it acknowledges (RFC 9147, Section 7.1), and its answer to the whole request at once.
+			time.Advance(TimeSpan.FromMilliseconds(delay));
+			SessionPump.Receive(client, sent);
+			time.Advance(client.Core.AckTimeout ?? TimeSpan.Zero);
+			client.HandleTimeout();
+			SessionPump.Receive(server, SessionPump.Drain(client));
+		}
+
+		server.Core.UpdateKeys();
+
+		// RFC 9147, Section 5.8.2: the value stays backed off after a flight that was resent, and gives way to 1.5 times what one took that was not.
+		// Were it kept, losses far apart would add up until the timer outlasts the time that a flight has.
+		// That time includes the delay of each ACK, so it is no measurement, and does not raise the value.
+		await Assert.That(kept).IsEqualTo(timer);
+		await Assert.That(server.GetNextTimeout()).IsEqualTo(TimeSpan.FromMilliseconds(expected));
+		await Assert.That(server.Core.PathValidationTimeout).IsEqualTo(pathTimer);
 	}
 
 	[Test]

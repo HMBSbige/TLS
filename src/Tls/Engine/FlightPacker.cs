@@ -1,5 +1,6 @@
 //= 9147-5.8.3-1
 using System.Buffers;
+using System.Runtime.InteropServices;
 using Tls.Protocol;
 using Tls.Records;
 
@@ -64,7 +65,7 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 
 	/// <summary>
 	/// Packs what <paramref name="flight" /> has left to send, within the record budget.
-	/// <paramref name="trackRecords" /> notes each record's fragments for ACKs; DTLS 1.2 has no ACKs.
+	/// <paramref name="trackRecords" /> notes each record's fragments for ACKs.
 	/// </summary>
 	//= 5246-6.2.1-1 5246-7.1-1 6347-4.2.3-3 6347-4.2.3-4 6347-4.2.5-1 9147-4.2.1-5 9147-4.3-1 9147-4.3-2 9147-4.3-4 9147-5.5-1 9147-5.8.1-1
 	//= 9147-7.2-1 9846-5-5 9846-5.1-2 9846-5.1-3 9846-5.1-4 9846-5.1-8 9846-5.1-9
@@ -361,7 +362,7 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 		_used += epochs.Write(_recordEpoch, ContentType.Handshake, _payload.AsSpan(0, _recordLength), _datagram.AsSpan(_used, mtu - _used), out ulong sequence, padding, flight.InitialClientHello);
 		if (_trackRecord)
 		{
-			flight.TrackRecord(_recordEpoch, sequence, [.. _fragments]);
+			flight.TrackRecord(_recordEpoch, sequence, CollectionsMarshal.AsSpan(_fragments));
 		}
 
 		_fragments.Clear();

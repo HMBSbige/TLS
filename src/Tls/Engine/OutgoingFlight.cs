@@ -1,33 +1,41 @@
+using System.Runtime.InteropServices;
 using Tls.Protocol;
 
 namespace Tls.Engine;
 
-/// <summary>The independent retransmission state machines of a session (RFC 9147, Section 5.8.4).</summary>
+/// <summary>The independent retransmission state machines of a session (RFC 9147, Section 5.8.4), in the order that waiting flights start.</summary>
 internal enum FlightCategory
 {
 	Handshake,
 	NewSessionTicket,
-	KeyUpdate,
 	NewConnectionId,
 	RequestConnectionId,
 
 	/// <summary>Post-handshake client authentication: the server's CertificateRequest or the client's answer.</summary>
-	ClientAuthentication
+	ClientAuthentication,
+
+	/// <summary>Last, as it ends its epoch's messages: flights behind it would wait for its keys, and for good where the peer keeps asking for KeyUpdates.</summary>
+	KeyUpdate
 }
 
 /// <summary>A flight kept for retransmission until the peer acknowledges it (RFC 9147, Sections 5.8 and 7).</summary>
 internal sealed class OutgoingFlight(FlightCategory category)
 {
-	/// <summary>The sent records an ACK may still refer to, keyed by record number.</summary>
+	/// <summary>All the fragments sent under DTLS 1.3, in record number order within each epoch.</summary>
 	/// <remarks>
-	/// A record taken for lost stays until the next loss, as its ACK may still be on the way.
-	/// One whose bytes the ACK of another copy covered stays as long, as its own ACK still shows what is lost.
-	/// So the map holds each byte at most twice, and those of a ServerHello at most four times, however often the flight is resent.
+	/// A later copy may have different fragment boundaries, and records of other flights or application data may intervene.
+	/// An ACK of any copy counts until the flight ends (RFC 9147, Section 7.2).
 	/// </remarks>
-	private readonly Dictionary<(ulong Epoch, ulong Sequence), TrackedRecord> _records = [];
+	private readonly Dictionary<ulong, List<SentFragment>> _records = [];
 
-	/// <summary>The number of the last transmission; 0 before the first.</summary>
-	private int _transmission;
+	/// <summary>How many more fragments may go out before the current pass is the last (RFC 9147, Section 7.3).</summary>
+	/// <remarks>
+	/// Limit retries, not which sent records an ACK can name. Allow 256 fragments plus 16 copies at 32 bytes per fragment
+	/// (the room even a long connection ID must leave), enough for the default timer's nine copies or the ten records sent per partial ACK.
+	/// Finish the pass even when it runs out: at most one more fragment per remaining byte or empty message, including those never sent.
+	/// The flight then waits for ACKs or its usual deadline.
+	/// </remarks>
+	private int _fragmentBudget = 256;
 
 	/// <summary>The last transmission taken for lost; what later ones carried may still be on the way.</summary>
 	private int _lostThrough;
@@ -79,28 +87,29 @@ internal sealed class OutgoingFlight(FlightCategory category)
 	/// </remarks>
 	public long? ProgressedAt { get; set; }
 
-	/// <summary>Whether the acknowledgement measures a round trip.</summary>
-	/// <remarks>Post-handshake flights other than client authentication do not supply a measurement because their ACK may be delayed (RFC 9147, Section 7.1).</remarks>
-	public bool MeasuresRoundTrip => Category is FlightCategory.Handshake or FlightCategory.ClientAuthentication;
+	/// <summary>How many transmissions carried a part of the flight, which is the number of the last one.</summary>
+	public int Transmissions { get; private set; }
 
-	/// <summary>Whether the flight was resent; its acknowledgement then measures no round trip.</summary>
-	public bool Retransmitted { get; set; }
+	/// <summary>Whether a part of the flight was taken for lost, to go out again; how long the acknowledgement took then says nothing of the round trip.</summary>
+	public bool Retransmitted => _lostThrough is not 0;
+
+	/// <summary>Whether the acknowledgement of a flight that was not <see cref="Retransmitted" /> measures a round trip, rather than only bound it (<see cref="RetransmissionTimer.Lower" />).</summary>
+	/// <remarks>Several transmissions wait for each other, and the peer may delay its ACK of a post-handshake flight other than client authentication (RFC 9147, Section 7.1).</remarks>
+	public bool MeasuresRoundTrip => Transmissions is 1 && Category is FlightCategory.Handshake or FlightCategory.ClientAuthentication;
 
 	/// <summary>Prevents measuring the round trip twice when an acknowledgement is withdrawn and given again.</summary>
 	public bool RoundTripMeasured { get; set; }
 
-	/// <summary>When the retransmission timer fires; null while it is stopped.
-	/// Setting it clears <see cref="BroughtForward" />.</summary>
+	/// <summary>When the retransmission timer fires; null while it is stopped.</summary>
 	/// <remarks>An acknowledgement leaves it unchanged, so a flight whose acknowledgement is withdrawn keeps its timer.</remarks>
 	public long? RetransmitAt
 	{
-		get;
-		set
-		{
-			field = value;
-			BroughtForward = false;
-		}
+		get => CanTransmit ? field : null;
+		private set;
 	}
+
+	/// <summary>When the retransmission timer last started.</summary>
+	public long TimerStartedAt { get; private set; }
 
 	public int TimerRetransmissions { get; set; }
 
@@ -109,6 +118,14 @@ internal sealed class OutgoingFlight(FlightCategory category)
 	/// That retransmission does not count in <see cref="TimerRetransmissions" />: the peer already uses new keys, so the flight reached it.
 	/// </summary>
 	public bool BroughtForward { get; private set; }
+
+	/// <summary>Starts the timer over at <paramref name="now" />, unless nothing answers the flight (<see cref="ArmsTimer" />).</summary>
+	public void StartTimer(RetransmissionTimer timer, long now)
+	{
+		RetransmitAt = ArmsTimer ? timer.Deadline(now) : null;
+		TimerStartedAt = now;
+		BroughtForward = false;
+	}
 
 	public void BringForward(long at)
 	{
@@ -140,6 +157,7 @@ internal sealed class OutgoingFlight(FlightCategory category)
 	public void AddHandshake(HandshakeType type, ushort sequence, byte[] body, ulong epoch)
 	{
 		Messages.Add(new FlightMessage(ContentType.Handshake, type, sequence, body, epoch));
+		_fragmentBudget += 16 * (1 + body.Length / 32);
 	}
 
 	//= 5246-6.2.1-3
@@ -150,17 +168,29 @@ internal sealed class OutgoingFlight(FlightCategory category)
 
 	public bool HasUnsent => Messages.Exists(static message => message.HasUnsent);
 
+	/// <summary>Whether there is room for a retry or the current pass still has bytes to send.</summary>
+	/// <remarks>A change of MTU or a late ACK may finish the last pass without restarting the timer.</remarks>
+	public bool CanTransmit => _fragmentBudget > 0 || HasUnsent;
+
+	/// <summary>Whether the flight is due, but no transmission has had room for it yet (RFC 9147, Section 5.8.3).</summary>
+	public bool AwaitsRoom
+	{
+		get => field && CanTransmit;
+		set;
+	}
+
 	/// <summary>
 	/// Begins a transmission, which goes on with the pass over the flight, or starts a new pass over every unacknowledged byte when nothing is left to send or <paramref name="resume" /> is false.
 	/// </summary>
 	public void BeginTransmission(bool resume)
 	{
+		AwaitsRoom = false;
 		if (!resume || !HasUnsent)
 		{
-			TakeForLost(_transmission);
+			TakeForLost(Transmissions);
 		}
 
-		++_transmission;
+		++Transmissions;
 	}
 
 	/// <summary>The ServerHello, while it is unacknowledged and the transmission is the second of a pass, which is the one to repeat it; otherwise null.</summary>
@@ -168,45 +198,111 @@ internal sealed class OutgoingFlight(FlightCategory category)
 	/// Without the ServerHello the peer can read nothing else of the flight, so a lost part of it should not wait for the next pass.
 	/// Later transmissions leave it out: at the smallest MTU a ServerHello with a large key share takes most of the records of a transmission, so the rest of the flight would hardly advance.
 	/// </remarks>
-	public FlightMessage? ServerHelloToRepeat => _transmission == _lostThrough + 2 && Messages is [{ Type: HandshakeType.ServerHello, IsAcknowledged: false } serverHello, ..] ? serverHello : null;
+	public FlightMessage? ServerHelloToRepeat => _fragmentBudget > 0 && Transmissions == _lostThrough + 2 && Messages is [{ Type: HandshakeType.ServerHello, IsAcknowledged: false } serverHello, ..] ? serverHello : null;
 
 	/// <summary>Takes the transmissions up to a number for lost: what they carried goes out again, unless it is acknowledged or a later one carries it.</summary>
-	private void TakeForLost(int transmission)
+	/// <returns>Whether anything was lost.</returns>
+	private bool TakeForLost(int transmission)
 	{
-		if (transmission <= _lostThrough)
+		if (transmission <= _lostThrough || _fragmentBudget <= 0)
 		{
-			return;
+			return false;
 		}
 
+		int unsent = UnsentLength;
 		foreach (FlightMessage message in Messages)
 		{
 			message.MarkUnsent();
 		}
 
-		foreach (((ulong Epoch, ulong Sequence) number, TrackedRecord record) in _records)
+		// Only the tail of each epoch is still on the way. Never walk the history of earlier losses.
+		foreach (List<SentFragment> sent in _records.Values)
 		{
-			if (record.Transmission <= _lostThrough)
+			for (int index = sent.Count - 1; index >= 0 && sent[index].Transmission > transmission; --index)
 			{
-				_records.Remove(number);
-			}
-			else if (record.Transmission > transmission)
-			{
-				foreach ((int message, int start, int end) in record.Fragments)
+				SentFragment fragment = sent[index];
+				if (fragment.Message >= 0)
 				{
-					Messages[message].MarkSent(start, end);
+					Messages[fragment.Message].MarkSent(fragment.Start, fragment.End);
 				}
 			}
 		}
 
+		if (UnsentLength == unsent)
+		{
+			// All that these transmissions carried is acknowledged, or on the way again.
+			return false;
+		}
+
 		_lostThrough = transmission;
+		return true;
 	}
 
-	public void TrackRecord(ulong epoch, ulong sequence, (int Message, int Start, int End)[] fragments)
+	private int UnsentLength => Messages.Sum(static message => message.UnsentLength);
+
+	public void TrackRecord(ulong epoch, ulong sequence, ReadOnlySpan<(int Message, int Start, int End)> fragments)
 	{
-		_records[(epoch, sequence)] = new TrackedRecord(_transmission, fragments);
+		if (!_records.TryGetValue(epoch, out List<SentFragment>? sent))
+		{
+			_records.Add(epoch, sent = []);
+		}
+
+		foreach ((int message, int start, int end) in fragments)
+		{
+			sent.Add(new SentFragment(sequence, Transmissions, message, start, end));
+		}
+
+		_fragmentBudget -= fragments.Length;
 	}
 
-	public IEnumerable<(ulong Epoch, ulong Sequence)> UnacknowledgedRecords => _records.Keys;
+	/// <summary>Tests: records that no ACK has listed.</summary>
+	public IEnumerable<(ulong Epoch, ulong Sequence)> UnacknowledgedRecords
+	{
+		get
+		{
+			foreach ((ulong epoch, List<SentFragment> sent) in _records)
+			{
+				ulong? previous = null;
+				foreach (SentFragment fragment in sent)
+				{
+					if (fragment.Message >= 0 && previous != fragment.Sequence)
+					{
+						yield return (epoch, fragment.Sequence);
+						previous = fragment.Sequence;
+					}
+				}
+			}
+		}
+	}
+
+	private Span<SentFragment> FindRecord(ulong epoch, ulong sequence)
+	{
+		if (!_records.TryGetValue(epoch, out List<SentFragment>? sent))
+		{
+			return [];
+		}
+
+		Span<SentFragment> fragments = CollectionsMarshal.AsSpan(sent);
+		int first = fragments.BinarySearch(new RecordNumber(sequence));
+		if (first < 0 || fragments[first].Message < 0)
+		{
+			return [];
+		}
+
+		// The search can land on any fragment of a record.
+		int end = first + 1;
+		while (first > 0 && fragments[first - 1].Sequence == sequence)
+		{
+			--first;
+		}
+
+		while (end < fragments.Length && fragments[end].Sequence == sequence)
+		{
+			++end;
+		}
+
+		return fragments.Slice(first, end - first);
+	}
 
 	/// <summary>Takes the records that an ACK lists.</summary>
 	/// <remarks>
@@ -220,15 +316,13 @@ internal sealed class OutgoingFlight(FlightCategory category)
 	{
 		bool acknowledged = false;
 		int newest = 0;
-		foreach ((ulong Epoch, ulong Sequence) number in recordNumbers)
+		foreach ((ulong epoch, ulong sequence) in recordNumbers)
 		{
-			if (_records.Remove(number, out TrackedRecord record))
+			foreach (ref SentFragment fragment in FindRecord(epoch, sequence))
 			{
-				newest = Math.Max(newest, record.Transmission);
-				foreach ((int message, int start, int end) in record.Fragments)
-				{
-					acknowledged |= Messages[message].Acknowledge(start, end);
-				}
+				newest = Math.Max(newest, fragment.Transmission);
+				acknowledged |= Messages[fragment.Message].Acknowledge(fragment.Start, fragment.End);
+				fragment.Message = -1;
 			}
 		}
 
@@ -236,25 +330,10 @@ internal sealed class OutgoingFlight(FlightCategory category)
 		{
 			ProgressedAt = now;
 		}
-		else if (newest <= _lostThrough)
-		{
-			return false;
-		}
 
 		IsAcknowledged = Messages.TrueForAll(static message => message.IsAcknowledged);
-		if (IsAcknowledged)
-		{
-			ForgetRecords();
-			return true;
-		}
-
-		TakeForLost(newest);
-		return true;
-	}
-
-	public void ForgetRecords()
-	{
-		_records.Clear();
+		bool lost = !IsAcknowledged && TakeForLost(newest);
+		return acknowledged || lost;
 	}
 
 	/// <summary>
@@ -266,10 +345,18 @@ internal sealed class OutgoingFlight(FlightCategory category)
 		Messages.Clear();
 		Messages.TrimExcess();
 		_records.Clear();
-		_records.TrimExcess();
 	}
 
-	private readonly record struct TrackedRecord(int Transmission, (int Message, int Start, int End)[] Fragments);
+	/// <summary>A fragment's message index is -1 once an ACK lists its record.</summary>
+	private record struct SentFragment(ulong Sequence, int Transmission, int Message, int Start, int End);
+
+	private readonly record struct RecordNumber(ulong Sequence) : IComparable<SentFragment>
+	{
+		public int CompareTo(SentFragment fragment)
+		{
+			return Sequence.CompareTo(fragment.Sequence);
+		}
+	}
 }
 
 internal sealed class FlightMessage(ContentType contentType, HandshakeType type, ushort sequence, byte[] body, ulong epoch)
@@ -293,22 +380,10 @@ internal sealed class FlightMessage(ContentType contentType, HandshakeType type,
 	public bool IsAcknowledged => ContentType is not ContentType.Handshake || _acknowledged.Covers(0, Body.Length);
 
 	/// <summary>Whether part of the message is left to send; an empty message counts as one fragment.</summary>
-	public bool HasUnsent => Body.Length is 0 ? !_covered.Covers(0, 0) : NextUnsent(0) is (var start, var end) && start < end;
+	public bool HasUnsent => !_covered.Covers(0, Body.Length);
 
 	/// <summary>The bytes left to send.</summary>
-	public int UnsentLength
-	{
-		get
-		{
-			int length = 0;
-			for ((int start, int end) = NextUnsent(0); start < end; (start, end) = NextUnsent(end))
-			{
-				length += end - start;
-			}
-
-			return length;
-		}
-	}
+	public int UnsentLength => Body.Length - _covered.CoveredLength;
 
 	/// <summary>The first range from <paramref name="offset" /> that is left to send; empty when none.</summary>
 	//= 6347-4.2.3-3 6347-4.2.3-4 9147-5.5-1 9147-5.8.1-1 9147-7.2-1

@@ -50,8 +50,8 @@ internal sealed partial class EngineCore
 	/// <summary>The category sent first by the next multi-flight transmission: the first one the previous transmission had no room for (<see cref="TransmitInTurn" />).</summary>
 	private int _transmissionTurn;
 
-	/// <summary>Flights started while an acknowledgement is processed, one bit per category, sent together afterwards; null otherwise.</summary>
-	private int? _gatheredFlights;
+	/// <summary>Whether an acknowledgement is being processed, and the flights that it starts wait to be sent together afterwards (<see cref="GatherFlights" />).</summary>
+	private bool _gathering;
 
 	//= 7925-A.1-1 9147-4.3-3
 	private int HandshakeMtu => _mtuBackedOff ? Math.Min(_datagramMtu, BackoffMtu) : _datagramMtu;
@@ -87,6 +87,8 @@ internal sealed partial class EngineCore
 		if (flight.Category is FlightCategory.Handshake)
 		{
 			_acknowledgements.Clear();
+			// A repeat of the peer's flight in the same input showed the loss of the flight that this one replaces.
+			_flightLossShown = false;
 		}
 
 		// RFC 9147, Section 5.8.2: a flight after a long idle period may reset the timer.
@@ -96,16 +98,16 @@ internal sealed partial class EngineCore
 		}
 
 		_flights.Start(flight);
-		if (_gatheredFlights is { } gathered)
+		if (_gathering)
 		{
 			// Its progress deadline counts from now, so the timer does not take the session for idle meanwhile.
-			_gatheredFlights = gathered | (1 << (int)flight.Category);
 			flight.ProgressedAt = time;
+			flight.AwaitsRoom = true;
 			return;
 		}
 
 		Transmit(flight, lossShown: false, time);
-		flight.RetransmitAt = flight.ArmsTimer ? _timer.Deadline(time) : null;
+		flight.StartTimer(_timer, time);
 	}
 
 	/// <summary>
@@ -114,38 +116,33 @@ internal sealed partial class EngineCore
 	/// </summary>
 	private FlightGathering GatherFlights()
 	{
-		bool owner = _gatheredFlights is null;
-		if (owner)
-		{
-			_gatheredFlights = 0;
-		}
-
+		bool owner = !_gathering;
+		_gathering = true;
 		return new FlightGathering(this, owner);
 	}
 
 	private readonly ref struct FlightGathering(EngineCore core, bool owner)
 	{
-		/// <summary>Ends the gathering and sends its flights with <paramref name="others" />; a nested gathering sends only those.</summary>
+		/// <summary>Ends the gathering and sends its flights, and those that an earlier transmission had no room for, with <paramref name="others" />; a nested gathering sends only the latter.</summary>
 		/// <param name="others">One bit per category, such as the rest of partly acknowledged flights.</param>
 		public void Send(int others = 0)
 		{
-			int gathered = owner ? core._gatheredFlights ?? 0 : 0;
 			Dispose();
-			core.SendGathered(others | gathered);
+			core.SendGathered(owner ? others | core._flights.AwaitingRoom : others);
 		}
 
 		public void Dispose()
 		{
 			if (owner)
 			{
-				core._gatheredFlights = null;
+				core._gathering = false;
 			}
 		}
 	}
 
 	/// <summary>
-	/// Sends what an acknowledgement released (what is left of partly acknowledged flights, RFC 9147, Section 7.2, and the flights it started) in one transmission of at most <see cref="MaxRecordsPerTransmission" /> records (Section 5.8.3).
-	/// The timers of these flights restart: a flight left out goes at the next expiry, not at once, which would send ten more records for the same acknowledgement.
+	/// Sends what an acknowledgement released (what is left of partly acknowledged flights, RFC 9147, Section 7.2, the flights it started, and those that wait for room) in one transmission of at most <see cref="MaxRecordsPerTransmission" /> records (Section 5.8.3).
+	/// The timers of these flights restart: a flight left out goes with the next acknowledgement or expiry, not at once, which would send ten more records for the same acknowledgement.
 	/// </summary>
 	/// <param name="flights">One bit per category.</param>
 	//= 9147-5.8.3-1 9147-7.2-2
@@ -158,13 +155,18 @@ internal sealed partial class EngineCore
 
 		long now = TimeProvider.GetTimestamp();
 		TransmitInTurn(flights, resume: true, now);
-		long deadline = _timer.Deadline(now);
+		StartTimers(flights, now);
+	}
+
+	/// <summary>Starts the timers of <paramref name="flights" />, one bit per category, over at <paramref name="now" />, the clock reading of their transmission.</summary>
+	private void StartTimers(int flights, long now)
+	{
 		ReadOnlySpan<OutgoingFlight?> all = _flights.All;
 		for (int i = 0; i < all.Length; ++i)
 		{
-			if ((flights & (1 << i)) is not 0 && all[i] is { } flight)
+			if ((flights & (1 << i)) is not 0)
 			{
-				flight.RetransmitAt = flight.ArmsTimer ? deadline : null;
+				all[i]?.StartTimer(_timer, now);
 			}
 		}
 	}
@@ -287,19 +289,24 @@ internal sealed partial class EngineCore
 	private void CompleteFlight(OutgoingFlight flight)
 	{
 		flight.IsAcknowledged = true;
-		if (_protocol is Versions.None)
-		{
-			flight.ForgetRecords();
-		}
-		else
+		if (_protocol is not Versions.None)
 		{
 			flight.Release();
 		}
 
-		// An eligible flight acknowledged without retransmission sets the timer to 1.5 times its measured round trip, bounded by the timer floor and ceiling (RFC 9147, Section 5.8.2).
-		if (flight is { Retransmitted: false, RoundTripMeasured: false, MeasuresRoundTrip: true, SentAt: { } sentAt })
+		// A flight acknowledged without a retransmission adjusts the timer to its round trip (RFC 9147, Section 5.8.2).
+		if (flight is { Retransmitted: false, RoundTripMeasured: false, SentAt: { } sentAt })
 		{
-			_timer.Measure(TimeProvider.GetElapsedTime(sentAt));
+			TimeSpan elapsed = TimeProvider.GetElapsedTime(sentAt);
+			if (flight.MeasuresRoundTrip)
+			{
+				_timer.Measure(elapsed);
+			}
+			else
+			{
+				_timer.Lower(elapsed);
+			}
+
 			flight.RoundTripMeasured = true;
 		}
 
@@ -377,26 +384,26 @@ internal sealed partial class EngineCore
 		return false;
 	}
 
-	/// <summary>Resends the flights whose timer fired, in one transmission, and doubles the timer when one of them starts over (RFC 9147, Sections 5.8.1 and 5.8.2).</summary>
+	/// <summary>Resends the flights whose timer fired, in one transmission, and backs the timer off for those that start over (<see cref="RetransmissionTimer.BackOff" />; RFC 9147, Sections 5.8.1 and 5.8.2).</summary>
 	/// <remarks>
 	/// The flights take turns at the <see cref="MaxRecordsPerTransmission" /> records (Section 5.8.3, <see cref="TransmitInTurn" />).
 	/// The parts of a longer flight follow each other at one interval, as together they send it once.
 	/// A peer that sends no ACK before it has the whole flight gets them by the timer alone, and doubling it at each part would outlast the handshake.
 	/// Only flights that send records count as retransmitted for MTU backoff and round-trip measurement.
-	/// A flight left out resends at the next expiry, whose turn starts with it, rather than at once, which would send ten more records on each call.
+	/// A flight left out goes with the next ACK that brings any flight on, or at the next expiry, whose turn starts with it, rather than at once, which would send ten more records on each call.
 	/// </remarks>
 	//= 6347-4.1.1.1-11 7925-11-2 9147-4.4-14 9147-5.8.2-1 9147-5.8.3-1
 	private void RetransmitDue(long now)
 	{
 		ReadOnlySpan<OutgoingFlight?> flights = _flights.All;
 		int due = 0;
-		int unfinished = 0;
+		int startingOver = 0;
 		for (int i = 0; i < flights.Length; ++i)
 		{
 			if (flights[i] is { IsAcknowledged: false, RetransmitAt: { } at } flight && now >= at)
 			{
 				due |= 1 << i;
-				unfinished |= flight.HasUnsent ? 1 << i : 0;
+				startingOver |= flight.HasUnsent ? 0 : 1 << i;
 				// RFC 9147, Section 4.4: unanswered retransmissions with an unknown path MTU suggest smaller records may get through.
 				// A timer that early application data brought forward is no such sign, as the data shows the flight arrived.
 				if (!flight.BroughtForward && flight.TimerRetransmissions >= RetransmissionsBeforeBackoff)
@@ -415,42 +422,27 @@ internal sealed partial class EngineCore
 		int count = 0;
 		for (int i = 0; i < flights.Length; ++i)
 		{
-			if ((sent & (1 << i)) is not 0 && flights[i] is { Retransmitted: true } flight)
+			if ((sent & (1 << i)) is not 0 && flights[i] is { Transmissions: > 1 } flight)
 			{
 				++count;
 				if (!flight.BroughtForward)
 				{
 					++flight.TimerRetransmissions;
 				}
-			}
-		}
 
-		if ((sent & ~unfinished) is not 0)
-		{
-			_timer.BackOff();
+				if ((startingOver & (1 << i)) is not 0)
+				{
+					_timer.BackOff(flight.TimerStartedAt, now);
+				}
+			}
 		}
 
 		_logger.FlightsRetransmitted(count, PeerEndPoint, _timer.Value);
-		long deadline = _timer.Deadline(now);
-		for (int i = 0; i < flights.Length; ++i)
-		{
-			if ((due & (1 << i)) is not 0 && flights[i] is { } flight)
-			{
-				// A flight left out keeps its brought-forward mark for the expiry that resends it.
-				if ((sent & (1 << i)) is 0 && flight.BroughtForward)
-				{
-					flight.BringForward(deadline);
-				}
-				else
-				{
-					flight.RetransmitAt = deadline;
-				}
-			}
-		}
+		StartTimers(due, now);
 	}
 
 	/// <returns>Whether flight datagrams were dropped and resent, so DtlsTransport must drop those it already dequeued.</returns>
-	//= 6347-4.1.1.1-10 9147-4.4-7 9147-4.4-13
+	//= 6347-4.1.1.1-10 9147-4.4-7 9147-4.4-13 9846-4.7.3-5
 	public bool HandleDatagramTooBig()
 	{
 		using CallEntry entry = EnterCall();
@@ -525,13 +517,14 @@ internal sealed partial class EngineCore
 		for (int turn = 0; turn < flights.Length; ++turn)
 		{
 			int i = (_transmissionTurn + turn) % flights.Length;
-			if ((due & (1 << i)) is 0 || flights[i] is not { } flight)
+			if ((due & (1 << i)) is 0 || flights[i] is not { CanTransmit: true } flight)
 			{
 				continue;
 			}
 
 			if (packer.IsFull)
 			{
+				flight.AwaitsRoom = true;
 				leftOut ??= i;
 				continue;
 			}
@@ -565,15 +558,7 @@ internal sealed partial class EngineCore
 	//= 9147-4.2.1-5 9147-5.8.3-1
 	private void Transmit(FlightPacker packer, OutgoingFlight flight, bool resume, bool lossShown, long now)
 	{
-		if (flight.SentAt is null)
-		{
-			flight.SentAt = flight.ProgressedAt = now;
-		}
-		else
-		{
-			flight.Retransmitted = true;
-		}
-
+		flight.SentAt ??= flight.ProgressedAt = now;
 		flight.BeginTransmission(resume);
 		// Unless the peer shows a loss, the ServerHello must not put off the end of the flight by a timer: a peer that sends no ACK before it has the whole flight (RFC 9147, Section 7.3) would wait for it even when nothing is lost.
 		if (flight.ServerHelloToRepeat is { } serverHello && (lossShown || !packer.FitsOnlyWithout(serverHello, flight)))
@@ -581,8 +566,8 @@ internal sealed partial class EngineCore
 			serverHello.MarkUnsent();
 		}
 
-		// DTLS 1.2 has no ACK, so nothing reads which fragments a record carried.
-		packer.Pack(flight, trackRecords: _protocol is not Versions.V12);
+		// Only ACKs under DTLS 1.3 keys read which fragments a record carried: DTLS 1.2 has none, and none tells of a ClientHello sent before the version is known (RFC 9147, Section 7).
+		packer.Pack(flight, trackRecords: _protocol is Versions.V13);
 	}
 
 	/// <summary>

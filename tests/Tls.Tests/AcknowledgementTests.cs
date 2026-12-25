@@ -993,16 +993,43 @@ public class AcknowledgementTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("9147-7.2-4")]
-	[Arguments(1)]
-	[Arguments(14)]
-	public async Task AcksThatTogetherListAWholeFlight_AcknowledgeIt(int recordsPerAck)
+	[Covers("9147-5.8.3-1")]
+	public async Task AckOfCopiesWhoseBytesAreAcknowledged_ThatShowsNoLoss_BringsNoMoreOfTheFlight()
 	{
 		ManualTimeProvider time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { DatagramMtu = 256, TimeProvider = time });
 		new SessionPump(client, server) { Time = time }.Handshake();
-		List<(ulong Epoch, ulong Sequence)> flight = SendWholeTicket(server, time);
+		List<(ulong Epoch, ulong Sequence)> whole = SendWholeTicket(server, time);
+		// The ACK of the first ten records is slower than the timer, which starts the flight over with copies of them, and has the next ten sent again.
+		FireNextTimer(server, time);
+		List<(ulong Epoch, ulong Sequence)> copies = [.. TicketRecords(server).Except(whole)];
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. whole.Take(copies.Count)]))]);
+		int next = SessionPump.Drain(server).Count;
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. copies]))]);
+
+		// RFC 9147, Section 5.8.3: ten records are on the way, so the ACK of the copies, which tells nothing of them, leaves the rest to theirs.
+		await Assert.That((copies.Count, next)).IsEqualTo((EngineCore.MaxRecordsPerTransmission, EngineCore.MaxRecordsPerTransmission));
+		await Assert.That(server.HasPendingOutput).IsFalse();
+	}
+
+	[Test]
+	[Covers("9147-7.2-4")]
+	[Arguments(1, LongFlight, false)]
+	[Arguments(14, LongFlight, false)]
+	[Arguments(14, 3 * LongFlight, true)]
+	public async Task AcksThatTogetherListAWholeFlight_AcknowledgeIt(int recordsPerAck, int length, bool resentMeanwhile)
+	{
+		ManualTimeProvider time = new();
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { DatagramMtu = 256, TimeProvider = time });
+		new SessionPump(client, server) { Time = time }.Handshake();
+		List<(ulong Epoch, ulong Sequence)> flight = SendWholeTicket(server, time, length);
+		if (resentMeanwhile)
+		{
+			// The timer starts the flight over before the ACKs arrive.
+			FireNextTimer(server, time);
+		}
 
 		// As OpenSSL 4.1 does, the client acknowledges nothing until it has the whole flight, and then all of it, oldest first, in as many ACKs as that takes.
 		int resent = 0;
@@ -1048,25 +1075,51 @@ public class AcknowledgementTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-5.8.3-1")]
+	public async Task AckOfAnotherFlight_BringsNoMoreOfAFlightWhoseRecordsAreOnTheWay()
+	{
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13);
+		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { DatagramMtu = 256 });
+		new SessionPump(client, server).Handshake();
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, Ticket(LongFlight));
+		server.Core.UpdateKeys();
+		int sent = SessionPump.Drain(server).Count;
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
+
+		// RFC 9147, Section 5.8.3: the rest of the ticket waits for an ACK of its ten records on the way, or for the timer; the ACKs of several other flights would otherwise send ten more each.
+		await Assert.That(sent).IsEqualTo(EngineCore.MaxRecordsPerTransmission + 1);
+		await Assert.That(server.HasPendingOutput).IsFalse();
+	}
+
+	[Test]
 	[Covers("9147-7.2-1")]
-	public async Task AcksOfTheNewestRecordAlone_LeaveTheServerNoMoreThanTwoRecordsForEachPartOfTheFlight()
+	[Covers("9147-7.2-4")]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task AcksOfTheNewestRecordAlone_CanFinishWithOrWithoutTheOriginalRecords(bool lateAck)
 	{
 		ManualTimeProvider time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { DatagramMtu = 256, TimeProvider = time });
 		new SessionPump(client, server) { Time = time }.Handshake();
-		int whole = SendWholeTicket(server, time).Count;
+		List<(ulong Epoch, ulong Sequence)> whole = SendWholeTicket(server, time);
 
-		// Each ACK tells that everything sent before the record it lists is lost, so the server sends ten records of that again and again.
-		int most = whole;
-		while (TicketRecords(server) is [.., (ulong, ulong) newest] kept)
+		// Each ACK leaves the records before the newest unacknowledged, so the server sends the start of the ticket over and over again.
+		// The client's ACKs of the original records may arrive halfway through.
+		int acknowledgements = lateAck ? whole.Count / 2 : whole.Count;
+		for (int i = 0; i < acknowledgements; ++i)
 		{
-			most = Math.Max(most, kept.Count);
-			SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(newest))]);
+			SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(TicketRecords(server)[^1]))]);
+			SessionPump.Drain(server);
 		}
 
+		if (lateAck)
+		{
+			SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. whole]))]);
+		}
+
+		await Assert.That(server.Core.FlightMessageBytes).IsEqualTo(0);
 		await Assert.That(WaitsForNothing(server)).IsTrue();
-		await Assert.That(most).IsLessThanOrEqualTo(2 * whole);
 	}
 
 	[Test]
@@ -1105,29 +1158,132 @@ public class AcknowledgementTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9147-7.2-4")]
+	[Arguments(300, null)]
+	[Arguments(LongFlight, null)]
+	[Arguments(300, 50)]
+	public async Task AckOfTheFirstCopy_AcknowledgesAFlightThatItsTimerResentUntilThen(int length, int? initialMilliseconds)
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = 256, TimeProvider = time, InitialRetransmissionTimeout = initialMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using DtlsEngine server = ServerEngine(options: options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+		long sentAt = time.GetTimestamp();
+		List<(ulong Epoch, ulong Sequence)> first = SendWholeTicket(server, time, length);
+		// At 26 seconds a two-record ticket has gone out again eight times, or nine with an initial interval of 50 ms.
+		TimeSpan delay = TimeSpan.FromSeconds(26);
+		int resent = 0;
+		while (time.GetElapsedTime(sentAt) + server.GetNextTimeout() < delay)
+		{
+			resent += FireNextTimer(server, time).Count;
+		}
+
+		time.Advance(delay - time.GetElapsedTime(sentAt));
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. first]))]);
+
+		// RFC 9147, Section 7.2: "Implementations MUST treat a record as having been acknowledged if it appears in any ACK."
+		await Assert.That(resent).IsGreaterThan(2 * first.Count);
+		await Assert.That(server.Core.FlightMessageBytes).IsEqualTo(0);
+		await Assert.That(WaitsForNothing(server)).IsTrue();
+	}
+
+	[Test]
 	[Covers("9147-7.2-1")]
-	public async Task FlightResentOnItsTimer_KeepsTheRecordsOfTwoPasses_AndNoneOnceAcknowledged()
+	[Covers("9147-7.2-4")]
+	public async Task LateAcksAfterAnMtuChange_CoverExactlyTheOriginalFragments()
 	{
 		ManualTimeProvider time = new();
 		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
-		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { DatagramMtu = 256, TimeProvider = time });
+		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { InitialRetransmissionTimeout = TimeSpan.FromMilliseconds(50), TimeProvider = time });
 		new SessionPump(client, server) { Time = time }.Handshake();
-		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, LongTicket());
-		SessionPump.Drain(server);
-		// Nothing arrives, and the timer sends the two records of the ticket again five times.
-		for (int timer = 0; timer < 5; ++timer)
+		List<(ulong Epoch, ulong Sequence)> first = SendWholeTicket(server, time, 1300);
+		(ulong epoch, ulong sequence) = first[^1];
+		server.Core.ProtectRecord(ContentType.ApplicationData, [1]);
+		server.DatagramMtu = 256;
+		FireNextTimer(server, time);
+		(ulong, ulong) lastSmall = TicketRecords(server)[^1];
+		TlsException? failure = LoseFor(server, time, TimeSpan.FromSeconds(26));
+
+		// An ACK of the last small record, an intervening application record and a record in a different epoch covers only the end of the ticket.
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack((epoch - 1, first[0].Sequence), (epoch, sequence + 1), lastSmall))]);
+		int pending = server.Core.FlightMessageBytes;
+		// The first large record overlaps that small one, so their ACKs together cover the ticket.
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(first[0]))]);
+
+		await Assert.That(failure).IsNull();
+		await Assert.That(pending).IsGreaterThan(0);
+		await Assert.That(server.HasPendingOutput).IsFalse();
+		await Assert.That(server.Core.FlightMessageBytes).IsEqualTo(0);
+		await Assert.That(WaitsForNothing(server)).IsTrue();
+	}
+
+	[Test]
+	[Covers("9147-7.2-1")]
+	[Covers("9147-7.2-4")]
+	[Arguments(300)]
+	[Arguments(LongFlight)]
+	public async Task AFlightStopsResending_ButStillAcceptsAnAckUntilItsDeadline(int length)
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = 256, HandshakeTimeout = TimeSpan.FromDays(1), TimeProvider = time };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
+		using DtlsEngine server = ServerEngine(options: options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+		long sentAt = time.GetTimestamp();
+		List<(ulong Epoch, ulong Sequence)> first = SendWholeTicket(server, time, length);
+
+		// With a day to wait, the server would send over a thousand copies on the timer alone.
+		int resent = 0;
+		for (int timer = 0; timer < 1000 && server.GetNextTimeout() <= TimeSpan.FromMinutes(1); ++timer)
 		{
-			FireNextTimer(server, time);
+			resent += FireNextTimer(server, time).Count;
 		}
 
-		List<(ulong Epoch, ulong Sequence)> kept = TicketRecords(server);
-		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. kept]))]);
-		List<(ulong Epoch, ulong Sequence)> afterAck = TicketRecords(server);
+		TimeSpan remaining = options.HandshakeTimeout - time.GetElapsedTime(sentAt);
+		TimeSpan? next = server.GetNextTimeout();
+		time.Advance(remaining - TimeSpan.FromSeconds(1));
+		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. first]))]);
 
-		// RFC 9147, Section 7.2: the server notes which bytes each record carried, to omit those an ACK lists; it keeps that for the records of the last two passes, each the whole ticket, rather than for every one it sent, and forgets it once the flight is acknowledged.
-		await Assert.That(kept).Count().IsEqualTo(4);
-		await Assert.That(afterAck).IsEmpty();
-		await Assert.That(WaitsForNothing(server)).IsTrue();
+		// It finishes the last pass, then waits for the deadline alone. Even then the original records still count.
+		await Assert.That(resent % first.Count).IsEqualTo(0);
+		await Assert.That(next).IsEqualTo(remaining);
+		await Assert.That(TicketRecords(server)).IsEmpty();
+		await Assert.That(server.GetNextTimeout()).IsNull();
+	}
+
+	[Test]
+	[Covers("9147-4.4-13")]
+	[Covers("9147-7.2-4")]
+	public async Task RepeatedMtuChanges_LeaveRoomForTheEndOfTheFlight()
+	{
+		ManualTimeProvider time = new();
+		DtlsClientOptions clientOptions = ClientOptions(DtlsProtocols.Dtls13);
+		clientOptions.RecordSizeLimit = 64;
+		using DtlsEngine client = ClientEngine(clientOptions, new DtlsEngineOptions { TimeProvider = time });
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		using DtlsEngine server = ServerEngine(options: options);
+		new SessionPump(client, server) { Time = time }.Handshake();
+
+		// Ten short records hold only the start of the ticket. Each smaller MTU starts it over without waiting for the timer.
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, Ticket(1000));
+		for (int mtu = 548; mtu >= 256; --mtu)
+		{
+			SessionPump.Drain(server);
+			server.DatagramMtu = mtu;
+			server.HandleDatagramTooBig();
+		}
+
+		// Even if all retries went to the start, the end went out too, and the original timer no longer fires.
+		TimeSpan? next = server.GetNextTimeout();
+		foreach ((ulong Epoch, ulong Sequence)[] listed in TicketRecords(server).Chunk(60))
+		{
+			SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(listed))]);
+		}
+
+		await Assert.That(next).IsEqualTo(options.HandshakeTimeout);
+		await Assert.That(server.Core.FlightMessageBytes).IsEqualTo(0);
+		await Assert.That(server.HasPendingOutput).IsFalse();
 	}
 
 	[Test]
@@ -1164,10 +1320,10 @@ public class AcknowledgementTests : DtlsTestBase
 	/// <summary>The length of a ticket that takes more than forty records of 256-byte datagrams.</summary>
 	private const int LongFlight = 9000;
 
-	/// <summary>Sends a NewSessionTicket of <see cref="LongFlight" /> bytes to a client that is silent, so the timer brings all but the first ten records, and returns the records in order.</summary>
-	private static List<(ulong Epoch, ulong Sequence)> SendWholeTicket(DtlsEngine server, ManualTimeProvider time)
+	/// <summary>Sends a NewSessionTicket of <paramref name="length" /> bytes to a client that is silent, so the timer brings all but the first ten records, and returns the records in order.</summary>
+	private static List<(ulong Epoch, ulong Sequence)> SendWholeTicket(DtlsEngine server, ManualTimeProvider time, int length = LongFlight)
 	{
-		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, Ticket(LongFlight));
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, Ticket(length));
 		for (int sent = SessionPump.Drain(server).Count; sent is EngineCore.MaxRecordsPerTransmission;)
 		{
 			sent = FireNextTimer(server, time).Count;

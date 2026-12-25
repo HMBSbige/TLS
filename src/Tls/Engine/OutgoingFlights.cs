@@ -9,7 +9,7 @@ namespace Tls.Engine;
 /// </remarks>
 internal sealed class OutgoingFlights
 {
-	private const int CategoryCount = (int)FlightCategory.ClientAuthentication + 1;
+	private const int CategoryCount = (int)FlightCategory.KeyUpdate + 1;
 
 	private readonly OutgoingFlight?[] _flights = new OutgoingFlight?[CategoryCount];
 	private readonly Queue<Action>?[] _waiting = new Queue<Action>?[CategoryCount];
@@ -25,22 +25,10 @@ internal sealed class OutgoingFlights
 	public bool HasUnacknowledged => Unacknowledged is not 0;
 
 	/// <summary>A bit per category whose flight awaits acknowledgement.</summary>
-	public int Unacknowledged
-	{
-		get
-		{
-			int flights = 0;
-			for (int category = 0; category < CategoryCount; ++category)
-			{
-				if (_flights[category] is { IsAcknowledged: false })
-				{
-					flights |= 1 << category;
-				}
-			}
+	public int Unacknowledged => Where(static flight => !flight.IsAcknowledged);
 
-			return flights;
-		}
-	}
+	/// <summary>A bit per category whose flight is due but awaits room in a transmission (<see cref="OutgoingFlight.AwaitsRoom" />).</summary>
+	public int AwaitingRoom => Where(static flight => flight is { IsAcknowledged: false, AwaitsRoom: true });
 
 	/// <summary>The message bytes that the flights keep, acknowledged or not.</summary>
 	public int MessageBytes
@@ -65,6 +53,20 @@ internal sealed class OutgoingFlights
 		}
 	}
 
+	private int Where(Predicate<OutgoingFlight> condition)
+	{
+		int flights = 0;
+		for (int category = 0; category < CategoryCount; ++category)
+		{
+			if (_flights[category] is { } flight && condition(flight))
+			{
+				flights |= 1 << category;
+			}
+		}
+
+		return flights;
+	}
+
 	public bool IsBusy(FlightCategory category)
 	{
 		return _flights[(int)category] is { IsAcknowledged: false };
@@ -86,7 +88,7 @@ internal sealed class OutgoingFlights
 		(_waiting[(int)category] ??= new Queue<Action>()).Enqueue(send);
 	}
 
-	/// <summary>Takes the next deferred send of any idle category.</summary>
+	/// <summary>Takes the next deferred send of the first idle category that has one.</summary>
 	//= 9147-5.8.4-4
 	public bool TryTakeWaiting([NotNullWhen(true)] out Action? send)
 	{

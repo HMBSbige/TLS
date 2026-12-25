@@ -1666,7 +1666,8 @@
 			"applies": "both",
 			"note": [
 				"The initial timer is 1 second by default and doubles up to 60 seconds, each time that the timer starts a flight over.",
-				"The parts of a flight of more than 10 records follow each other at one interval, as together they send it once (`EngineCore.RetransmitDue`)."
+				"The parts of a flight of more than 10 records follow each other at one interval, as together they send it once (`EngineCore.RetransmitDue`).",
+				"Flights share the value but wait for it apart, so it doubles once for those that wait at the same time, not once for each (`RetransmissionTimer.BackOff`, `RetransmissionTests.FlightsThatWaitTogether_BackOffOnce`)."
 			]
 		},
 		{
@@ -1736,7 +1737,7 @@
 			"quote": "Implementations SHOULD retain the current timer value until a message is transmitted and acknowledged without having to be retransmitted",
 			"level": "SHOULD",
 			"applies": "both",
-			"note": "All flights share one timer value, and the doubled value stays until a flight is acknowledged without retransmission (`CompleteFlight`, `Measure`)."
+			"note": "All flights share one timer value, and the doubled value stays until a flight is acknowledged without retransmission (`EngineCore.CompleteFlight`)."
 		},
 		{
 			"id": "9147-5.8.2-8",
@@ -1748,7 +1749,7 @@
 			"applies": "both",
 			"note": [
 				"The RTT is measured when a flight that was never retransmitted is acknowledged, and the timer becomes 1.5 × RTT, between 100 ms and 60 seconds.",
-				"A flight sent in several transmissions measures no RTT, because the waits for ACKs would inflate it (`EngineCore.Transmit`)."
+				"The time of a flight of several transmissions includes waits for ACKs, and the peer may delay its ACK of a post-handshake flight other than client authentication, so that time is no measurement and only lowers the timer (`OutgoingFlight.MeasuresRoundTrip`, `RetransmissionTimer.Lower`, `RetransmissionTests.FlightThatOnlyBoundsTheRoundTrip_LowersTheTimerAlone`)."
 			]
 		},
 		{
@@ -1777,6 +1778,8 @@
 				"When a flight takes several transmissions, the second repeats a ServerHello that the client has not acknowledged, as the client can read nothing else of the flight without it (`OutgoingFlight.ServerHelloToRepeat`).",
 				"It leaves the ServerHello out if the rest of the flight fits in it only then, as a client that acknowledges only the whole flight would otherwise wait one timer more even when nothing is lost (`FlightPacker.FitsOnlyWithout`). A client that repeats its own flight still gets the ServerHello again.",
 				"Flights due together take turns at the 10 records, so no flight holds back the others (`FlightTests.FlightsDueAtOneExpiry_TakeTurnsAtItsTenRecords`).",
+				"One that had no room goes out as soon as an ACK brings any flight on (`FlightTests.FlightThatAnExpiryHadNoRoomFor_GoesWithTheNextAck_AndNotAgain`).",
+				"Flights that the messages of one input start have a transmission each, as their state machines are independent (Section 5.8.4), and a ClientHello goes out whole before the version is known.",
 				"DTLS 1.2 has no ACK, so its flights go out whole."
 			]
 		},
@@ -2246,8 +2249,9 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"Acknowledged ranges stay recorded on the message, so a later ACK that omits them does not undo them.",
-				"A record resent after a loss still counts when a later ACK lists it, until another loss shows (`OutgoingFlight.TakeForLost`), so several ACKs may list a flight between them (`AcknowledgementTests.AcksThatTogetherListAWholeFlight_AcknowledgeIt`)."
+				"Each ACK covers the fragments sent in the records it lists, even after retransmission with different fragment boundaries (`AcknowledgementTests.LateAcksAfterAnMtuChange_CoverExactlyTheOriginalFragments`).",
+				"Acknowledged ranges stay recorded on the message, so several ACKs may cover a flight between them (`AcknowledgementTests.AcksThatTogetherListAWholeFlight_AcknowledgeIt`).",
+				"The library bounds the number of retries (Section 7.3), not the age of records an ACK may list. Once the flight spends its fragment budget it finishes its current pass and waits for ACKs or its deadline (`AcknowledgementTests.AFlightStopsResending_ButStillAcceptsAnAckUntilItsDeadline`)."
 			]
 		},
 		{

@@ -654,7 +654,7 @@ public class ListenerTests : DtlsTestBase
 		await client.HandshakeAsync(cancellationToken);
 		DtlsTransport server = await listener.AcceptAsync(cancellationToken);
 		// After the handshake each side asks the other for two spares.
-		bool stocked = await WaitForAsync(() => AreStocked(client, server, serverTime), cancellationToken);
+		bool stocked = await WaitForAsync(() => SpareCount(client) is 2 && SpareCount(server) is 2, cancellationToken);
 		int routed = listener.ConnectionIdCount;
 
 		// Rebind as a NAT would; the server follows once the new address answers its challenge.
@@ -2355,31 +2355,6 @@ public class ListenerTests : DtlsTestBase
 
 			public CancellationTokenSource Moved { get; } = new();
 		}
-	}
-
-	/// <summary>
-	/// Whether the client and the server of a connection hold two spares each; until then, moves the server's clock to its ACK timer once the timer is armed, as a clock that runs reaches it.
-	/// </summary>
-	/// <remarks>
-	/// The client asks for its spares once the server acknowledged its Finished.
-	/// If the client retransmits Finished twice before the first ACK arrives, that ACK names a record outside the last two transmission rounds the client tracks.
-	/// Advancing the server clock lets its ACK timer acknowledge the retransmissions.
-	/// </remarks>
-	private static bool AreStocked(DtlsTransport client, DtlsTransport server, ManualTimeProvider serverTime)
-	{
-		if (SpareCount(client) is 2 && SpareCount(server) is 2)
-		{
-			return true;
-		}
-
-		TimeSpan? ack = null;
-		server.WithSession(session => ack = session.Core.AckTimeout);
-		if (ack is { } due && serverTime.IsArmedFor(due))
-		{
-			serverTime.Advance(due);
-		}
-
-		return false;
 	}
 
 	/// <summary>

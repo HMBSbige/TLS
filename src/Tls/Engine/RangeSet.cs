@@ -5,6 +5,20 @@ internal sealed class RangeSet
 {
 	private readonly List<(int Start, int End)> _ranges = [];
 
+	public int CoveredLength
+	{
+		get
+		{
+			int length = 0;
+			foreach ((int start, int end) in _ranges)
+			{
+				length += end - start;
+			}
+
+			return length;
+		}
+	}
+
 	public void Add(int start, int end)
 	{
 		int index = 0;
@@ -33,7 +47,12 @@ internal sealed class RangeSet
 	{
 		foreach ((int s, int e) in _ranges)
 		{
-			if (s <= start && end <= e)
+			if (s > start)
+			{
+				return false;
+			}
+
+			if (end <= e)
 			{
 				return true;
 			}
