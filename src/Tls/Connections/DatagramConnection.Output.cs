@@ -91,10 +91,8 @@ internal sealed partial class DatagramConnection
 		switch (error)
 		{
 			case null:
-				if (!_delivered && _currentKind is not Outgoing.Message)
+				if (_currentKind is Outgoing.Protocol)
 				{
-					// The session's first datagram reached the path, so a client's alerts may follow from now on.
-					_delivered = true;
 					_engine.Core.NoteOutputDelivered();
 				}
 
@@ -186,10 +184,10 @@ internal sealed partial class DatagramConnection
 	}
 
 	/// <summary>
-	/// Takes the next datagram to send, in the order the record layer protected them: the addressed datagrams and the stateless answer, what the engine queued, a challenge of the return routability check, the application's next message, and once no message waits, the closure that was asked for.
+	/// Takes the next datagram to send, in the order the record layer protected them: the addressed datagrams and the stateless answer, what the engine queued, a challenge of the return routability check, the application's next message, then the closure that was asked for.
 	/// The engine's queue goes out even after a failure, as it holds the failure's alert.
 	/// </summary>
-	//= 5246-6.2.1-6 9846-6.2-3 9853-5.4-3
+	//= 5246-6.2.1-6 9846-4.7.3-5 9846-6.2-3 9853-5.4-3
 	private bool Fill(in Step step)
 	{
 		if (_sendsBroken)
@@ -208,13 +206,14 @@ internal sealed partial class DatagramConnection
 
 			if (_addressed.TryDequeue(out AddressedDatagram addressed))
 			{
-				return Take(addressed.Datagram, addressed.Destination, addressed.OfFlight ? Outgoing.Flight : Outgoing.Once);
+				_engine.Core.NoteOutputTaken(addressed.Queued);
+				return Take(addressed.Queued.Datagram, addressed.Destination, Outgoing.Protocol);
 			}
 
 			if (_statelessAnswer is { } answer)
 			{
 				_statelessAnswer = null;
-				return Take(answer, null, Outgoing.Once);
+				return Take(answer, null, Outgoing.Stateless);
 			}
 
 			if (_engine.HasPendingOutput)
@@ -254,7 +253,8 @@ internal sealed partial class DatagramConnection
 				continue;
 			}
 
-			if (Terminal is null && _sends.First is { } call)
+			// Leave the message queued and cancelable until the KeyUpdate answer goes out or the peer closes.
+			if (Terminal is null && _sends.First is { } call && !_engine.Core.IsWriteBlocked)
 			{
 				if (SealMessage(step, call) is { } length)
 				{
@@ -265,7 +265,8 @@ internal sealed partial class DatagramConnection
 				continue;
 			}
 
-			if (_closure is not Closure.None && _sends.First is null)
+			// Giving up a negotiation ends the connection, including sends that can no longer make progress.
+			if (_closure is not Closure.None && (_sends.First is null || _closure is Closure.AbandonNegotiation))
 			{
 				if (SealClosure(step) is var sealedLength and not 0)
 				{
@@ -401,7 +402,7 @@ internal sealed partial class DatagramConnection
 		for (int left = _addressed.Count; left > 0; --left)
 		{
 			AddressedDatagram datagram = _addressed.Dequeue();
-			if (!datagram.OfFlight)
+			if (!datagram.Queued.OfFlight)
 			{
 				_addressed.Enqueue(datagram);
 			}

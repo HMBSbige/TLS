@@ -136,9 +136,9 @@ public sealed class DtlsEngine(DtlsConfiguration configuration, DtlsEngineOption
 	/// Reports an oversized outgoing datagram (for example, EMSGSIZE) and requeues unacknowledged flights with a handshake datagram limit of 548 bytes or <see cref="DatagramMtu" />, whichever is smaller (RFC 9147, Section 4.4).
 	/// </summary>
 	/// <remarks>
-	/// Queued flight datagrams are repacked; queued ACKs, alerts and path_responses stay ahead of them, so drain again after the call.
+	/// Report the refusal before draining or writing another datagram. If the last batch contained the first answer to a KeyUpdate request, application data waits for the answer to go out again.
+	/// When the limit shrinks, queued flight datagrams are repacked; queued ACKs, alerts and path_responses stay ahead of them, so drain again after the call.
 	/// If the path refuses 548 bytes too, lower <see cref="DatagramMtu" /> and call this again.
-	/// A call that would not shrink the records does nothing.
 	/// The flights are sealed anew, so errors such as exhausted write keys fail the engine as in <see cref="TlsEngineBase.Write" />.
 	/// </remarks>
 	public void HandleDatagramTooBig()

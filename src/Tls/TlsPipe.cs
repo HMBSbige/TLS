@@ -49,7 +49,7 @@ namespace Tls;
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Pending calls and later reads, flushes and negotiations throw it, except that reads first return the data that came before, and the end of the data once the peer's close_notify arrived.
+/// Pending calls and later reads, flushes, key updates and negotiations throw it, except that reads first return the data that came before, and the end of the data once the peer's close_notify arrived.
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
 /// </para>
 /// <para>
@@ -174,6 +174,12 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 	public void CompleteKeyingMaterialExport()
 	{
 		_core.CompleteKeyingMaterialExport();
+	}
+
+	/// <inheritdoc cref="TlsStream.UpdateKeys" />
+	public bool UpdateKeys(bool requestPeerUpdate = false)
+	{
+		return _core.UpdateKeys(requestPeerUpdate);
 	}
 
 	/// <summary>Closes the TLS connection and completes both transport ends unless the constructor leaves them open.</summary>

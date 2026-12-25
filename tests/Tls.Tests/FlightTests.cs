@@ -387,7 +387,7 @@ public class FlightTests : DtlsTestBase
 		// A ticket that fills the ten records of a transmission and the answer to a KeyUpdate request are lost.
 		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [1], Ticket = new byte[2100] }.Encode13());
 		TimeSpan expiry = server.GetNextTimeout() ?? throw new InvalidOperationException("No timer is armed.");
-		client.Core.UpdateKeys(requestPeerUpdate: true);
+		client.UpdateKeys(requestPeerUpdate: true);
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		SessionPump.Drain(server);
 		time.Advance(expiry);
@@ -495,6 +495,69 @@ public class FlightTests : DtlsTestBase
 		await Assert.That(resentAtExpiry).IsFalse();
 		await Assert.That(resentForTooBig).IsTrue();
 		await Assert.That(resentRecords).IsEqualTo(10);
+	}
+
+	public enum AnswerDelivery
+	{
+		Queued,
+		Drained,
+		DrainedInBatch,
+		Sent
+	}
+
+	[Test]
+	[Covers("9147-4.4-13")]
+	[Covers("9147-5.8.3-1")]
+	[Covers("9846-4.7.3-5")]
+	[MatrixDataSource]
+	public async Task KeyUpdateAnswerBehindAnOversizedDatagram_PrecedesApplicationDataAfterRepacking([Matrix] AnswerDelivery delivery)
+	{
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		using PskOnlyConnection connection = new(options, options);
+		SessionPump pump = connection.Handshake(time);
+		(DtlsEngine client, DtlsEngine server) = (connection.Client, connection.Server);
+
+		// The answer is queued while the first datagram of a ticket is with the path. At 548 bytes the ticket alone fills a transmission.
+		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, new NewSessionTicketMessage { LifetimeSeconds = 60, Nonce = [1], Ticket = new byte[6000] }.Encode13());
+		byte[] datagram = new byte[server.DatagramMtu];
+		server.DrainPendingOutput(datagram, out int oversized);
+		client.UpdateKeys(requestPeerUpdate: true);
+		SessionPump.Receive(server, SessionPump.Drain(client));
+
+		// The path rejects the first datagram before it sends any of the rest, even if the caller already took them.
+		if (delivery is AnswerDelivery.Drained or AnswerDelivery.Sent)
+		{
+			SessionPump.Drain(server);
+		}
+		else if (delivery is AnswerDelivery.DrainedInBatch)
+		{
+			server.DrainPendingOutput(new byte[10 * server.DatagramMtu], new int[10], out _, out _);
+		}
+
+		if (delivery is AnswerDelivery.Sent)
+		{
+			// The path accepted the flights but lost them. It refuses the following application datagram instead.
+			oversized = server.WriteRecord(new byte[600]).Length;
+		}
+
+		await Assert.That(oversized).IsGreaterThan(548);
+		await Assert.That(server.HasPendingOutput).IsEqualTo(delivery is AnswerDelivery.Queued);
+		server.HandleDatagramTooBig();
+
+		List<byte[]> repacked = SessionPump.Drain(server);
+		List<OpenedRecord> records = connection.ServerApplicationKeys.OpenAll(repacked);
+		bool answered = delivery is AnswerDelivery.Sent || records.Exists(static record => record.Type is ContentType.Handshake
+			&& TrafficKeys.Fragments(record.Content).Exists(static fragment => fragment[0] is (byte)HandshakeType.KeyUpdate));
+		TlsEngineStatus status = server.Write("s"u8, datagram, out _);
+		await Assert.That(repacked).All(static packet => packet.Length <= 548);
+		await Assert.That(records).Count().IsLessThanOrEqualTo(10);
+		await Assert.That(status).IsEqualTo(answered ? TlsEngineStatus.Complete : TlsEngineStatus.NeedMoreData);
+
+		SessionPump.Receive(client, repacked);
+		pump.Exchange();
+		await Assert.That(ApplicationWriteKeys(server).Epoch).IsEqualTo(4UL);
+		await AssertRoundTripAsync(client, server);
 	}
 
 	[Test]

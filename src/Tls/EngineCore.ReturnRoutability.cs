@@ -83,7 +83,13 @@ internal sealed partial class EngineCore
 			throw new InvalidOperationException("The return routability check was not negotiated.");
 		}
 
-		return _returnRoutability.WriteChallenge(destination, newPath, samePath, out bytesWritten);
+		TlsEngineStatus status = _returnRoutability.WriteChallenge(destination, newPath, samePath, out bytesWritten);
+		if (status is TlsEngineStatus.Complete)
+		{
+			_keyUpdates.EndSend(accepted: true);
+		}
+
+		return status;
 	}
 
 	//= 9853-5.4-4
@@ -113,7 +119,6 @@ internal sealed partial class EngineCore
 			bool answer = IsPathAnswer(queued.Datagram);
 			answers -= answer ? 1 : 0;
 			taken.Add((queued, answer));
-			_handedOut |= !ConfirmsDelivery;
 		}
 
 		_pathAnswers.Clear();

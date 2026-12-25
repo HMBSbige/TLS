@@ -37,7 +37,7 @@ namespace Tls;
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Pending calls and later reads, writes, shutdowns and negotiations throw it, except that reads first return the data that came before, and the end of the data once the peer's close_notify arrived.
+/// Pending calls and later reads, writes, key updates, shutdowns and negotiations throw it, except that reads first return the data that came before, and the end of the data once the peer's close_notify arrived.
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.
 /// The engine logs each alert that it queues or receives.
 /// </para>
@@ -168,7 +168,7 @@ public sealed class TlsStream : Stream
 	/// Past that, the stream reads only as the application reads.
 	/// Canceling closes the connection with close_notify, as the request is in the session.
 	/// </summary>
-	/// <exception cref="InvalidOperationException">The connection is not an established TLS 1.3 server, the client did not offer post-handshake authentication, an external PSK authenticated the session, or either endpoint closed the connection.</exception>
+	/// <exception cref="InvalidOperationException">The connection is not an established TLS 1.3 server, the client did not offer post-handshake authentication, an external PSK authenticated the session, the configuration accepts raw public keys alone and the handshake asked for none, or either endpoint closed the connection.</exception>
 	/// <exception cref="NotSupportedException">A client certificate negotiation is in progress.</exception>
 	/// <exception cref="System.Security.Authentication.AuthenticationException">The client sent no certificate, or validation refused it.</exception>
 	/// <exception cref="IOException">The connection ended or failed before the client answered.</exception>
@@ -228,6 +228,19 @@ public sealed class TlsStream : Stream
 	public void CompleteKeyingMaterialExport()
 	{
 		_core.CompleteKeyingMaterialExport();
+	}
+
+	/// <summary>TLS 1.3: replaces the keys this side writes with, as <see cref="TlsEngineBase.UpdateKeys" /> describes.</summary>
+	/// <remarks>
+	/// It may be called while reads and writes are in progress, and the KeyUpdate goes out without another write.
+	/// The peer's own KeyUpdate takes effect as the application reads.
+	/// </remarks>
+	/// <exception cref="IOException">The connection failed; an exception of another type that ended it is thrown as it is.</exception>
+	/// <exception cref="ObjectDisposedException">The stream was disposed.</exception>
+	/// <inheritdoc cref="TlsEngineBase.UpdateKeys" />
+	public bool UpdateKeys(bool requestPeerUpdate = false)
+	{
+		return _core.UpdateKeys(requestPeerUpdate);
 	}
 
 	/// <inheritdoc cref="Read(Span{byte})" />

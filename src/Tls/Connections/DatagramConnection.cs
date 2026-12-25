@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using Tls.Engine;
 
@@ -89,9 +88,6 @@ internal sealed partial class DatagramConnection : Connection
 	private bool _writeClosed;
 
 	private bool _sendsBroken;
-
-	/// <summary>Whether a datagram of the engine's protocol went out, after which a client may send an alert (<see cref="EngineCore.ConfirmsDelivery" />).</summary>
-	private bool _delivered;
 
 	/// <summary>
 	/// Whether the outbound pump's last step found nothing to send, and no step has handed it anything since.
@@ -309,27 +305,7 @@ internal sealed partial class DatagramConnection : Connection
 	//= 9147-11-8
 	public bool UseNewPeerConnectionId()
 	{
-		using Step step = Gate.Enter();
-		ThrowIfNotOpen();
-		if (Terminal is { } terminal)
-		{
-			ExceptionDispatchInfo.Throw(terminal);
-		}
-
-		bool switched;
-		try
-		{
-			switched = _engine.UseNewPeerConnectionId();
-		}
-		catch (Exception exception) when (_engine.Core.IsFaulted)
-		{
-			Fail(step, exception);
-			throw;
-		}
-
-		Settle(step);
-		Rearm(step);
-		return switched;
+		return Change(_engine.UseNewPeerConnectionId);
 	}
 
 	public bool TryGetPathMtu(out int pathMtu)
@@ -349,6 +325,11 @@ internal sealed partial class DatagramConnection : Connection
 		{
 			send.Buffer = default;
 			send.Operation.Fail(step, new OperationCanceledException(operation.Token));
+			// Canceling the last blocked send lets shutdown proceed without waiting for the KeyUpdate answer.
+			if (_outboundIdle && _sends.First is null && _closure is Closure.CloseNotify)
+			{
+				WakeOutbound(step);
+			}
 		}
 		else if (_inFlight is { } flying && flying.Operation == operation)
 		{
@@ -647,14 +628,11 @@ internal sealed partial class DatagramConnection : Connection
 
 	private enum Outgoing
 	{
-		/// <summary>A datagram that the engine queued, for the peer.</summary>
+		/// <summary>A datagram that the engine queued, for the peer or for a challenger.</summary>
 		Protocol,
 
-		/// <summary>An addressed datagram that the engine sends once, or the stateless answer to a client that starts over.</summary>
-		Once,
-
-		/// <summary>An addressed datagram of the engine's flights, which a smaller MTU has the engine pack again.</summary>
-		Flight,
+		/// <summary>The stateless answer to a client that starts over.</summary>
+		Stateless,
 
 		Challenge,
 
@@ -665,9 +643,8 @@ internal sealed partial class DatagramConnection : Connection
 
 	/// <summary>
 	/// A datagram that goes out before the engine's queue, to <paramref name="Destination" />, or the peer for null.
-	/// <paramref name="OfFlight" /> tells whether it carries records of the engine's flights (<see cref="QueuedDatagram.OfFlight" />).
 	/// </summary>
-	private readonly record struct AddressedDatagram(byte[] Datagram, SocketAddress? Destination, bool OfFlight);
+	private readonly record struct AddressedDatagram(QueuedDatagram Queued, SocketAddress? Destination);
 
 	/// <summary>A receive or a send of the application's, with its buffer, parked in a <see cref="CallQueue{TResult, TBuffer}" />.</summary>
 	private sealed class Call<TResult, TBuffer>(IOperationOwner owner) where TResult : struct

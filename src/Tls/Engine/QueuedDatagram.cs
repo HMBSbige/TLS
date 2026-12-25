@@ -6,4 +6,5 @@ namespace Tls.Engine;
 /// Whether the datagram carries flight records.
 /// When a datagram is too big, the session drops and repacks these; one-shot records (an ACK, an alert, a path_response) stay as they are.
 /// </param>
-internal readonly record struct QueuedDatagram(byte[] Datagram, bool OfFlight);
+/// <param name="KeyUpdate">The message_seq of a KeyUpdate in the datagram, so only handing out that update can release application data.</param>
+internal readonly record struct QueuedDatagram(byte[] Datagram, bool OfFlight, ushort? KeyUpdate = null);

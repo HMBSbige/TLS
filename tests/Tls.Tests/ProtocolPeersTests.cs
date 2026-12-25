@@ -208,7 +208,6 @@ public class ProtocolPeersTests : ProtocolTestBase
 	{
 		using ProtocolPeers peers = Connect(protocol);
 		// Forcing update_requested on every reply creates a TLS KeyUpdate loop.
-		// DTLS answers a request with the KeyUpdate it has outstanding, so only TLS loops.
 		peers.Client.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.KeyUpdate ? [1] : body;
 		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.KeyUpdate ? [1] : body;
 		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);

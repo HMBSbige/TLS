@@ -6,17 +6,26 @@ namespace Tls;
 
 internal sealed partial class EngineCore
 {
-	/// <summary>Tests: starts a KeyUpdate now instead of at the usage limit.
-	/// Failures halt the session.</summary>
-	/// <param name="requestPeerUpdate">Asks the peer to update its keys too (RFC 9846, Section 4.7.3).</param>
-	internal void UpdateKeys(bool requestPeerUpdate = false)
+	/// <summary>Starts a KeyUpdate that the application asks for; a refused call leaves the session as it was, and a failure halts it.</summary>
+	public bool UpdateKeys(bool requestPeerUpdate = false)
 	{
 		using CallEntry entry = EnterCall();
 		ThrowIfUnavailable();
+		EnsureHandshakeComplete();
+		if (_protocol is not Versions.V13)
+		{
+			throw new InvalidOperationException($"Only {(_settings.IsStream ? "TLS" : "DTLS")} 1.3 updates keys.");
+		}
+
+		if (_keyUpdates.IsClosed)
+		{
+			throw new InvalidOperationException("The connection is closed.");
+		}
+
 		try
 		{
 			using EngineCall.Scope call = EngineCall.Begin();
-			_keyUpdates.Start(requestPeerUpdate);
+			return _keyUpdates.Start(requestPeerUpdate);
 		}
 		catch (Exception exception)
 		{
@@ -37,12 +46,8 @@ internal sealed partial class EngineCore
 		private readonly EngineCore _session = session;
 		private readonly HandshakeContext _context = session._context;
 
-		/// <summary>The peer asked for a KeyUpdate that our outstanding one does not answer.
-		/// The response waits for the outstanding update's write keys to activate.</summary>
-		private bool _owed;
-
-		/// <summary>The pending response covers later update requests until the next application write.</summary>
-		private bool _answersRequest;
+		/// <summary>TLS: requests of ours that have excused no KeyUpdate of the peer yet (<see cref="TryExcuse" />).</summary>
+		private long _excuses;
 
 		/// <summary>Prevents the KeyUpdate record from triggering another update while it is being sent.</summary>
 		private bool _sending;
@@ -50,15 +55,57 @@ internal sealed partial class EngineCore
 		/// <summary>The peer acknowledged our KeyUpdate, but the keys still wait for earlier flights to be acknowledged.</summary>
 		private bool _acknowledged;
 
+		/// <summary>DTLS: a KeyUpdate answer awaiting its first send. Packing is not sending: a smaller MTU may discard the whole queue.</summary>
+		private PendingAnswer? _answer;
+
 		/// <summary>TLS: queue offset where our last update_not_requested KeyUpdate ends.
 		/// While it waits to go out, it answers incoming requests.</summary>
 		private long _unrequestedEnd;
 
+		/// <summary>TLS: queue offset where our last KeyUpdate ends.
+		/// While it waits to go out, only an answer to the peer may follow, as the peer may have asked for one that ours does not give.</summary>
+		private long _queuedEnd;
+
+		/// <summary>Whether the peer has sent no KeyUpdate since we last asked for one, until when we may not ask again (RFC 9846, Section 4.7.3).</summary>
+		//= 9846-4.7.3-6
+		public bool AwaitsPeerUpdate { get; private set; }
+
 		/// <summary>
-		/// A KeyUpdate of ours went out but its keys are not in use yet.
+		/// A KeyUpdate of ours has started but its keys are not in use yet.
 		/// KeyUpdate ends its epoch's post-handshake messages, so later flights wait for key activation (draft-ietf-tls-rfc9147bis-02, Section 8).
 		/// </summary>
 		public bool IsPending => _session._stream is null && (_acknowledged || _session._flights.IsBusy(FlightCategory.KeyUpdate));
+
+		/// <summary>DTLS: requests that arrive before the first transmission share the answer, and application data waits for it (RFC 9846, Section 4.7.3).</summary>
+		/// <remarks>Only an answer can wait for the previous KeyUpdate. Once started, it can still be waiting for room in a transmission or for its datagram to go out.</remarks>
+		//= 9846-4.7.3-5
+		public bool HasUnsentAnswer => _session._flights.Waiting(FlightCategory.KeyUpdate) is not 0 || (_answer is { HandedOut: false } && _session._flights.IsBusy(FlightCategory.KeyUpdate));
+
+		/// <summary>The caller took a datagram. The next drain counts the previous batch as sent unless the caller reported it too big.</summary>
+		public void HandOut(QueuedDatagram datagram, bool first)
+		{
+			if (first)
+			{
+				EndSend(accepted: true);
+			}
+
+			if (_answer is { HandedOut: false } answer && datagram.KeyUpdate == answer.Sequence)
+			{
+				_answer = answer with { HandedOut = true };
+			}
+		}
+
+		/// <summary>A refused first send restores the wait. Refusing a retransmission does not.</summary>
+		public void EndSend(bool accepted)
+		{
+			if (_answer is { HandedOut: true } answer)
+			{
+				_answer = accepted ? null : answer with { HandedOut = false };
+			}
+		}
+
+		/// <summary>Whether our keys change no more: nothing goes out after our close_notify (RFC 9846, Section 6.1), and over DTLS a KeyUpdate would wait for an ACK that never comes after the peer's.</summary>
+		public bool IsClosed => _session._localClosed || (_session._peerClosed && _session._stream is null);
 
 		//= 9147-4.2.1-1 9147-6.1-2 9147-8-4 9147-8-5 9147-8-6 9147-8-8 9147-8-9 9147-8-10 9846-4.7.3-3 9846-4.7.3-4 9846-4.7.3-5
 		//= 9846-4.7.3-8 9846-4.7.3-10 9846-4.7.3-12 9846-7.2-1
@@ -74,6 +121,7 @@ internal sealed partial class EngineCore
 				throw AlertException.IllegalParameter("Unknown KeyUpdate request_update.");
 			}
 
+			AwaitsPeerUpdate = false;
 			byte[] peerSecret = _context.UpdatePeerApplicationSecret();
 			if (_session is { _stream: { } stream, _streamWriter: { } writer })
 			{
@@ -95,17 +143,25 @@ internal sealed partial class EngineCore
 			// The handshake keys stay for a repeated final flight of the client.
 			_session._readEpochs.Add(_context.CreateKeys13(message.Epoch + 1, peerSecret));
 			_session._readEpochs.RemoveApplicationEpochsBefore(message.Epoch);
-			if (request is 1 && !_session._peerClosed)
+			if (request is 1 && !HasUnsentAnswer)
 			{
-				AnswerRequest();
+				_session.SendWhenIdle(FlightCategory.KeyUpdate, () => Start(answersRequest: true));
 			}
 		}
 
-		/// <summary>An application write prevents the outstanding DTLS response from satisfying later KeyUpdate requests.</summary>
-		//= 9846-4.7.3-5
-		public void AfterApplicationData()
+		/// <summary>TLS: lets one more KeyUpdate of the peer in a row pass for the answer to a request of ours; false once each request has excused one.</summary>
+		/// <remarks>
+		/// An update that the peer makes of its own accord lets us ask again while its answer is still on the way (RFC 9846, Section 4.7.3), so answers can come in a row, and nothing tells them from such updates.
+		/// </remarks>
+		public bool TryExcuse()
 		{
-			_answersRequest = false;
+			if (_excuses is 0)
+			{
+				return false;
+			}
+
+			--_excuses;
+			return true;
 		}
 
 		/// <summary>
@@ -124,31 +180,40 @@ internal sealed partial class EngineCore
 			}
 		}
 
-		/// <summary>Sends a KeyUpdate unless one is pending, as only one may be (RFC 9147, Section 8).</summary>
+		/// <summary>Sends a KeyUpdate unless one is pending, as only one may be (RFC 9147, Section 8), or over TLS waits to go out, which holds back all but an answer.</summary>
 		/// <remarks>
 		/// DTLS can send a KeyUpdate while earlier flights await acknowledgement (RFC 9147, Section 5.8.4).
 		/// Their acknowledgements gate key activation (<see cref="TryActivateNextWriteKeys" />).
 		/// </remarks>
 		/// <param name="requestPeerUpdate">Asks the peer to update too.
-		/// Ignored after the peer's close_notify.</param>
+		/// Ignored after the peer's close_notify, and while an earlier request awaits the peer's KeyUpdate (<see cref="AwaitsPeerUpdate" />).</param>
 		/// <param name="answersRequest">The KeyUpdate answers update_requested.</param>
-		/// <returns>False when one is pending, the epoch limit is reached, we sent close_notify, or over DTLS the peer did.</returns>
+		/// <returns>False, with nothing sent, when an earlier one holds it back, our keys change no more (<see cref="IsClosed" />), or the epoch limit is reached.</returns>
 		//= 9147-4.2.1-7 9147-4.2.1-8 9147-5.8.4-3 9147-6.1-2 9147-8-2 9147-8-3 9147-8-7 9147-8-9 9147-8-10 9846-4.7.3-2 9846-4.7.3-5
 		//= 9846-4.7.3-6 9846-4.7.3-7 9846-4.7.3-9 9846-4.7.3-11 9846-4.7.3-12 9846-7.2-1
 		public bool Start(bool requestPeerUpdate = false, bool answersRequest = false)
 		{
-			// Nothing goes out after our close_notify (RFC 9846, Section 6.1).
 			// At the last epoch update_requested is ignored (RFC 9147, Section 8).
-			// After the peer's close_notify, TLS keys still change, but a DTLS KeyUpdate would wait for an ACK that never comes.
-			if (IsPending || _session._localClosed || (_session._peerClosed && _session._stream is null) || _session._writeEpochs.Application is { Epoch: >= MaxEpoch })
+			if (IsPending || IsClosed || _session._writeEpochs.Application is { Epoch: >= MaxEpoch })
 			{
 				return false;
 			}
 
-			bool requested = requestPeerUpdate && !_session._peerClosed;
-			_answersRequest = answersRequest;
+			if (!answersRequest && _session._streamWriter is { } queue && queue.IsWaiting(_queuedEnd))
+			{
+				return false;
+			}
+
+			bool requested = requestPeerUpdate && !_session._peerClosed && !AwaitsPeerUpdate;
+			if (requested)
+			{
+				AwaitsPeerUpdate = true;
+				++_excuses;
+			}
+
 			OutgoingFlight flight = new(FlightCategory.KeyUpdate) { NeedsAck = true, OnAcknowledged = () => _acknowledged = true };
-			_session.AddMessage(flight, HandshakeType.KeyUpdate, [requested ? (byte)1 : (byte)0], _session._writeEpochs.Application?.Epoch ?? throw new InvalidOperationException());
+			ushort sequence = _session.AddMessage(flight, HandshakeType.KeyUpdate, [requested ? (byte)1 : (byte)0], _session._writeEpochs.Application?.Epoch ?? throw new InvalidOperationException());
+			_answer = answersRequest && _session._stream is null ? new PendingAnswer(sequence) : null;
 			_sending = true;
 			try
 			{
@@ -161,6 +226,7 @@ internal sealed partial class EngineCore
 
 			if (_session._streamWriter is { } writer)
 			{
+				_queuedEnd = writer.Queued;
 				if (!requested)
 				{
 					_unrequestedEnd = writer.Queued;
@@ -176,46 +242,12 @@ internal sealed partial class EngineCore
 			return true;
 		}
 
-		/// <summary>
-		/// Answers update_requested (RFC 9846, Section 4.7.3).
-		/// While a KeyUpdate of ours is pending no other may go out (RFC 9147, Section 8), so the answer waits for its keys.
-		/// </summary>
-		/// <remarks>
-		/// <para>
-		/// A KeyUpdate that crossed the request does not answer it (RFC 9846, Section 4.7.3).
-		/// A request that arrives while our answer to an earlier one is outstanding, with no application data since, shares that answer.
-		/// </para>
-		/// <para>
-		/// When a request crosses an outstanding DTLS KeyUpdate, application data can be sent under the old keys before the deferred response.
-		/// This ordering deviates from RFC 9846, Section 4.7.3; the peer can tell it from a request that arrived after that data only by the record numbers of the data and of our ACK of the request.
-		/// Holding the data back would take a new engine status and delay sends until our KeyUpdate and the flights before it are acknowledged, for the rare request that crosses a KeyUpdate of ours.
-		/// </para>
-		/// <para>
-		/// DTLS: a request read after the peer's close_notify gets no answer.
-		/// Its keys would wait for an ACK that never comes (RFC 9147, Section 8).
-		/// </para>
-		/// </remarks>
-		//= 9846-4.7.3-5
-		private void AnswerRequest()
-		{
-			if (!IsPending)
-			{
-				Start(answersRequest: true);
-				return;
-			}
-
-			_owed |= !_answersRequest;
-		}
-
-		/// <summary>
-		/// Switches to the next write keys once the peer has acknowledged our KeyUpdate and every earlier flight, or over TLS once it goes out.
-		/// Then sends any owed answer.
-		/// </summary>
+		/// <summary>Switches to the next write keys once the peer has acknowledged our KeyUpdate and every earlier flight, or over TLS once it goes out.</summary>
 		/// <remarks>
 		/// draft-ietf-tls-rfc9147bis-02, Section 8 (erratum 8047) waits for "the KeyUpdate and all preceding messages".
 		/// Any outstanding flight predates the KeyUpdate because subsequent post-handshake flights wait for the new keys.
 		/// </remarks>
-		//= 9147-7-7 9147-8-2 9846-4.7.3-2 9846-4.7.3-5 9846-7.2-1
+		//= 9147-7-7 9147-8-2 9846-4.7.3-2 9846-7.2-1
 		public bool TryActivateNextWriteKeys()
 		{
 			if (!_acknowledged || _session._flights.HasUnacknowledged)
@@ -229,13 +261,11 @@ internal sealed partial class EngineCore
 			RecordProtection next = _context.CreateKeys13(previous.Epoch + 1, ownSecret);
 			_session.InstallWriteKeys(next);
 			_session._writeEpochs.Application = next;
-			if (_owed)
-			{
-				_owed = false;
-				Start(answersRequest: true);
-			}
-
 			return true;
 		}
+
+		/// <param name="Sequence">The message_seq, unique even if a copy of an earlier KeyUpdate is still queued.</param>
+		/// <param name="HandedOut">The last datagram or batch contained the answer, but the path may yet refuse it.</param>
+		private readonly record struct PendingAnswer(ushort Sequence, bool HandedOut = false);
 	}
 }

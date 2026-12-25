@@ -18,8 +18,6 @@ internal sealed partial class EngineCore
 
 	private readonly ReadEpochs _readEpochs;
 
-	private ulong? _peerUpdateRequestedFor;
-
 	private byte[]? _scratch;
 
 	/// <summary>The span of <see cref="_scratch" /> that opening may write; only it is cleared on return to the pool.</summary>
@@ -1056,7 +1054,7 @@ internal sealed partial class EngineCore
 	}
 
 	/// <summary>
-	/// Once failures reach half the forgery limit, DTLS 1.3 requests fresh keys at most once for the current application read epoch.
+	/// Once failures reach half the forgery limit of the current application read epoch, DTLS 1.3 requests fresh keys, unless an earlier request still awaits them.
 	/// At the limit the key is dropped if the peer has moved on, and the connection closes otherwise (RFC 9147, Section 4.5.3).
 	/// </summary>
 	/// <remarks>
@@ -1078,9 +1076,9 @@ internal sealed partial class EngineCore
 			return;
 		}
 
-		if (_protocol is Versions.V13 && IsHandshakeComplete && epoch.Epoch >= 3 && !superseded && epoch.Keys.NeedsPeerKeyUpdate && _peerUpdateRequestedFor != epoch.Epoch && _keyUpdates.Start(requestPeerUpdate: true))
+		if (_protocol is Versions.V13 && IsHandshakeComplete && epoch.Epoch >= 3 && !superseded && epoch.Keys.NeedsPeerKeyUpdate && !_keyUpdates.AwaitsPeerUpdate)
 		{
-			_peerUpdateRequestedFor = epoch.Epoch;
+			_keyUpdates.Start(requestPeerUpdate: true);
 		}
 	}
 }

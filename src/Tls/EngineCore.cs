@@ -394,7 +394,7 @@ internal sealed partial class EngineCore : IDisposable
 	}
 
 	//= 5246-6.2.1-2 5246-6.2.1-4 5246-7.3-3 6347-4.1-C1 6347-4.1.1-2 6347-4.1.1.1-4 7925-21-1 9147-4.3-2 9147-4.3-3 9147-4.4-4 9147-4.5.3-2 9846-2-2
-	//= 9846-4.5.3-3 9846-5.1-13 9846-5.1-14 9846-5.1-22 9846-5.2-1 9846-5.5-1 9846-6.1-8
+	//= 9846-4.5.3-3 9846-4.7.3-5 9846-5.1-13 9846-5.1-14 9846-5.1-22 9846-5.2-1 9846-5.5-1 9846-6.1-8
 	public TlsEngineStatus Write(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten)
 	{
 		using CallEntry entry = EnterCall();
@@ -412,13 +412,18 @@ internal sealed partial class EngineCore : IDisposable
 			return TlsEngineStatus.DestinationTooSmall;
 		}
 
+		if (IsWriteBlocked)
+		{
+			return TlsEngineStatus.NeedMoreData;
+		}
+
 		try
 		{
 			using EngineCall.Scope call = EngineCall.Begin();
 			// Used-up keys refuse the record before anything changes.
 			// Only a KeyUpdate, due at half the record limit, reads the clock, after the record is sealed.
 			bytesWritten = _writeEpochs.SealApplication(ContentType.ApplicationData, source, destination);
-			_keyUpdates.AfterApplicationData();
+			_keyUpdates.EndSend(accepted: true);
 		}
 		catch (Exception exception)
 		{
@@ -427,6 +432,9 @@ internal sealed partial class EngineCore : IDisposable
 
 		return TlsEngineStatus.Complete;
 	}
+
+	/// <summary>Whether <see cref="Write" /> must wait for a KeyUpdate answer to go out.</summary>
+	internal bool IsWriteBlocked => _stream is null && _keyUpdates.HasUnsentAnswer;
 
 	/// <summary>
 	/// Whether <see cref="Write" /> would return Closed.
@@ -581,8 +589,7 @@ internal sealed partial class EngineCore : IDisposable
 
 		datagram.CopyTo(destination);
 		bytesWritten = datagram.Length;
-		_output.Dequeue();
-		_handedOut |= !ConfirmsDelivery;
+		NoteOutputTaken(_output.Dequeue());
 		return TlsEngineStatus.Complete;
 	}
 
@@ -597,8 +604,7 @@ internal sealed partial class EngineCore : IDisposable
 			queued.Datagram.CopyTo(destination.Slice(bytesWritten));
 			datagramLengths[datagramCount++] = queued.Datagram.Length;
 			bytesWritten += queued.Datagram.Length;
-			_output.Dequeue();
-			_handedOut |= !ConfirmsDelivery;
+			NoteOutputTaken(_output.Dequeue(), first: datagramCount is 1);
 		}
 
 		return datagramCount is 0 && _output.Count is not 0 ? TlsEngineStatus.DestinationTooSmall : TlsEngineStatus.Complete;
@@ -1794,9 +1800,18 @@ internal sealed partial class EngineCore : IDisposable
 	//= 9846-4.2.2-1
 	internal bool ConfirmsDelivery { get; set; }
 
+	/// <summary>The caller took this datagram to send, either alone or as part of a batch.</summary>
+	//= 9846-4.7.3-5
+	internal void NoteOutputTaken(QueuedDatagram datagram, bool first = true)
+	{
+		_handedOut |= !ConfirmsDelivery;
+		_keyUpdates.HandOut(datagram, first);
+	}
+
 	internal void NoteOutputDelivered()
 	{
 		_handedOut = true;
+		_keyUpdates.EndSend(accepted: true);
 	}
 
 	/// <summary>

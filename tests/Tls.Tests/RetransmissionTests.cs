@@ -177,7 +177,7 @@ public class RetransmissionTests : DtlsTestBase
 				}
 				else
 				{
-					server.Core.UpdateKeys();
+					server.UpdateKeys();
 				}
 
 				FlightCategory third = measures ? FlightCategory.ClientAuthentication : FlightCategory.KeyUpdate;
@@ -641,7 +641,7 @@ public class RetransmissionTests : DtlsTestBase
 		TimeSpan timer = TimeSpan.FromMilliseconds(100);
 		if (backedOff)
 		{
-			server.Core.UpdateKeys();
+			server.UpdateKeys();
 			timer = AcknowledgeAfterLosses(server, client, time, losses: 0);
 		}
 
@@ -652,7 +652,7 @@ public class RetransmissionTests : DtlsTestBase
 		}
 		else
 		{
-			server.Core.UpdateKeys();
+			server.UpdateKeys();
 		}
 
 		TimeSpan? kept = server.GetNextTimeout();
@@ -666,7 +666,7 @@ public class RetransmissionTests : DtlsTestBase
 			SessionPump.Receive(server, SessionPump.Drain(client));
 		}
 
-		server.Core.UpdateKeys();
+		server.UpdateKeys();
 
 		// RFC 9147, Section 5.8.2: the value stays backed off after a flight that was resent, and gives way to 1.5 times what one took that was not.
 		// Were it kept, losses far apart would add up until the timer outlasts the time that a flight has.

@@ -170,10 +170,15 @@ public closed class TlsEngineBase : IDisposable
 	/// </para>
 	/// <para>
 	/// In DTLS, pass one whole message per call. Several records may share a datagram.
-	/// A record sent ahead of pending datagrams may overtake a KeyUpdate that answers update_requested (RFC 9846, Section 4.7.3), or the final Finished, ahead of which the peer drops it (RFC 9147, Section 5.8.1).
+	/// A record sent ahead of pending datagrams may overtake the final Finished, ahead of which the peer drops it (RFC 9147, Section 5.8.1).
 	/// </para>
 	/// </remarks>
-	/// <returns>Complete; DestinationTooSmall when the record does not fit; Closed after <see cref="Shutdown" />, and in (D)TLS 1.2 also once the peer closed.</returns>
+	/// <returns>
+	/// Complete; DestinationTooSmall when the record does not fit; Closed after <see cref="Shutdown" />, and in (D)TLS 1.2 also once the peer closed.
+	/// DTLS 1.3 also returns NeedMoreData with <paramref name="bytesWritten" /> zero until the caller takes a pending KeyUpdate answer (RFC 9846, Section 4.7.3).
+	/// Drain and send any output first, reporting oversized datagrams with <see cref="DtlsEngine.HandleDatagramTooBig" /> and draining again.
+	/// Retry the same message after <see cref="DrainPendingOutput" />, or if nothing is queued, after <see cref="Read" /> or <see cref="DtlsEngine.HandleTimeout" />.
+	/// </returns>
 	/// <exception cref="ArgumentOutOfRangeException"><paramref name="source" /> exceeds <see cref="MaxApplicationDataSize" /> bytes.</exception>
 	public TlsEngineStatus Write(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten)
 	{
@@ -456,6 +461,32 @@ public closed class TlsEngineBase : IDisposable
 	public void RequestClientCertificate()
 	{
 		Core.RequestClientCertificate();
+	}
+
+	/// <summary>(D)TLS 1.3: sends a KeyUpdate, which replaces the keys this side writes with (RFC 9846, Section 4.7.3).</summary>
+	/// <param name="requestPeerUpdate">Asks the peer to replace its keys too; left out while the peer has sent no KeyUpdate since the last request, and in TLS once the peer closed.</param>
+	/// <remarks>
+	/// <para>
+	/// The engine updates its keys at half their record limit and when the peer asks, so most applications never call this.
+	/// The new keys derive from the old ones, so an update does not shut out whoever has those.
+	/// </para>
+	/// <para>
+	/// TLS: the new keys apply at once, and the KeyUpdate is pending output to send ahead of what <see cref="Write" /> returns next.
+	/// DTLS: they apply once the peer acknowledged the KeyUpdate and everything before it, which it may put off by a quarter of its retransmission timer (RFC 9147, Section 7.1).
+	/// Until then other post-handshake messages wait. Application data can still use the old keys unless a KeyUpdate answer is waiting to go out (see <see cref="Write" />).
+	/// The session fails without an acknowledgement within <see cref="DtlsEngineOptions.HandshakeTimeout" />.
+	/// </para>
+	/// <para>
+	/// Call it ahead of a write rather than on an idle connection: a peer may close the connection over many KeyUpdates with no application data between them, as this library does over TLS after 32 beyond those that it asked for.
+	/// A DTLS connection numbers 65536 handshake messages in all, and fails when it needs one more.
+	/// </para>
+	/// </remarks>
+	/// <returns>True when the KeyUpdate is queued; false, with nothing sent, while the last one is on its way: not drained yet in TLS, or its keys not in use yet in DTLS.</returns>
+	/// <exception cref="InvalidOperationException">The handshake is not complete, the version is (D)TLS 1.2, this side closed the connection, or over DTLS the peer did.
+	/// The session is unaffected.</exception>
+	public bool UpdateKeys(bool requestPeerUpdate = false)
+	{
+		return Core.UpdateKeys(requestPeerUpdate);
 	}
 
 	/// <summary>Whether <see cref="CompleteKeyingMaterialExport" /> erased the exporter's secrets.</summary>

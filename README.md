@@ -136,6 +136,8 @@ TlsEngineStatus status = engine.Handshake([], out _);   // A client queues its f
 //  - when engine.GetNextTimeout() elapses: engine.HandleTimeout();
 //  - on a Needs* status: resolve it, for example with engine.AcceptWithDefaultValidation(), then call Handshake again.
 // Afterwards: engine.Read(datagram, plaintext, out consumed, out written) and engine.Write(message, record, out written).
+// Keep draining and sending output. Report oversized datagrams with HandleDatagramTooBig, then drain again.
+// If Write returns NeedMoreData, retry the same message after draining, or if nothing is queued, after Read or HandleTimeout.
 ```
 
 ## Configuration
@@ -251,6 +253,7 @@ TlsClientOptions options = new()
 - **Keying material**: `ExportKeyingMaterial` derives exporter output (RFC 5705, RFC 9846).
 - **Logging**: set `LoggerFactory` in the options. The library's own events and exception messages carry no keys, PSK identities, certificates or server names; what an application callback throws is logged as it is.
 - **Timeouts**: a DTLS handshake fails after `DtlsEngineOptions.HandshakeTimeout`. TLS has no handshake timeout: use the cancellation token.
+- **Key updates**: the 1.3 versions update their keys on their own as the usage limit nears. `UpdateKeys` replaces this side's sending keys sooner, and can ask the peer to replace its own. It returns false while the last update is still on its way.
 - **Load balancers**: a connection stays on the server that created it. `DtlsListenerOptions.ConnectionIdGenerator` encodes routing data into connection IDs.
 
 ## Behavior

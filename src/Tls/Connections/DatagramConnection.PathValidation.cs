@@ -392,11 +392,11 @@ internal sealed partial class DatagramConnection
 			{
 				if (!answer)
 				{
-					connection._addressed.Enqueue(new AddressedDatagram(queued.Datagram, null, queued.OfFlight));
+					connection._addressed.Enqueue(new AddressedDatagram(queued, null));
 				}
 				else if (challenger is not null)
 				{
-					connection._addressed.Enqueue(new AddressedDatagram(queued.Datagram, challenger, queued.OfFlight));
+					connection._addressed.Enqueue(new AddressedDatagram(queued, challenger));
 				}
 			}
 		}

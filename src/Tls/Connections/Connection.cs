@@ -221,6 +221,39 @@ internal abstract class Connection : IOperationOwner
 		return _negotiation.AsValueTask;
 	}
 
+	/// <summary><see cref="TlsEngineBase.UpdateKeys" />, and what sends the KeyUpdate without another write.</summary>
+	public bool UpdateKeys(bool requestPeerUpdate)
+	{
+		return Change(() => Engine.UpdateKeys(requestPeerUpdate));
+	}
+
+	/// <summary>Makes a call on the engine that may queue output, and starts what that output needs; a failure of the session fails the connection, and any other refusal leaves it as it was.</summary>
+	protected bool Change(Func<bool> call)
+	{
+		using Step step = Gate.Enter();
+		ThrowIfNotOpen();
+		_terminal?.Throw();
+		bool changed;
+		try
+		{
+			changed = call();
+		}
+		catch (Exception exception) when (Engine.Core.IsFaulted)
+		{
+			Fail(step, exception);
+			throw;
+		}
+
+		Settle(step);
+		Rearm(step);
+		return changed;
+	}
+
+	/// <summary>Arms the timers for the engine's next deadline; TLS has none.</summary>
+	protected virtual void Rearm(in Step step)
+	{
+	}
+
 	//= 9846-F.1.4-1
 	public void ExportKeyingMaterial(ReadOnlySpan<byte> label, Span<byte> destination)
 	{

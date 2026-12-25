@@ -452,6 +452,7 @@ internal sealed partial class EngineCore
 			return false;
 		}
 
+		_keyUpdates.EndSend(accepted: false);
 		BackOffMtu("a datagram too big for the path");
 		if (HandshakeMtu >= _packedMtu)
 		{
@@ -711,13 +712,13 @@ internal sealed partial class EngineCore
 	/// <summary>Tests: sees each secret a server keeps for later connections, to check it is erased whatever the clock throws.</summary>
 	internal Action<byte[]>? SessionSecretTaken { get; set; }
 
-	/// <summary>Adds a handshake message to a flight, assigning the next message_seq in DTLS.</summary>
+	/// <summary>Adds a handshake message to a flight and returns its message_seq in DTLS, zero in TLS.</summary>
 	/// <remarks>
 	/// TLS has no message_seq (RFC 9846, Section 4), so a TLS connection may send any number of messages.
 	/// <paramref name="filtered" /> tells whether <see cref="OutgoingMessageFilter" /> already rewrote <paramref name="body" />.
 	/// </remarks>
 	//= 9147-5.2-C1 9846-4.7.2-5
-	private void AddMessage(OutgoingFlight flight, HandshakeType type, byte[] body, ulong epoch, bool filtered = false)
+	private ushort AddMessage(OutgoingFlight flight, HandshakeType type, byte[] body, ulong epoch, bool filtered = false)
 	{
 		// The 16-bit DTLS message_seq must not wrap because the peer would treat a new message as a retransmission.
 		bool numbered = _stream is null;
@@ -739,6 +740,8 @@ internal sealed partial class EngineCore
 		{
 			_context.Transcript.Add(type, sequence, body);
 		}
+
+		return sequence;
 	}
 
 	/// <summary>Sends a post-handshake message that the peer acknowledges; tests also use it to act as a faulty peer.</summary>

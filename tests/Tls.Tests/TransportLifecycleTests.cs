@@ -741,6 +741,166 @@ public class TransportLifecycleTests : DtlsTestBase
 	}
 
 	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task UpdateKeys_GoesOutWithoutAWrite(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
+		await transports.AssertRoundTripAsync(cancellationToken);
+		(ProtocolTransport client, ProtocolTransport server) = (transports.Client, transports.Server);
+		(ulong Client, ulong Server) before = (WriteEpoch(client), WriteEpoch(server));
+		(int Client, int Server) sent = (client.Sent.Length, server.Sent.Length);
+		// Each end reads, without which TlsStream and TlsPipe take nothing in, and neither writes.
+		Task<int> clientRead = client.ReceiveAsync(new byte[16], cancellationToken).AsTask();
+		Task<int> serverRead = server.ReceiveAsync(new byte[16], cancellationToken).AsTask();
+
+		bool started = client.UpdateKeys(requestPeerUpdate: true);
+		// What the ends sent is looked at first, as WithCore, which reads the epochs, sends what waits and arms the timer, as the call has to by itself.
+		bool exchanged = await WaitForAsync(() => client.Sent.Length > sent.Client && server.Sent.Length > sent.Server, cancellationToken, attempts: 500);
+		bool changed = await WaitForAsync(() => (WriteEpoch(client), WriteEpoch(server)) == (before.Client + 1, before.Server + 1), cancellationToken, attempts: 500);
+
+		await Assert.That((started, exchanged, changed)).IsEqualTo((true, true, true));
+		await Assert.That((clientRead.IsCompleted, serverRead.IsCompleted)).IsEqualTo((false, false));
+		await client.SendAsync("ping"u8.ToArray(), cancellationToken);
+		await server.SendAsync("pong!"u8.ToArray(), cancellationToken);
+		await Assert.That((await serverRead, await clientRead)).IsEqualTo((4, 5));
+	}
+
+	[Test]
+	public async Task UpdateKeys_LostOnTheWay_IsSentAgainOnTheTimerThatTheCallArmed(CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(20), cancellationToken);
+		ManualTimeProvider time = new();
+		await using ManualServer connection = await ManualServer.ConnectAsync(ClientOptions(DtlsProtocols.Dtls13), ServerOptions(), time, connectionIds: false, timeout.Token);
+		await connection.RetireHandshakeKeysAsync(timeout.Token);
+		int before = time.ArmedTimers;
+		connection.Inner.Lose();
+		int sent = connection.Inner.Sent + 1;
+
+		bool started = connection.Server.UpdateKeys();
+		int armed = time.ArmedTimers;
+		await connection.WaitUntilAsync(() => connection.Inner.Sent == sent, "The KeyUpdate did not go out.", timeout.Token);
+		time.Advance(TimeSpan.FromSeconds(1));
+		await connection.WaitUntilAsync(() => connection.Inner.Sent > sent, "The KeyUpdate did not go out again.", timeout.Token);
+
+		// The test looks at the clock alone: WithSession, which the other tests ask for the next deadline, arms the timer itself.
+		await Assert.That((before, started, armed)).IsEqualTo((0, true, 1));
+	}
+
+	[Test]
+	[Covers("9846-4.7.3-5")]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task SendAsync_WaitsForTheKeyUpdateAnswer(bool peerCloses, CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		ManualTimeProvider time = new();
+		await using ManualServer connection = await ManualServer.ConnectAsync(ClientOptions(DtlsProtocols.Dtls13), ServerOptions(), time, connectionIds: false, timeout.Token);
+		await connection.CrossALostKeyUpdateAsync(timeout.Token);
+
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+		Task<Exception?> first = ProtocolTransports.CaptureAsync(connection.Server.SendAsync("canceled"u8.ToArray(), stop.Token));
+		Task second = connection.Server.SendAsync("kept"u8.ToArray(), timeout.Token).AsTask();
+		await stop.CancelAsync();
+		Exception? error = await first.WaitAsync(timeout.Token);
+		bool waiting = !second.IsCompleted;
+
+		// The retransmission gets the ACK that lets the server answer. A peer that closes instead will never send that ACK.
+		if (peerCloses)
+		{
+			await connection.Client.ShutdownAsync(timeout.Token);
+		}
+		else
+		{
+			time.Advance(TimeSpan.FromSeconds(1));
+		}
+
+		await second.WaitAsync(timeout.Token);
+		byte[] received = new byte[16];
+		int length = await connection.Client.ReceiveAsync(received, timeout.Token);
+		await Assert.That(error is OperationCanceledException canceled && canceled.CancellationToken == stop.Token).IsTrue();
+		await Assert.That(waiting).IsTrue();
+		await Assert.That(received.AsMemory(0, length)).IsSequenceEqualTo("kept"u8.ToArray());
+	}
+
+	[Test]
+	public async Task CancelingTheLastSendWaitingForAKeyUpdate_ReleasesShutdown(CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		await using ManualServer connection = await ManualServer.ConnectAsync(ClientOptions(DtlsProtocols.Dtls13), ServerOptions(), new ManualTimeProvider(), connectionIds: false, timeout.Token);
+		await connection.CrossALostKeyUpdateAsync(timeout.Token);
+
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+		Task<Exception?> sending = ProtocolTransports.CaptureAsync(connection.Server.SendAsync("canceled"u8.ToArray(), stop.Token));
+		Task shutdown = connection.Server.ShutdownAsync(timeout.Token).AsTask();
+		await stop.CancelAsync();
+		await shutdown.WaitAsync(timeout.Token);
+
+		await Assert.That(await sending.WaitAsync(timeout.Token)).IsAssignableTo<OperationCanceledException>();
+		await Assert.That(await connection.Client.ReceiveAsync(new byte[16], timeout.Token)).IsEqualTo(-1);
+	}
+
+	[Test]
+	public async Task AbandoningNegotiation_FailsASendWaitingForAKeyUpdateAndCloses(CancellationToken cancellationToken)
+	{
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		await using ManualServer connection = await ManualServer.ConnectAsync(ClientOptionsWithCertificate(Cert, DtlsProtocols.Dtls13), ServerOptions(), new ManualTimeProvider(), connectionIds: false, timeout.Token);
+		await connection.CrossALostKeyUpdateAsync(timeout.Token);
+
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+		Task<Exception?> negotiation = ProtocolTransports.CaptureAsync(connection.Server.NegotiateClientCertificateAsync(stop.Token));
+		Task<Exception?> sending = ProtocolTransports.CaptureAsync(connection.Server.SendAsync("waiting"u8.ToArray(), timeout.Token));
+		await stop.CancelAsync();
+
+		await Assert.That(await negotiation.WaitAsync(timeout.Token)).IsAssignableTo<OperationCanceledException>();
+		await Assert.That(await sending.WaitAsync(timeout.Token)).IsTypeOf<InvalidOperationException>();
+		await Assert.That(await connection.Client.ReceiveAsync(new byte[16], timeout.Token)).IsEqualTo(-1);
+	}
+
+	[Test]
+	[Covers("9846-4.7.3-2")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	public async Task UpdateKeys_BesideAWriteThatTheTransportHoldsBack_KeepsTheOrder(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
+		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
+		ProtocolTransport client = transports.Client;
+		ulong before = WriteEpoch(client);
+		byte[] first = RandomNumberGenerator.GetBytes(40000);
+		byte[] second = RandomNumberGenerator.GetBytes(5000);
+		int sent = client.Sent.Length;
+		client.HangSends();
+		Task writing = client.SendAsync(first, timeout.Token).AsTask();
+		bool held = await WaitForAsync(() => client.Sent.Length > sent, timeout.Token);
+
+		// The write holds the gate with records under the old keys, and the KeyUpdate waits behind them, which holds back a second.
+		(bool Started, bool Again) updated = (client.UpdateKeys(requestPeerUpdate: false), client.UpdateKeys(requestPeerUpdate: false));
+		client.ReleaseSends();
+		await writing;
+		await client.SendAsync(second, timeout.Token);
+		byte[] received = new byte[first.Length + second.Length];
+		for (int read = 0; read < received.Length;)
+		{
+			read += await transports.Server.ReceiveAsync(received.AsMemory(read), timeout.Token);
+		}
+
+		await Assert.That(held).IsTrue();
+		await Assert.That(updated).IsEqualTo((true, false));
+		await Assert.That(received.AsSpan().SequenceEqual([.. first, .. second])).IsTrue();
+		await Assert.That(WriteEpoch(client)).IsEqualTo(before + 1);
+	}
+
+	/// <summary>The epoch that <paramref name="end" /> writes application data in, 3 for the first application keys.</summary>
+	private static ulong WriteEpoch(ProtocolTransport end)
+	{
+		ulong epoch = 0;
+		end.WithCore(core => epoch = ApplicationWriteKeys(core).Epoch);
+		return epoch;
+	}
+
+	[Test]
 	[Covers("9846-4.7.3-5")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.TlsPipe13)]
@@ -752,6 +912,8 @@ public class TransportLifecycleTests : DtlsTestBase
 		transports.Server.HangSends();
 		Task<Exception?> sending = ProtocolTransports.CaptureAsync(transports.Server.SendAsync(new byte[1], stop.Token));
 		const int requests = 1000;
+		// The library asks again only once the peer updated its keys, so the filter plays a client that does not wait (RFC 9846, Section 4.7.3).
+		transports.Client.WithCore(static core => core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.KeyUpdate ? [1] : body);
 		Task reading = Task.Run(async () =>
 		{
 			byte[] buffer = new byte[16];
@@ -765,7 +927,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			// Each request comes with a byte of application data, which ends the KeyUpdates in a row that the server counts.
 			for (int i = 0; i < requests; ++i)
 			{
-				transports.Client.UpdateKeys(requestPeerUpdate: true);
+				transports.Client.UpdateKeys(requestPeerUpdate: false);
 				await transports.Client.SendAsync(new byte[1], stop.Token);
 			}
 
@@ -1035,6 +1197,17 @@ public class TransportLifecycleTests : DtlsTestBase
 		public DtlsTransport Client { get; }
 
 		public DtlsTransport Server { get; }
+
+		/// <summary>The server owes an answer that cannot go out until its lost KeyUpdate is sent again and acknowledged.</summary>
+		public async Task CrossALostKeyUpdateAsync(CancellationToken cancellationToken)
+		{
+			Inner.Lose();
+			Server.UpdateKeys();
+			Client.UpdateKeys(requestPeerUpdate: true);
+			// Receipt of the following message establishes that the server processed the request.
+			await Client.SendAsync("marker"u8.ToArray(), cancellationToken);
+			_ = await Server.ReceiveAsync(new byte[16], cancellationToken);
+		}
 
 		/// <summary>
 		/// Completes the handshake, and lets what follows it end (<see cref="SettleAsync" />).
@@ -2123,7 +2296,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	[Arguments(TestProtocol.TlsPipe13)]
 	[Arguments(TestProtocol.Dtls12)]
 	[Arguments(TestProtocol.Dtls13)]
-	public async Task Exporter_ThrowsObjectDisposedExceptionForTheTransportFromTheStartOfDisposing(TestProtocol protocol, CancellationToken cancellationToken)
+	public async Task CallsOnTheSession_ThrowObjectDisposedExceptionForTheTransportFromTheStartOfDisposing(TestProtocol protocol, CancellationToken cancellationToken)
 	{
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptions(protocol), ServerOptions(), cancellationToken);
 		ProtocolTransport server = transports.Server;
@@ -2141,7 +2314,7 @@ public class TransportLifecycleTests : DtlsTestBase
 		Exception?[] afterDisposing = CallsOnTheSession(server);
 		string? name = (protocol.IsPipe ? typeof(TlsPipe) : protocol.IsStream ? typeof(TlsStream) : typeof(DtlsTransport)).FullName;
 
-		// The exporter throws an ObjectDisposedException for the transport from the start of disposing, rather than export from the session until it is released, and throw one for the engine after.
+		// The exporter and UpdateKeys throw an ObjectDisposedException for the transport from the start of disposing, rather than reach the session until it is released, and throw one for the engine after.
 		await Assert.That(calledWhileDisposing).All(error => error is ObjectDisposedException disposed && disposed.ObjectName == name);
 		await Assert.That(afterDisposing).All(error => error is ObjectDisposedException disposed && disposed.ObjectName == name);
 
@@ -2152,7 +2325,8 @@ public class TransportLifecycleTests : DtlsTestBase
 			[
 				ProtocolTransports.Capture(() => transport.ExportKeyingMaterial("EXPERIMENTAL test"u8, destination)),
 				ProtocolTransports.Capture(() => transport.ExportKeyingMaterial("EXPERIMENTAL test"u8, "context"u8, destination)),
-				ProtocolTransports.Capture(transport.CompleteKeyingMaterialExport)
+				ProtocolTransports.Capture(transport.CompleteKeyingMaterialExport),
+				ProtocolTransports.Capture(() => transport.UpdateKeys(requestPeerUpdate: false))
 			];
 		}
 	}
@@ -2676,6 +2850,7 @@ public class TransportLifecycleTests : DtlsTestBase
 	[Arguments(FailingOperation.Shutdown)]
 	[Arguments(FailingOperation.NegotiateClientCertificate)]
 	[Arguments(FailingOperation.UseNewPeerConnectionId)]
+	[Arguments(FailingOperation.UpdateKeys)]
 	public async Task OperationThatFailsTheSession_EndsAWaitingReceiveWithTheFailure_ThoughThePeerSendsNothingMore(FailingOperation operation, CancellationToken cancellationToken)
 	{
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(20), cancellationToken);
@@ -2699,7 +2874,8 @@ public class TransportLifecycleTests : DtlsTestBase
 			FailingOperation.Send => await ProtocolTransports.CaptureAsync(server.SendAsync("ping"u8.ToArray(), timeout.Token)),
 			FailingOperation.Shutdown => await ProtocolTransports.CaptureAsync(server.ShutdownAsync(timeout.Token)),
 			FailingOperation.NegotiateClientCertificate => await ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(timeout.Token)),
-			_ => ProtocolTransports.Capture(() => server.UseNewPeerConnectionId())
+			FailingOperation.UseNewPeerConnectionId => ProtocolTransports.Capture(() => server.UseNewPeerConnectionId()),
+			_ => ProtocolTransports.Capture(() => server.UpdateKeys())
 		};
 		Exception? received = await ProtocolTransports.CaptureAsync(receive.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
 		Exception? sentAfter = await ProtocolTransports.CaptureAsync(server.SendAsync("after"u8.ToArray(), timeout.Token));
@@ -2743,7 +2919,8 @@ public class TransportLifecycleTests : DtlsTestBase
 		Send,
 		Shutdown,
 		NegotiateClientCertificate,
-		UseNewPeerConnectionId
+		UseNewPeerConnectionId,
+		UpdateKeys
 	}
 
 	[Test]
@@ -2843,6 +3020,7 @@ public class TransportLifecycleTests : DtlsTestBase
 			await ProtocolTransports.CaptureAsync(server.SendAsync("stale"u8.ToArray(), timeout.Token)),
 			await ProtocolTransports.CaptureAsync(server.ShutdownAsync(timeout.Token)),
 			ProtocolTransports.Capture(() => server.UseNewPeerConnectionId()),
+			ProtocolTransports.Capture(() => server.UpdateKeys()),
 			await ProtocolTransports.CaptureAsync(server.NegotiateClientCertificateAsync(timeout.Token))
 		];
 		await Assert.That(calls).All(static call => call is TlsException { Error: TlsError.AssociationReplaced });

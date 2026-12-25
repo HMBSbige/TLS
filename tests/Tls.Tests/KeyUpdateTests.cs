@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using Tls.Engine;
 using Tls.Protocol;
 using Tls.Records;
@@ -285,26 +284,103 @@ public class KeyUpdateTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-4.7.3-5")]
-	public async Task RequestCrossingAKeyUpdate_IsAnsweredOnceThatIsAcknowledged()
+	[MatrixDataSource]
+	public async Task RequestCrossingAKeyUpdate_IsAnsweredOnceThatIsAcknowledged([Matrix] bool serverRequests, [Matrix] bool batch)
 	{
 		ManualTimeProvider time = new();
-		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, new DtlsEngineOptions { TimeProvider = time });
-		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { TimeProvider = time });
+		DtlsEngineOptions options = new() { TimeProvider = time };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, options);
+		using DtlsEngine server = ServerEngine(options: options);
 		SessionPump pump = new(client, server) { Time = time };
 		pump.Handshake();
 
-		// The server updates its keys on its own while the client asks it to: the two KeyUpdates cross.
-		server.Core.UpdateKeys();
-		client.Core.UpdateKeys(requestPeerUpdate: true);
+		server.UpdateKeys(requestPeerUpdate: serverRequests);
+		client.UpdateKeys(requestPeerUpdate: true);
 		List<byte[]> fromServer = SessionPump.Drain(server);
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		SessionPump.Receive(client, fromServer);
+
+		// The server's KeyUpdate crossed the request. Its answer must wait for the ACK, and application data for the answer.
+		await AssertWriteWaitsAsync(server);
+
+		time.Advance(client.Core.AckTimeout ?? throw new InvalidOperationException("No ACK is scheduled."));
+		client.HandleTimeout();
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		await AssertWriteWaitsAsync(server);
+
+		byte[] answer = new byte[server.DatagramMtu];
+		TlsEngineStatus drained = batch
+			? server.DrainPendingOutput(answer, new int[1], out _, out int length)
+			: server.DrainPendingOutput(answer, out length);
+		await Assert.That(drained).IsEqualTo(TlsEngineStatus.Complete);
+		await Assert.That(length).IsGreaterThan(0);
+		await Assert.That(server.HasPendingOutput).IsFalse();
+		SessionPump.Receive(client, [answer[..length]]);
+
+		// The answer itself need not be acknowledged before the write retries.
+		byte[] retry = server.WriteRecord("s"u8);
+		await Assert.That(WriteEpoch(retry)).IsEqualTo(0);
+		await Assert.That(SessionPump.Read(client, retry)).IsSequenceEqualTo("s"u8.ToArray());
 		pump.Exchange();
 
-		// RFC 9846, Section 4.7.3: a KeyUpdate that crossed the request does not answer it, so the server sends another once the first is acknowledged (RFC 9147, Section 8), and its records move on from epoch 3 to epoch 5.
-		await Assert.That(WriteEpoch(server.WriteRecord("s"u8))).IsEqualTo(1);
-		await Assert.That(WriteEpoch(client.WriteRecord("c"u8))).IsEqualTo(0);
+		await Assert.That(ApplicationWriteKeys(server).Epoch).IsEqualTo(5UL);
+		await Assert.That(ApplicationWriteKeys(client).Epoch).IsEqualTo(serverRequests ? 5UL : 4UL);
 		await AssertRoundTripAsync(client, server);
+	}
+
+	[Test]
+	[Covers("9846-4.7.3-5")]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task RequestsWhileAKeyUpdateIsOutstanding_GetOneAnswer_BehindTheFlightsThatWaitForItsKeys(bool ackFirst)
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		ManualTimeProvider time = new();
+		DtlsEngineOptions options = new() { DatagramMtu = 256, TimeProvider = time };
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: false);
+		serverOptions.ClientCertificateIssuers = [.. Enumerable.Repeat<ReadOnlyMemory<byte>>(clientCertificate.IssuerName.RawData, 128)];
+		using DtlsEngine client = ClientEngine(ClientOptionsWithCertificate(clientCertificate, DtlsProtocols.Dtls13), options);
+		using DtlsEngine server = ServerEngine(serverOptions, options);
+		SessionPump pump = new(client, server) { Time = time };
+		pump.Handshake();
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(server);
+
+		server.UpdateKeys();
+		server.RequestClientCertificate();
+		client.UpdateKeys(requestPeerUpdate: true);
+		List<byte[]> fromServer = SessionPump.Drain(server);
+		SessionPump.Receive(server, SessionPump.Drain(client));
+		SessionPump.Receive(client, fromServer);
+
+		// The server's KeyUpdate allows the client to ask again. Its ACK releases the CertificateRequest, which fills the first transmission.
+		time.Advance(server.Core.AckTimeout ?? throw new InvalidOperationException("No ACK is scheduled."));
+		server.HandleTimeout();
+		SessionPump.Receive(client, SessionPump.Drain(server));
+		client.HandleTimeout();
+		List<byte[]> ack = SessionPump.Drain(client);
+		await Assert.That(client.UpdateKeys(requestPeerUpdate: true)).IsTrue();
+		List<byte[]> second = SessionPump.Drain(client);
+		SessionPump.Receive(server, ackFirst ? [.. ack, .. second] : [.. second, .. ack]);
+		List<byte[]> request = SessionPump.Drain(server);
+		await Assert.That(request).Count().IsEqualTo(10);
+		await AssertWriteWaitsAsync(server);
+
+		SessionPump.Receive(client, request);
+		pump.Exchange();
+
+		// Whether the second request arrived before the ACK or while the answer waited for room, the same answer serves both.
+		await Assert.That(sent.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.KeyUpdate, HandshakeType.CertificateRequest, HandshakeType.KeyUpdate]);
+		await Assert.That(ApplicationWriteKeys(server).Epoch).IsEqualTo(5UL);
+		await Assert.That(server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
+		await AssertRoundTripAsync(client, server);
+	}
+
+	private static async Task AssertWriteWaitsAsync(DtlsEngine server)
+	{
+		ulong sequence = ApplicationWriteKeys(server).NextSequence;
+		TlsEngineStatus status = server.Write("s"u8, new byte[256], out int written);
+		await Assert.That((status, written)).IsEqualTo((TlsEngineStatus.NeedMoreData, 0));
+		await Assert.That(ApplicationWriteKeys(server).NextSequence).IsEqualTo(sequence);
 	}
 
 	[Test]
@@ -424,6 +500,39 @@ public class KeyUpdateTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-4.7.3-6")]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task ForgeriesPastHalfTheLimit_AskOnlyWhileNoRequestAwaitsItsAnswer(bool applicationAsked)
+	{
+		// CCM_8 tolerates 2^7 records that fail authentication under one key.
+		DtlsClientOptions clientOptions = ClientOptions(DtlsProtocols.Dtls13);
+		clientOptions.CipherSuites = [TlsCipherSuite.TLS_AES_128_CCM_8_SHA256];
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.CipherSuites = [TlsCipherSuite.TLS_AES_128_CCM_8_SHA256];
+		using ProtocolPeers peers = new(TestProtocol.Dtls13, clientOptions, serverOptions);
+		peers.Handshake();
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Client);
+		if (applicationAsked)
+		{
+			// The server's ACK arrives, so that the client may send another KeyUpdate, but not the KeyUpdate that answers its request.
+			peers.Client.UpdateKeys(requestPeerUpdate: true);
+			peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+			Acknowledge(peers, peers.Client);
+		}
+
+		byte[] beforeTheForgeries = KeyUpdates(sent);
+		for (int forged = 0; forged < 100; ++forged)
+		{
+			peers.Receive(peers.Client, Forge(peers.Server));
+		}
+
+		// Half the limit asks for new keys once, and not at all while the application's request awaits them.
+		await Assert.That(beforeTheForgeries).Count().IsEqualTo(applicationAsked ? 1 : 0);
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo([(byte)1]);
+	}
+
+	[Test]
 	[Covers("9147-4.2.2-4")]
 	[Covers("9147-11-7")]
 	public async Task ForgedRecordsForTheHandshakeKeys_DoNotEndTheSession()
@@ -458,7 +567,7 @@ public class KeyUpdateTests : DtlsTestBase
 	}
 
 	/// <summary>Protects a record and breaks its tag, as a forger without the keys would produce it.</summary>
-	private static byte[] Forge(DtlsEngine session)
+	private static byte[] Forge(TlsEngineBase session)
 	{
 		byte[] record = session.Core.ProtectRecord(ContentType.ApplicationData, "forged"u8);
 		record[^1] ^= 1;
@@ -478,6 +587,134 @@ public class KeyUpdateTests : DtlsTestBase
 		// RFC 9846, Section 4.7.3.
 		TlsException? failure = await Assert.That(() => peers.DeliverTo(peers.Server, peers.Drain(peers.Client))).Throws<TlsException>();
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13, "Handshaking")]
+	[Arguments(TestProtocol.Dtls13, "Handshaking")]
+	[Arguments(TestProtocol.Tls12, "Connected")]
+	[Arguments(TestProtocol.Dtls12, "Connected")]
+	[Arguments(TestProtocol.Tls13, "Closed")]
+	[Arguments(TestProtocol.Dtls13, "Closed")]
+	[Arguments(TestProtocol.Dtls13, "ClosedByThePeer")]
+	public async Task UpdateKeys_WhereNoneMayGo_ThrowsAndLeavesTheSession(TestProtocol protocol, string state)
+	{
+		Exception? refusal = null;
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions())
+		{
+			Validate = engine =>
+			{
+				if (state is "Handshaking")
+				{
+					refusal = ProtocolTransports.Capture(() => engine.UpdateKeys());
+				}
+
+				engine.AcceptWithDefaultValidation();
+				return null;
+			}
+		};
+		peers.Handshake();
+		if (state is "Closed")
+		{
+			peers.Receive(peers.Server, peers.Client.Shutdown());
+		}
+		else if (state is "ClosedByThePeer")
+		{
+			peers.Receive(peers.Client, peers.Server.Shutdown());
+		}
+
+		refusal ??= ProtocolTransports.Capture(() => peers.Client.UpdateKeys());
+
+		await Assert.That(refusal).IsTypeOf<InvalidOperationException>();
+		await Assert.That(peers.Client.Core.IsFaulted).IsFalse();
+		// The session goes on, in the direction that is still open where one end has closed its own.
+		(TlsEngineBase sender, TlsEngineBase receiver) = state is "Closed" ? (peers.Server, peers.Client) : (peers.Client, peers.Server);
+		await Assert.That(peers.Read(receiver, sender.WriteRecord("still open"u8))).IsSequenceEqualTo("still open"u8.ToArray());
+	}
+
+	[Test]
+	[Covers("9147-5.8.4-3")]
+	[Covers("9147-8-2")]
+	[Covers("9147-8-3")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task UpdateKeys_WhileTheLastIsOnItsWay_ReturnsFalse(TestProtocol protocol)
+	{
+		using ProtocolPeers peers = Connect(protocol);
+
+		bool first = peers.Client.UpdateKeys();
+		bool beforeItGoesOut = peers.Client.UpdateKeys();
+		peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+		bool beforeItsAck = peers.Client.UpdateKeys();
+		peers.Drain(peers.Client);
+		Acknowledge(peers, peers.Client);
+		bool afterwards = peers.Client.UpdateKeys();
+
+		// Over TLS a KeyUpdate is done once it goes out, over DTLS once the peer acknowledges it (RFC 9147, Section 8).
+		await Assert.That((first, beforeItGoesOut, beforeItsAck, afterwards)).IsEqualTo((true, false, protocol.IsStream, true));
+	}
+
+	[Test]
+	[Covers("9846-4.7.3-6")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task SecondRequest_BeforeThePeersKeyUpdate_AsksForNothing(TestProtocol protocol)
+	{
+		using ProtocolPeers peers = Connect(protocol);
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Client);
+
+		// The client asks a second time while the server's KeyUpdate is on its way, and a third time once it has arrived.
+		bool first = peers.Client.UpdateKeys(requestPeerUpdate: true);
+		List<byte[]> answer = peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+		Acknowledge(peers, peers.Client);
+		bool second = peers.Client.UpdateKeys(requestPeerUpdate: true);
+		peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+		Acknowledge(peers, peers.Client);
+		peers.DeliverTo(peers.Client, answer);
+		Acknowledge(peers, peers.Server);
+		bool third = peers.Client.UpdateKeys(requestPeerUpdate: true);
+		answer = peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+		Acknowledge(peers, peers.Client);
+		peers.DeliverTo(peers.Client, answer);
+
+		// 9846-4.7.3-6: "Until receiving a subsequent KeyUpdate from the peer, the sender MUST NOT send another KeyUpdate with request_update set to "update_requested"": the second updates the client's own keys alone.
+		await Assert.That((first, second, third)).IsEqualTo((true, true, true));
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo([(byte)1, (byte)0, (byte)1]);
+		await Assert.That(ApplicationWriteKeys(peers.Client).Epoch).IsEqualTo(6UL);
+		await AssertRoundTripAsync(peers);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task UpdateKeys_WhileAClientCertificateAwaitsValidation_GoesOut(TestProtocol protocol)
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: false);
+		serverOptions.ClientCertificateRequested = false;
+		bool updated = false;
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), serverOptions)
+		{
+			Validate = engine =>
+			{
+				if (engine.IsHandshakeComplete)
+				{
+					updated = engine.UpdateKeys(requestPeerUpdate: true);
+				}
+
+				engine.AcceptWithDefaultValidation();
+				return null;
+			}
+		};
+		peers.Handshake();
+
+		peers.Server.RequestClientCertificate();
+		peers.DeliverPending();
+
+		// The suspension holds back the reading of what the peer sends, and neither a KeyUpdate of this side nor the validation.
+		await Assert.That(updated).IsTrue();
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
+		await AssertRoundTripAsync(peers);
 	}
 
 	[Test]
@@ -627,11 +864,12 @@ public class KeyUpdateTests : DtlsTestBase
 		peers.Receive(peers.Server, peers.Client.Shutdown());
 
 		// The server asks the client to update its keys too, after the client closed its write side.
-		peers.Server.Core.UpdateKeys(requestPeerUpdate: true);
+		bool updated = peers.Server.UpdateKeys(requestPeerUpdate: true);
 		List<byte[]> keyUpdate = peers.Drain(peers.Server);
 		byte[] read = peers.Read(peers.Client, [.. keyUpdate.SelectMany(static bytes => bytes), .. peers.Server.WriteRecord("new keys"u8)]);
 
 		// RFC 9846, Section 6.1: a peer that sent close_notify sends nothing more, so it could not answer update_requested; the KeyUpdate goes out as update_not_requested, and the server writes under its new keys.
+		await Assert.That(updated).IsTrue();
 		await Assert.That(Convert.ToHexString(HandshakeEdits.Single(sent, HandshakeType.KeyUpdate))).IsEqualTo("00");
 		await Assert.That(ApplicationWriteKeys(peers.Server).Epoch).IsEqualTo(4UL);
 		await Assert.That(read).IsSequenceEqualTo("new keys"u8.ToArray());
@@ -645,10 +883,12 @@ public class KeyUpdateTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = Connect(TestProtocol.Tls13);
 		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Server);
+		// The library asks again only once the peer updated its keys, so the filter plays a client that does not wait (RFC 9846, Section 4.7.3).
+		peers.Client.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.KeyUpdate ? [1] : body;
 		List<byte[]> requests = [];
 		for (int i = 0; i < 5; ++i)
 		{
-			peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
+			peers.Client.UpdateKeys();
 			requests.AddRange(peers.Drain(peers.Client));
 		}
 
@@ -677,10 +917,12 @@ public class KeyUpdateTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = Connect(TestProtocol.Tls13);
 		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Server);
+		// The library asks again only once the peer updated its keys, so the filter plays a client that does not wait (RFC 9846, Section 4.7.3).
+		peers.Client.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.KeyUpdate ? [1] : body;
 		List<byte[]> requests = [];
 		for (int i = 0; i < 5; ++i)
 		{
-			peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
+			peers.Client.UpdateKeys();
 			requests.AddRange(peers.Drain(peers.Client));
 		}
 
@@ -692,7 +934,7 @@ public class KeyUpdateTests : DtlsTestBase
 
 		List<byte[]> answer = peers.Drain(peers.Server);
 		// One more request once the answer went out, which gets one of its own.
-		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
+		peers.Client.UpdateKeys();
 		List<byte[]> next = peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
 		peers.DeliverTo(peers.Client, [.. answer, .. next]);
 
@@ -705,30 +947,38 @@ public class KeyUpdateTests : DtlsTestBase
 	}
 
 	[Test]
-	[RunsTls]
 	[Covers("9846-4.7.3-5")]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task RequestOverTls_ThatFollowsTheAnswer_GetsAnAnswerOfItsOwn(bool applicationDataBetween)
+	[Arguments(TestProtocol.Tls13, false)]
+	[Arguments(TestProtocol.Tls13, true)]
+	[Arguments(TestProtocol.Dtls13, false)]
+	[Arguments(TestProtocol.Dtls13, true)]
+	public async Task RequestThatFollowsTheAnswer_GetsAnAnswerOfItsOwn(TestProtocol protocol, bool applicationDataBetween)
 	{
-		using ProtocolPeers peers = Connect(TestProtocol.Tls13);
+		using ProtocolPeers peers = Connect(protocol);
 		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Server);
 
 		// The client asks again only once the server's answer has reached it, as RFC 9846, Section 4.7.3 has a requester wait for a KeyUpdate of the peer.
-		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
-		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, peers.Drain(peers.Client)));
+		peers.Client.UpdateKeys(requestPeerUpdate: true);
+		List<byte[]> answer = peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+		Acknowledge(peers, peers.Client);
+		peers.DeliverTo(peers.Client, answer);
 		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo([(byte)0]);
 		if (applicationDataBetween)
 		{
-			await Assert.That(Encoding.ASCII.GetString(peers.Read(peers.Client, peers.Server.WriteRecord("under the answer's keys"u8)))).IsEqualTo("under the answer's keys");
+			await Assert.That(peers.Read(peers.Client, peers.Server.WriteRecord("after the answer"u8))).IsSequenceEqualTo("after the answer"u8.ToArray());
 		}
 
-		peers.Client.Core.UpdateKeys(requestPeerUpdate: true);
-		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, peers.Drain(peers.Client)));
+		// Over DTLS the client's ACK of the first answer comes after its second request, and the second answer waits for it (RFC 9147, Section 8).
+		peers.Client.UpdateKeys(requestPeerUpdate: true);
+		answer = peers.DeliverTo(peers.Server, peers.Drain(peers.Client));
+		Acknowledge(peers, peers.Client);
+		Acknowledge(peers, peers.Server);
+		peers.DeliverTo(peers.Client, [.. answer, .. peers.Drain(peers.Server)]);
+		Acknowledge(peers, peers.Server);
 
 		// Whether the server wrote application data in between or stayed silent, the second request gets a KeyUpdate of its own.
 		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo(new byte[2]);
-		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((5UL, 5UL));
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, ApplicationWriteKeys(peers.Server).Epoch)).IsEqualTo((5UL, 5UL));
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -752,6 +1002,110 @@ public class KeyUpdateTests : DtlsTestBase
 		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo(new byte[3]);
 		await Assert.That((ApplicationWriteKeys(peers.Server).Epoch, StreamReadKeys(peers.Client).Epoch)).IsEqualTo((6UL, 6UL));
 		await AssertRoundTripAsync(peers);
+	}
+
+	[Test]
+	[RunsTls]
+	[Covers("9846-4.7.3-5")]
+	public async Task UpdateKeys_ThatWaitsToGoOut_HoldsBackNoAnswerToThePeer()
+	{
+		using ProtocolPeers peers = Connect(TestProtocol.Tls13);
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Client);
+
+		// Both sides ask, and the server's request reaches the client while its own waits to go out.
+		peers.Client.UpdateKeys(requestPeerUpdate: true);
+		peers.Server.UpdateKeys(requestPeerUpdate: true);
+		List<byte[]> fromClient = peers.DeliverTo(peers.Client, peers.Drain(peers.Server));
+		peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, fromClient));
+
+		// RFC 9846, Section 4.7.3: the client's own request answers nothing, so its answer follows it, and "each side increments by two generations".
+		await Assert.That(KeyUpdates(sent)).IsSequenceEqualTo([(byte)1, (byte)0]);
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, ApplicationWriteKeys(peers.Server).Epoch)).IsEqualTo((5UL, 5UL));
+		await AssertRoundTripAsync(peers);
+	}
+
+	[Test]
+	[RunsTls]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task AnswersToOurRequests_AreNotKeyUpdatesInARow(bool requestsCrossOtherKeyUpdates)
+	{
+		using ProtocolPeers peers = Connect(TestProtocol.Tls13);
+		List<byte[]> onTheWay = [];
+
+		// The client asks for new keys with each of its messages, so that the server's answers come with no application data between them.
+		for (int round = 0; round < 40; ++round)
+		{
+			if (requestsCrossOtherKeyUpdates)
+			{
+				// A KeyUpdate that the server sends of its own accord answers nothing, but lets the client ask again (RFC 9846, Section 4.7.3) while its last request is still on its way.
+				peers.Server.UpdateKeys();
+				_ = peers.Read(peers.Client, [.. peers.Drain(peers.Server).SelectMany(static bytes => bytes), .. peers.Server.WriteRecord("x"u8)]);
+			}
+
+			peers.Client.UpdateKeys(requestPeerUpdate: true);
+			onTheWay.Add([.. peers.Drain(peers.Client).SelectMany(static bytes => bytes), .. peers.Client.WriteRecord("x"u8)]);
+			if (!requestsCrossOtherKeyUpdates)
+			{
+				DeliverRequests();
+			}
+		}
+
+		DeliverRequests();
+
+		await Assert.That((ApplicationWriteKeys(peers.Client).Epoch, ApplicationWriteKeys(peers.Server).Epoch)).IsEqualTo((43UL, requestsCrossOtherKeyUpdates ? 83UL : 43UL));
+		await AssertRoundTripAsync(peers);
+
+		void DeliverRequests()
+		{
+			foreach (byte[] request in onTheWay)
+			{
+				peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, [request]));
+			}
+
+			onTheWay.Clear();
+		}
+	}
+
+	[Test]
+	[RunsTls]
+	[Arguments("nothing")]
+	[Arguments("answers")]
+	[Arguments("empty records")]
+	public async Task KeyUpdatesThatNobodyAskedFor_EndTheSessionAtThe33rd(string between)
+	{
+		using ProtocolPeers peers = Connect(TestProtocol.Tls13);
+		for (int i = 0; i < 3; ++i)
+		{
+			// KeyUpdates of the client that ask for none excuse none.
+			peers.Client.UpdateKeys();
+			peers.DeliverTo(peers.Server, [.. peers.Drain(peers.Client), peers.Client.WriteRecord("x"u8)]);
+		}
+
+		TlsException? failure = null;
+		int unasked = 0;
+		while (failure is null && unasked < 100)
+		{
+			if (between is "answers")
+			{
+				peers.Client.UpdateKeys(requestPeerUpdate: true);
+				peers.DeliverTo(peers.Client, peers.DeliverTo(peers.Server, [.. peers.Drain(peers.Client), peers.Client.WriteRecord("x"u8)]));
+			}
+
+			peers.Server.UpdateKeys();
+			++unasked;
+			List<byte[]> keyUpdate = peers.Drain(peers.Server);
+			if (between is "empty records")
+			{
+				keyUpdate.Add(peers.Server.WriteRecord([]));
+			}
+
+			failure = ProtocolTransports.Capture(() => peers.DeliverTo(peers.Client, keyUpdate)) as TlsException;
+		}
+
+		// Each request of the client excuses the one KeyUpdate that answers it, and a record without data starts no new count.
+		await Assert.That(unasked).IsEqualTo(33);
+		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 	}
 
 	[Test]
@@ -994,6 +1348,16 @@ public class KeyUpdateTests : DtlsTestBase
 		SessionPump.Receive(client, SessionPump.Drain(server));
 		SessionPump.Receive(server, SessionPump.Drain(client));
 		SessionPump.Drain(server);
+	}
+
+	/// <summary>Hands <paramref name="sender" /> at once the ACK of all it sent, which its peer would put off to its ACK timer; TLS has none.</summary>
+	private static void Acknowledge(ProtocolPeers peers, TlsEngineBase sender)
+	{
+		if (!peers.Protocol.IsStream)
+		{
+			TlsEngineBase receiver = sender == peers.Client ? peers.Server : peers.Client;
+			peers.Receive(sender, receiver.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack([.. Enum.GetValues<FlightCategory>().SelectMany(sender.Core.GetUnacknowledgedRecords)])));
+		}
 	}
 
 	/// <summary>Each KeyUpdate carries exactly one request byte (RFC 9846, Section 4.7.3).</summary>

@@ -1082,7 +1082,7 @@ public class AcknowledgementTests : DtlsTestBase
 		using DtlsEngine server = ServerEngine(options: new DtlsEngineOptions { DatagramMtu = 256 });
 		new SessionPump(client, server).Handshake();
 		server.Core.SendPostHandshakeMessage(HandshakeType.NewSessionTicket, Ticket(LongFlight));
-		server.Core.UpdateKeys();
+		server.UpdateKeys();
 		int sent = SessionPump.Drain(server).Count;
 		SessionPump.Receive(server, [client.Core.ProtectRecord(ContentType.Ack, TrafficKeys.Ack(server.Core.GetUnacknowledgedRecords(FlightCategory.KeyUpdate)))]);
 

@@ -319,6 +319,12 @@ internal sealed partial class DatagramConnection
 
 		ReadEnded = true;
 		_readOnUntil = _engine.Core.ClosureReadDeadline;
+		// The peer's close_notify can release writes without queuing output: it ends the KeyUpdate exchange.
+		if (_outboundIdle && _sends.First is not null)
+		{
+			WakeOutbound(step);
+		}
+
 		while (_receives.TryDequeue() is { } call)
 		{
 			call.Buffer = default;
@@ -523,7 +529,7 @@ internal sealed partial class DatagramConnection
 	/// What the application's clock throws fails the session (<see cref="ClockFailure" />).
 	/// </summary>
 	//= 9147-4.2.1-2
-	private void Rearm(in Step step)
+	protected override void Rearm(in Step step)
 	{
 		if (Terminal is not null || State is ConnectionState.Disposed or ConnectionState.Abandoned || Lifetime.IsCancellationRequested)
 		{

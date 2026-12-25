@@ -866,7 +866,7 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"note": [
-				"At half the failure limit of a key, the library sends one KeyUpdate with update_requested.",
+				"At half the failure limit of a key, the library sends a KeyUpdate with update_requested, unless the peer has not answered an earlier request (9846-4.7.3-6).",
 				"Handshake keys cannot be updated, so none is sent for them."
 			]
 		},

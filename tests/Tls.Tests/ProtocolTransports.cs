@@ -393,10 +393,14 @@ internal closed class ProtocolTransport(bool isServer) : IAsyncDisposable
 		return received is 0 ? throw new EndOfStreamException("The peer's close_notify ended the data.") : buffer.Slice(0, received).ToArray();
 	}
 
-	/// <summary>Has the engine send a KeyUpdate, which no public member does.</summary>
-	public void UpdateKeys(bool requestPeerUpdate)
+	public bool UpdateKeys(bool requestPeerUpdate)
 	{
-		WithCore(core => core.UpdateKeys(requestPeerUpdate));
+		return this switch
+		{
+			OverDatagrams end => end.Connection.UpdateKeys(requestPeerUpdate),
+			OverStream end => end.Connection.UpdateKeys(requestPeerUpdate),
+			OverPipe end => end.Connection.UpdateKeys(requestPeerUpdate)
+		};
 	}
 
 	public bool HasPendingOutput

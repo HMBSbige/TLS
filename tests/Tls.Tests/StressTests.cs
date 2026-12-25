@@ -7,7 +7,7 @@ using System.Net.Sockets;
 namespace Tls.Tests;
 
 /// <summary>
-/// Reads, writes, cancellations, shutdowns and disposals of TlsStream, TlsPipe, DtlsTransport and DtlsListener at seeded random moments, both ways at once: every operation ends with a result or an exception the contract names, frames arrive whole and in order where the transport preserves it, pooled buffers go back cleared, and disposal ends within its bound.
+/// Reads, writes, key updates, cancellations, shutdowns and disposals of TlsStream, TlsPipe, DtlsTransport and DtlsListener at seeded random moments, both ways at once: every operation ends with a result or an exception the contract names, frames arrive whole and in order where the transport preserves it, pooled buffers go back cleared, and disposal ends within its bound.
 /// </summary>
 public class StressTests : DtlsTestBase
 {
@@ -41,11 +41,12 @@ public class StressTests : DtlsTestBase
 		Random random = new(seed);
 		Run run = new();
 		const int largest = 3 * TlsEngine.MaxPlaintextRecordSize;
-		Task clientWrites = SendAsync(transports.Client.SendAsync, 0, largest, new Random(random.Next()), run, () => run.ClientWritesStop);
+		bool updates = protocol.Versions is DtlsProtocols.Dtls13;
+		Task clientWrites = SendAsync(transports.Client.SendAsync, 0, largest, new Random(random.Next()), run, () => run.ClientWritesStop, updates ? transports.Client.UpdateKeys : null);
 		Task[] loops =
 		[
 			clientWrites,
-			SendAsync(transports.Server.SendAsync, 0, largest, new Random(random.Next()), run, static () => false),
+			SendAsync(transports.Server.SendAsync, 0, largest, new Random(random.Next()), run, static () => false, updates ? transports.Server.UpdateKeys : null),
 			ReadAsync(transports.Server, new Random(random.Next()), run),
 			ReadAsync(transports.Client, new Random(random.Next()), run)
 		];
@@ -93,12 +94,13 @@ public class StressTests : DtlsTestBase
 			clientSide.Loss = serverSide.Loss = 0.1;
 			Run run = new();
 			int largest = Math.Min(client.MaxApplicationDataSize, server.MaxApplicationDataSize);
-			Task clientSends = Task.WhenAll(SendDatagramsAsync(client, 0, largest, new Random(random.Next()), run, () => run.ClientWritesStop), SendDatagramsAsync(client, 1, largest, new Random(random.Next()), run, () => run.ClientWritesStop));
+			bool updates = protocol is DtlsProtocols.Dtls13;
+			Task clientSends = Task.WhenAll(SendDatagramsAsync(client, 0, largest, new Random(random.Next()), run, () => run.ClientWritesStop, updates), SendDatagramsAsync(client, 1, largest, new Random(random.Next()), run, () => run.ClientWritesStop, updates));
 			Task[] loops =
 			[
 				clientSends,
-				SendDatagramsAsync(server, 0, largest, new Random(random.Next()), run, static () => false),
-				SendDatagramsAsync(server, 1, largest, new Random(random.Next()), run, static () => false),
+				SendDatagramsAsync(server, 0, largest, new Random(random.Next()), run, static () => false, updates),
+				SendDatagramsAsync(server, 1, largest, new Random(random.Next()), run, static () => false, updates),
 				ReceiveDatagramsAsync(server, largest, random, run, inOrder: true),
 				ReceiveDatagramsAsync(client, largest, random, run, inOrder: true)
 			];
@@ -294,20 +296,28 @@ public class StressTests : DtlsTestBase
 		return Stopwatch.GetElapsedTime(start);
 	}
 
-	private static Task SendDatagramsAsync(DtlsTransport end, int sender, int largest, Random random, Run run, Func<bool> stop)
+	/// <summary>Whether <paramref name="exception" /> tells that the connection went or broke off, as the ends of a run have it do, rather than that one end failed it with an alert, as neither end has a reason to.</summary>
+	private static bool IsEnd(Exception exception)
 	{
-		return SendAsync(end.SendAsync, sender, largest - 8, random, run, stop);
+		return exception is ObjectDisposedException or (IOException and not TlsException { Alert: not null });
+	}
+
+	private static Task SendDatagramsAsync(DtlsTransport end, int sender, int largest, Random random, Run run, Func<bool> stop, bool updatesKeys = false)
+	{
+		return SendAsync(end.SendAsync, sender, largest - 8, random, run, stop, updatesKeys ? end.UpdateKeys : null);
 	}
 
 	/// <summary>
 	/// Sends frames of random sizes, numbered after <paramref name="sender" />, until a send throws what ends the sends, <paramref name="stop" /> says so or a few hundred went, each with no token, one canceled before it or one canceled soon.
+	/// With <paramref name="updateKeys" />, half of the sends have a KeyUpdate of the end beside them.
 	/// </summary>
-	private static async Task SendAsync(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send, int sender, int largest, Random random, Run run, Func<bool> stop)
+	private static async Task SendAsync(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send, int sender, int largest, Random random, Run run, Func<bool> stop, Func<bool, bool>? updateKeys = null)
 	{
 		for (int sequence = 0; sequence < FramesPerSender && !stop(); ++sequence)
 		{
 			byte[] frame = Frame((sender << 24) | sequence, random.Next(0, largest));
 			(CancellationTokenSource? source, CancellationToken token) = Token(random);
+			Task updating = updateKeys is not null && random.Next(2) is 0 ? UpdateKeysAsync(updateKeys, random.Next(2) is 0, run) : Task.CompletedTask;
 			try
 			{
 				await send(frame, token);
@@ -316,7 +326,7 @@ public class StressTests : DtlsTestBase
 			{
 				// The datagram went out or not, as any; the write had no effect, or aborted the write side, which the next write tells.
 			}
-			catch (Exception exception) when (exception is IOException or ObjectDisposedException || (exception is InvalidOperationException && run.ShutDown))
+			catch (Exception exception) when (IsEnd(exception) || (exception is InvalidOperationException && run.ShutDown))
 			{
 				return;
 			}
@@ -328,8 +338,32 @@ public class StressTests : DtlsTestBase
 			finally
 			{
 				source?.Dispose();
+				await updating;
 			}
 		}
+	}
+
+	/// <summary>
+	/// Updates the keys of an end on another thread, asking the peer to when <paramref name="requestPeerUpdate" />.
+	/// An end that did so on its own time, rather than beside its writes, could send 33 KeyUpdates with no application data between them, over which a TLS peer ends the connection.
+	/// </summary>
+	private static Task UpdateKeysAsync(Func<bool, bool> updateKeys, bool requestPeerUpdate, Run run)
+	{
+		return Task.Run(() =>
+		{
+			try
+			{
+				_ = updateKeys(requestPeerUpdate);
+			}
+			catch (Exception exception) when (IsEnd(exception) || exception is InvalidOperationException { Message: "The connection is closed." })
+			{
+				// The connection ended, which the write beside it tells too.
+			}
+			catch (Exception exception)
+			{
+				run.Unexpected.Enqueue($"UpdateKeys: {exception}");
+			}
+		});
 	}
 
 	private static Task ReceiveDatagramsAsync(DtlsTransport end, int largest, Random random, Run run, bool inOrder)
@@ -361,7 +395,7 @@ public class StressTests : DtlsTestBase
 				// A short receive buffer leaves the datagram queued for the next receive.
 				continue;
 			}
-			catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+			catch (Exception exception) when (IsEnd(exception))
 			{
 				return;
 			}
@@ -428,7 +462,7 @@ public class StressTests : DtlsTestBase
 		{
 			await shutdown(bounded.Token);
 		}
-		catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+		catch (Exception exception) when (IsEnd(exception))
 		{
 			// The connection ended, as a write given up partway that aborted the write side, which sends no close_notify, or the disposal that the test starts meanwhile began.
 		}
@@ -458,7 +492,7 @@ public class StressTests : DtlsTestBase
 			{
 				continue;
 			}
-			catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+			catch (Exception exception) when (IsEnd(exception))
 			{
 				return;
 			}

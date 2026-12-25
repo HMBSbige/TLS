@@ -8,9 +8,10 @@ public enum TlsEngineStatus
 	/// <summary>The destination is too small for what comes next, which stays for a call with a larger one.</summary>
 	DestinationTooSmall,
 	/// <summary>
-	/// The input is used up before the handshake completed or a message arrived.
+	/// Handshake and Read: the input is used up before the handshake completed or a message arrived.
 	/// DTLS: pass the next datagram received.
 	/// TLS: the source holds no further whole record; pass the unconsumed bytes again, followed by those received next.
+	/// DTLS 1.3 Write: nothing was written. Drain and send pending output, keep reading and running the timers, and retry the same message.
 	/// </summary>
 	NeedMoreData,
 	/// <summary>Read: the peer's close_notify arrived.

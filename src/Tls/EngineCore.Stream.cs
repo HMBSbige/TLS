@@ -27,9 +27,10 @@ internal sealed partial class EngineCore
 
 	private const int MaxWarningAlerts = 4;
 
-	/// <summary>KeyUpdates with no application data between them; each costs a derivation and possibly an answer.</summary>
+	/// <summary>KeyUpdates of the peer with no application data between them; each costs a derivation and possibly an answer.</summary>
 	private int _keyUpdatesInARow;
 
+	/// <summary>The most KeyUpdates that a peer sends in a row beyond the answers to our requests.</summary>
 	private const int MaxKeyUpdatesInARow = 32;
 
 	/// <summary>TLS 1.2: queue offset where the last no_renegotiation warning ends; 0 before the first.</summary>
@@ -261,7 +262,11 @@ internal sealed partial class EngineCore
 					// RFC 9846, Section 5: drop the unprotected ChangeCipherSpec that middlebox compatibility mode sends between the first ClientHello and Finished.
 					break;
 				case ContentType.ApplicationData when IsHandshakeComplete:
-					_keyUpdatesInARow = 0;
+					if (!content.IsEmpty)
+					{
+						_keyUpdatesInARow = 0;
+					}
+
 					if (!direct)
 					{
 						content.CopyTo(applicationDestination);
@@ -346,7 +351,7 @@ internal sealed partial class EngineCore
 			}
 			else if (IsHandshakeComplete)
 			{
-				if (message.Type is HandshakeType.KeyUpdate && ++_keyUpdatesInARow > MaxKeyUpdatesInARow)
+				if (message.Type is HandshakeType.KeyUpdate && ++_keyUpdatesInARow > MaxKeyUpdatesInARow && !_keyUpdates.TryExcuse())
 				{
 					throw AlertException.Unexpected("Too many KeyUpdates in a row.");
 				}

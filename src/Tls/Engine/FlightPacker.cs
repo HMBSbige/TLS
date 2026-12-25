@@ -34,6 +34,7 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 	private readonly List<(int Message, int Start, int End)> _fragments = [];
 	private int _used;
 	private int _records;
+	private ushort? _keyUpdate;
 
 	/// <summary>Whether a record has been written; the transmission is then one record-layer write until <see cref="Finish" />.</summary>
 	private bool _writing;
@@ -337,6 +338,10 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 		_recordLength += fragment.Length;
 		_fragments.Add((index, offset, offset + length));
 		message.MarkSent(offset, offset + length);
+		if (message.Type is HandshakeType.KeyUpdate)
+		{
+			_keyUpdate = message.Sequence;
+		}
 	}
 
 	/// <summary>Writes the open record, padded when it belongs to a padded flight and the padding takes no room that the next record needs.</summary>
@@ -387,8 +392,9 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 			return;
 		}
 
-		output.Enqueue(new QueuedDatagram(_datagram.AsSpan(0, _used).ToArray(), OfFlight: true));
+		output.Enqueue(new QueuedDatagram(_datagram.AsSpan(0, _used).ToArray(), OfFlight: true, _keyUpdate));
 		_used = 0;
+		_keyUpdate = null;
 		if (_spreading && _datagramBody is not 0)
 		{
 			_spreadBody -= _datagramBody;

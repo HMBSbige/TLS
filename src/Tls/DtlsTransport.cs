@@ -31,7 +31,7 @@ namespace Tls;
 /// </para>
 /// <para>
 /// A failure ends the connection.
-/// Pending calls and later receives, sends, shutdowns and negotiations throw it, except that receives first return the messages that came before, and -1 once the peer's close_notify arrived.
+/// Pending calls and later receives, sends, key updates, shutdowns and negotiations throw it, except that receives first return the messages that came before, and -1 once the peer's close_notify arrived.
 /// The failure is one of these:
 /// </para>
 /// <list type="bullet">
@@ -275,6 +275,7 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 
 	/// <summary>Sends <paramref name="datagram" /> as one record in one datagram, after what the engine queued before it, and completes once the inner transport took it.</summary>
 	/// <remarks>
+	/// In DTLS 1.3 a pending KeyUpdate answer goes out first. The send need not wait for the answer's ACK.
 	/// If the memory of <paramref name="datagram" /> throws, the call throws that exception, and the connection goes on.
 	/// </remarks>
 	/// <exception cref="ArgumentException">The message is longer than <see cref="MaxApplicationDataSize" />.</exception>
@@ -310,7 +311,7 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 	/// Canceling, or the end of the data before the client's answer, closes the connection with close_notify, as the request is in the session (RFC 9846, Section 6.1).
 	/// </summary>
 	/// <exception cref="InvalidOperationException">
-	/// The connection is not an established DTLS 1.3 server, the client did not offer post-handshake authentication, an external PSK authenticated the session, or either endpoint closed the connection.
+	/// The connection is not an established DTLS 1.3 server, the client did not offer post-handshake authentication, an external PSK authenticated the session, the configuration accepts raw public keys alone and the handshake asked for none, or either endpoint closed the connection.
 	/// </exception>
 	/// <exception cref="NotSupportedException">A negotiation is in progress.</exception>
 	/// <exception cref="System.Security.Authentication.AuthenticationException">The client sent no certificate, or validation refused it.</exception>
@@ -392,6 +393,19 @@ public sealed class DtlsTransport : IDatagramTransport, IAsyncDisposable
 	public void CompleteKeyingMaterialExport()
 	{
 		_connection.CompleteKeyingMaterialExport();
+	}
+
+	/// <summary>DTLS 1.3: replaces the keys this side writes with, as <see cref="TlsEngineBase.UpdateKeys" /> describes.</summary>
+	/// <remarks>
+	/// It may be called while reads and writes are in progress, and the KeyUpdate goes out without another send.
+	/// The transport resends it until the peer acknowledges it, and the connection fails without an acknowledgement within <see cref="DtlsEngineOptions.HandshakeTimeout" />.
+	/// </remarks>
+	/// <exception cref="IOException">The connection failed; an exception of another type that ended it is thrown as it is.</exception>
+	/// <exception cref="ObjectDisposedException">The transport was disposed.</exception>
+	/// <inheritdoc cref="TlsEngineBase.UpdateKeys" />
+	public bool UpdateKeys(bool requestPeerUpdate = false)
+	{
+		return _connection.UpdateKeys(requestPeerUpdate);
 	}
 
 	/// <summary>

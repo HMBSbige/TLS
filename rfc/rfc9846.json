@@ -4080,17 +4080,13 @@
 			"quote": "If the request_update field is set to \"update_requested\", then the receiver MUST send a KeyUpdate of its own with request_update set to \"update_not_requested\" prior to sending its next Application Data record.",
 			"level": "MUST",
 			"applies": "both",
-			"status": "partial",
-			"reason": [
-				"While the answer waits for this end's own KeyUpdate to be acknowledged, `Write` still sends application data under the old keys ahead of the answer (`EngineCore.KeyUpdates.AnswerRequest`).",
-				"The case arises only when a request crosses this end's KeyUpdate, and the peer can tell it apart from a request that arrived after the data only by the record numbers of the data and of this end's ACK of the request."
-			],
-			"severity": "low",
-			"fix": "Keep the behavior, as the remarks of `EngineCore.KeyUpdates.AnswerRequest` argue; if a peer depends on the order, hold application data back while an answer is owed.",
 			"note": [
-				"The engine sends the answer as it processes the request, ahead of later application data (`EngineCore.KeyUpdates.Handle`).",
-				"While its own KeyUpdate is unacknowledged, the endpoint sends the owed answer as soon as that KeyUpdate and the flights before it are acknowledged.",
-				"Several requests received before the answer is acknowledged, with no application data sent between them, share one answer, as Section 4.7.3 allows."
+				"`EngineCore.Write` returns NeedMoreData and `DatagramConnection.Fill` leaves sends queued until the answer goes out, even when it waits for an earlier KeyUpdate's keys or for room in a transmission (RFC 9147, Sections 8 and 5.8.3).",
+				"Draining the datagram that carries the answer releases application data without waiting for its ACK (`KeyUpdateTests.RequestCrossingAKeyUpdate_IsAnsweredOnceThatIsAcknowledged`).",
+				"If the path refuses that datagram or batch, `HandleDatagramTooBig` restores the wait until the answer goes out again (`FlightTests.KeyUpdateAnswerBehindAnOversizedDatagram_PrecedesApplicationDataAfterRepacking`).",
+				"Messages waiting for the same keys go first so that repeated requests cannot hold them back (`KeyUpdateTests.RequestsWhileAKeyUpdateIsOutstanding_GetOneAnswer_BehindTheFlightsThatWaitForItsKeys`).",
+				"Requests that arrive while the answer waits share it, and one that follows an answer already sent gets its own (`KeyUpdateTests.RequestThatFollowsTheAnswer_GetsAnAnswerOfItsOwn`).",
+				"The peer's close_notify ends the exchange as the peer can send no further ACKs (`EngineCore.EndFlightsAtPeerClosure`)."
 			],
 			"tls": {
 				"note": [
@@ -4109,13 +4105,9 @@
 			"level": "MUST NOT",
 			"applies": "both",
 			"note": [
-				"update_requested is sent only when the forgery count passes half, once for each read epoch.",
-				"It is not sent again until a KeyUpdate of the peer brings a new read epoch."
-			],
-			"tls": {
-				"untestable": "A TLS endpoint never sends update_requested, so no test over TLS can fail.",
-				"note": "TLS never sends update_requested, because a record that fails authentication ends the connection."
-			}
+				"update_requested goes out when the application asks for it (`TlsEngineBase.UpdateKeys`) and, over DTLS, when the forgery count passes half.",
+				"Until a KeyUpdate of the peer arrives, another KeyUpdate goes out as update_not_requested (`EngineCore.KeyUpdates.Start`)."
+			]
 		},
 		{
 			"id": "9846-4.7.3-7",
