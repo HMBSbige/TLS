@@ -308,6 +308,12 @@ internal sealed class ShimConfig
 
 	public bool UseExporterBetweenReads { get; set; }
 
+	/// <summary>Sends a KeyUpdate after each message that the shim reads.</summary>
+	public bool KeyUpdate { get; set; }
+
+	/// <summary>Sends a KeyUpdate before each message that the shim reads.</summary>
+	public bool KeyUpdateBeforeRead { get; set; }
+
 	public string ShimInitialWrite { get; set; } = "hello";
 
 	public int ExportKeyingMaterial { get; set; }

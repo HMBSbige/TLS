@@ -77,8 +77,6 @@ internal static class Capabilities
 
 	public static readonly Capability TicketCallbacks = Add("ticket-callbacks", "Session ticket callbacks, renewal and skipping: the server's ticket key stays inside its context.");
 
-	public static readonly Capability KeyUpdateOnDemand = Add("key-update-on-demand", "Sending KeyUpdate when the application asks: the library updates its keys on its own.");
-
 	public static readonly Capability SendAlert = Add("send-alert", "Sending an alert that the application chooses, which the library has no API for.");
 
 	public static readonly Capability AlpnEdgeCases = Add("alpn-edge-cases", "ALPN outside RFC 7301: accepting a protocol that the client did not offer, or an empty or truncated protocol, which the library refuses by design.");

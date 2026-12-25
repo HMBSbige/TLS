@@ -35,6 +35,8 @@ internal sealed class ShimConnection : IDisposable
 
 	private readonly byte[] _output = new byte[ushort.MaxValue];
 
+	/// <summary>DTLS echoes waiting for a KeyUpdate response to go out first.</summary>
+	private Queue<byte[]>? _pendingWrites;
 
 	/// <summary>
 	/// DTLS input holds one datagram.
@@ -423,8 +425,13 @@ internal sealed class ShimConnection : IDisposable
 		{
 			byte[] buffer = new byte[ReadSize];
 			int length;
-			while ((length = Read(buffer)) >= 0)
+			while ((length = ReadMessage(buffer)) >= 0)
 			{
+				if (_config.KeyUpdate)
+				{
+					UpdateKeys();
+				}
+
 				for (int i = 0; i < length; ++i)
 				{
 					buffer[i] ^= 0xFF;
@@ -505,6 +512,23 @@ internal sealed class ShimConnection : IDisposable
 		return material;
 	}
 
+	private int ReadMessage(Span<byte> buffer)
+	{
+		if (_config.KeyUpdateBeforeRead)
+		{
+			UpdateKeys();
+		}
+
+		return Read(buffer);
+	}
+
+	/// <summary>SSL_key_update, which succeeds without another KeyUpdate while one is on its way, where the engine returns false.</summary>
+	private void UpdateKeys()
+	{
+		_session.UpdateKeys();
+		Flush();
+	}
+
 	/// <returns>The non-empty application payload length, or -1 on close_notify or transport closure.</returns>
 	private int Read(Span<byte> buffer)
 	{
@@ -520,7 +544,7 @@ internal sealed class ShimConnection : IDisposable
 			resolved = false;
 			TlsEngineStatus status = _session.Read(Input, buffer, out int consumed, out int written);
 			_inputOffset += consumed;
-			Flush();
+			FlushAfterInput();
 			switch (status)
 			{
 				// SSL_read skips empty records.
@@ -546,13 +570,34 @@ internal sealed class ShimConnection : IDisposable
 
 	private void Write(ReadOnlySpan<byte> message)
 	{
-		if (_session.Write(message, _output, out int written) is not TlsEngineStatus.Complete)
+		if (_pendingWrites is { Count: > 0 } || !TryWrite(message))
 		{
-			throw new ShimException("The session no longer writes: the connection is closed.");
+			(_pendingWrites ??= new Queue<byte[]>()).Enqueue(message.ToArray());
 		}
+	}
 
-		Send(_output.AsSpan(0, written));
+	private bool TryWrite(ReadOnlySpan<byte> message)
+	{
+		switch (_session.Write(message, _output, out int written))
+		{
+			case TlsEngineStatus.Complete:
+				Send(_output.AsSpan(0, written));
+				Flush();
+				return true;
+			case TlsEngineStatus.NeedMoreData:
+				return false;
+			default:
+				throw new ShimException("The session no longer writes: the connection is closed.");
+		}
+	}
+
+	private void FlushAfterInput()
+	{
 		Flush();
+		while (_pendingWrites?.TryPeek(out byte[]? message) is true && TryWrite(message))
+		{
+			_pendingWrites.Dequeue();
+		}
 	}
 
 	/// <summary>
@@ -623,7 +668,7 @@ internal sealed class ShimConnection : IDisposable
 		((PacketAdapter)_connection).WriteTimeoutAck();
 		_clock.AdvanceNanoseconds(nanoseconds);
 		Dtls.HandleTimeout();
-		Flush();
+		FlushAfterInput();
 	}
 
 	private DtlsEngine Dtls => _dtls ?? throw new ShimException("A control frame came on a TLS connection.");

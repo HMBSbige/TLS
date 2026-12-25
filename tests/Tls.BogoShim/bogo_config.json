@@ -434,10 +434,12 @@
       "Requirements": [
         "9846-4.3.8-6",
         "9846-4.3.8-7",
+        "9846-4.7.3-5",
+        "9846-4.7.3-6",
         "9849-6.1.2-1",
         "9849-6.1.2-2"
       ],
-      "Reason": "The runner takes a handshake without a HelloRetryRequest, and the library's client always goes through one in BoGo: it lists X25519MLKEM768 first in supported_groups but sends an x25519 key share alone, leaving out its most preferred group as RFC 9846, Section 4.3.8 allows, and the runner selects the group by supported_groups, as that section has a server do, and asks for X25519MLKEM768 (see `DTLS-Retransmit-PartialProgress-Client-*` in DisabledTests). In `DTLS-ECH-Client-Reject-ResumeInnerSession-TLS13` the runner plays a server that rejects ECH and resumes the session of the ClientHelloInner: it puts the PSK identities of the ClientHelloInner in place of those of the first ClientHelloOuter, and after a HelloRetryRequest requires the second ClientHello to offer the session that it selected among them and no other identity. No ClientHelloOuter does: the library's carries a GREASE pre_shared_key (RFC 9849, Section 6.1.2), which the runner reports as an unexpected PSK identity, and one without a pre_shared_key, as BoringSSL's is, would lack the selected session. Without a HelloRetryRequest the runner goes on to resume, and the library aborts with illegal_parameter, as Section 6.1.2 requires: `TLS-ECH-Client-Reject-ResumeInnerSession-TLS13` passes, and `Rfc9849EchClientTests.RejectingServerThatResumes_IsRefusedWithIllegalParameter` covers DTLS. In `KeyUpdate-Requested-DTLS` the runner works out the message that the shim should echo from the message_seq of its KeyUpdate, which is one higher after a second ClientHello.",
+      "Reason": "The runner takes a handshake without a HelloRetryRequest, and the library's client always goes through one in BoGo: it lists X25519MLKEM768 first in supported_groups but sends an x25519 key share alone, leaving out its most preferred group as RFC 9846, Section 4.3.8 allows, and the runner selects the group by supported_groups, as that section has a server do, and asks for X25519MLKEM768 (see `DTLS-Retransmit-PartialProgress-Client-*` in DisabledTests). In `DTLS-ECH-Client-Reject-ResumeInnerSession-TLS13` the runner plays a server that rejects ECH and resumes the session of the ClientHelloInner: it puts the PSK identities of the ClientHelloInner in place of those of the first ClientHelloOuter, and after a HelloRetryRequest requires the second ClientHello to offer the session that it selected among them and no other identity. No ClientHelloOuter does: the library's carries a GREASE pre_shared_key (RFC 9849, Section 6.1.2), which the runner reports as an unexpected PSK identity, and one without a pre_shared_key, as BoringSSL's is, would lack the selected session. Without a HelloRetryRequest the runner goes on to resume, and the library aborts with illegal_parameter, as Section 6.1.2 requires: `TLS-ECH-Client-Reject-ResumeInnerSession-TLS13` passes, and `Rfc9849EchClientTests.RejectingServerThatResumes_IsRefusedWithIllegalParameter` covers DTLS. In `KeyUpdate-Requested-DTLS` the runner works out the message that the shim should echo from the message_seq of its KeyUpdate, which is one higher after a second ClientHello. Without a HelloRetryRequest it would fail as `KeyUpdate-Requested` does over TLS (`key-update-per-request` in bogo_config_tls.json): the runner sends five KeyUpdates in a row that request an update and takes a single one in answer, while the library answers a request that comes once the answer to the one before went out with a KeyUpdate of its own, as RFC 9846, Section 4.7.3 requires.",
       "Tests": [
         "DTLS-ECH-Client-Reject-ResumeInnerSession-TLS13",
         "KeyUpdate-Requested-DTLS"
@@ -457,11 +459,24 @@
     "key-update-epoch-limit": {
       "Kind": "bogo-specific",
       "Requirements": [
+        "9147-8-7",
         "9147-8-8"
       ],
-      "Reason": "The runner expects the shim to refuse the 65533rd KeyUpdate, which takes the read epoch to 2^16: BoringSSL's epochs have 16 bits. RFC 9147, Section 8 limits the sender alone, to 2^48-1, and says that receiving implementations MUST NOT enforce the limit, so the library, whose epochs have 64 bits (RFC 9147, Section 4), takes the KeyUpdate. Erratum 8050 (Reported) deletes that sentence, and draft-ietf-tls-rfc9147bis-02, Section 8 lets an implementation enforce a limit of 2^16-1, which allows BoringSSL's check and does not require it.",
+      "Reason": "The runner expects the shim to refuse the 65533rd KeyUpdate, which takes the read epoch to 2^16: BoringSSL's epochs have 16 bits. RFC 9147, Section 8 limits the sender alone, to 2^48-1, and says that receiving implementations MUST NOT enforce the limit, so the library, whose epochs have 64 bits (RFC 9147, Section 4), takes the KeyUpdate. Erratum 8050 (Reported) deletes that sentence, and draft-ietf-tls-rfc9147bis-02, Section 8 lets an implementation enforce a limit of 2^16-1, which allows BoringSSL's check and does not require it. In KeyUpdate-WriteEpochOverflow-DTLS the shim sends the KeyUpdates, and the runner expects it to refuse the one that takes the write epoch to 2^16, which the library sends.",
       "Tests": [
-        "KeyUpdate-ReadEpochOverflow-DTLS"
+        "KeyUpdate-ReadEpochOverflow-DTLS",
+        "KeyUpdate-WriteEpochOverflow-DTLS"
+      ]
+    },
+    "key-update-beside-unacknowledged-flights": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9147-5.8.4-3",
+        "9147-8-2"
+      ],
+      "Reason": "The application asks for a KeyUpdate while the runner has not acknowledged an earlier flight. BoringSSL holds the KeyUpdate until it has, as the comment of the test says. RFC 9147, Section 5.8.4 holds a KeyUpdate back for an unacknowledged KeyUpdate alone, not for messages of other types, so the library sends it at once and changes its keys only once the KeyUpdate and every flight before it are acknowledged.",
+      "Tests": [
+        "KeyUpdate-DeferredSend-DTLS"
       ]
     },
     "dtls12-chain-signature-algorithms": {
@@ -625,6 +640,9 @@
     ":UNUSABLE_ECH_CONFIG_LIST:": [
       "ArgumentException: EncryptedClientHelloRequired needs",
       "ArgumentException: Encrypted Client Hello needs DTLS 1.3"
+    ],
+    ":overflow:": [
+      "local alert internal_error: The handshake message sequence is exhausted."
     ]
   },
   "MaxACKBuffer": 4092,

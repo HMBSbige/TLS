@@ -129,6 +129,8 @@ internal static class ShimFlags
 		["-check-close-notify"] = Bool(static config => config.CheckCloseNotify = true),
 		["-shim-shuts-down"] = Bool(static config => config.ShimShutsDown = true),
 		["-use-exporter-between-reads"] = Bool(static config => config.UseExporterBetweenReads = true),
+		["-key-update"] = Bool(static config => config.KeyUpdate = true),
+		["-key-update-before-read"] = Bool(static config => config.KeyUpdateBeforeRead = true),
 		// The engine returns a record's data whole, and the runner sees only what the shim writes back, which the size of a read does not change.
 		["-read-size"] = Int(static (_, _) => { }),
 		// bssl_shim's extra SSL_do_handshake call succeeds on an established connection.
@@ -196,7 +198,6 @@ internal static class ShimFlags
 		["-renew-ticket"] = Unsupported(Capabilities.TicketCallbacks),
 		["-skip-ticket"] = Unsupported(Capabilities.TicketCallbacks),
 		["-expect-ticket-renewal"] = Unsupported(Capabilities.TicketCallbacks),
-		["-key-update-before-read"] = Unsupported(Capabilities.KeyUpdateOnDemand),
 		["-send-alert"] = Unsupported(Capabilities.SendAlert),
 		["-allow-unknown-alpn-protos"] = Unsupported(Capabilities.AlpnEdgeCases),
 		["-select-empty-alpn"] = Unsupported(Capabilities.AlpnEdgeCases),
@@ -256,7 +257,6 @@ internal static class ShimFlags
 		["-expect-cipher-no-aes"] = Unsupported(Capabilities.CipherSuite, hasValue: true),
 		["-curves-flags"] = Unsupported(Capabilities.KeyExchangeGroupPreferences, hasValue: true),
 		["-server-supported-groups-hint"] = Unsupported(Capabilities.KeyExchangeGroupPreferences, hasValue: true),
-		["-key-update"] = Unsupported(Capabilities.KeyUpdateOnDemand),
 		["-export-traffic-secrets"] = Unsupported(Capabilities.TrafficSecrets),
 		["-early-write-after-message"] = Unsupported(Capabilities.EarlyData, hasValue: true),
 		["-handshake-never-done"] = Unsupported(Capabilities.HandshakeNeverDone),
