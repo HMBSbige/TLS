@@ -1,3 +1,6 @@
+using CryptoBase.Signatures.MLDsa;
+using CryptoBase.X509;
+using System.Security.Cryptography.X509Certificates;
 using Tls;
 using Tls.Engine;
 using Tls.Protocol;
@@ -275,7 +278,7 @@ internal sealed class CertificateTarget : FuzzTarget
 
 	public override string Name => "codec/certificate";
 
-	public override string Description => "By selector: Certificate of 1.2, of 1.3, CompressedCertificate through CertificateCompression.Decompress (brotli, zlib, zstd) into a 1.3 Certificate, a 1.2 raw public key, a 1.3 Certificate after a ClientHello with status_request and signed_certificate_timestamp, a 1.2 CertificateStatus; AlertException alone; decompression allocates no more than the 64 KiB message limit allows";
+	public override string Description => "By selector: Certificate of 1.2, of 1.3 with ML-DSA-44 peer key usage checks, CompressedCertificate through CertificateCompression.Decompress (brotli, zlib, zstd) into a 1.3 Certificate, a 1.2 raw public key, a 1.3 Certificate after a ClientHello with status_request and signed_certificate_timestamp, a 1.2 CertificateStatus; AlertException alone; decompression allocates no more than the 64 KiB message limit allows";
 
 	public override InputLayout Layout => InputLayout.SelectorAndBody;
 
@@ -297,30 +300,92 @@ internal sealed class CertificateTarget : FuzzTarget
 	public override string Run(ReadOnlySpan<byte> input, AllocationMeter meter)
 	{
 		int kind = input.IsEmpty ? 0 : input[0] % Kinds;
-		byte[] body = input.IsEmpty ? [] : input.Slice(1).ToArray();
-		bool stapled = false;
-		string? outcome = kind switch
+		ReadOnlySpan<byte> body = input.IsEmpty ? [] : input[1..];
+		string outcome = "ok";
+		try
 		{
-			0 => Codecs.Try(() => CertificateMessage.Parse12(body)),
-			1 => Codecs.Try(() => CertificateMessage.Parse13(body)),
-			2 => Codecs.Try(() => Decompress(body)),
-			3 => Codecs.Try(() => CertificateTypeExtension.ParseRawPublicKey12(body)),
-			4 => Codecs.Try(() => stapled = ParseRequested13(body)),
-			_ => Codecs.Try(() => CertificateStatus.ReadOcspResponse(body))
+			switch (kind)
+			{
+				case 0:
+					CertificateMessage.Parse12(body);
+					break;
+				case 1:
+					outcome = ParsePeer13(body);
+					break;
+				case 2:
+					CertificateMessage.Parse13(CertificateCompression.Decompress(body.ToArray(), Offered, MessageLimit));
+					break;
+				case 3:
+					CertificateTypeExtension.ParseRawPublicKey12(body);
+					break;
+				case 4:
+					outcome = CertificateMessage.Parse13(body, RequestedStatus).OcspResponse.Length is 0 ? "ok" : "stapled";
+					break;
+				default:
+					CertificateStatus.ReadOcspResponse(body);
+					break;
+			}
+		}
+		catch (AlertException exception)
+		{
+			outcome = Outcome(exception);
+		}
+
+		return $"{kind}:{outcome}";
+	}
+
+	private static string ParsePeer13(ReadOnlySpan<byte> body)
+	{
+		if (CertificateMessage.Parse13(body).Chain is not [byte[] der] || der.Length < MLDsa44.PublicKeyLength)
+		{
+			return "ok";
+		}
+
+		Certificate leaf;
+		try
+		{
+			leaf = Certificate.Decode(der);
+		}
+		catch (ArgumentException)
+		{
+			return "not-der";
+		}
+
+		// Isolate key usage from other reasons a mutated leaf can be rejected.
+		if (leaf is not { Version: 3, KeyUsage: { } usage, PublicKeyInfo.KeyAlgorithm: PublicKeyAlgorithm.MLDsa44 } ||
+			leaf.PublicKeyInfo.PublicKey.Length != MLDsa44.PublicKeyLength ||
+			CertificateAlgorithmPolicy.GetSignatureStrength(leaf.SignatureAlgorithm) is not CertificateSignatureStrength.Acceptable)
+		{
+			return "ok";
+		}
+
+		// RFC 9881, Section 5: even a signing key must not allow key establishment or encryption.
+		const X509KeyUsageFlags forbidden = X509KeyUsageFlags.KeyAgreement | X509KeyUsageFlags.KeyEncipherment | X509KeyUsageFlags.DataEncipherment | X509KeyUsageFlags.EncipherOnly | X509KeyUsageFlags.DecipherOnly;
+		bool signing = usage.HasFlag(X509KeyUsageFlags.DigitalSignature);
+		TlsAlertDescription? expected = signing && (usage & forbidden) is 0 ? null : TlsAlertDescription.UnsupportedCertificate;
+		TlsAlertDescription? actual = null;
+		try
+		{
+			HandshakeContext.LoadDecodedChain([leaf]).Key.Dispose();
+		}
+		catch (AlertException exception)
+		{
+			actual = exception.Alert;
+		}
+
+		if (actual != expected)
+		{
+			throw new InvariantException($"ML-DSA-44 key usage {usage}: expected {expected?.ToString() ?? "acceptance"}, got {actual?.ToString() ?? "acceptance"}.");
+		}
+
+		// Keep both widths of the keyUsage BIT STRING without growing the corpus for every combination.
+		return (usage & forbidden) switch
+		{
+			_ when !signing => "no-signing",
+			0 => "signing",
+			X509KeyUsageFlags.DecipherOnly => "decipher-only",
+			_ => "forbidden-usage"
 		};
-		return $"{kind}:{outcome ?? (stapled ? "stapled" : "ok")}";
-	}
-
-	/// <summary>Returns whether the TLS 1.3 leaf entry contains an OCSP staple when the client offers status_request and signed_certificate_timestamp.</summary>
-	private static bool ParseRequested13(byte[] body)
-	{
-		return CertificateMessage.Parse13(body, RequestedStatus).OcspResponse.Length is not 0;
-	}
-
-	private static void Decompress(byte[] body)
-	{
-		byte[] certificate = CertificateCompression.Decompress(body, Offered, MessageLimit);
-		_ = CertificateMessage.Parse13(certificate);
 	}
 
 	public override IEnumerable<byte[]> Seeds(Recording recording)
@@ -350,6 +415,13 @@ internal sealed class CertificateTarget : FuzzTarget
 		}
 
 		yield return [3, 0, 0, 3, 1, 2, 3];
+
+		const X509KeyUsageFlags signing = X509KeyUsageFlags.DigitalSignature;
+		foreach (X509KeyUsageFlags usage in new[] { signing | X509KeyUsageFlags.NonRepudiation, signing | X509KeyUsageFlags.KeyAgreement, signing | X509KeyUsageFlags.DecipherOnly, X509KeyUsageFlags.NonRepudiation })
+		{
+			Certificate leaf = Material.CreatePostQuantumCertificate(usage);
+			yield return [1, .. CertificateMessage.Encode13([], [leaf.Encoded.ToArray()])];
+		}
 
 		// Recorded chains contain only the leaf, so this seed also exercises discarding a staple on another entry.
 		byte[] status = CertificateStatus.Encode(Material.StaplingContext.OcspResponse.Span);

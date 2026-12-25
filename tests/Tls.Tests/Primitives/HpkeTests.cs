@@ -8,7 +8,6 @@ using HpkeKem = Tls.Crypto.HpkeKem;
 
 namespace Tls.Tests.Primitives;
 
-/// <summary>Checks CryptoBase-backed HPKE base mode against RFC 9180 Appendix A vectors for X25519, P-256 and P-521, with round trips for all five DHKEMs.</summary>
 [RunsTls]
 [RunsDtls]
 public class HpkeTests
@@ -357,7 +356,6 @@ public class HpkeTests
 	public async Task PrivateKeyZeroModuloTheOrder_IsRefused(TlsHpkeKem id, string privateKey)
 	{
 		// RFC 9180, Section 7.1.2: deserialized private keys that are 0 modulo the order are caught early.
-		// CryptoBase takes a scalar of a NIST curve only within [1, n - 1], so 0 and n are refused, and refuses the X448 keys that clamp to 4L, four times the order, whose public key is all zeros.
 		HpkeKem kem = Kem(id);
 		byte[] key = Convert.FromHexString(privateKey);
 		using HpkeSenderContext sender = kem.SetupBaseSender(kem.GeneratePublicKey(), kem.KdfId, Hpke.Aes256Gcm, Info, out byte[] enc) ?? throw new InvalidOperationException();

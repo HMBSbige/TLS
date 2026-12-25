@@ -176,14 +176,17 @@ internal sealed class ClientFlightTarget : EngineTarget
 /// </summary>
 internal sealed class TranscriptTarget : EngineTarget
 {
-	public static readonly Scenario[] Scenarios = [.. Protocols.All.SelectMany(static protocol => Scenario.Extra.Select(extra => new Scenario($"{extra.Name}-{protocol}", protocol, extra.Client, extra.Server, extra.Resumes)).Append(new Scenario($"hrr-{protocol}", protocol, ClientKind.Default, ServerKind.Retry)))];
+	public static readonly Scenario[] Scenarios = [.. Scenario.Extra, .. Protocols.All.Select(static protocol => new Scenario($"hrr-{protocol}", protocol, ClientKind.Default, ServerKind.Retry))];
 
 	/// <summary>High bit of the third byte selects an edit script for the live message body.</summary>
 	private const byte EditFlag = 0x80;
 
+	// Beyond the last message: vary a valid DTLS client instead of corrupting the transcript.
+	private const byte PaddedRetry = byte.MaxValue;
+
 	public override string Name => "engine/transcript";
 
-	public override string Description => "An honest handshake (every protocol; rich, PSK, client certificates, selection by name, cookies, resumption, HelloRetryRequest) whose message at the index, counted over both sides, is replaced by the body, or edited live by the script when the type byte has its high bit (so that it keeps this run's random, keys and signatures), before encryption and the sender's transcript; both engines fail only with TlsException or AuthenticationException and a consistent alert, and the one that receives the alert fails with it or not at all";
+	public override string Description => "Replace or edit a live handshake message before encryption. Unchanged handshakes must complete; DTLS cookie retries (index 255 varies padding, GREASE, ECH and groups) must send two ClientHellos that each fit one record. Check agreement on completion and alerts on failure";
 
 	public override InputLayout Layout => InputLayout.Transcript;
 
@@ -200,19 +203,26 @@ internal sealed class TranscriptTarget : EngineTarget
 		Scenario scenario = Scenarios[reader.ReadByte() % Scenarios.Length];
 		int index = reader.ReadByte();
 		bool edits = (reader.ReadByte() & EditFlag) is not 0;
-		byte[] replacement = reader.Rest.ToArray();
-		TlsConfigurationBase clientConfiguration = Configurations.Client(scenario.Protocol, scenario.Client);
+		int minimum = 0;
+		using DtlsConfiguration? padded = index is PaddedRetry && IsCookieExchange(scenario) ? RetryClient(scenario.Protocol, reader, out minimum) : null;
+		byte[] replacement = padded is null ? reader.Rest.ToArray() : [];
+		TlsConfigurationBase clientConfiguration = padded ?? Configurations.Client(scenario.Protocol, scenario.Client);
 		try
 		{
 			if (scenario.Resumes)
 			{
 				using Pair first = new(scenario, clientConfiguration);
 				first.Client.Start();
-				Exchange.Run(first.Client, first.Server);
+				if (!Exchange.Run(first.Client, first.Server))
+				{
+					throw new InvariantException($"The unmodified setup handshake stalled in {scenario.Name}.");
+				}
 			}
 
 			using Pair pair = new(scenario, clientConfiguration);
 			int count = -1;
+			int hellos = 0;
+			bool changed = false;
 			string replaced = "none";
 			pair.Client.Engine.Core.OutgoingMessageFilter = Filter;
 			pair.Server.Engine.Core.OutgoingMessageFilter = Filter;
@@ -221,29 +231,52 @@ internal sealed class TranscriptTarget : EngineTarget
 			{
 				pair.Client.Start();
 				bool completed = Exchange.Run(pair.Client, pair.Server);
+				if (!changed && (!completed || (IsCookieExchange(scenario) && hellos != 2)))
+				{
+					throw new InvariantException($"Unmodified {scenario.Name}: completed={completed}, ClientHellos={hellos}.");
+				}
+
 				if (completed)
 				{
 					RequireAgreement(pair);
 				}
 
-				return $"{replaced}:{(completed ? "completed" : "stalled")}";
+				// The corpus keeps one input of each outcome, so the scenario's name in it gives every scenario inputs of its own to mutate.
+				return $"{scenario.Name}:{replaced}:{(completed ? "completed" : "stalled")}";
 			}
-			catch (EndpointException failure) when (IsDocumented(failure.Thrown))
+			catch (EndpointException failure) when (changed && IsDocumented(failure.Thrown))
 			{
 				string outcome = EngineChecks.Failure(failure.Endpoint, failure.Thrown);
 				Endpoint peer = ReferenceEquals(failure.Endpoint, pair.Client) ? pair.Server : pair.Client;
-				return $"{replaced}:{(ReferenceEquals(peer, pair.Client) ? "server" : "client")}:{outcome}:{Hear(failure.Endpoint, peer)}";
+				return $"{scenario.Name}:{replaced}:{(ReferenceEquals(peer, pair.Client) ? "server" : "client")}:{outcome}:{Hear(failure.Endpoint, peer)}";
 			}
 
 			byte[] Filter(HandshakeType type, byte[] body)
 			{
+				if (type is HandshakeType.ClientHello && IsCookieExchange(scenario))
+				{
+					++hellos;
+					int length = body.Length + HandshakeMessage.HeaderSize;
+					if (!changed && (length < minimum || length > DtlsEngine.MaxPlaintextRecordSize))
+					{
+						throw new InvariantException($"ClientHello {hellos} of {scenario.Name}: {length} bytes, expected {minimum} to {DtlsEngine.MaxPlaintextRecordSize}.");
+					}
+
+					if (padded is not null && hellos == 2)
+					{
+						replaced = length > DtlsEngine.MaxPlaintextRecordSize - 8 ? "retry-near-limit" : "padded-retry";
+					}
+				}
+
 				if (++count != index)
 				{
 					return body;
 				}
 
 				replaced = type.ToString();
-				return edits ? Edit(body, replacement) : replacement;
+				byte[] result = edits ? Edit(body, replacement) : replacement;
+				changed = !body.AsSpan().SequenceEqual(result);
+				return result;
 			}
 		}
 		finally
@@ -255,8 +288,31 @@ internal sealed class TranscriptTarget : EngineTarget
 		}
 	}
 
+	private static bool IsCookieExchange(Scenario scenario)
+	{
+		return !scenario.Protocol.IsStream && scenario.Server is ServerKind.Cookie;
+	}
+
+	private static DtlsConfiguration RetryClient(Protocol protocol, FuzzInput reader, out int length)
+	{
+		int maximum = ClientHelloLayout.MaxPaddedLength(false, (Versions)protocol.DtlsVersions);
+		int flags = reader.ReadByte();
+		length = maximum - reader.ReadUInt16() % ((flags & 1) == 0 ? 8 : maximum);
+		return DtlsConfiguration.CreateClient(new DtlsClientOptions
+		{
+			EnabledProtocols = protocol.DtlsVersions,
+			TargetHost = Material.ServerName,
+			CertificateValidator = Material.AcceptAny,
+			ClientHelloLayout = new TlsClientHelloLayout { PaddedLength = length },
+			UseGrease = (flags & 2) != 0,
+			EncryptedClientHelloConfigList = protocol.Has13 && (flags & 4) != 0 ? Material.EchConfigList : null,
+			KeyExchangeGroups = protocol.Has13 && (flags & 8) != 0 ? [TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.SecP384r1MLKEM1024] : null
+		});
+	}
+
 	/// <summary>
 	/// Checks that both sides of a handshake that completed with a changed message agree on the protocol, the cipher suite and the exported keys, as their Finished messages covered the same transcript; a disagreement would mean that a Finished passed for a transcript it did not cover.
+	/// Unless they resumed a session, where neither signs, each also reports the scheme that the other signed with, as the scenarios' keys verify a signature only under the scheme that made it.
 	/// Other state that the changed message carries, such as the ALPN of EncryptedExtensions, may differ from the sender's own, which the change left as it was.
 	/// </summary>
 	private static void RequireAgreement(Pair pair)
@@ -277,9 +333,19 @@ internal sealed class TranscriptTarget : EngineTarget
 			return $"{protocol} {engine.NegotiatedCipherSuite}";
 		}
 
+		if (client.IsResumed != server.IsResumed || client.NegotiatedKeyExchangeGroup != server.NegotiatedKeyExchangeGroup)
+		{
+			throw new InvariantException($"Handshake disagreement: client resumed={client.IsResumed}, group={client.NegotiatedKeyExchangeGroup}; server resumed={server.IsResumed}, group={server.NegotiatedKeyExchangeGroup}.");
+		}
+
 		if (Describe(client) != Describe(server) || !clientKeys.AsSpan().SequenceEqual(serverKeys))
 		{
 			throw new InvariantException($"Both sides completed a handshake with a changed message but disagree: client {Describe(client)}, server {Describe(server)}, exporters {(clientKeys.AsSpan().SequenceEqual(serverKeys) ? "equal" : "differ")}.");
+		}
+
+		if (!client.IsResumed && (client.RemoteSignatureScheme != server.LocalSignatureScheme || server.RemoteSignatureScheme != client.LocalSignatureScheme))
+		{
+			throw new InvariantException($"Both sides completed a handshake with a changed message but disagree on its signatures: the server signed with {server.LocalSignatureScheme} and the client verified {client.RemoteSignatureScheme}, the client signed with {client.LocalSignatureScheme} and the server verified {server.RemoteSignatureScheme}.");
 		}
 	}
 
@@ -340,6 +406,12 @@ internal sealed class TranscriptTarget : EngineTarget
 	{
 		for (int scenario = 0; scenario < Scenarios.Length; ++scenario)
 		{
+			if (IsCookieExchange(Scenarios[scenario]))
+			{
+				yield return [(byte)scenario, PaddedRetry, 0, 0, 0, 0];
+				yield return [(byte)scenario, PaddedRetry, 0, 15, 0x38, 0];
+			}
+
 			RecordedHandshake? handshake = recording.Handshakes.FirstOrDefault(handshake => handshake.Scenario.Name == Scenarios[scenario].Name);
 			if (handshake is null)
 			{

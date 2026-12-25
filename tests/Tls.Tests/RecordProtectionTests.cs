@@ -34,7 +34,6 @@ public class RecordProtectionTests
 		bool ccm8 = suite is TlsCipherSuite.TLS_PSK_WITH_AES_128_CCM_8;
 		if (ccm8 && !AesCcm.IsSupported)
 		{
-			// The platform's AES-CCM is the reference independent of CryptoBase, and macOS has none.
 			Skip.Test("AES-CCM is not supported by the platform, which the test needs as a reference.");
 		}
 

@@ -901,7 +901,6 @@ public class LoggingTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task RefusedCertificate_IsLoggedWithoutTheServerNameOrTheSubject([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool clientCertificate)
 	{
-		// A validator whose messages name the certificate by its subject and the host name it checked, as CryptoBase.X509's do.
 		const string hostName = "secret.example";
 		const string subject = "Alice Example";
 		CapturingLoggerProvider clientLog = new();

@@ -290,7 +290,7 @@ internal enum NodeKind
 /// <summary>A parsed field: fixed fields and opaque vectors hold bytes, and compound nodes hold children.</summary>
 internal sealed class Node(NodeKind kind, int width, byte[]? bytes, List<Node>? children, string signature)
 {
-	public NodeKind Kind { get; set; } = kind;
+	public NodeKind Kind { get; } = kind;
 
 	public int Width { get; } = width;
 
@@ -308,55 +308,47 @@ internal sealed class Node(NodeKind kind, int width, byte[]? bytes, List<Node>? 
 
 	public byte[] Encode()
 	{
-		List<byte> bytes = [];
+		byte[] bytes = new byte[EncodedLength()];
 		Write(bytes);
-		return [.. bytes];
+		return bytes;
 	}
 
 	public Node Clone()
 	{
-		return new Node(Kind, Width, [.. Bytes], [.. Children.Select(static child => child.Clone())], Signature) { ItemSignature = ItemSignature, IsExtensionData = IsExtensionData };
+		return new Node(Kind, Width, [.. Bytes], Children.ConvertAll(static child => child.Clone()), Signature) { ItemSignature = ItemSignature, IsExtensionData = IsExtensionData };
 	}
 
-	private void Write(List<byte> bytes)
+	private int PrefixLength => Kind is NodeKind.Vector or NodeKind.List ? Width : 0;
+
+	private int EncodedLength()
 	{
-		switch (Kind)
+		int length = PrefixLength + Bytes.Length;
+		foreach (Node child in Children)
 		{
-			case NodeKind.Fixed:
-				bytes.AddRange(Bytes);
-				break;
-			case NodeKind.Vector:
-				WriteLength(bytes, Bytes.Length);
-				bytes.AddRange(Bytes);
-				break;
-			case NodeKind.List:
-				List<byte> content = [];
-				foreach (Node child in Children)
-				{
-					child.Write(content);
-				}
-
-				WriteLength(bytes, content.Count);
-				bytes.AddRange(content);
-				break;
-			case NodeKind.Sequence:
-				foreach (Node child in Children)
-				{
-					child.Write(bytes);
-				}
-
-				break;
-			case NodeKind.Absent:
-				break;
+			length += child.EncodedLength();
 		}
+
+		return length;
 	}
 
-	/// <summary>Encodes the low <see cref="Width" /> bytes of the length, so an oversized length wraps as a forged one would.</summary>
-	private void WriteLength(List<byte> bytes, int length)
+	private int Write(Span<byte> destination)
 	{
-		for (int index = Width - 1; index >= 0; --index)
+		int prefix = PrefixLength;
+		Bytes.CopyTo(destination[prefix..]);
+		int offset = prefix + Bytes.Length;
+		foreach (Node child in Children)
 		{
-			bytes.Add((byte)(length >> (8 * index)));
+			offset += child.Write(destination[offset..]);
 		}
+
+		// Oversized lengths deliberately wrap to the field width, as in a forged message.
+		int length = offset - prefix;
+		for (int i = prefix - 1; i >= 0; --i)
+		{
+			destination[i] = (byte)length;
+			length >>= 8;
+		}
+
+		return offset;
 	}
 }

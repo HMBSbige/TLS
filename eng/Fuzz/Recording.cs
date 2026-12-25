@@ -15,19 +15,24 @@ internal sealed record Scenario(string Name, Protocol Protocol, ClientKind Clien
 		["ech-outer"] = (ClientKind.Ech, ServerKind.Rich, false)
 	};
 
-	/// <summary>Scenarios that the golden files leave out: the rich configurations, PSKs, client certificates, selection by name and rich resumption.</summary>
-	public static readonly (string Name, ClientKind Client, ServerKind Server, bool Resumes)[] Extra =
+	/// <summary>Scenarios that the golden files leave out: for each protocol the rich configurations, PSKs, client certificates, selection by name and rich resumption, and post-quantum algorithms alone where only version 1.3 is enabled.</summary>
+	public static readonly Scenario[] Extra =
 	[
-		("rich", ClientKind.Rich, ServerKind.Rich, false),
-		("psk", ClientKind.Psk, ServerKind.Rich, false),
-		("client-auth", ClientKind.Rich, ServerKind.ClientAuth, false),
-		("selector", ClientKind.Rich, ServerKind.Selector, false),
-		("cookie", ClientKind.Rich, ServerKind.Cookie, false),
-		("resumption-rich", ClientKind.RichResuming, ServerKind.Rich, true)
+		.. Protocols.All.SelectMany(static protocol => (Scenario[])
+		[
+			new($"rich-{protocol}", protocol, ClientKind.Rich, ServerKind.Rich),
+			new($"psk-{protocol}", protocol, ClientKind.Psk, ServerKind.Rich),
+			new($"client-auth-{protocol}", protocol, ClientKind.Rich, ServerKind.ClientAuth),
+			new($"selector-{protocol}", protocol, ClientKind.Rich, ServerKind.Selector),
+			new($"cookie-{protocol}", protocol, ClientKind.Rich, ServerKind.Cookie),
+			new($"resumption-rich-{protocol}", protocol, ClientKind.RichResuming, ServerKind.Rich, Resumes: true)
+		]),
+		new("post-quantum-Tls13", Protocol.Tls13, ClientKind.PostQuantum, ServerKind.PostQuantum),
+		new("post-quantum-Dtls13", Protocol.Dtls13, ClientKind.PostQuantum, ServerKind.PostQuantum)
 	];
 
 	/// <summary>
-	/// Lists golden scenarios from tests/Tls.Tests/Golden under <paramref name="root" />, followed by extra scenarios for each protocol.
+	/// Lists golden scenarios from tests/Tls.Tests/Golden under <paramref name="root" />, followed by <see cref="Extra" />.
 	/// Adds unrecognized golden filenames to <paramref name="warnings" />.
 	/// </summary>
 	public static List<Scenario> All(string root, List<string> warnings)
@@ -47,14 +52,7 @@ internal sealed record Scenario(string Name, Protocol Protocol, ClientKind Clien
 			scenarios.Add(new Scenario(name, protocol, kind.Client, kind.Server, kind.Resumes));
 		}
 
-		foreach (Protocol protocol in Protocols.All)
-		{
-			foreach ((string name, ClientKind client, ServerKind server, bool resumes) in Extra)
-			{
-				scenarios.Add(new Scenario($"{name}-{protocol}", protocol, client, server, resumes));
-			}
-		}
-
+		scenarios.AddRange(Extra);
 		return scenarios;
 	}
 }

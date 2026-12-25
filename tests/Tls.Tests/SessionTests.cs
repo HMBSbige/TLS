@@ -925,7 +925,6 @@ public class SessionTests : DtlsTestBase
 		engine.TargetHostName = address;
 
 		// RFC 6066, Section 3: "Literal IPv4 and IPv6 addresses are not permitted in "HostName"".
-		// The address is the name that the certificate is validated for, which CryptoBase.X509 takes in either notation of IPv6 and compares by its octets, so its hexadecimal digits go in lowercase, as the letters of a DNS name do.
 		await Assert.That(ConformanceHandshake.ClientHelloIn(protocol, flight).FindExtension(ExtensionType.ServerName)).IsNull();
 		await Assert.That(engine.TargetHostName).IsEqualTo(address.ToLowerInvariant());
 	}

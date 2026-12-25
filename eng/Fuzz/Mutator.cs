@@ -43,18 +43,15 @@ internal sealed class Mutator(Random random)
 	private byte[] MutateSelectorAndBody(FuzzTarget target, byte[] input, IReadOnlyList<byte[]> corpus)
 	{
 		int selectorLength = Math.Min(target.SelectorLength, input.Length);
-		byte[] selector = input.AsSpan(0, selectorLength).ToArray();
-		byte[] body = input.AsSpan(selectorLength).ToArray();
-		if (random.Next(10) is 0 && selector.Length is not 0)
+		if (random.Next(10) is 0 && selectorLength is not 0)
 		{
-			selector[random.Next(selector.Length)] = (byte)random.Next(256);
-		}
-		else
-		{
-			body = MutateStructured(target.BodyGrammars(selector), body, corpus);
+			byte[] copy = input.ToArray();
+			copy[random.Next(selectorLength)] = (byte)random.Next(256);
+			return copy;
 		}
 
-		return [.. selector, .. body];
+		ReadOnlySpan<byte> selector = input.AsSpan(0, selectorLength);
+		return [.. selector, .. MutateStructured(target.BodyGrammars(selector), input.AsSpan(selectorLength), corpus)];
 	}
 
 	private byte[] MutateTranscript(FuzzTarget target, byte[] input, IReadOnlyList<byte[]> corpus)
@@ -225,7 +222,7 @@ internal sealed class Mutator(Random random)
 		}
 
 		(int offset, int bodyLength) = whole[random.Next(whole.Count)];
-		byte[] body = MutateStructured(Grammar.ForMessage(payload[offset], stream: false), payload.AsSpan(offset + 12, bodyLength).ToArray(), corpus);
+		byte[] body = MutateStructured(Grammar.ForMessage(payload[offset], stream: false), payload.AsSpan(offset + 12, bodyLength), corpus);
 		byte[] header = payload.AsSpan(offset, 12).ToArray();
 		WriteUInt24(header, 1, body.Length);
 		WriteUInt24(header, 9, body.Length);
@@ -284,14 +281,14 @@ internal sealed class Mutator(Random random)
 		}
 
 		(int offset, int bodyLength) = messages[random.Next(messages.Count)];
-		byte[] body = MutateStructured(Grammar.ForMessage(payload[offset], stream: true), payload.AsSpan(offset + 4, bodyLength).ToArray(), corpus);
+		byte[] body = MutateStructured(Grammar.ForMessage(payload[offset], stream: true), payload.AsSpan(offset + 4, bodyLength), corpus);
 		byte[] header = payload.AsSpan(offset, 4).ToArray();
 		WriteUInt24(header, 1, body.Length);
 		return [.. payload.AsSpan(0, offset), .. header, .. body, .. payload.AsSpan(offset + 4 + bodyLength)];
 	}
 
 	/// <summary>Mutates <paramref name="data" /> along the first grammar that parses it, or as bytes when none does.</summary>
-	public byte[] MutateStructured(Grammar[] grammars, byte[] data, IReadOnlyList<byte[]> corpus)
+	public byte[] MutateStructured(Grammar[] grammars, ReadOnlySpan<byte> data, IReadOnlyList<byte[]> corpus)
 	{
 		if (random.Next(4) is not 0 && Grammar.ParseAny(grammars, data) is { } tree)
 		{
@@ -417,7 +414,7 @@ internal sealed class Mutator(Random random)
 		}
 	}
 
-	public byte[] MutateBytes(byte[] data, IReadOnlyList<byte[]> corpus)
+	public byte[] MutateBytes(ReadOnlySpan<byte> data, IReadOnlyList<byte[]> corpus)
 	{
 		if (data.Length is 0)
 		{

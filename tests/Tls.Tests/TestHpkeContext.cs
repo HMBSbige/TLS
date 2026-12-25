@@ -8,12 +8,7 @@ using Hpke = Tls.Crypto.Hpke;
 
 namespace Tls.Tests;
 
-/// <summary>
-/// A base-mode HPKE context with DHKEM(X25519, HKDF-SHA256) (RFC 9180, Sections 4.1, 5.1 and 5.2), derived with the BCL's HKDF independently of the library.
-/// </summary>
-/// <remarks>
-/// Its keys are also the sender's, and it seals and opens at any sequence number, which neither CryptoBase context does, so a test can open what a client sealed and seal what the client would, or would not, have sealed next.
-/// </remarks>
+// Independent HPKE reference that allows out-of-order access to sequence numbers.
 internal sealed class TestHpkeContext : IDisposable
 {
 	private const int NonceLength = 12;

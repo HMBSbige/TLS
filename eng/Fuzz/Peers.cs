@@ -1,5 +1,6 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
+using CryptoBase.Signatures.MLDsa;
 using CryptoBase.X509;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
@@ -102,9 +103,16 @@ internal static class Material
 
 	public static ISignatureKey Key { get; } = SignatureKey.ImportPkcs8PrivateKey(Convert.FromBase64String(EcdsaPkcs8));
 
-	public static Certificate Certificate { get; } = CreateCertificate();
+	public static Certificate Certificate { get; } = CreateCertificate(Key, SignatureAlgorithm.EcdsaSha256);
 
 	public static TlsCertificateContext Context { get; } = TlsCertificateContext.Create([Certificate], Key);
+
+	// The seed is all zeros, so that every process has the same key.
+	private static readonly MLDsa44 PostQuantumKey = MLDsa44.ImportPrivateSeed(new byte[MLDsa44.PrivateSeedLength]);
+
+	/// <summary>An ML-DSA-44 certificate and its key.</summary>
+	/// <remarks>The scenarios send it uncompressed: its signature differs in each process and decides whether compression shortens it, so the messages, which an input names by index, would differ too.</remarks>
+	public static TlsCertificateContext PostQuantumContext { get; } = TlsCertificateContext.Create([CreatePostQuantumCertificate()], PostQuantumKey);
 
 	/// <summary>
 	/// <see cref="Context" /> with an OCSP response to staple.
@@ -135,7 +143,12 @@ internal static class Material
 		return ValueTask.FromResult(identity.Span.SequenceEqual(PskIdentity) ? new ReadOnlyMemory<byte>?(PskKey) : null);
 	}
 
-	private static Certificate CreateCertificate()
+	public static Certificate CreatePostQuantumCertificate(X509KeyUsageFlags? usage = null)
+	{
+		return CreateCertificate(PostQuantumKey, SignatureAlgorithm.MLDsa44, usage);
+	}
+
+	private static Certificate CreateCertificate(ISignatureKey key, SignatureAlgorithm algorithm, X509KeyUsageFlags? usage = null)
 	{
 		CertificateBuilder builder = new(new X500DistinguishedName($"CN={ServerName}").RawData) { SerialNumber = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 } };
 		SubjectAlternativeNameBuilder names = new();
@@ -143,7 +156,13 @@ internal static class Material
 		names.AddDnsName(EchPublicName);
 		X509Extension extension = names.Build();
 		builder.Extensions.Add(new CertificateExtension(extension.Oid?.Value ?? "2.5.29.17", extension.Critical, extension.RawData));
-		return builder.CreateSelfSigned(Key, SignatureAlgorithm.EcdsaSha256, FixedClock.Start.AddDays(-30), FixedClock.Start.AddDays(365));
+		if (usage is { } flags)
+		{
+			X509KeyUsageExtension keyUsage = new(flags, true);
+			builder.Extensions.Add(new CertificateExtension(CertificateExtension.KeyUsage, keyUsage.Critical, keyUsage.RawData));
+		}
+
+		return builder.CreateSelfSigned(key, algorithm, FixedClock.Start.AddDays(-30), FixedClock.Start.AddDays(365));
 	}
 
 	private static TlsCertificateContext CreateStaplingContext()
@@ -208,7 +227,10 @@ internal enum ServerKind
 	Retry,
 
 	/// <summary><see cref="Rich" /> that requires a client certificate.</summary>
-	ClientAuth
+	ClientAuth,
+
+	/// <summary>Post-quantum algorithms alone, which a configuration that enables version 1.2 cannot have: ML-KEM-768 and an ML-DSA-44 certificate, with one required of the client.</summary>
+	PostQuantum
 }
 
 internal enum ClientKind
@@ -232,7 +254,10 @@ internal enum ClientKind
 	Resuming,
 
 	/// <summary><see cref="Rich" /> that keeps sessions to resume.</summary>
-	RichResuming
+	RichResuming,
+
+	/// <summary>The client of <see cref="ServerKind.PostQuantum" />, with the same group and certificate.</summary>
+	PostQuantum
 }
 
 /// <summary>The configurations of the scenarios, made once per process and shared by every input, as none keeps state that an input can see; a resuming client's, which keeps sessions, is made anew for each call.</summary>
@@ -277,7 +302,12 @@ internal static class Configurations
 
 	public static TlsCertificateContext? ClientCertificate(ClientKind kind)
 	{
-		return kind is ClientKind.Rich or ClientKind.RichResuming ? Material.Context : null;
+		return kind switch
+		{
+			ClientKind.Rich or ClientKind.RichResuming => Material.Context,
+			ClientKind.PostQuantum => Material.PostQuantumContext,
+			_ => null
+		};
 	}
 
 	private static TlsConfigurationBase CreateServer(Protocol protocol, ServerKind kind)
@@ -326,6 +356,18 @@ internal static class Configurations
 		{
 			// The initial configuration decrypts ECH before the inner server name selects a configuration.
 			options.EncryptedClientHelloKeys = protocol.Has13 ? Material.EchKeys : null;
+			return;
+		}
+
+		if (kind is ServerKind.PostQuantum)
+		{
+			options.ServerCertificateContexts = [Material.PostQuantumContext];
+			options.CertificateCompressionAlgorithms = [];
+			options.ClientCertificateRequired = true;
+			options.CertificateValidator = Material.AcceptAny;
+			options.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM768];
+			options.ResumptionKeys = Material.ResumptionKeys;
+			options.ResumptionScope = Material.ResumptionScope;
 			return;
 		}
 
@@ -384,6 +426,14 @@ internal static class Configurations
 		options.TargetHost = Material.ServerName;
 		if (kind is ClientKind.Default or ClientKind.Resuming)
 		{
+			return;
+		}
+
+		if (kind is ClientKind.PostQuantum)
+		{
+			options.ClientCertificateContexts = [Material.PostQuantumContext];
+			options.CertificateCompressionAlgorithms = [];
+			options.KeyExchangeGroups = [TlsKeyExchangeGroup.MLKEM768];
 			return;
 		}
 

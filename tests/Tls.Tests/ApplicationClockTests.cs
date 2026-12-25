@@ -691,9 +691,6 @@ public class ApplicationClockTests : DtlsTestBase
 		public override long TimestampFrequency => frequency;
 	}
 
-	/// <summary>
-	/// Throws on UTC reads from the CryptoBase.X509 validator while allowing handshake and deadline reads.
-	/// </summary>
 	private sealed class ValidatorClockFailure(Exception failure) : TimeProvider
 	{
 		public override DateTimeOffset GetUtcNow()
