@@ -106,7 +106,6 @@ internal sealed partial class EngineCore : IDisposable
 		_context = new HandshakeContext(_settings.IsServer)
 		{
 			TargetHostName = _settings.IsServer ? null : options.TargetHostName ?? _settings.TargetHost,
-			PskIdentity = _settings.IsServer ? [] : _settings.PskIdentity,
 			IsStream = _settings.IsStream
 		};
 		_client = _settings.IsServer ? null : new ClientHandshake(this);
@@ -224,7 +223,10 @@ internal sealed partial class EngineCore : IDisposable
 
 	public TlsSignatureScheme? RemoteSignatureScheme => _context.Peer?.Scheme;
 
-	public ReadOnlyMemory<byte> PskIdentity => _context.PskIdentity;
+	/// <remarks>The nullable type is explicit, as null would otherwise convert to empty memory.</remarks>
+	public ReadOnlyMemory<byte>? PskIdentity => IsHandshakeComplete && _context.PskIdentity is { } identity ? new ReadOnlyMemory<byte>?(identity) : null;
+
+	public ReadOnlyMemory<byte> OfferedPskIdentity => _suspension is TlsEngineStatus.NeedsPreSharedKey && _server is { } server ? server.OfferedPskIdentity : ReadOnlyMemory<byte>.Empty;
 
 	internal TlsPskKeyResolver? PskResolver => _settings.PskResolver;
 

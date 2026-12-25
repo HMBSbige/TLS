@@ -297,7 +297,7 @@ internal sealed class ShimConnection : IDisposable
 		}
 
 		bool hasPeerCertificate = _session.GetRemoteCertificate() is not null || _session.GetRemoteRawPublicKey() is not null;
-		bool usedPskCredential = UsedPskCredential(hasPeerCertificate);
+		bool usedPskCredential = _config.PreSharedKeyCredential is not null && _session.PskIdentity is not null;
 		if (_config.ExpectNoPeerCertificate || _config.Psk is not null || usedPskCredential)
 		{
 			if (hasPeerCertificate)
@@ -402,21 +402,6 @@ internal sealed class ShimConnection : IDisposable
 				certificate.Dispose();
 			}
 		}
-	}
-
-	/// <summary>Whether the handshake authenticated with the PSK credential, which the session does not report, so the shim infers it.</summary>
-	/// <remarks>
-	/// In a full (D)TLS 1.3 handshake, the absence of a server certificate or raw public key identifies PSK authentication.
-	/// bssl_shim reports no selected credential on resumption.
-	/// </remarks>
-	private bool UsedPskCredential(bool hasPeerCertificate)
-	{
-		if (_config.PreSharedKeyCredential is null || _session.IsResumed || !_session.Negotiated13)
-		{
-			return false;
-		}
-
-		return _config.IsServer ? _session.LocalCertificate is null && _session.LocalRawPublicKey is null : !hasPeerCertificate;
 	}
 
 	private void Exchange()
@@ -709,7 +694,7 @@ internal sealed class ShimConnection : IDisposable
 			case TlsEngineStatus.NeedsConfiguration:
 				SelectContext();
 				break;
-			case TlsEngineStatus.NeedsPreSharedKey when _config.FindPsk(_session.PskIdentity.Span) is { } key:
+			case TlsEngineStatus.NeedsPreSharedKey when _config.FindPsk(_session.OfferedPskIdentity.Span) is { } key:
 				_session.SetPreSharedKey(key);
 				break;
 			case TlsEngineStatus.NeedsPreSharedKey:

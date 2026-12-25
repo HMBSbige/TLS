@@ -392,7 +392,7 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 
 		await Assert.That(refusal?.ParamName).IsEqualTo(nameof(TlsClientOptions.CipherSuites));
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_256_GCM_SHA384);
-		await Assert.That(peers.Server.PskIdentity).IsSequenceEqualTo("device-1"u8.ToArray());
+		await Assert.That(peers.Server.PskIdentity ?? default).IsSequenceEqualTo("device-1"u8.ToArray());
 	}
 
 	private DtlsServerOptions ShangMiServer()

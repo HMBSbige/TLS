@@ -193,6 +193,7 @@ using DtlsConfiguration server = DtlsConfiguration.CreateServer(new DtlsServerOp
 - PSK handshakes use ECDHE by default. `UsePskWithoutForwardSecrecy` and `AllowPskWithoutForwardSecrecy` (1.3), or listing `TLS_PSK_WITH_*` suites (1.2), opt out.
 - Identities travel in plaintext.
 - `UsePskImporter` imports keys per RFC 9258.
+- `PskIdentity`, on the engines and `ConnectionInfo`, gives the identity that authenticated the session, on both sides; null means that no external PSK did. An engine at `NeedsPreSharedKey` gives the identity to look up as `OfferedPskIdentity`.
 
 ### Resumption
 

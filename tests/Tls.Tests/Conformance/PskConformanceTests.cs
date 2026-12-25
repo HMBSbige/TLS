@@ -35,7 +35,7 @@ public class PskConformanceTests : DtlsTestBase
 
 		// 4279-5.3-1: "TLS implementations supporting these ciphersuites MUST support arbitrary PSK identities up to 128 octets in length, and arbitrary PSKs up to 64 octets in length"; 4279-5.3-3: "Supporting longer identities and keys is RECOMMENDED."
 		await Assert.That(peers.Client.NegotiatedProtocol).IsEqualTo(protocol);
-		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(identity);
+		await Assert.That(peers.Server.Core.PskIdentity ?? default).IsSequenceEqualTo(identity);
 		await AssertRoundTripAsync(peers);
 	}
 

@@ -146,7 +146,9 @@ public class PskImporterTests : DtlsTestBase
 
 		// The resolver looks up the external identity; the server erases the key it returned once it has imported it.
 		await Assert.That(asked).IsSequenceEqualTo([Device1]);
-		await Assert.That(Convert.ToHexStringLower(peers.Server.Core.PskIdentity.Span)).IsEqualTo(Device1);
+		await Assert.That(Convert.ToHexStringLower(peers.Server.Core.PskIdentity.GetValueOrDefault().Span)).IsEqualTo(Device1);
+		// Both sides give the application the external_identity, which it knows, rather than the ImportedIdentity that went on the wire (RFC 9258, Section 5.1).
+		await Assert.That(Convert.ToHexStringLower(peers.Client.Core.PskIdentity.GetValueOrDefault().Span)).IsEqualTo(Device1);
 		await Assert.That(peers.Server.NegotiatedCipherSuite).IsEqualTo(suite);
 		await Assert.That(peers.Client.GetRemoteCertificate()).IsNull();
 		await Assert.That(peers.Server.Core.HoldsPreSharedKey).IsFalse();

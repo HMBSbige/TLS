@@ -112,16 +112,16 @@ public class TransportHandshakeTests : DtlsTestBase
 		await using ProtocolTransports firstDevice = await ProtocolTransports.ConnectAsync(protocol, first, server, cancellationToken);
 		await using ProtocolTransports secondDevice = await ProtocolTransports.ConnectAsync(protocol, second, server, cancellationToken);
 
-		// One configuration serves both devices, each with a key of its own, and its resolver sees no connection: the server's transport tells which identity authenticated each, and the client's gives the identity of its configuration.
-		await Assert.That(Encoding.ASCII.GetString(firstDevice.Server.PskIdentity.Span)).IsEqualTo("device-1");
-		await Assert.That(Encoding.ASCII.GetString(secondDevice.Server.PskIdentity.Span)).IsEqualTo("device-2");
-		await Assert.That(Encoding.ASCII.GetString(firstDevice.Client.PskIdentity.Span)).IsEqualTo("device-1");
-		await Assert.That(Encoding.ASCII.GetString(secondDevice.Client.PskIdentity.Span)).IsEqualTo("device-2");
+		// One configuration serves both devices, each with a key of its own, and its resolver sees no connection: the transports of each connection tell which identity authenticated it.
+		await Assert.That(Encoding.ASCII.GetString(firstDevice.Server.PskIdentity.GetValueOrDefault().Span)).IsEqualTo("device-1");
+		await Assert.That(Encoding.ASCII.GetString(secondDevice.Server.PskIdentity.GetValueOrDefault().Span)).IsEqualTo("device-2");
+		await Assert.That(Encoding.ASCII.GetString(firstDevice.Client.PskIdentity.GetValueOrDefault().Span)).IsEqualTo("device-1");
+		await Assert.That(Encoding.ASCII.GetString(secondDevice.Client.PskIdentity.GetValueOrDefault().Span)).IsEqualTo("device-2");
 	}
 
 	[Test]
 	[MatrixDataSource]
-	public async Task PskIdentity_IsEmptyOnAServerThatNoPskAuthenticated([Matrix(TestProtocol.Tls13, TestProtocol.TlsPipe13, TestProtocol.Dtls13)] TestProtocol protocol, CancellationToken cancellationToken)
+	public async Task PskIdentity_IsNullOnBothSides_WhenNoPskAuthenticated([Matrix(TestProtocol.Tls13, TestProtocol.TlsPipe13, TestProtocol.Dtls13)] TestProtocol protocol, CancellationToken cancellationToken)
 	{
 		// A client of an identity that the resolver does not know falls back to the certificate (RFC 9846, Section 4.3.11).
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
@@ -133,7 +133,7 @@ public class TransportHandshakeTests : DtlsTestBase
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, clientOptions, serverOptions, cancellationToken);
 
 		await Assert.That(transports.Client.RemoteCertificate).IsNotNull();
-		await Assert.That(transports.Server.PskIdentity.Length).IsEqualTo(0);
+		await Assert.That(transports.Server.PskIdentity.HasValue || transports.Client.PskIdentity.HasValue).IsFalse();
 	}
 
 	[Test]

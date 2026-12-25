@@ -134,7 +134,7 @@ internal sealed partial class EngineCore
 			(int index, byte[] externalIdentity) = FindExternalPsk(offer.Identities, offer.TicketSuites, offer.Suite, start);
 			if (index >= 0)
 			{
-				_context.PskIdentity = externalIdentity;
+				_offeredPskIdentity = externalIdentity;
 				_session.Suspend(TlsEngineStatus.NeedsPreSharedKey, () => TakeExternalPsk13(offer, index));
 				return;
 			}
@@ -144,8 +144,6 @@ internal sealed partial class EngineCore
 				throw UnknownPskIdentity();
 			}
 
-			// The client never proved it holds the key of the identity last asked about, and an application that identifies clients by PskIdentity would trust it.
-			_context.PskIdentity = [];
 			_context.Transcript.Add(offer.Message.Type, offer.Message.Sequence, offer.Body);
 			ContinueClientHello13(offer.Hello, offer.ClientShare);
 		}
@@ -174,7 +172,7 @@ internal sealed partial class EngineCore
 			}
 
 			VerifyBinder(offer.Body, offer.BindersSize, offer.Binders[index], _pskKey, offer.Suite.Hash, kind);
-			_context.PskAccepted = true;
+			_context.PskIdentity = _offeredPskIdentity;
 			_selectedPsk = (ushort)index;
 			_context.Transcript.Add(offer.Message.Type, offer.Message.Sequence, offer.Body);
 			ContinueClientHello13(offer.Hello, offer.PskOnly ? null : offer.ClientShare);
@@ -469,7 +467,6 @@ internal sealed partial class EngineCore
 				VerifyBinder(body, bindersSize, binders[index], state.Secret, hash, PskKind.Resumption);
 				suite = chosen;
 				_context.Resumed = true;
-				_context.PskAccepted = true;
 				_selectedPsk = (ushort)index;
 				_pskKey = tickets.Take(index).Secret;
 				_context.AuthenticatedAt = state.AuthenticatedAt;

@@ -60,7 +60,7 @@ internal abstract class HandshakeResolver
 				engine.RejectConfiguration();
 				return true;
 			case TlsEngineStatus.NeedsPreSharedKey:
-				if (engine.Core.PskResolver?.Invoke(engine.PskIdentity, default).AsTask().GetAwaiter().GetResult() is { } key)
+				if (engine.Core.PskResolver?.Invoke(engine.OfferedPskIdentity, default).AsTask().GetAwaiter().GetResult() is { } key)
 				{
 					engine.SetPreSharedKey(key.Span);
 				}

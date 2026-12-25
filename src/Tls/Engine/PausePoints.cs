@@ -80,7 +80,7 @@ internal static class PausePoints
 			return null;
 		}
 
-		ReadOnlyMemory<byte> identity = engine.PskIdentity;
+		ReadOnlyMemory<byte> identity = engine.OfferedPskIdentity;
 		return Pause<ReadOnlyMemory<byte>?>.Start(token => resolver(identity, token), FailCallback, static (engine, key) => engine.ResolvePreSharedKey(key));
 	}
 

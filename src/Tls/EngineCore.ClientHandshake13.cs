@@ -58,7 +58,6 @@ internal sealed partial class EngineCore
 						}
 
 						accepted = _offeredPsks[index];
-						_context.PskAccepted = true;
 						break;
 				}
 			}
@@ -105,6 +104,10 @@ internal sealed partial class EngineCore
 				_context.Resumed = true;
 				_context.AuthenticatedAt = ticket.AuthenticatedAt.ToUnixTimeMilliseconds();
 				_context.TakePeer(ticket.Peer);
+			}
+			else if (accepted is not null)
+			{
+				_context.PskIdentity = Settings.PskIdentity;
 			}
 
 			_state = ClientState.Wait13EncryptedExtensions;

@@ -392,11 +392,14 @@ public class AlgorithmTests : DtlsTestBase
 		// The PSK goes whenever the resolver returns its key; without it the client, which sent a key share, gets the certificate (RFC 9846, Section 4.3.11).
 		await Assert.That(peers.Server.NegotiatedProtocol).IsEqualTo(protocol);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(known ? null : Cert.Thumbprint);
-		// The server's PskIdentity is that of the PSK that authenticated the handshake, and none after the fallback, which no PSK authenticated: the client never proved that it has the PSK of the identity it offered.
-		// The client's is the identity that it is configured with either way.
+		// PskIdentity is that of the PSK that authenticated the handshake, on both sides, and none after the fallback, which no PSK authenticated: the client never proved that it has the PSK of the identity it offered.
 		byte[] identity = "device-1"u8.ToArray();
-		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(known ? identity : []);
-		await Assert.That(peers.Client.Core.PskIdentity).IsSequenceEqualTo(identity);
+		foreach (TlsEngineBase engine in new[] { peers.Client, peers.Server })
+		{
+			await Assert.That(engine.PskIdentity.HasValue).IsEqualTo(known);
+			await Assert.That(engine.PskIdentity ?? default).IsSequenceEqualTo(known ? identity : []);
+		}
+
 		await AssertRoundTripAsync(peers);
 	}
 
@@ -620,8 +623,76 @@ public class AlgorithmTests : DtlsTestBase
 		peers.Handshake();
 
 		// RFC 9257, Section 6.1.2: only an identity that opens as a ticket is taken for a resumption PSK.
-		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(ticketLike);
+		await Assert.That(peers.Server.Core.PskIdentity ?? default).IsSequenceEqualTo(ticketLike);
 		await AssertRoundTripAsync(peers);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task PskIdentity_AppearsOnlyOnceTheHandshakeCompletes(TestProtocol protocol)
+	{
+		using ProtocolPeers peers = new(protocol, PskClientOptions(protocol), PskServerOptions());
+
+		// Each side takes the PSK well before its handshake completes, the server from the resolver, whose question, OfferedPskIdentity, goes once it is answered.
+		List<byte[]> flight = peers.Start();
+		for (TlsEngineBase receiver = peers.Server; flight.Count is not 0; receiver = receiver == peers.Server ? peers.Client : peers.Server)
+		{
+			flight = peers.DeliverTo(receiver, flight);
+			await Assert.That((peers.Client.PskIdentity.HasValue, peers.Server.PskIdentity.HasValue)).IsEqualTo((peers.Client.IsHandshakeComplete, peers.Server.IsHandshakeComplete));
+			await Assert.That(peers.Server.OfferedPskIdentity.Length).IsEqualTo(0);
+		}
+
+		await Assert.That(peers.Client.PskIdentity ?? default).IsSequenceEqualTo("device-1"u8.ToArray());
+		await Assert.That(peers.Server.PskIdentity ?? default).IsSequenceEqualTo("device-1"u8.ToArray());
+	}
+
+	[Test]
+	[Covers("9846-4.3.11-9")]
+	[MatrixDataSource]
+	public async Task PskIdentity_OfAFailedHandshake_StaysNull([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool knownIdentity)
+	{
+		DtlsClientOptions clientOptions = PskClientOptions(protocol);
+		if (knownIdentity)
+		{
+			clientOptions.PskKey = "another key of thirty-two bytes!"u8.ToArray();
+		}
+		else
+		{
+			clientOptions.PskIdentity = "stranger"u8.ToArray();
+		}
+
+		using ProtocolPeers peers = new(protocol, clientOptions, PskServerOptions());
+
+		// Over DTLS 1.2 the server drops the client's Finished, which it cannot decrypt, and the handshake stalls instead of failing (RFC 6347, Section 4.1.2.7).
+		Exception? failure = ProtocolTransports.Capture(peers.Handshake);
+
+		// The identity that a client only claims is none that authenticated it, and does not turn into one as the engines go.
+		await Assert.That(failure).IsNotNull();
+		await Assert.That((peers.Client.PskIdentity.HasValue, peers.Server.PskIdentity.HasValue, peers.Server.OfferedPskIdentity.Length)).IsEqualTo((false, false, 0));
+		peers.Client.Dispose();
+		peers.Server.Dispose();
+		await Assert.That((peers.Client.PskIdentity.HasValue, peers.Server.PskIdentity.HasValue)).IsEqualTo((false, false));
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task EmptyPskIdentityOf12_IsNotNull(TestProtocol protocol)
+	{
+		DtlsServerOptions serverOptions = PskServerOptions(TlsCipherSuite.TLS_PSK_WITH_AES_128_CCM_8);
+		serverOptions.PskKeyResolver = static (identity, _) => ValueTask.FromResult(identity.IsEmpty ? new ReadOnlyMemory<byte>?(PskKey) : null);
+		using ProtocolPeers peers = new(protocol, PskClientOptions(protocol, TlsCipherSuite.TLS_PSK_WITH_AES_128_CCM_8), serverOptions);
+		// A peer whose psk_identity is of no bytes, which RFC 4279, Section 2 allows and the library's client does not send.
+		peers.Client.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.ClientKeyExchange ? [0, 0] : body;
+
+		peers.Handshake();
+
+		// The PSK authenticated the client all the same, which null would deny.
+		await Assert.That(peers.Server.PskIdentity.HasValue).IsTrue();
+		await Assert.That(peers.Server.PskIdentity?.Length).IsEqualTo(0);
 	}
 
 	[Test]

@@ -2624,7 +2624,7 @@
 			"applies": "server",
 			"note": [
 				"When the client brings a key share, an unknown external identity falls back to a handshake authenticated by the context's certificate or raw public key, or through its `ServerConfigurationSelector`, and a pure PSK context answers `decrypt_error`.",
-				"The fallback handshake reports no `PskIdentity`, because the client never proved it holds that key (`ServerWithACertificateAndAPskKeyResolver_TakesThePskWhenTheResolverReturnsItsKey`).",
+				"The fallback handshake reports no `PskIdentity` on either side, because no external PSK authenticated it (`ServerWithACertificateAndAPskKeyResolver_TakesThePskWhenTheResolverReturnsItsKey`).",
 				"A server that can fall back verifies binders only for known identities, so a prober can tell which identities exist."
 			]
 		},

@@ -168,6 +168,8 @@ internal sealed partial class EngineCore
 			//= 6347-4.2.4-C1
 			_session.AwaitWholeFlight12(resumed ? HandshakeType.Finished : HandshakeType.ServerHelloDone);
 
+			// The configuration has one PSK, so a session of a PSK suite that its cache resumes is of that PSK too.
+			_context.PskIdentity = _context.Suite.UsesPsk ? Settings.PskIdentity : null;
 			if (resumed)
 			{
 				ResumeSession12();

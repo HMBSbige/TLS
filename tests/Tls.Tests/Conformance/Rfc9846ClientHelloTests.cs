@@ -427,6 +427,25 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	}
 
 	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task PskIdentity_OfSeveralOffered_IsTheOneThatTheServerTook(TestProtocol protocol)
+	{
+		PskIdentity[] identities = [new("rotated-out"u8.ToArray(), 0), new("device-1"u8.ToArray(), 0)];
+		int? selected = null;
+
+		// The library's client knows of the one identity that it is configured with, so the ServerHello names that one to it.
+		using ProtocolPeers peers = HandshakeWithEditedPsk(protocol, body => RebindPsk(body, identities, 1, PskKey, PskKind.External, HashKind.Sha256, protocol.IsStream), hello =>
+		{
+			selected = ExtensionCodec.ParseUInt16(hello.FindExtension(ExtensionType.PreSharedKey) ?? []);
+			return With(hello, extensions: Replace(hello.Extensions, new Extension(ExtensionType.PreSharedKey, [0, 0])));
+		});
+
+		await Assert.That(selected).IsEqualTo(1);
+		await Assert.That(peers.Server.PskIdentity ?? default).IsSequenceEqualTo("device-1"u8.ToArray());
+	}
+
+	[Test]
 	[Covers("9846-4.3.11-10")]
 	[Covers("9846-4.3.11-11")]
 	[Arguments(TestProtocol.Tls13)]
@@ -549,8 +568,8 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 		return (hello?.FindExtension(ExtensionType.PreSharedKey) is { } selected ? ExtensionCodec.ParseUInt16(selected) : null, alert, asked);
 	}
 
-	/// <summary>Completes a 1.3 external PSK handshake in one round trip, with <paramref name="edit" /> applied to the ClientHello body.</summary>
-	private static ProtocolPeers HandshakeWithEditedPsk(TestProtocol protocol, Func<byte[], byte[]> edit)
+	/// <summary>Completes a 1.3 external PSK handshake in one round trip, with <paramref name="edit" /> applied to the ClientHello body, and <paramref name="editServerHello" /> to the ServerHello when given.</summary>
+	private static ProtocolPeers HandshakeWithEditedPsk(TestProtocol protocol, Func<byte[], byte[]> edit, Func<ServerHello, ServerHello>? editServerHello = null)
 	{
 		DtlsClientOptions clientOptions = PskClientOptions(protocol);
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
@@ -565,6 +584,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 		try
 		{
 			peers.Client.Core.OutgoingMessageFilter = (message, body) => message is HandshakeType.ClientHello ? edit(body) : body;
+			peers.Server.Core.OutgoingMessageFilter = editServerHello is null ? null : EditServerHello(editServerHello);
 			peers.Handshake();
 			return peers;
 		}

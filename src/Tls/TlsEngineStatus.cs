@@ -36,7 +36,7 @@ public enum TlsEngineStatus
 	/// </summary>
 	NeedsConfiguration,
 	/// <summary>
-	/// Server: the client offered the external PSK identity in PskIdentity.
+	/// Server: the client offered the external PSK identity in OfferedPskIdentity.
 	/// Call SetPreSharedKey or RejectPreSharedKey.
 	/// In (D)TLS 1.3 a rejection may bring the status again for the next identity, up to eight times per handshake.
 	/// </summary>

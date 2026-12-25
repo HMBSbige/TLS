@@ -42,7 +42,7 @@ public class TlsFeatureTests : IDisposable
 			return false;
 		}
 
-		if (engine.PskIdentity.Span.SequenceEqual(PskIdentity))
+		if (engine.OfferedPskIdentity.Span.SequenceEqual(PskIdentity))
 		{
 			engine.SetPreSharedKey(PskKey);
 		}
@@ -188,7 +188,7 @@ public class TlsFeatureTests : IDisposable
 
 		await Assert.That(client.NegotiatedProtocol).IsEqualTo(protocols);
 		await Assert.That(client.NegotiatedCipherSuite).IsEqualTo(suite);
-		await Assert.That(server.PskIdentity).IsSequenceEqualTo(PskIdentity);
+		await Assert.That(server.PskIdentity ?? default).IsSequenceEqualTo(PskIdentity);
 		await Assert.That(client.GetRemoteCertificate()).IsNull();
 		await Assert.That(Encoding.ASCII.GetString(atServer)).IsEqualTo("psk");
 	}
@@ -202,7 +202,7 @@ public class TlsFeatureTests : IDisposable
 
 		pair.Connect(ResolvePsk);
 
-		await Assert.That(pair.Server.PskIdentity).IsSequenceEqualTo(PskIdentity);
+		await Assert.That(pair.Server.PskIdentity ?? default).IsSequenceEqualTo(PskIdentity);
 	}
 
 	[Test]

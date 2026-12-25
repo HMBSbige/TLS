@@ -1007,7 +1007,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		await Assert.That(peers.Client.IsResumed).IsTrue();
 		await Assert.That(peers.Server.IsResumed).IsTrue();
 		await Assert.That(AnsweredServerCertificateType(resumed)).IsNull();
-		await Assert.That(peers.Server.Core.PskIdentity.Span.SequenceEqual("device-1"u8)).IsTrue();
+		await Assert.That(peers.Server.Core.PskIdentity.GetValueOrDefault().Span.SequenceEqual("device-1"u8)).IsTrue();
 		await Assert.That(peers.Client.GetRemoteRawPublicKey()).IsNull();
 		await AssertRoundTripAsync(peers);
 	}

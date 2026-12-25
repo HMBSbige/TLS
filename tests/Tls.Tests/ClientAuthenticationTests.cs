@@ -524,7 +524,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// RFC 9846, Appendix F.1 forbids combining external PSKs with certificate authentication, so the client signs nothing for a server that took its external PSK, which any holder of the PSK may be.
 		// It ends the connection with unexpected_message, as for a request that it did not invite (Section 4.7.2).
-		await Assert.That(peers.Server.PskIdentity.Span.SequenceEqual(clientOptions.PskIdentity.Span)).IsTrue();
+		await Assert.That(peers.Server.PskIdentity.GetValueOrDefault().Span.SequenceEqual(clientOptions.PskIdentity.Span)).IsTrue();
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnexpectedMessage);
 		await Assert.That(peers.Client.Core.IsFaulted).IsTrue();
 		await Assert.That(answered).IsEmpty();

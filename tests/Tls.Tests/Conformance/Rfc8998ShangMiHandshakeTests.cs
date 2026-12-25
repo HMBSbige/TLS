@@ -626,7 +626,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		peers.Handshake();
 
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
-		await Assert.That(peers.Server.PskIdentity).IsSequenceEqualTo("device-1"u8.ToArray());
+		await Assert.That(peers.Server.PskIdentity ?? default).IsSequenceEqualTo("device-1"u8.ToArray());
 		await AssertRoundTripAsync(peers);
 	}
 

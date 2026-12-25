@@ -386,7 +386,7 @@ internal sealed partial class EngineCore
 					_clientCertificateReceived = true;
 					break;
 				case HandshakeType.ClientKeyExchange when _context.Suite.KeyExchange is KeyExchangeKind.Psk:
-					_context.PskIdentity = KeyExchangeMessages.ParsePskIdentity(message.Body);
+					_offeredPskIdentity = KeyExchangeMessages.ParsePskIdentity(message.Body);
 					_clientKeyExchangeReceived = true;
 					_context.Transcript.Add(message);
 					_session.Suspend(TlsEngineStatus.NeedsPreSharedKey, DerivePskOnlyKeys12);
@@ -399,7 +399,7 @@ internal sealed partial class EngineCore
 					_context.Transcript.Add(message);
 					if (_context.Suite.UsesPsk)
 					{
-						_context.PskIdentity = identity;
+						_offeredPskIdentity = identity;
 						_context.HoldSharedSecret12(sharedSecret);
 						_session.Suspend(TlsEngineStatus.NeedsPreSharedKey, DerivePskKeys12);
 					}
@@ -547,11 +547,11 @@ internal sealed partial class EngineCore
 			}
 
 			_context.TakePeer(state.Peer);
-			_context.PskIdentity = state.PskIdentity;
 			// Only answers server_certificate_type; a resumption goes on even when no type has a credential.
 			// An external PSK session answers none, like its full handshake.
 			if (state.Suite.UsesPsk)
 			{
+				_context.PskIdentity = state.PskIdentity;
 				_negotiatedServerCertificateType = null;
 			}
 			else
@@ -585,15 +585,16 @@ internal sealed partial class EngineCore
 		//= 4279-2-2 7925-6-5 8442-5-1
 		private byte[] ResolvedPsk12()
 		{
-			if (_pskKey is not { } key || !ContextSettings.PskKeyFits(_context.Suite, key.Length))
+			if (_pskKey is { } known && ContextSettings.PskKeyFits(_context.Suite, known.Length))
 			{
-				HandshakeContext.Zero(ref _pskKey);
-				key = GC.AllocateArray<byte>(StandInPskLength, pinned: true);
-				RandomNumberGenerator.Fill(key);
-				_pskKey = key;
+				_context.PskIdentity = _offeredPskIdentity;
+				return known;
 			}
 
-			return key;
+			HandshakeContext.Zero(ref _pskKey);
+			_pskKey = GC.AllocateArray<byte>(StandInPskLength, pinned: true);
+			RandomNumberGenerator.Fill(_pskKey);
+			return _pskKey;
 		}
 
 		/// <summary>Derives the ECDHE_PSK keys once the PSK resolved (RFC 5489), clearing the shared secret and the PSK whether or not the PSK is known.</summary>

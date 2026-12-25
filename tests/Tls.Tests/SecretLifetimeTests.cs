@@ -1045,7 +1045,7 @@ public class SecretLifetimeTests : DtlsTestBase
 
 		// The handshake let go of the PSK that it offered, and erased nothing of it: the configuration, which other handshakes share, still holds it.
 		using ProtocolPeers second = endpoints.Connect();
-		await Assert.That(second.Server.Core.PskIdentity.Span.SequenceEqual("device-1"u8)).IsTrue();
+		await Assert.That(second.Server.Core.PskIdentity.GetValueOrDefault().Span.SequenceEqual("device-1"u8)).IsTrue();
 		await AssertRoundTripAsync(second);
 	}
 

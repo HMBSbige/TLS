@@ -52,6 +52,7 @@ public class ConnectionInfoTests : ProtocolTestBase
 		// The last ClientHello that the client sent, which only a server receives.
 		await Assert.That(server.ClientHello).IsSequenceEqualTo(sent);
 		await Assert.That(client.ClientHello.Length + client.ClientHelloOuter.Length + server.ClientHelloOuter.Length).IsEqualTo(0);
+		await Assert.That(client.PskIdentity ?? server.PskIdentity).IsNull();
 		// Nothing changed since, so a read gives the same instance.
 		await Assert.That(transports.Client.ConnectionInfo).IsSameReferenceAs(client);
 	}

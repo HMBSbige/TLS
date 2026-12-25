@@ -37,6 +37,9 @@ internal sealed partial class EngineCore
 		/// <summary>The external or resumption PSK; zeroed once nothing more derives from it.</summary>
 		private byte[]? _pskKey;
 
+		/// <summary>The external PSK identity that the client offered, whose key NeedsPreSharedKey asks for.</summary>
+		private byte[] _offeredPskIdentity = [];
+
 		/// <summary>Whether a 1.2 ClientHello carried session_ticket to a server with a ticket protector, so that a full handshake issues a ticket.</summary>
 		private bool _ticketRequested;
 
@@ -125,6 +128,8 @@ internal sealed partial class EngineCore
 		public IReadOnlyList<ReadOnlyMemory<byte>>? ClientCertificateAuthorities { get; private set; }
 
 		public bool HoldsPreSharedKey => _pskKey is not null;
+
+		public ReadOnlyMemory<byte> OfferedPskIdentity => _offeredPskIdentity;
 
 		/// <summary>The key under which the session store keeps the session that the 1.2 ClientHello offers to resume.</summary>
 		public ReadOnlyMemory<byte> StoredSessionKey => _storedSessionKey;
@@ -288,7 +293,7 @@ internal sealed partial class EngineCore
 		}
 
 		public bool HoldsHelloState => _echKeys is not null || _helloRetryEch is not null || _offeredTickets is not null || _clientCompressionAlgorithms is not null || _ocspResponse is not null || _timestampList is not null
-			|| _requestedSignatureSchemes is not null || _sessionCookieId is not null || _storedSessionKey.Length is not 0;
+			|| _requestedSignatureSchemes is not null || _sessionCookieId is not null || _storedSessionKey.Length is not 0 || _offeredPskIdentity.Length is not 0;
 
 		/// <summary>Releases what only the ClientHellos and the server's answers need, once the handshake completes, fails or is disposed.</summary>
 		/// <remarks>
@@ -308,6 +313,7 @@ internal sealed partial class EngineCore
 			_sessionCookieId = null;
 			_storedSessionId = [];
 			_storedSessionKey = [];
+			_offeredPskIdentity = [];
 		}
 
 		private void Complete()

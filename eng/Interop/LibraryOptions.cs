@@ -10,7 +10,7 @@ internal static class LibraryOptions
 {
 	public static readonly SslApplicationProtocol Unknown = new("x-interop");
 
-	private static readonly byte[] PskIdentity = Encoding.ASCII.GetBytes(CaseContext.PskIdentity);
+	public static readonly byte[] PskIdentity = Encoding.ASCII.GetBytes(CaseContext.PskIdentity);
 
 	public static void ConfigureClient(TlsClientOptionsBase options, CaseContext context, byte[]? peerEchConfigList, ILoggerFactory loggerFactory)
 	{

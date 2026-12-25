@@ -746,7 +746,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				Expect(!server || info.ServerName == Credentials.ServerName, $"the inner server name is '{info.ServerName}'");
 				break;
 			case { Feature: Feature.Psk }:
-				Expect(server ? !info.PskIdentity.IsEmpty : info.RemoteCertificate is null, "the handshake did not use the PSK");
+				Expect(info.PskIdentity is { } identity && identity.Span.SequenceEqual(LibraryOptions.PskIdentity), "the handshake did not use the PSK");
 				break;
 			case { Feature: Feature.OcspStapling } when !server:
 				ExpectStapled(context);

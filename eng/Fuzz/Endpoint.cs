@@ -192,7 +192,7 @@ internal sealed class Endpoint : IDisposable
 				}
 
 				return true;
-			case TlsEngineStatus.NeedsPreSharedKey when Engine.PskIdentity.Span.SequenceEqual(Material.PskIdentity):
+			case TlsEngineStatus.NeedsPreSharedKey when Engine.OfferedPskIdentity.Span.SequenceEqual(Material.PskIdentity):
 				Engine.SetPreSharedKey(Material.PskKey);
 				return true;
 			case TlsEngineStatus.NeedsPreSharedKey:

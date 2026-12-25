@@ -327,7 +327,7 @@ internal closed class ProtocolTransport(bool isServer) : IAsyncDisposable
 
 	public string? TargetHostName => ConnectionInfo?.ServerName;
 
-	public ReadOnlyMemory<byte> PskIdentity => ConnectionInfo?.PskIdentity ?? default;
+	public ReadOnlyMemory<byte>? PskIdentity => ConnectionInfo?.PskIdentity;
 
 	public ReadOnlyMemory<byte> ClientHello => ConnectionInfo?.ClientHello ?? default;
 

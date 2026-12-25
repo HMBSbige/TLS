@@ -182,7 +182,7 @@ internal static class HandshakeEdits
 					{
 						session.AcceptWithDefaultValidation();
 					}
-					else if (session.Core.PskResolver?.Invoke(session.PskIdentity, default).AsTask().GetAwaiter().GetResult() is { } key)
+					else if (session.Core.PskResolver?.Invoke(session.OfferedPskIdentity, default).AsTask().GetAwaiter().GetResult() is { } key)
 					{
 						session.SetPreSharedKey(key.Span);
 					}

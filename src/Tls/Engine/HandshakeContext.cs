@@ -64,12 +64,13 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	public byte[] ServerRandom { get; set; } = [];
 
 	/// <summary>
-	/// Client: the configured identity.
-	/// Server: the identity to resolve at NeedsPreSharedKey, then that of the external PSK taken, or of the original handshake in a resumed 1.2 session; empty without an external PSK.
+	/// The identity of the external PSK that authenticates the session, on this connection or in the 1.2 handshake that the resumed session descends from; null for none.
+	/// With the importer it is the external_identity, not the ImportedIdentity (RFC 9258, Section 5.1).
 	/// </summary>
-	public byte[] PskIdentity { get; set; } = [];
+	public byte[]? PskIdentity { get; set; }
 
-	public bool PskAccepted { get; set; }
+	/// <summary>Whether an external PSK or a resumed session takes the place of certificates in this handshake.</summary>
+	public bool PskAccepted => Resumed || AuthenticatedByExternalPsk;
 
 	/// <summary>Whether a ticket or session ID resumed the session, rather than a certificate or an external PSK authenticating it.</summary>
 	public bool Resumed { get; set; }
@@ -81,10 +82,10 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	public bool LegacyMasterSecret { get; set; }
 
 	/// <summary>
-	/// 1.3: whether an external PSK authenticates the session.
+	/// Whether an external PSK authenticates the session.
 	/// No certificate of either side then joins it, during or after the handshake, nor in a session resumed from it (RFC 9846, Appendix F.1).
 	/// </summary>
-	public bool AuthenticatedByExternalPsk => PskAccepted && !Resumed;
+	public bool AuthenticatedByExternalPsk => PskIdentity is not null;
 
 	/// <summary>When the full handshake that the session descends from completed, in Unix milliseconds.</summary>
 	public long AuthenticatedAt { get; set; }

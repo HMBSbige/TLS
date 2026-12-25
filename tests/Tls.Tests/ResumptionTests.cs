@@ -603,7 +603,7 @@ public class ResumptionTests : DtlsTestBase
 		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.NewSessionTicket);
 		await Assert.That(endpoints.CachedTickets).IsEqualTo(0);
 		await Assert.That(peers.Client.IsResumed || peers.Server.IsResumed).IsFalse();
-		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
+		await Assert.That(peers.Server.Core.PskIdentity ?? default).IsSequenceEqualTo(DeviceIdentity);
 	}
 
 	[Test]
@@ -625,7 +625,7 @@ public class ResumptionTests : DtlsTestBase
 
 		// RFC 9846, Appendix F.1: "implementations MUST NOT combine external PSKs with certificate-based authentication of either the client or server".
 		// A session resumed from the ticket would be authenticated by the external PSK alone, and take a CertificateRequest after its handshake, as resumptions do (Section 4.4.2), so the client ignores the ticket, as a client that keeps no sessions does (Section 4.7.1), and goes on.
-		await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
+		await Assert.That(peers.Server.Core.PskIdentity ?? default).IsSequenceEqualTo(DeviceIdentity);
 		await Assert.That(cachedBefore).IsEqualTo(0);
 		await Assert.That(endpoints.CachedTickets).IsEqualTo(0);
 		await Assert.That(peers.Client.Core.IsFaulted).IsFalse();
@@ -633,9 +633,10 @@ public class ResumptionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-4.3.11-7")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
-	public async Task CertificateSessionAfterARefusedExternalPsk_KeepsNoPskIdentityInItsTickets(TestProtocol protocol)
+	public async Task CertificateSessionAfterARefusedExternalPsk_HasNoPskIdentity_NorItsTicketsOrResumptions(TestProtocol protocol)
 	{
 		byte[] material = RandomNumberGenerator.GetBytes(TlsResumptionKey.KeyLength);
 		DateTimeOffset start = DateTimeOffset.UtcNow;
@@ -653,13 +654,14 @@ public class ResumptionTests : DtlsTestBase
 			sent = HandshakeEdits.RecordMessages(peers.Server);
 			peers.Handshake();
 			await Assert.That(peers.Client.IsResumed || peers.Server.IsResumed).IsFalse();
+			await Assert.That(peers.Client.PskIdentity.HasValue || peers.Server.PskIdentity.HasValue).IsFalse();
 		}
 
 		NewSessionTicketMessage[] tickets = Tickets13(sent);
 		await Assert.That(tickets).IsNotEmpty();
 		await Assert.That(endpoints.CachedTickets).IsGreaterThan(0);
 
-		// The key share takes the handshake to the certificate, and its tickets keep no identity of the PSK that the server refused: a session of TLS 1.3 never reports one, and the ticket would only grow by it.
+		// The key share takes the handshake to the certificate, and its tickets keep no identity of the PSK that the server refused.
 		foreach (NewSessionTicketMessage ticket in tickets)
 		{
 			if (OpenShared(ticket.Ticket, material) is not { } decoded)
@@ -669,6 +671,11 @@ public class ResumptionTests : DtlsTestBase
 
 			await Assert.That(decoded.PskIdentity).IsEmpty();
 		}
+
+		// The client offers the external PSK beside the ticket again, and the PSK of the ticket, which authenticates the resumption, has no identity of its own.
+		using ProtocolPeers resumed = endpoints.Connect();
+		await Assert.That(resumed.Client.IsResumed && resumed.Server.IsResumed).IsTrue();
+		await Assert.That(resumed.Client.PskIdentity.HasValue || resumed.Server.PskIdentity.HasValue).IsFalse();
 	}
 
 	[Test]
@@ -704,8 +711,8 @@ public class ResumptionTests : DtlsTestBase
 			await Assert.That(answered).Any(static message => message.Type is HandshakeType.NewSessionTicket);
 			await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(suite);
 			// The resumed session reports the identity of its original handshake, which the server does not resolve again.
-			await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
-			await Assert.That(peers.Client.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
+			await Assert.That(peers.Server.Core.PskIdentity ?? default).IsSequenceEqualTo(DeviceIdentity);
+			await Assert.That(peers.Client.Core.PskIdentity ?? default).IsSequenceEqualTo(DeviceIdentity);
 			await AssertRoundTripAsync(peers);
 		}
 
@@ -747,7 +754,8 @@ public class ResumptionTests : DtlsTestBase
 			await Assert.That(peers.Server.IsResumed).IsTrue();
 			await Assert.That(answered).DoesNotContain(static message => message.Type is HandshakeType.ServerKeyExchange or HandshakeType.ServerHelloDone or HandshakeType.NewSessionTicket);
 			await Assert.That(ServerHello.Parse(HandshakeEdits.Single(answered, HandshakeType.ServerHello)).SessionId).IsSequenceEqualTo(given);
-			await Assert.That(peers.Server.Core.PskIdentity).IsSequenceEqualTo(DeviceIdentity);
+			await Assert.That(peers.Server.Core.PskIdentity ?? default).IsSequenceEqualTo(DeviceIdentity);
+			await Assert.That(peers.Client.Core.PskIdentity ?? default).IsSequenceEqualTo(DeviceIdentity);
 			await AssertRoundTripAsync(peers);
 		}
 

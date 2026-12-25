@@ -108,7 +108,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 
 		// 6066-3-10 asks for the extension "in this event" alone, that of a server that used the name to guide its choices (6066-3-9).
 		await Assert.That(peers.Server.Core.TargetHostName).IsEqualTo(authentication is "no server name" ? null : "localhost");
-		await Assert.That(peers.Server.PskIdentity.Length is not 0).IsEqualTo(authentication is "an external PSK");
+		await Assert.That(peers.Server.PskIdentity.HasValue).IsEqualTo(authentication is "an external PSK");
 		await Assert.That(Extension.Find(answered, ExtensionType.ServerName)).IsNull();
 	}
 

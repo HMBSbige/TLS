@@ -94,12 +94,8 @@ public closed class TlsConnectionInfoBase
 	/// <inheritdoc cref="TlsEngineBase.LocalSignatureScheme" />
 	public TlsSignatureScheme? LocalSignatureScheme { get; }
 
-	/// <summary>
-	/// Server: the identity of the external PSK that authenticated the handshake.
-	/// Empty when none did, as after the fallback from identities that the PskKeyResolver does not know.
-	/// Client: the configured identity, whether or not the server took the PSK.
-	/// </summary>
-	public ReadOnlyMemory<byte> PskIdentity { get; }
+	/// <inheritdoc cref="TlsEngineBase.PskIdentity" />
+	public ReadOnlyMemory<byte>? PskIdentity { get; }
 
 	/// <summary>
 	/// Server: the last ClientHello received, from legacy_version through its extensions, for example to fingerprint the client.

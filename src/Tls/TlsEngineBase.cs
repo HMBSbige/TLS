@@ -132,15 +132,19 @@ public closed class TlsEngineBase : IDisposable
 	/// </remarks>
 	public TlsSignatureScheme? RemoteSignatureScheme => Core.RemoteSignatureScheme;
 
-	/// <summary>
-	/// Client: the configured PSK identity, whether or not the server took it.
-	/// Server: at NeedsPreSharedKey, the identity to resolve; once the handshake is complete, the external PSK identity that authenticated it (with UsePskImporter, the imported external identity, RFC 9258, Section 5.1), or empty when none did.
-	/// </summary>
+	/// <summary>The identity of the external PSK that authenticated the session, on both sides; null until the handshake completes, and when a certificate or raw public key authenticated it instead.</summary>
 	/// <remarks>
-	/// A server that identifies clients by PSK reads it only once <see cref="IsHandshakeComplete" /> is true; before that no Finished has confirmed it.
-	/// In (D)TLS 1.3 it changes between NeedsPreSharedKey statuses when the client offered several identities.
+	/// With UsePskImporter it is the external identity, not the ImportedIdentity that carries it (RFC 9258, Section 5.1).
+	/// A resumed (D)TLS 1.2 session gives the identity of its original handshake, which the server does not resolve again; it is never a ticket or a session ID.
 	/// </remarks>
-	public ReadOnlyMemory<byte> PskIdentity => Core.PskIdentity;
+	public ReadOnlyMemory<byte>? PskIdentity => Core.PskIdentity;
+
+	/// <summary>Server: at NeedsPreSharedKey, the external PSK identity that the client offered, to look its key up by; empty otherwise.</summary>
+	/// <remarks>
+	/// The client has not proven that it holds the key; <see cref="PskIdentity" /> gives the identity once it has.
+	/// In (D)TLS 1.3 it changes between NeedsPreSharedKey statuses when the client offered several identities, and may be a ticket that the server's keys do not open.
+	/// </remarks>
+	public ReadOnlyMemory<byte> OfferedPskIdentity => Core.OfferedPskIdentity;
 
 	/// <summary>Server: at NeedsStoredSession, the key under which the session store keeps the session offered for resumption; empty otherwise.</summary>
 	public ReadOnlyMemory<byte> StoredSessionKey => Core.StoredSessionKey;
