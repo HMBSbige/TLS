@@ -21,7 +21,7 @@ namespace Tls;
 /// Read-ahead continues while less than 64 KiB is buffered or the application has examined all buffered data and is waiting for more.
 /// A flush combines buffered writes into records that grow from one estimated TCP segment to full size over the first 128 KiB, as in <see cref="TlsStream" />.
 /// An idle connection holds no buffer.
-/// Plaintext buffers go back to the pool cleared.
+/// The pipe clears all bytes used or lent for plaintext before returning a buffer to the pool.
 /// </para>
 /// <para>
 /// After the handshake, the pipe processes what the peer sends only while the application reads or a client certificate negotiation runs.
@@ -105,7 +105,6 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 		set => _core.ClosingClock = value;
 	}
 
-	/// <summary>Pool for plaintext blocks, which are cleared on return.</summary>
 	/// <summary>
 	/// The length of a block that takes <paramref name="needed" /> bytes of plaintext to write: a whole number of full records, and so at least one, which a series of small writes fills.
 	/// A block just over one record's length would leave its last bytes a record of their own.
@@ -117,6 +116,7 @@ public sealed class TlsPipe : IDuplexPipe, IAsyncDisposable
 		return length <= Array.MaxLength ? (int)length : needed;
 	}
 
+	/// <summary>Pool for plaintext blocks, whose used and lent bytes are cleared on return.</summary>
 	internal ArrayPool<byte> BlockPool
 	{
 		get => _core.BlockPool;
