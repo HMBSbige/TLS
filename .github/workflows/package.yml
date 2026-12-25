@@ -31,9 +31,7 @@ jobs:
           path: artifacts/package/*.nupkg
           if-no-files-found: error
 
-  # The package in a NativeAOT application, before a release publishes it: tests/Tls.NativeAotSmoke roots the packed TLS assembly, treats trimming and AOT warnings as errors, and completes TLS 1.3 and DTLS 1.3 handshakes on each package framework.
-  # A build's analyzers neither compile nor run the library under NativeAOT.
-  native-aot-test:
+  test:
     needs: pack
     strategy:
       fail-fast: false
@@ -45,7 +43,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-dotnet
+      - id: setup
+        uses: ./.github/actions/setup-dotnet
+        with:
+          package-runtimes: true
       - uses: actions/download-artifact@v8
         with:
           name: tls-package
@@ -53,3 +54,9 @@ jobs:
       - name: Publish and run the NativeAOT smoke test
         shell: pwsh
         run: ./scripts/test-native-aot.ps1 -RuntimeIdentifier ${{ matrix.rid }} -PackageVersion ${{ needs.pack.outputs.version }}
+      - name: Run unit tests
+        # A package download or NativeAOT failure should not suppress the source tests.
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: dotnet test -c Release
+        env:
+          RunAnalyzersDuringBuild: false

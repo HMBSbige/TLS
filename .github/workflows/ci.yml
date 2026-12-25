@@ -137,25 +137,6 @@ jobs:
       # Empty except in a release, which passes the tag.
       version: ${{ inputs.version }}
 
-  dotnet-test:
-    if: *run_ci
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-dotnet
-        with:
-          package-runtimes: true
-      - run: dotnet test -c Release
-        env:
-          RunAnalyzersDuringBuild: false
-
   # Tls.Tests with the ClientHello extensions permuted for each handshake of every client whose options set no layout, which shows that no part of a handshake depends on their order.
   # Tests that pin the library's extension order skip this run.
   dotnet-test-permuted:
