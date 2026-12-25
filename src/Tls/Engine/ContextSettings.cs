@@ -46,17 +46,10 @@ internal sealed class ContextSettings
 
 	public string? TargetHost { get; init; }
 
-	/// <summary>Client: the signature_algorithms code points of every ClientHello; null for the defaults that fit the offered versions.</summary>
-	public ushort[]? SignatureAlgorithms { get; init; }
+	public required SignaturePolicy Signatures { get; init; }
 
-	/// <summary>Client: the explicit signature_algorithms_cert code points; null for the library's defaults, empty for no such extension.</summary>
-	public ushort[]? CertificateSignatureAlgorithms { get; init; }
-
-	/// <summary>Whether an RFC 8998 suite is enabled, which adds curveSM2 and sm2sig_sm3 to the defaults (RFC 8998, Section 3.3.1.1).</summary>
+	/// <summary>Whether an RFC 8998 suite is enabled, which adds curveSM2 to the default groups (RFC 8998, Section 3.3.1.1).</summary>
 	public bool OffersShangMi { get; init; }
-
-	/// <summary>Whether an RFC 8998 suite leads the 1.3 suites, which puts curveSM2 and sm2sig_sm3 first in the defaults.</summary>
-	public bool PrefersShangMi { get; init; }
 
 	/// <summary>Local certificates in preference order; a handshake takes the first the peer accepts.</summary>
 	public required LocalIdentity[] Identities { get; init; }
@@ -64,10 +57,14 @@ internal sealed class ContextSettings
 	/// <summary>Local raw public keys (RFC 7250) in preference order.</summary>
 	public required LocalRawPublicKey[] RawPublicKeys { get; init; }
 
-	/// <summary>The certificate types accepted from the peer, in preference order for a client.</summary>
-	public TlsCertificateType[] PeerCertificateTypes { get; }
+	/// <summary>The certificate types that this side may send, in preference order; null for those of its credentials.</summary>
+	/// <remarks>The settings hold no credential of a type that the list leaves out.</remarks>
+	public TlsCertificateType[]? LocalCertificateTypes { get; init; }
 
-	/// <summary>Set whenever <see cref="PeerCertificateTypes" /> lists RawPublicKey.</summary>
+	/// <summary>The certificate types accepted from the peer, in preference order.</summary>
+	public TlsCertificateType[] AcceptedCertificateTypes { get; }
+
+	/// <summary>Set whenever <see cref="AcceptedCertificateTypes" /> lists RawPublicKey.</summary>
 	public TlsRawPublicKeyValidationCallback? RawPublicKeyValidationCallback { get; }
 
 	//= 9325-7.5-1 9846-4.5.1.3-3
@@ -95,9 +92,6 @@ internal sealed class ContextSettings
 
 	/// <summary>Server: the DER names listed in certificate_authorities; empty lists none.</summary>
 	public byte[][] ClientCertificateIssuers { get; init; } = [];
-
-	/// <summary>1.3 client authentication with the legacy RSASSA-PKCS1-v1_5 code points (RFC 9963).</summary>
-	public bool AllowLegacyRsaPkcs1ClientSignatures { get; }
 
 	/// <summary>Client: full 1.2 handshakes with a server that lacks extended_master_secret (RFC 7627, Section 5.2).</summary>
 	public bool AllowLegacyMainSecret { get; init; }
@@ -269,6 +263,17 @@ internal sealed class ContextSettings
 
 	public bool HasRawPublicKey => RawPublicKeys.Length is not 0;
 
+	/// <summary>The local credentials of <paramref name="type" /> in preference order; none for a type that the library does not know.</summary>
+	public LocalCredential[] CredentialsOf(TlsCertificateType type)
+	{
+		return type switch
+		{
+			TlsCertificateType.X509 => Identities,
+			TlsCertificateType.RawPublicKey => RawPublicKeys,
+			_ => []
+		};
+	}
+
 	/// <summary>Server: a context without its own credentials waits at NeedsConfiguration for a context selected by server name.</summary>
 	public bool RoutesByServerName => !HasCertificate && !HasRawPublicKey;
 
@@ -277,14 +282,20 @@ internal sealed class ContextSettings
 
 	public bool AcceptsPeerCertificate { get; }
 
-	private ContextSettings(TlsOptionsBase options, bool stream, TlsCertificateType[] peerCertificateTypes)
+	private ContextSettings(TlsOptionsBase options, bool stream)
 	{
 		TlsClientOptionsBase? client = options as TlsClientOptionsBase;
 		IsServer = client is null;
 		IsStream = stream;
-		PeerCertificateTypes = peerCertificateTypes;
-		AcceptsPeerRawPublicKey = Array.IndexOf(peerCertificateTypes, TlsCertificateType.RawPublicKey) >= 0;
-		AcceptsPeerCertificate = Array.IndexOf(peerCertificateTypes, TlsCertificateType.X509) >= 0;
+		AcceptedCertificateTypes = ValidateCertificateTypes(options.AcceptedCertificateTypes, nameof(options.AcceptedCertificateTypes)) ?? [TlsCertificateType.X509];
+		AcceptsPeerRawPublicKey = AcceptedCertificateTypes.Contains(TlsCertificateType.RawPublicKey);
+		AcceptsPeerCertificate = AcceptedCertificateTypes.Contains(TlsCertificateType.X509);
+		//= 7250-C7
+		if (AcceptsPeerRawPublicKey && options.RawPublicKeyValidationCallback is null)
+		{
+			throw new ArgumentException("RawPublicKey needs RawPublicKeyValidationCallback: a raw public key authenticates the peer only once the application confirms it (RFC 7250, Section 6).", nameof(options.AcceptedCertificateTypes));
+		}
+
 		CertificateValidator = options.CertificateValidator ?? CertificateValidation.DefaultValidator;
 		// Ask the validator once, not on every handshake (RFC 6066, Section 8).
 		//= 6066-8-1
@@ -292,7 +303,6 @@ internal sealed class ContextSettings
 		SignedCertificateTimestampValidationCallback = client?.SignedCertificateTimestampValidationCallback;
 		RequestsSignedCertificateTimestamps = SignedCertificateTimestampValidationCallback is not null && AcceptsPeerCertificate;
 		RawPublicKeyValidationCallback = options.RawPublicKeyValidationCallback;
-		AllowLegacyRsaPkcs1ClientSignatures = options.AllowLegacyRsaPkcs1ClientSignatures;
 		CertificateCompressionAlgorithms = CertificateCompression.Validate(options.CertificateCompressionAlgorithms, nameof(options.CertificateCompressionAlgorithms));
 		CertificateDecompressionAlgorithms = CertificateCompression.Validate(options.CertificateDecompressionAlgorithms, nameof(options.CertificateDecompressionAlgorithms));
 		UsesPskImporter = options.UsePskImporter;
@@ -352,7 +362,6 @@ internal sealed class ContextSettings
 		CipherSuiteInfo[] suites = SelectSuites(options.CipherSuites, protocols, client: true, stream);
 		protocols = SupportedBy(protocols, suites);
 		bool shangMi = Array.Exists(suites, static suite => suite.IsShangMi);
-		bool prefersShangMi = PrefersShangMiSuites(suites);
 		// RFC 8998, Section 3.3.1.1: these suites need a curveSM2 key share, and psk_ke sends none.
 		//= 8998-3.3.1.1-4
 		if (shangMi && options.UsePskWithoutForwardSecrecy)
@@ -393,8 +402,8 @@ internal sealed class ContextSettings
 			throw new ArgumentException($"An imported PSK needs a SHA-256 or SHA-384 cipher suite for {options.ProtocolName} 1.3: RFC 9258 has no KDF identifier for SM3.", nameof(options.CipherSuites));
 		}
 
-		TlsCertificateType[] peerCertificateTypes = ValidateCertificateTypes(options.ServerCertificateTypes, options.RawPublicKeyValidationCallback, nameof(options.ServerCertificateTypes));
-		LocalIdentity[] identities = LoadIdentities(options.ClientCertificateContexts, nameof(options.ClientCertificateContexts), stream);
+		TlsCertificateType[]? localTypes = ValidateLocalCertificateTypes(options, options.ClientCertificateContexts is { Count: not 0 }, options.ClientRawPublicKeys is { Count: not 0 });
+		LocalIdentity[] identities = MaySend(localTypes, TlsCertificateType.X509) ? LoadIdentities(options.ClientCertificateContexts, nameof(options.ClientCertificateContexts), stream) : [];
 		ClientHelloLayout? layout = ClientHelloLayout.Create(options.ClientHelloLayout ?? FallbackClientHelloLayout, options.UseGrease, ClientHelloLayout.MaxPaddedLength(stream, protocols));
 		// Matches GreaseOf in the handshake, so the ALPN size check counts the GREASE identifier placed ahead of the list.
 		bool greasesProtocols = options.UseGrease && (layout?.GreaseFields ?? TlsGreaseFields.All).HasFlag(TlsGreaseFields.ApplicationProtocols);
@@ -427,18 +436,17 @@ internal sealed class ContextSettings
 				}
 			}
 
-			LocalRawPublicKey[] rawPublicKeys = LoadRawPublicKeys(options.ClientRawPublicKeys, nameof(options.ClientRawPublicKeys), stream);
-			return new ContextSettings(options, stream, peerCertificateTypes)
+			LocalRawPublicKey[] rawPublicKeys = MaySend(localTypes, TlsCertificateType.RawPublicKey) ? LoadRawPublicKeys(options.ClientRawPublicKeys, nameof(options.ClientRawPublicKeys), stream) : [];
+			return new ContextSettings(options, stream)
 			{
 				EnabledProtocols = protocols,
 				CipherSuites = suites,
 				KeyExchangeGroups = groups,
 				InitialKeyShareGroups = initialKeyShareGroups,
 				OffersShangMi = shangMi,
-				PrefersShangMi = prefersShangMi,
 				TargetHost = options.TargetHost is { } host ? NormalizeHostName(host, nameof(options.TargetHost)) : null,
-				SignatureAlgorithms = ValidateSignatureAlgorithms(options.SignatureAlgorithms, protocols, stream, shangMi),
-				CertificateSignatureAlgorithms = ValidateCertificateSignatureAlgorithms(options.CertificateSignatureAlgorithms, protocols, stream, shangMi),
+				Signatures = new SignaturePolicy(options, protocols, suites, [.. identities, .. rawPublicKeys]),
+				LocalCertificateTypes = localTypes,
 				Identities = identities,
 				RawPublicKeys = rawPublicKeys,
 				ApplicationProtocols = CopyApplicationProtocols(options.ApplicationProtocols, greasesProtocols),
@@ -513,10 +521,15 @@ internal sealed class ContextSettings
 		CipherSuiteInfo[] suites = SelectSuites(options.CipherSuites, protocols, client: false, stream);
 		protocols = SupportedBy(protocols, suites);
 		TlsKeyExchangeGroup[] groups = SelectGroups(options.KeyExchangeGroups, protocols, suites, stream);
-		TlsCertificateType[] peerCertificateTypes = ValidateCertificateTypes(options.ClientCertificateTypes, options.RawPublicKeyValidationCallback, nameof(options.ClientCertificateTypes));
 		ValidateServerEch(options, protocols);
-		LocalIdentity[] identities = LoadIdentities(options.ServerCertificateContexts, nameof(options.ServerCertificateContexts), stream);
-		LocalRawPublicKey[] rawPublicKeys = LoadRawPublicKeys(options.ServerRawPublicKeys, nameof(options.ServerRawPublicKeys), stream);
+		TlsCertificateType[]? localTypes = ValidateLocalCertificateTypes(options, options.ServerCertificateContexts is { Count: not 0 }, options.ServerRawPublicKeys is { Count: not 0 });
+		LocalIdentity[] identities = MaySend(localTypes, TlsCertificateType.X509) ? LoadIdentities(options.ServerCertificateContexts, nameof(options.ServerCertificateContexts), stream) : [];
+		LocalRawPublicKey[] rawPublicKeys = MaySend(localTypes, TlsCertificateType.RawPublicKey) ? LoadRawPublicKeys(options.ServerRawPublicKeys, nameof(options.ServerRawPublicKeys), stream) : [];
+		if (identities.Length is 0 && rawPublicKeys.Length is 0 && OptionForCertificates(options) is { } option)
+		{
+			throw new ArgumentException("A server without a certificate or raw public key of its own runs no handshake that this option applies to, so set it in the configurations that the server selects, if any.", option);
+		}
+
 		// RFC 8998, Section 3.3.3: these suites need an SM2 certificate signed with SM2 and SM3.
 		// An SM2 raw public key serves them too.
 		// Without either they would only fail handshakes that another suite could serve.
@@ -535,13 +548,14 @@ internal sealed class ContextSettings
 		try
 		{
 			cookies = new CookieProtector(cookieTime);
-			ContextSettings settings = new(options, stream, peerCertificateTypes)
+			ContextSettings settings = new(options, stream)
 			{
 				EnabledProtocols = protocols,
 				CipherSuites = suites,
 				KeyExchangeGroups = groups,
 				OffersShangMi = Array.Exists(suites, static suite => suite.IsShangMi),
-				PrefersShangMi = PrefersShangMiSuites(suites),
+				Signatures = new SignaturePolicy(options, protocols, suites, [.. identities, .. rawPublicKeys]),
+				LocalCertificateTypes = localTypes,
 				Identities = identities,
 				RawPublicKeys = rawPublicKeys,
 				ClientCertificateRequired = options.ClientCertificateRequired,
@@ -590,45 +604,23 @@ internal sealed class ContextSettings
 	/// <summary>Server: a 1.3 CertificateRequest, in the handshake (empty <paramref name="context" />) or after it.</summary>
 	/// <remarks>
 	/// With an RFC 8998 suite it lists sm2sig_sm3 alone and no signature_algorithms_cert, so the list also covers the client's certificates (RFC 8998, Section 3.3.2; RFC 9846, Section 4.3.3).
-	/// Otherwise a context that enables those suites adds sm2sig_sm3 beside the other schemes, first when it prefers them; the legacy code points stay last.
+	/// Otherwise the lists are those of <see cref="Signatures" />.
 	/// </remarks>
 	//= 8998-3.3.2-2 8998-3.3.2-3 8998-3.3.4-1
 	public CertificateRequestMessage CertificateRequest13(byte[] context, bool shangMiSuite, Grease? grease)
 	{
-		ushort[] schemes;
-		ushort[]? certificateSchemes;
-		if (shangMiSuite)
-		{
-			(schemes, certificateSchemes) = (SignatureSchemes.ShangMiCodes, null);
-		}
-		else
-		{
-			(schemes, certificateSchemes) = (WithShangMi(SignatureSchemes.Codes13), WithShangMi(SignatureSchemes.Codes));
-			if (AllowLegacyRsaPkcs1ClientSignatures)
-			{
-				schemes = [.. schemes, .. SignatureSchemes.LegacyCodes];
-			}
-		}
-
+		(TlsSignatureScheme[] schemes, TlsSignatureScheme[]? certificateSchemes) = shangMiSuite
+			? (SignatureSchemes.ShangMiCodes, null)
+			: (Signatures.Accepted(Versions.V13), Signatures.AcceptedInCertificates(Versions.V13));
 		return new CertificateRequestMessage
 		{
 			Context = context,
-			SignatureSchemes = [.. schemes],
-			CertificateSignatureSchemes = certificateSchemes?.ToList(),
+			SignatureSchemes = schemes,
+			CertificateSignatureSchemes = certificateSchemes,
 			CertificateAuthorities = [.. ClientCertificateIssuers],
 			CompressionAlgorithms = CertificateCompression.Offer(CertificateDecompressionAlgorithms),
 			Grease = grease
 		};
-	}
-
-	/// <summary>
-	/// <paramref name="codes" />, a default list, with sm2sig_sm3 when an RFC 8998 suite is enabled: first when the configuration prefers those suites, last otherwise.
-	/// A client offering such suites lists it in signature_algorithms and signature_algorithms_cert (RFC 8998, Section 3.3.1.1).
-	/// </summary>
-	//= 8998-3.3.1.1-2 8998-3.3.1.1-3
-	public ushort[] WithShangMi(ushort[] codes)
-	{
-		return !OffersShangMi ? codes : PrefersShangMi ? [.. SignatureSchemes.ShangMiCodes, .. codes] : [.. codes, .. SignatureSchemes.ShangMiCodes];
 	}
 
 	/// <summary>Server: checks that <see cref="ClientCertificateIssuers" /> fits every 1.3 CertificateRequest this configuration can send.</summary>
@@ -1021,11 +1013,6 @@ internal sealed class ContextSettings
 
 	private static readonly TlsKeyExchangeGroup[] DefaultGroupsBeforeCurveSM2 = [.. DefaultGroups, TlsKeyExchangeGroup.CurveSM2];
 
-	private static bool PrefersShangMiSuites(CipherSuiteInfo[] suites)
-	{
-		return Array.Find(suites, static suite => suite.Protocol is Versions.V13) is { IsShangMi: true };
-	}
-
 	/// <summary>The groups in preference order: <paramref name="requested" /> as given, or the defaults, with curveSM2 when an RFC 8998 suite is enabled.</summary>
 	/// <remarks>
 	/// RFC 8998, Sections 3.3.1.1 and 3.3.1.2: these suites need curveSM2, so a requested list without it contradicts them.
@@ -1037,7 +1024,7 @@ internal sealed class ContextSettings
 		bool shangMi = Array.Exists(suites, static suite => suite.IsShangMi);
 		if (requested is null)
 		{
-			return !shangMi ? DefaultGroups : PrefersShangMiSuites(suites) ? DefaultGroupsAfterCurveSM2 : DefaultGroupsBeforeCurveSM2;
+			return !shangMi ? DefaultGroups : CipherSuiteInfo.PrefersShangMi(suites) ? DefaultGroupsAfterCurveSM2 : DefaultGroupsBeforeCurveSM2;
 		}
 
 		const string name = nameof(TlsOptionsBase.KeyExchangeGroups);
@@ -1143,107 +1130,6 @@ internal sealed class ContextSettings
 		return [.. requested];
 	}
 
-	/// <summary>The client's signature_algorithms code points (RFC 9846, Section 4.3.3), or null for the defaults.</summary>
-	/// <remarks>
-	/// <para>The list must not be empty: a certificate-authenticating client sends the extension (RFC 9846, Section 4.3.3; RFC 9155, Section 2).</para>
-	/// <para>A 1.3 server never signs handshakes with RSASSA-PKCS1-v1_5, so a list of only those leaves it nothing to sign CertificateVerify with.</para>
-	/// <para>A 1.2 client requests SHA-256 through this extension (RFC 9325, Section 4.5).</para>
-	/// <para>A client offering RFC 8998 suites lists sm2sig_sm3 (RFC 8998, Section 3.3.1.1); a DTLS client never does.</para>
-	/// </remarks>
-	//= 9155-2-1 9155-2-2 9325-4.5-6 9846-4.3.3-2 9846-4.3.3-20
-	private static ushort[]? ValidateSignatureAlgorithms(List<TlsSignatureScheme>? schemes, Versions protocols, bool stream, bool shangMi)
-	{
-		const string name = nameof(TlsClientOptionsBase.SignatureAlgorithms);
-		if (schemes is null)
-		{
-			return null;
-		}
-
-		if (schemes.Count is 0)
-		{
-			throw new ArgumentException("List at least one signature scheme: a client that authenticates servers with certificates sends signature_algorithms (RFC 9846, Section 4.3.3; RFC 9155, Section 2).", name);
-		}
-
-		ushort[] codes = ValidateSignatureSchemes(schemes, name, protocols, stream);
-		//= 8998-3.3.1.1-2
-		if (shangMi && Array.IndexOf(codes, (ushort)TlsSignatureScheme.Sm2SigSm3) < 0)
-		{
-			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 lists sm2sig_sm3 in signature_algorithms (RFC 8998, Section 3.3.1.1), so SignatureAlgorithms must list Sm2SigSm3 with them.", name);
-		}
-
-		if (protocols.HasFlag(Versions.V13) && !Array.Exists(codes, static code => SignatureSchemes.SignsHandshakes((TlsSignatureScheme)code, Versions.V13)))
-		{
-			throw new ArgumentException("A (D)TLS 1.3 server signs CertificateVerify with no RSASSA-PKCS1-v1_5 scheme (RFC 9846, Section 4.3.3), so list another one, or disable (D)TLS 1.3.", name);
-		}
-
-		if (protocols.HasFlag(Versions.V12) && !Array.Exists(codes, static code => code is (ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256 or (ushort)TlsSignatureScheme.RsaPssRsaeSha256 or (ushort)TlsSignatureScheme.RsaPssPssSha256 or (ushort)TlsSignatureScheme.RsaPkcs1Sha256))
-		{
-			throw new ArgumentException("A (D)TLS 1.2 client requests SHA-256 in signature_algorithms (RFC 9325, Section 4.5), so list a SHA-256 scheme, or disable (D)TLS 1.2.", name);
-		}
-
-		return codes;
-	}
-
-	/// <summary>The client's explicit signature_algorithms_cert code points; null for the library's defaults, empty for no extension.</summary>
-	//= 8998-3.3.1.1-3 9846-4.3.3-5
-	private static ushort[]? ValidateCertificateSignatureAlgorithms(List<TlsSignatureScheme>? schemes, Versions protocols, bool stream, bool shangMi)
-	{
-		const string name = nameof(TlsClientOptionsBase.CertificateSignatureAlgorithms);
-		if (schemes is null)
-		{
-			return null;
-		}
-
-		ushort[] codes = ValidateSignatureSchemes(schemes, name, protocols, stream);
-		if (shangMi && codes.Length is not 0 && Array.IndexOf(codes, (ushort)TlsSignatureScheme.Sm2SigSm3) < 0)
-		{
-			throw new ArgumentException("A ClientHello that offers TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 lists sm2sig_sm3 in signature_algorithms_cert when it sends one (RFC 8998, Section 3.3.1.1), so CertificateSignatureAlgorithms must list Sm2SigSm3 with them, or be empty.", name);
-		}
-
-		return codes;
-	}
-
-	/// <summary>The code points of a duplicate-free scheme list; a client of 1.2 alone leaves out those that sign 1.3 handshakes alone.</summary>
-	/// <exception cref="ArgumentException">The list leaves nothing to send, unless it was empty.</exception>
-	private static ushort[] ValidateSignatureSchemes(List<TlsSignatureScheme> schemes, string name, Versions protocols, bool stream)
-	{
-		List<ushort> codes = [with(capacity: schemes.Count)];
-		for (int i = 0; i < schemes.Count; ++i)
-		{
-			TlsSignatureScheme scheme = schemes[i];
-			if (!Enum.IsDefined(scheme))
-			{
-				throw new ArgumentOutOfRangeException(name, scheme, "Unsupported signature scheme.");
-			}
-
-			//= 9963-3-1
-			if (scheme.IsLegacy)
-			{
-				throw new ArgumentException($"{scheme} signs a (D)TLS 1.3 client CertificateVerify alone, and goes in no ClientHello (RFC 9963, Section 3).", name);
-			}
-
-			//= 8998-3.2.1-C1
-			if (!stream && scheme is TlsSignatureScheme.Sm2SigSm3)
-			{
-				throw new ArgumentException("Sm2SigSm3 is for TLS 1.3 alone: RFC 8998 defines sm2sig_sm3 for the handshakes of TLS 1.3, with the identifier TLSv1.3+GM+Cipher+Suite, and not for DTLS.", name);
-			}
-
-			if (schemes.IndexOf(scheme) < i)
-			{
-				throw new ArgumentException($"{scheme} is listed twice.", name);
-			}
-
-			if (protocols.HasFlag(Versions.V13) || SignatureSchemes.SignsHandshakes(scheme, Versions.V12))
-			{
-				codes.Add((ushort)scheme);
-			}
-		}
-
-		return codes.Count is 0 && schemes.Count is not 0
-			? throw new ArgumentException("Every listed scheme signs (D)TLS 1.3 handshakes alone, and this configuration offers (D)TLS 1.2 alone, so list another one, or enable (D)TLS 1.3.", name)
-			: [.. codes];
-	}
-
 	private static LocalIdentity[] LoadIdentities(List<TlsCertificateContext>? contexts, string name, bool stream)
 	{
 		if (contexts is null)
@@ -1288,14 +1174,12 @@ internal sealed class ContextSettings
 		return loaded;
 	}
 
-	/// <summary>Checks the certificate types accepted from the peer; null means X.509 only.</summary>
-	/// <remarks>RawPublicKey needs a callback: only the application can bind a raw public key to the peer (RFC 7250, Section 6).</remarks>
-	//= 7250-C7 7250-4.1-3
-	private static TlsCertificateType[] ValidateCertificateTypes(List<TlsCertificateType>? types, TlsRawPublicKeyValidationCallback? callback, string name)
+	/// <summary>The distinct types of a list; null for no list.</summary>
+	private static TlsCertificateType[]? ValidateCertificateTypes(List<TlsCertificateType>? types, string name)
 	{
 		if (types is null)
 		{
-			return [TlsCertificateType.X509];
+			return null;
 		}
 
 		foreach (TlsCertificateType type in types)
@@ -1306,18 +1190,41 @@ internal sealed class ContextSettings
 			}
 		}
 
-		TlsCertificateType[] distinct = [.. types.Distinct()];
-		if (distinct.Length is 0)
-		{
-			throw new ArgumentException("List at least one certificate type.", name);
-		}
+		return types.Count is 0 ? throw new ArgumentException("List at least one certificate type.", name) : [.. types.Distinct()];
+	}
 
-		if (callback is null && Array.IndexOf(distinct, TlsCertificateType.RawPublicKey) >= 0)
-		{
-			throw new ArgumentException("RawPublicKey needs RawPublicKeyValidationCallback: a raw public key authenticates the peer only once the application confirms it (RFC 7250, Section 6).", name);
-		}
+	/// <summary>The types this side may send, each of which needs a credential (RFC 7250, Section 4.1); null for those of the credentials.</summary>
+	//= 7250-4.1-1
+	private static TlsCertificateType[]? ValidateLocalCertificateTypes(TlsOptionsBase options, bool hasCertificate, bool hasRawPublicKey)
+	{
+		TlsCertificateType[]? types = ValidateCertificateTypes(options.LocalCertificateTypes, nameof(options.LocalCertificateTypes));
+		return types is null || ((hasCertificate || !types.Contains(TlsCertificateType.X509)) && (hasRawPublicKey || !types.Contains(TlsCertificateType.RawPublicKey)))
+			? types
+			: throw new ArgumentException("Each listed certificate type needs a certificate or raw public key in the configuration, as no other type may be offered (RFC 7250, Section 4.1).", nameof(options.LocalCertificateTypes));
+	}
 
-		return distinct;
+	private static bool MaySend(TlsCertificateType[]? types, TlsCertificateType type)
+	{
+		return types is null || types.Contains(type);
+	}
+
+	/// <summary>The name of an option that is set and concerns client authentication, signature algorithms or certificate types; null for none.</summary>
+	private static string? OptionForCertificates(TlsServerOptionsBase options)
+	{
+		return options switch
+		{
+			{ ClientCertificateRequired: true } => nameof(options.ClientCertificateRequired),
+			{ ClientCertificateRequested: true } => nameof(options.ClientCertificateRequested),
+			{ ClientCertificateIssuers.Count: not 0 } => nameof(options.ClientCertificateIssuers),
+			{ CertificateValidator: not null } => nameof(options.CertificateValidator),
+			{ RawPublicKeyValidationCallback: not null } => nameof(options.RawPublicKeyValidationCallback),
+			{ AllowLegacyRsaPkcs1ClientSignatures: true } => nameof(options.AllowLegacyRsaPkcs1ClientSignatures),
+			{ LocalSignatureAlgorithms: not null } => nameof(options.LocalSignatureAlgorithms),
+			{ AcceptedSignatureAlgorithms: not null } => nameof(options.AcceptedSignatureAlgorithms),
+			{ AcceptedCertificateSignatureAlgorithms: not null } => nameof(options.AcceptedCertificateSignatureAlgorithms),
+			{ AcceptedCertificateTypes: not null } => nameof(options.AcceptedCertificateTypes),
+			_ => null
+		};
 	}
 
 	/// <summary>Copies the DER CA names that CertificateRequests list; together they must fit certificate_authorities.</summary>

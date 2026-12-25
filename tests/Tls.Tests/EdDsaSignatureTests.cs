@@ -58,7 +58,7 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 		DtlsClientOptions clientOptions = new()
 		{
 			EnabledProtocols = protocol.Versions,
-			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(serverPublicKey),
 			ClientRawPublicKeys = [clientKey]
 		};
@@ -67,7 +67,7 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 			EnabledProtocols = protocol.Versions,
 			ServerRawPublicKeys = [serverKey],
 			ClientCertificateRequired = true,
-			ClientCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(clientPublicKey)
 		};
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
@@ -115,14 +115,14 @@ public abstract class EdDsaSignatureTests<TKey>(Func<TKey> generate, Func<TKey, 
 	private protected async Task AssertOwnSchemeOnlyAsync(DtlsProtocols protocol, PublicKeyAlgorithm type, TlsSignatureScheme other, string publicKey)
 	{
 		using CertificateKey key = PeerKey(publicKey);
-		ushort[] offered = SignatureSchemes.Codes12;
+		TlsSignatureScheme[] offered = SignatureSchemes.Codes12;
 
 		// RFC 8422, Section 5.9: neither the other EdDSA scheme nor an ECDSA one fits, even in 1.2.
 		await Assert.That(key.KeyAlgorithm).IsEqualTo(type);
 		await Assert.That(key.Curve).IsNull();
-		await Assert.That(offered.Where(code => SignatureSchemes.Fits((TlsSignatureScheme)code, key, (Versions)protocol))).IsSequenceEqualTo([scheme]);
-		await Assert.That(SignatureSchemes.Select(offered, key, (Versions)protocol)).IsEqualTo((TlsSignatureScheme)scheme);
-		await Assert.That(SignatureSchemes.Select([0x0403, 0x0503, 0x0603, (ushort)other], key, (Versions)protocol)).IsNull();
+		await Assert.That(offered.Where(candidate => SignatureSchemes.Fits(candidate, key, (Versions)protocol))).IsSequenceEqualTo([(TlsSignatureScheme)scheme]);
+		await Assert.That(SignatureSchemes.Select(SignatureSchemes.PreferencesOf(type), offered, key, (Versions)protocol)?.Scheme).IsEqualTo((TlsSignatureScheme)scheme);
+		await Assert.That(SignatureSchemes.Select(SignatureSchemes.PreferencesOf(type), [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.EcdsaSecp384r1Sha384, TlsSignatureScheme.EcdsaSecp521r1Sha512, other], key, (Versions)protocol)).IsNull();
 	}
 
 	protected async Task AssertSignatureAsync(TKey signer, string publicKey, string message, string signature)

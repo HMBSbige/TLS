@@ -495,7 +495,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 		}
 
 		DtlsClientOptions clientOptions = ClientOptions(TlsEncryptedClientHelloKey.CreateConfigList([TlsEncryptedClientHelloKey.Generate(PublicName, 7)]));
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		bool asked = false;
 		clientOptions.RawPublicKeyValidationCallback = (_, _) =>
 		{

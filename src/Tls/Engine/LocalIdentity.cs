@@ -1,6 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.X509;
-using System.Runtime.InteropServices;
 using Tls.Crypto;
 using Tls.Protocol;
 
@@ -13,7 +12,7 @@ namespace Tls.Engine;
 /// <paramref name="chainSignatures12" /> holds, for each certificate whose signature a peer validates, the TLS 1.2 pairs that name its signature algorithm.
 /// <paramref name="chainSignatures13" /> holds the same as TLS 1.3 schemes; ECDSA schemes also name the issuer's curve.
 /// </remarks>
-internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, ushort[][] chainSignatures12, ushort[][] chainSignatures13, bool endsSelfSigned, CertificateKey key, bool requiresAcceptableIssuer)
+internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, TlsSignatureScheme[][] chainSignatures12, TlsSignatureScheme[][] chainSignatures13, bool endsSelfSigned, CertificateKey key, bool requiresAcceptableIssuer)
 	: LocalCredential(key, chain)
 {
 	/// <summary>The chain, leaf first.</summary>
@@ -29,7 +28,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 
 	/// <summary>Whether the identity fits the RFC 8998 cipher suites: an SM2 key on a certificate signed with sm2sig_sm3 (RFC 8998, Section 3.3.3).</summary>
 	//= 8998-3.3.3-2
-	public override bool FitsShangMi { get; } = key.KeyAlgorithm is PublicKeyAlgorithm.SM2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [(ushort)TlsSignatureScheme.Sm2SigSm3];
+	public override bool FitsShangMi { get; } = key.KeyAlgorithm is PublicKeyAlgorithm.SM2 && CertificateSignatures.GetSchemes(certificates[0], null, Versions.V13) is [TlsSignatureScheme.Sm2SigSm3];
 
 	/// <summary>What a server sends beside the leaf, replaced whole under <see cref="UpdateLock" />, so that a handshake reads an OCSP response and a SignedCertificateTimestampList that were checked together.</summary>
 	public IdentityAttachments Attachments
@@ -88,7 +87,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 		}
 
 		bool endsSelfSigned = CertificateSignatures.IsSelfSigned(certificates[^1]);
-		(ushort[][] chainSignatures12, ushort[][] chainSignatures13) = GetChainSignatures(certificates, endsSelfSigned);
+		(TlsSignatureScheme[][] chainSignatures12, TlsSignatureScheme[][] chainSignatures13) = GetChainSignatures(certificates, endsSelfSigned);
 		CertificateKey key = CertificateKey.FromLocalCertificate(leaf, privateKey);
 		return new LocalIdentity(certificates, encoded, chainSignatures12, chainSignatures13, endsSelfSigned, key, requireAcceptableIssuer);
 	}
@@ -96,18 +95,9 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	/// <summary>Whether every validated signature of the chain is among <paramref name="schemes" /> (RFC 5246, Sections 7.4.2 and 7.4.6; RFC 9846, Section 4.5.1.2).</summary>
 	/// <remarks>In TLS 1.3 an ECDSA scheme also fixes the issuer's curve, which a TLS 1.2 pair does not.</remarks>
 	//= 5246-7.4.2-13 5246-7.4.4-2 5246-7.4.6-10 8701-4.2-3 9846-4.5.1.2-9
-	public bool IsChainSignedWith(List<ushort> schemes, Versions protocol)
+	public bool IsChainSignedWith(IReadOnlyList<TlsSignatureScheme> schemes, Versions protocol)
 	{
-		ReadOnlySpan<ushort> offered = CollectionsMarshal.AsSpan(schemes);
-		foreach (ushort[] signature in protocol is Versions.V12 ? chainSignatures12 : chainSignatures13)
-		{
-			if (!offered.ContainsAny(signature))
-			{
-				return false;
-			}
-		}
-
-		return true;
+		return Array.TrueForAll(protocol is Versions.V12 ? chainSignatures12 : chainSignatures13, signature => Array.Exists(signature, schemes.Contains));
 	}
 
 	/// <summary>Whether one of <paramref name="authorities" /> (DER names of CAs the peer accepts) issued a certificate of the chain.</summary>
@@ -168,11 +158,11 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	/// </para>
 	/// </remarks>
 	//= 5246-7.4.2-13 5246-7.4.4-2 5246-7.4.6-10 9325-4.5-5 9846-4.3.3-16 9846-4.5.1.2-10 9846-4.5.1.2-12
-	private static (ushort[][] Tls12, ushort[][] Tls13) GetChainSignatures(Certificate[] certificates, bool endsSelfSigned)
+	private static (TlsSignatureScheme[][] Tls12, TlsSignatureScheme[][] Tls13) GetChainSignatures(Certificate[] certificates, bool endsSelfSigned)
 	{
 		int validated = endsSelfSigned ? certificates.Length - 1 : certificates.Length;
-		ushort[][] signatures12 = new ushort[validated][];
-		ushort[][] signatures13 = new ushort[validated][];
+		TlsSignatureScheme[][] signatures12 = new TlsSignatureScheme[validated][];
+		TlsSignatureScheme[][] signatures13 = new TlsSignatureScheme[validated][];
 		for (int i = 0; i < validated; ++i)
 		{
 			Certificate certificate = certificates[i];

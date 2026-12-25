@@ -16,31 +16,70 @@ public class AuthenticationSchemeResumptionTests : RsaTestBase
 	[Arguments(TestProtocol.Dtls13, false)]
 	public async Task ServersThatShareTheirSessions_GiveTheSchemeOfTheFirstHandshake(TestProtocol protocol, bool stored)
 	{
-		DateTimeOffset now = DateTimeOffset.UtcNow;
-		using TlsResumptionKeyRing keys = new([TlsResumptionKey.Generate(now, now.AddDays(1), now.AddDays(2))]);
-		TlsMemorySessionStore store = new();
-		using TlsConfigurationBase client = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptionsWithCertificate(RsaCertificate, protocol));
-		List<(bool Resumed, AuthenticationSchemes Schemes)> seen = [];
-		for (int i = 0; i < 3; ++i)
-		{
-			// A server of its own for each connection, so that only the ticket or the stored session carries the scheme over.
-			DtlsServerOptions options = ServerOptionsTrusting(RsaCertificate, required: true);
-			options.ResumptionKeys = keys;
-			options.ResumptionScope = "tests"u8.ToArray();
-			if (stored)
-			{
-				options.SessionStore = store;
-				options.TicketsPerHandshake = 0;
-			}
+		DtlsServerOptions[] servers = [ServerOptionsTrusting(RsaCertificate, required: true), ServerOptionsTrusting(RsaCertificate, required: true), ServerOptionsTrusting(RsaCertificate, required: true)];
 
-			using TlsConfigurationBase server = ProtocolPeers.CreateServerConfiguration(protocol, options);
-			using ProtocolPeers peers = new(protocol, client, server);
-			peers.Handshake();
-			seen.Add((peers.Server.IsResumed, AuthenticationSchemes.Of(peers)));
-		}
+		List<(bool Resumed, AuthenticationSchemes Schemes)> seen = Connect(protocol, ClientOptionsWithCertificate(RsaCertificate, protocol), stored, servers);
 
 		AuthenticationSchemes resumed = AuthenticationSchemes.Resumed(client: TlsSignatureScheme.RsaPssRsaeSha256, server: TlsSignatureScheme.EcdsaSecp256r1Sha256);
 		await Assert.That(seen).IsSequenceEqualTo([(false, AuthenticationSchemes.Signed(client: TlsSignatureScheme.RsaPssRsaeSha256, server: TlsSignatureScheme.EcdsaSecp256r1Sha256)), (true, resumed), (true, resumed)]);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12, true)]
+	[Arguments(TestProtocol.Tls12, false)]
+	[Arguments(TestProtocol.Dtls12, true)]
+	[Arguments(TestProtocol.Dtls12, false)]
+	[Arguments(TestProtocol.Tls13, false)]
+	[Arguments(TestProtocol.Dtls13, false)]
+	public async Task ServerThatNoLongerAcceptsTheSchemeOfASession_MakesAFullHandshake(TestProtocol protocol, bool stored)
+	{
+		// The client's certificate is signed with rsa_pkcs1_sha256, which the 1.2 request then has to list.
+		List<TlsSignatureScheme>?[] accepted = [null, [TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.RsaPkcs1Sha256], [TlsSignatureScheme.RsaPssRsaeSha384, TlsSignatureScheme.RsaPkcs1Sha256], [TlsSignatureScheme.RsaPssRsaeSha384, TlsSignatureScheme.RsaPkcs1Sha256]];
+		DtlsServerOptions[] servers = [.. accepted.Select(schemes =>
+		{
+			DtlsServerOptions options = ServerOptionsTrusting(RsaCertificate, required: true);
+			options.AcceptedSignatureAlgorithms = schemes;
+			return options;
+		})];
+
+		List<(bool Resumed, AuthenticationSchemes Schemes)> seen = Connect(protocol, ClientOptionsWithCertificate(RsaCertificate, protocol), stored, servers);
+
+		// The session of the first handshake resumes while its scheme is accepted; the client then signs anew, with a scheme of the list, and that session resumes too.
+		await Assert.That(seen).IsSequenceEqualTo(
+		[
+			(false, AuthenticationSchemes.Signed(client: TlsSignatureScheme.RsaPssRsaeSha256, server: TlsSignatureScheme.EcdsaSecp256r1Sha256)),
+			(true, AuthenticationSchemes.Resumed(client: TlsSignatureScheme.RsaPssRsaeSha256, server: TlsSignatureScheme.EcdsaSecp256r1Sha256)),
+			(false, AuthenticationSchemes.Signed(client: TlsSignatureScheme.RsaPssRsaeSha384, server: TlsSignatureScheme.EcdsaSecp256r1Sha256)),
+			(true, AuthenticationSchemes.Resumed(client: TlsSignatureScheme.RsaPssRsaeSha384, server: TlsSignatureScheme.EcdsaSecp256r1Sha256))
+		]);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task ServerThatNoLongerAllowsTheLegacySchemes_MakesAFullHandshake(TestProtocol protocol)
+	{
+		using LegacyDeviceKey device = LegacyDeviceKey.ForCertificate(RsaCertificate, failsOnlyWhenSigning: false);
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.ClientCertificateContexts = [device.CreateContext(RsaCertificate)];
+		clientOptions.AllowLegacyRsaPkcs1ClientSignatures = true;
+		DtlsServerOptions[] servers = [.. new[] { true, true, false }.Select(allowed =>
+		{
+			DtlsServerOptions options = ServerOptionsTrusting(RsaCertificate, required: false);
+			options.ClientCertificateRequested = true;
+			options.AllowLegacyRsaPkcs1ClientSignatures = allowed;
+			return options;
+		})];
+
+		List<(bool Resumed, AuthenticationSchemes Schemes)> seen = Connect(protocol, clientOptions, stored: false, servers);
+
+		// The client signs with nothing that the last server accepts, so the session must not carry its certificate there: the handshake goes on without one.
+		await Assert.That(seen).IsSequenceEqualTo(
+		[
+			(false, AuthenticationSchemes.Signed(client: TlsSignatureScheme.RsaPkcs1Sha256Legacy, server: TlsSignatureScheme.EcdsaSecp256r1Sha256)),
+			(true, AuthenticationSchemes.Resumed(client: TlsSignatureScheme.RsaPkcs1Sha256Legacy, server: TlsSignatureScheme.EcdsaSecp256r1Sha256)),
+			(false, AuthenticationSchemes.Signed(client: null, server: TlsSignatureScheme.EcdsaSecp256r1Sha256))
+		]);
 	}
 
 	[Test]
@@ -75,8 +114,8 @@ public class AuthenticationSchemeResumptionTests : RsaTestBase
 		{
 			DtlsClientOptions options = ClientOptions(protocol);
 			options.CertificateValidator = Trusting(RsaCertificate);
-			options.SignatureAlgorithms = [listed];
-			options.CertificateSignatureAlgorithms = [TlsSignatureScheme.RsaPkcs1Sha256];
+			options.AcceptedSignatureAlgorithms = [listed];
+			options.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.RsaPkcs1Sha256];
 			options.KeyExchangeGroups = [offered];
 			return options;
 		}
@@ -165,6 +204,34 @@ public class AuthenticationSchemeResumptionTests : RsaTestBase
 		{
 			return [.. encoded[..(type - 3)], (byte)(credential.Length >> 16), (byte)(credential.Length >> 8), (byte)credential.Length, .. credential, (byte)of, 0x04, 0x03, .. encoded[(type + 3)..]];
 		}
+	}
+
+	/// <summary>Connects one client in turn to servers of <paramref name="servers" />, which share their sessions, in a store when <paramref name="stored" /> and in tickets otherwise.</summary>
+	private static List<(bool Resumed, AuthenticationSchemes Schemes)> Connect(TestProtocol protocol, DtlsClientOptions clientOptions, bool stored, DtlsServerOptions[] servers)
+	{
+		DateTimeOffset now = DateTimeOffset.UtcNow;
+		using TlsResumptionKeyRing keys = new([TlsResumptionKey.Generate(now, now.AddDays(1), now.AddDays(2))]);
+		TlsMemorySessionStore store = new();
+		using TlsConfigurationBase client = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+		List<(bool Resumed, AuthenticationSchemes Schemes)> seen = [];
+		// A server of its own for each connection, so that only the ticket or the stored session carries the scheme over.
+		foreach (DtlsServerOptions options in servers)
+		{
+			options.ResumptionKeys = keys;
+			options.ResumptionScope = "tests"u8.ToArray();
+			if (stored)
+			{
+				options.SessionStore = store;
+				options.TicketsPerHandshake = 0;
+			}
+
+			using TlsConfigurationBase server = ProtocolPeers.CreateServerConfiguration(protocol, options);
+			using ProtocolPeers peers = new(protocol, client, server);
+			peers.Handshake();
+			seen.Add((peers.Server.IsResumed, AuthenticationSchemes.Of(peers)));
+		}
+
+		return seen;
 	}
 
 	private static SessionTicketState StateOf(DtlsProtocols protocol, PeerAuthentication? peer)

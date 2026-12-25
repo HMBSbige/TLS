@@ -352,7 +352,7 @@ public class AuthenticationSchemeAnswerTests : DtlsTestBase
 		options.CertificateValidator = TestValidators.TrustAnchor(_first, _second);
 		if (raw)
 		{
-			options.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+			options.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			options.RawPublicKeyValidationCallback = static (_, _) => true;
 		}
 
@@ -378,7 +378,7 @@ public class AuthenticationSchemeAnswerTests : DtlsTestBase
 			}
 
 			CertificateRequestMessage request = CertificateRequestMessage.Parse13(body);
-			return new CertificateRequestMessage { SignatureSchemes = [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256], CertificateSignatureSchemes = request.CertificateSignatureSchemes ?? request.SignatureSchemes }.Encode13();
+			return new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256], CertificateSignatureSchemes = request.CertificateSignatureSchemes ?? request.SignatureSchemes }.Encode13();
 		};
 	}
 
@@ -391,7 +391,7 @@ public class AuthenticationSchemeAnswerTests : DtlsTestBase
 	/// <summary>Sends a request that the client answers with no certificate, and that the server does not await, so that it may go out beside another.</summary>
 	private static void SendRequestOfAnotherCa(EngineCore server)
 	{
-		server.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1], SignatureSchemes = [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256], CertificateAuthorities = [AnotherCa] }.Encode13());
+		server.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256], CertificateAuthorities = [AnotherCa] }.Encode13());
 	}
 
 	/// <summary>A clock that only the pump advances, to the ACKs that the peers delay.</summary>

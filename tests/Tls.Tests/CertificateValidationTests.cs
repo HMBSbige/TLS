@@ -1,5 +1,7 @@
+using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Hashes.Sha2;
 using CryptoBase.Signatures;
+using CryptoBase.Signatures.Ecdsa;
 using CryptoBase.X509;
 using System.Formats.Asn1;
 using System.Numerics;
@@ -175,7 +177,7 @@ public class CertificateValidationTests : DtlsTestBase
 		using X509Certificate2 intermediate = issuer.Issue(TestCertificateFactory.UniqueCaName("CN=Test Intermediate"), new PublicKey(intermediateKey));
 		using X509Certificate2 leaf = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, intermediate.SubjectName, X509SignatureGenerator.CreateForRSA(intermediateKey, RSASignaturePadding.Pkcs1));
 		Certificate[] path = [TestCredentials.Decode(leaf), TestCredentials.Decode(intermediate)];
-		CertificateValidation.Rules rules = new(path, isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps: null);
+		CertificateValidation.Rules rules = new(path, isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, required: null, Versions.V13, timestamps: null);
 
 		CertificateValidation.Verdict verdict = rules.Apply(CertificateValidationResult.Create([CertificateValidationError.UntrustedRoot], path, CertificatePathEnd.MissingIssuer));
 
@@ -705,6 +707,82 @@ public class CertificateValidationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-4.5.1.2-10")]
+	[Covers("9846-4.5.1.2-14")]
+	[MatrixDataSource]
+	public async Task AcceptedCertificateSignatureAlgorithms_LeaveOutTheSignatureOfTheTrustAnchorAlone([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool resultOfTheApplication)
+	{
+		// A P-384 root signs itself with SHA-512, which no list here has, and with SHA-384 an intermediate on P-256, which signs the leaf with SHA-256.
+		const TlsSignatureScheme p256 = TlsSignatureScheme.EcdsaSecp256r1Sha256, p384 = TlsSignatureScheme.EcdsaSecp384r1Sha384;
+		using EcdsaP384 rootKey = EcdsaP384.GenerateKey();
+		using EcdsaP256 intermediateKey = EcdsaP256.GenerateKey();
+		using EcdsaP256 leafKey = EcdsaP256.GenerateKey();
+		Certificate root = TestCertificateFactory.CreateRoot(rootKey, SignatureAlgorithm.EcdsaSha512);
+		Certificate intermediate = TestCertificateFactory.CreateIntermediate(root, rootKey, SignatureAlgorithm.EcdsaSha384, intermediateKey);
+		Certificate leaf = TestCertificateFactory.CreateLeaf(intermediate, intermediateKey, SignatureAlgorithm.EcdsaSha256, leafKey);
+		(string Anchor, CertificateValidationResult Result, TlsSignatureScheme[] ReliedOn)[] paths =
+		[
+			("the root", CertificateValidationResult.Create([], [leaf, intermediate, root], CertificatePathEnd.TrustAnchor), [p256, p384]),
+			// Such an anchor is no certificate of the path, whose last signature is then the anchor's.
+			("the root's name and key", CertificateValidationResult.Create([], [leaf, intermediate], CertificatePathEnd.TrustAnchor, trustAnchor: new TrustAnchor(root.Subject.Span, root.PublicKeyInfo)), [p256, p384]),
+			("the intermediate", CertificateValidationResult.Create([], [leaf, intermediate], CertificatePathEnd.TrustAnchor), [p256]),
+			("the leaf", TestValidators.TrustItself(leaf), []),
+			// A validator that reports no path answers for its result itself.
+			("not reported", CertificateValidationResult.Valid, [])
+		];
+		TlsSignatureScheme[][] lists = [[p256, p384], [p256], [p384], [TlsSignatureScheme.Ed25519]];
+		foreach ((string anchor, CertificateValidationResult result, TlsSignatureScheme[] reliedOn) in paths)
+		{
+			foreach (TlsSignatureScheme[] listed in lists)
+			{
+				int timestampChecks = 0;
+				DtlsClientOptions clientOptions = ClientOptions(protocol);
+				clientOptions.CertificateValidator = new TestValidators.Delegating(_ => result);
+				clientOptions.AcceptedCertificateSignatureAlgorithms = [.. listed];
+				clientOptions.SignedCertificateTimestampValidationCallback = _ => ++timestampChecks > 0;
+				// The server's certificate signs itself, so the server sends it whatever the client lists, and the path that the validator or the application reports decides.
+				using ProtocolPeers peers = new(protocol, clientOptions, ServerOptions(protocol.Versions)) { ValidationResult = resultOfTheApplication ? result : null };
+
+				TlsAlertDescription? refusal = Conformance.ConformanceHandshake.Refusal(peers, peers.Client);
+
+				// What the rules refuse goes to no timestamp callback.
+				bool refused = reliedOn.Except(listed).Any();
+				await Assert.That((anchor, listed[0], listed.Length, refusal, timestampChecks)).IsEqualTo((anchor, listed[0], listed.Length, refused ? TlsAlertDescription.UnsupportedCertificate : null, refused ? 0 : 1));
+			}
+		}
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task PathOutsideTheAcceptedCertificateSignatureAlgorithms_GivesTheResultTheReason(TestProtocol protocol)
+	{
+		using X509Certificate2 root = TestCertificateFactory.CreateEcdsaRoot();
+		using X509Certificate2 leaf = Leaf(root);
+		CertificateValidationResult accepted = CertificateValidationResult.Create([], [TestCredentials.Decode(leaf), TestCredentials.Decode(root)], CertificatePathEnd.TrustAnchor, "Accepted.");
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp384r1Sha384];
+		clientOptions.CertificateValidator = new TestValidators.Delegating(_ => accepted);
+		CertificateValidationResult? returned = null;
+		using ProtocolPeers peers = new(protocol, clientOptions, ServerOptions())
+		{
+			Validate = peer =>
+			{
+				returned = peer.AcceptWithDefaultValidation();
+				return null;
+			}
+		};
+
+		AuthenticationException? failure = await Assert.That(peers.Handshake).Throws<AuthenticationException>();
+
+		// The result is the one that decided, with the validator's path and message, and the exception names the option to change.
+		await Assert.That(returned?.Errors ?? []).IsSequenceEqualTo([CertificateValidationError.UnsupportedAlgorithm]);
+		await Assert.That(returned?.Path ?? []).IsSequenceEqualTo(accepted.Path);
+		await Assert.That(returned?.Message).StartsWith("Accepted.");
+		await Assert.That(failure?.InnerException?.Message).Contains(nameof(DtlsClientOptions.AcceptedCertificateSignatureAlgorithms));
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task ClientWithoutAHostName_RefusesALeafThatATrustAnchorOfANameAndAKeyIssued(TestProtocol protocol)
@@ -841,7 +919,7 @@ public class CertificateValidationTests : DtlsTestBase
 		if (raw)
 		{
 			clientOptions.ClientRawPublicKeys = [TestCredentials.PrivateKey(Cert)];
-			serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+			serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			serverOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 		}
 		else

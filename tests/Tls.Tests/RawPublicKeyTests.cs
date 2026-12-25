@@ -50,7 +50,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		return new DtlsClientOptions
 		{
 			EnabledProtocols = protocol.Versions,
-			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = Pin(serverKey)
 		};
 	}
@@ -66,7 +66,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	{
 		DtlsServerOptions options = RpkServerOptions(serverKey);
 		options.ClientCertificateRequired = true;
-		options.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+		options.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		options.RawPublicKeyValidationCallback = Pin(clientKey);
 		return options;
 	}
@@ -211,8 +211,8 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls)]
 	public async Task RawPublicKeyType_WithoutCallback_IsRefused(TestProtocol protocol)
 	{
-		DtlsClientOptions clientOptions = new() { ServerCertificateTypes = [TlsCertificateType.RawPublicKey] };
-		DtlsServerOptions serverOptions = new() { ServerRawPublicKeys = [TestCredentials.Key(_serverKey)], ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] };
+		DtlsClientOptions clientOptions = new() { AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey] };
+		DtlsServerOptions serverOptions = new() { ServerRawPublicKeys = [TestCredentials.Key(_serverKey)], AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] };
 
 		await Assert.That(() => ProtocolPeers.CreateClientConfiguration(protocol, clientOptions)).Throws<ArgumentException>();
 		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, serverOptions)).Throws<ArgumentException>();
@@ -266,7 +266,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		// RFC 7250, Section 4.1: with X.509 alone left, the client omits client_certificate_type.
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions options = ClientOptionsWithCertificate(clientCertificate, protocol);
-		options.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+		options.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		options.RawPublicKeyValidationCallback = Pin(_serverKey);
 
 		(byte[]? client, byte[]? server) = OfferedTypes(protocol, options);
@@ -287,11 +287,11 @@ public class RawPublicKeyTests : DtlsTestBase
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions both = ClientOptionsWithCertificate(clientCertificate, protocol);
 		both.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
-		both.ServerCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		both.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		both.RawPublicKeyValidationCallback = Pin(_serverKey);
 		DtlsClientOptions rawPublicKeyOnly = ClientOptions(protocol);
 		rawPublicKeyOnly.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
-		rawPublicKeyOnly.ServerCertificateTypes = [TlsCertificateType.X509];
+		rawPublicKeyOnly.AcceptedCertificateTypes = [TlsCertificateType.X509];
 
 		(byte[]? bothClient, byte[]? bothServer) = OfferedTypes(protocol, both);
 		(byte[]? onlyClient, byte[]? onlyServer) = OfferedTypes(protocol, rawPublicKeyOnly);
@@ -311,13 +311,13 @@ public class RawPublicKeyTests : DtlsTestBase
 	public async Task ClientOf12_LeavesOutTheTypeOfAKeyThatSigns13Alone([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12)] TestProtocol protocol, [Matrix] bool rawPublicKeySigns12)
 	{
 		// RFC 7250, Section 4.1: the client omits a type without a raw public key or certificate "that it can provide to the server when requested using a certificate_request message", and ML-DSA signs no 1.2 handshake.
-		// The server takes both types and follows the client's list: with the type of an ML-DSA raw public key there, the certificate that does authenticate the client would never go.
+		// The server prefers the type of the ML-DSA credential: were that type in the client's list, it would ask for it, and the credential that does authenticate the client would never go.
 		using ISignatureKey mlDsa = MLDsa65.GenerateKey();
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.ClientRawPublicKeys = [rawPublicKeySigns12 ? TestCredentials.Key(_clientKey) : mlDsa];
 		clientOptions.ClientCertificateContexts = [rawPublicKeySigns12 ? TlsCertificateContext.Create([TestCertificateFactory.CreateSelfSigned(mlDsa, SignatureAlgorithm.MLDsa65)], mlDsa) : TestCredentials.Context(Cert)];
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(Cert, required: true);
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		serverOptions.AcceptedCertificateTypes = rawPublicKeySigns12 ? [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] : [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 
@@ -329,6 +329,47 @@ public class RawPublicKeyTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("7250-4.1-1")]
+	[Covers("7250-4.1-2")]
+	[Covers("7250-C3")]
+	[MatrixDataSource]
+	public async Task LocalCertificateTypes_OrderAndLimitWhatAClientOffers([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("default", "X.509 first", "RPK alone", "X.509 alone")] string types)
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		using ISignatureKey clientKey = TestCredentials.Key(_clientKey);
+		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
+		clientOptions.ClientRawPublicKeys = [clientKey];
+		(clientOptions.LocalCertificateTypes, string? offered) = types switch
+		{
+			"X.509 first" => ([TlsCertificateType.X509, TlsCertificateType.RawPublicKey], "020002"),
+			"RPK alone" => ([TlsCertificateType.RawPublicKey], "0102"),
+			"X.509 alone" => ([TlsCertificateType.X509], null),
+			_ => ((List<TlsCertificateType>?)null, "020200")
+		};
+		if (types is "X.509 alone")
+		{
+			// The key of a type left out is not used at all, not even for the test signature of a configuration, for which a smart card may ask the user: a disposed key would throw there.
+			clientKey.Dispose();
+		}
+
+		// A server that knows X.509 alone, and so answers no client_certificate_type.
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: false);
+		serverOptions.ClientCertificateRequested = true;
+		// What a client that stopped at CertificateRequested would send.
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions) { ClientCertificate = TestCredentials.Context(clientCertificate) };
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Client);
+
+		peers.Handshake();
+
+		await Assert.That(Hex(HandshakeEdits.ClientHellos(protocol, sent)[0].FindExtension(ExtensionType.ClientCertificateType))).IsEqualTo(offered);
+		// The client answers the request either way: with its certificate, or with an empty Certificate when its list leaves certificates out, rather than ask for one or send its raw public key.
+		await Assert.That(sent).Contains(static message => message.Type is HandshakeType.Certificate or HandshakeType.CompressedCertificate);
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(types is "RPK alone" ? null : clientCertificate.Thumbprint);
+		await Assert.That(peers.Client.LocalCertificate?.Thumbprint).IsEqualTo(types is "RPK alone" ? null : clientCertificate.Thumbprint);
+		await Assert.That(peers.Client.LocalRawPublicKey).IsNull();
+	}
+
+	[Test]
 	[Covers("7250-C2")]
 	[Covers("7250-C3")]
 	[Covers("7250-C6")]
@@ -336,7 +377,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	public async Task ServerWithBoth_FollowsTheClientsPreference([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(TlsCertificateType.X509, TlsCertificateType.RawPublicKey)] TlsCertificateType preferred)
 	{
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.ServerCertificateTypes = preferred is TlsCertificateType.X509 ? [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] : [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
+		clientOptions.AcceptedCertificateTypes = preferred is TlsCertificateType.X509 ? [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] : [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		clientOptions.RawPublicKeyValidationCallback = Pin(_serverKey);
 		DtlsServerOptions serverOptions = ServerOptions();
 		serverOptions.ServerRawPublicKeys = [TestCredentials.Key(_serverKey)];
@@ -351,6 +392,43 @@ public class RawPublicKeyTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("7250-4.2-2")]
+	[Covers("7250-C3")]
+	[MatrixDataSource]
+	public async Task LocalCertificateTypes_OrderWhatAServerAnswers(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix(TlsCertificateType.X509, TlsCertificateType.RawPublicKey)] TlsCertificateType first,
+		[Matrix] bool alone)
+	{
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		TlsCertificateType second = first is TlsCertificateType.X509 ? TlsCertificateType.RawPublicKey : TlsCertificateType.X509;
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
+		serverOptions.ServerRawPublicKeys = [TestCredentials.Key(_serverKey)];
+		serverOptions.LocalCertificateTypes = alone ? [first] : [first, second];
+		// The server asks the client for the other type, so that neither side's type can pass for the other's.
+		serverOptions.AcceptedCertificateTypes = [second, first];
+		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
+		// The client prefers the opposite in both directions.
+		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
+		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
+		clientOptions.LocalCertificateTypes = [first, second];
+		clientOptions.AcceptedCertificateTypes = [second, first];
+		clientOptions.RawPublicKeyValidationCallback = Pin(_serverKey);
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		List<Extension> answered = ConformanceHandshake.CaptureServerExtensions(peers.Server);
+
+		peers.Handshake();
+
+		// A server whose list leaves its raw public key out is one without it, which does not answer server_certificate_type (7250-C4).
+		await Assert.That(Hex(Extension.Find(answered, ExtensionType.ServerCertificateType))).IsEqualTo(alone && first is TlsCertificateType.X509 ? null : $"{(byte)first:X2}");
+		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(first is TlsCertificateType.X509 ? Cert.Thumbprint : null);
+		await Assert.That(Hex(peers.Client.GetRemoteRawPublicKey())).IsEqualTo(first is TlsCertificateType.X509 ? null : Hex(_serverKey));
+		await Assert.That(Hex(Extension.Find(answered, ExtensionType.ClientCertificateType))).IsEqualTo($"{(byte)second:X2}");
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(second is TlsCertificateType.X509 ? clientCertificate.Thumbprint : null);
+		await Assert.That(Hex(peers.Server.GetRemoteRawPublicKey())).IsEqualTo(second is TlsCertificateType.X509 ? null : Hex(_clientKey));
+	}
+
+	[Test]
 	[Covers("7250-C3")]
 	[Covers("7250-C6")]
 	[MatrixDataSource]
@@ -360,8 +438,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		// The server's raw public key is RSA, which it cannot verify, and its certificate ECDSA: adding the raw public key leaves the certificate the credential that authenticates.
 		using RSA rsa = RSA.Create(2048);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
+		clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		clientOptions.RawPublicKeyValidationCallback = static (_, _) => false;
 		DtlsServerOptions serverOptions = ServerOptions();
 		if (withRawPublicKey)
@@ -400,8 +478,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		// The other way round: the client prefers certificates and verifies ecdsa_secp256r1_sha256 alone, the server's certificate is RSA and its raw public key ECDSA.
 		using X509Certificate2 rsaCertificate = TestCertificateFactory.CreateRsaSelfSigned();
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		clientOptions.RawPublicKeyValidationCallback = Pin(_serverKey);
 		DtlsServerOptions serverOptions = new() { ServerCertificateContexts = [TestCredentials.Context(rsaCertificate)], ServerRawPublicKeys = [TestCredentials.Key(_serverKey)] };
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
@@ -424,8 +502,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		using RSA rsa = RSA.Create(2048);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		clientOptions.TargetHost = "other.example";
-		clientOptions.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
-		clientOptions.ServerCertificateTypes = order is "RPK first" ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509] : [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedCertificateTypes = order is "RPK first" ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509] : [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		clientOptions.RawPublicKeyValidationCallback = static (_, _) => false;
 		DtlsServerOptions serverOptions = ServerOptions();
 		serverOptions.ServerRawPublicKeys = [TestCredentials.Key(rsa)];
@@ -446,7 +524,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	{
 		// The server has a certificate and no raw public key: it answers neither extension and presents its certificate.
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		clientOptions.RawPublicKeyValidationCallback = Pin(_serverKey);
 		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
 		DtlsServerOptions serverOptions = ServerOptions();
@@ -487,9 +565,17 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Covers("7925-6-3")]
 	[Covers("9846-4.5.1-15")]
 	[MatrixDataSource]
-	public async Task RawPublicKeyOnlyServer_RefusesAClientThatTakesNone([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool listsTypes)
+	public async Task RawPublicKeyOnlyServer_RefusesAClientThatTakesNone([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool listsTypes, [Matrix] bool withCertificate)
 	{
-		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), RpkServerOptions(_serverKey));
+		DtlsServerOptions serverOptions = RpkServerOptions(_serverKey);
+		if (withCertificate)
+		{
+			// The client would take this certificate, which LocalCertificateTypes keeps from it.
+			serverOptions.ServerCertificateContexts = [TestCredentials.Context(Cert)];
+			serverOptions.LocalCertificateTypes = [TlsCertificateType.RawPublicKey];
+		}
+
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
 		if (listsTypes)
 		{
 			// A list of a type the server does not know: RFC 7250, Section 4.2 ends the handshake when no type is in common.
@@ -562,29 +648,26 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Covers("7250-4.2-1")]
 	[Covers("7250-4.2-2")]
 	[Covers("7250-4.2-3")]
-	[Arguments(TestProtocol.Tls12)]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls12)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task ServerRequestingRawPublicKey_AnswersClientCertificateType(TestProtocol protocol)
+	[MatrixDataSource]
+	public async Task ServerRequestingRawPublicKey_AnswersClientCertificateType([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool rawPublicKeyFirst)
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
 		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
 		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		serverOptions.AcceptedCertificateTypes = rawPublicKeyFirst ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509] : [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<Extension> answered = ConformanceHandshake.CaptureServerExtensions(peers.Server);
 
 		peers.Handshake();
 
-		// The client lists its raw public key first, and the server takes the client's preference.
-		await Assert.That(Hex(Extension.Find(answered, ExtensionType.ClientCertificateType))).IsEqualTo("02");
+		// The client lists its raw public key first, and the server takes the first of its own types that the client lists.
+		await Assert.That(Hex(Extension.Find(answered, ExtensionType.ClientCertificateType))).IsEqualTo(rawPublicKeyFirst ? "02" : "00");
 		await Assert.That(Extension.Find(answered, ExtensionType.ServerCertificateType)).IsNull();
-		await Assert.That(Hex(peers.Server.GetRemoteRawPublicKey())).IsEqualTo(Hex(_clientKey));
-		await Assert.That(peers.Client.LocalRawPublicKey).IsNotNull();
-		await Assert.That(peers.Client.LocalCertificate).IsNull();
+		await Assert.That(peers.Server.GetRemoteRawPublicKey() is { } key ? Hex(key) : null).IsEqualTo(rawPublicKeyFirst ? Hex(_clientKey) : null);
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(rawPublicKeyFirst ? null : clientCertificate.Thumbprint);
+		await Assert.That((peers.Client.LocalRawPublicKey is not null, peers.Client.LocalCertificate is not null)).IsEqualTo((rawPublicKeyFirst, !rawPublicKeyFirst));
 	}
 
 	[Test]
@@ -599,7 +682,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		DtlsClientOptions clientOptions = RpkClientOptions(_serverKey, protocol);
 		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
 		DtlsServerOptions serverOptions = RpkServerOptions(_serverKey);
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<Extension> answered = ConformanceHandshake.CaptureServerExtensions(peers.Server);
@@ -613,23 +696,73 @@ public class RawPublicKeyTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("7250-4.2-1")]
 	[Covers("7250-4.2-4")]
-	[Arguments(TestProtocol.Tls12)]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls12)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task RawPublicKeyOnlyServer_RefusesAnX509ClientCertificate(TestProtocol protocol)
+	[Covers("7250-C5")]
+	[MatrixDataSource]
+	public async Task ServerWithoutATypeInCommon_EndsTheHandshakeOrAsksForNoCertificate([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool listsTypes, [Matrix] bool required)
 	{
-		// The client lists no client_certificate_type, so it is asked for X.509, and the server takes raw public keys alone.
+		// The client has a certificate alone, and the server takes a raw public key alone.
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
-		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required);
+		serverOptions.ClientCertificateRequested = true;
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), serverOptions);
+		if (listsTypes)
+		{
+			// X.509 and OpenPGP (RFC 6091); a client with X.509 alone, as the library's is here, leaves the list out.
+			peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(static extensions => [.. extensions, new Extension(ExtensionType.ClientCertificateType, [2, 0, 1])], protocol.IsStream);
+		}
+
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Server);
 
 		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Server);
 
-		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnsupportedCertificate);
+		// RFC 7250, Section 4.2: a list without a type in common ends the handshake, whether the server requires a certificate or only requests one.
+		// A client without the list knows nothing of the types, so a server that only requests a certificate goes on without one.
+		// Either is settled ahead of the ServerHello, and never by asking for a certificate that the server would refuse, which 1.2 would send in the clear.
+		bool refused = listsTypes || required;
+		await Assert.That(alert).IsEqualTo(refused ? TlsAlertDescription.UnsupportedCertificate : null);
+		await Assert.That(sent.Exists(static message => message.Type is HandshakeType.ServerHello)).IsEqualTo(!refused);
+		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.CertificateRequest);
+		await Assert.That(sent.Where(static message => message.Type is HandshakeType.ServerHello or HandshakeType.EncryptedExtensions).SelectMany(message => HandshakeEdits.ExtensionsOf(message.Type, message.Body, protocol.IsStream))).DoesNotContain(static extension => extension.Type is (ushort)ExtensionType.ClientCertificateType);
+		if (!refused)
+		{
+			await Assert.That(peers.Server.GetRemoteCertificate()).IsNull();
+			await Assert.That(peers.Client.LocalCertificate).IsNull();
+			await AssertRoundTripAsync(peers);
+		}
+	}
+
+	[Test]
+	[Covers("7250-4.2-1")]
+	[Covers("7250-C10")]
+	[MatrixDataSource]
+	public async Task RequestClientCertificate_WithoutANegotiatedRawPublicKey_IsRefused([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("no request in the handshake", "no list from the client", "resumption")] string reason)
+	{
+		// The client offers post-handshake authentication, and a certificate that it would answer with, which the server does not take.
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned();
+		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
+		clientOptions.ClientRawPublicKeys = reason is "no list from the client" ? null : [TestCredentials.Key(_clientKey)];
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.ClientCertificateRequested = reason is not "no request in the handshake";
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
+		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
+		using ProtocolEndpoints endpoints = new(protocol, clientOptions, serverOptions);
+		if (reason is "resumption")
+		{
+			endpoints.Connect().Dispose();
+		}
+
+		using ProtocolPeers peers = endpoints.Connect();
+		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Server);
+
+		// Only a request of the handshake negotiates the type of a client's credential, so one after it could only bring the X.509 certificate that this server would refuse, and with it the connection.
+		await Assert.That(peers.Server.IsResumed).IsEqualTo(reason is "resumption");
+		await Assert.That(peers.Server.RequestClientCertificate).Throws<InvalidOperationException>().WithMessageContaining("raw public keys alone");
+		await Assert.That(sent).IsEmpty();
+		await AssertRoundTripAsync(peers);
 	}
 
 	[Test]
@@ -666,7 +799,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
 		DtlsServerOptions serverOptions = ServerOptions();
 		serverOptions.ClientCertificateRequested = true;
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		int confirmations = 0;
 		TlsRawPublicKeyValidationCallback pin = Pin(_clientKey);
 		bool named = false;
@@ -827,8 +960,8 @@ public class RawPublicKeyTests : DtlsTestBase
 		// The parameters of the server's id-RSASSA-PSS key name SHA-384; the client's key has none, which allows every hash.
 		using ISignatureKey serverKey = TestCredentials.PssKey(serverRsa, TestCertificateFactory.PssParameters(Sha384Oid, Sha384Oid, 48));
 		using ISignatureKey clientKey = TestCredentials.PssKey(clientRsa, null);
-		DtlsClientOptions clientOptions = new() { EnabledProtocols = protocol.Versions, ServerCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = Pin(serverKey), ClientRawPublicKeys = [clientKey] };
-		DtlsServerOptions serverOptions = new() { ServerRawPublicKeys = [serverKey], ClientCertificateRequired = true, ClientCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = Pin(clientKey) };
+		DtlsClientOptions clientOptions = new() { EnabledProtocols = protocol.Versions, AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = Pin(serverKey), ClientRawPublicKeys = [clientKey] };
+		DtlsServerOptions serverOptions = new() { ServerRawPublicKeys = [serverKey], ClientCertificateRequired = true, AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = Pin(clientKey) };
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<ushort> serverSchemes = HandshakeEdits.RecordSchemes(peers.Server);
 		List<ushort> clientSchemes = HandshakeEdits.RecordSchemes(peers.Client);
@@ -855,7 +988,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		DtlsClientOptions clientOptions = ClientOptionsWithCertificate(clientCertificate, protocol);
 		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
 		using ProtocolEndpoints endpoints = new(protocol, clientOptions, serverOptions);
 		using (ProtocolPeers first = endpoints.Connect())
@@ -913,17 +1046,24 @@ public class RawPublicKeyTests : DtlsTestBase
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls12)]
 	[Arguments(TestProtocol.Dtls13)]
-	public async Task PskHandshake_AnswersNoServerCertificateType(TestProtocol protocol)
+	public async Task PskHandshake_AnswersNoCertificateType(TestProtocol protocol)
 	{
+		// The client offers both extensions to a server that would answer each in a certificate handshake.
+		DtlsClientOptions clientOptions = PskRpkClientOptions(protocol);
+		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(_clientKey)];
 		DtlsServerOptions serverOptions = PskServerOptions();
 		serverOptions.ServerRawPublicKeys = [TestCredentials.Key(_serverKey)];
-		using ProtocolPeers peers = new(protocol, PskRpkClientOptions(protocol), serverOptions);
+		serverOptions.ClientCertificateRequested = true;
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
+		serverOptions.RawPublicKeyValidationCallback = Pin(_clientKey);
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		List<Extension> answered = ConformanceHandshake.CaptureServerExtensions(peers.Server);
 
 		peers.Handshake();
 
-		await Assert.That(Extension.Find(answered, ExtensionType.ServerCertificateType)).IsNull();
+		await Assert.That(answered).DoesNotContain(static extension => extension.Type is (ushort)ExtensionType.ClientCertificateType or (ushort)ExtensionType.ServerCertificateType);
 		await Assert.That(peers.Client.GetRemoteRawPublicKey()).IsNull();
+		await Assert.That(peers.Client.LocalRawPublicKey).IsNull();
 		await Assert.That(peers.Server.LocalRawPublicKey).IsNull();
 	}
 
@@ -952,7 +1092,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	{
 		// A server with a raw public key alone, to a client that takes raw public keys alone; or one with a certificate too, to a client that lists X.509 first.
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.ServerCertificateTypes = withCertificate ? [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] : [TlsCertificateType.RawPublicKey];
+		clientOptions.AcceptedCertificateTypes = withCertificate ? [TlsCertificateType.X509, TlsCertificateType.RawPublicKey] : [TlsCertificateType.RawPublicKey];
 		clientOptions.RawPublicKeyValidationCallback = Pin(_serverKey);
 		DtlsServerOptions serverOptions = withCertificate ? ServerOptions() : new DtlsServerOptions();
 		serverOptions.ServerRawPublicKeys = [TestCredentials.Key(_serverKey)];
@@ -1055,7 +1195,7 @@ public class RawPublicKeyTests : DtlsTestBase
 		// The session's server authenticated with a certificate; the resumption answers server_certificate_type with a raw public key, which the client lists, as a server that took a raw public key since would.
 		// The tickets of the resumed connection keep the certificate as a certificate.
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		clientOptions.RawPublicKeyValidationCallback = Pin(_serverKey);
 		using ProtocolEndpoints endpoints = new(protocol, clientOptions, ServerOptions());
 		endpoints.Connect().Dispose();
@@ -1145,7 +1285,7 @@ public class RawPublicKeyTests : DtlsTestBase
 	private DtlsClientOptions PskRpkClientOptions(TestProtocol protocol)
 	{
 		DtlsClientOptions options = PskClientOptions(protocol);
-		options.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+		options.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		options.RawPublicKeyValidationCallback = Pin(_serverKey);
 		return options;
 	}
@@ -1232,10 +1372,10 @@ public class RawPublicKeyTests : DtlsTestBase
 		if (protocol is DtlsProtocols.Dtls12)
 		{
 			CertificateRequestMessage request = CertificateRequestMessage.Parse12(body);
-			return new CertificateRequestMessage { CertificateTypes = request.CertificateTypes, SignatureSchemes = [0x0804] }.Encode12();
+			return new CertificateRequestMessage { CertificateTypes = request.CertificateTypes, SignatureSchemes = [TlsSignatureScheme.RsaPssRsaeSha256] }.Encode12();
 		}
 
 		CertificateRequestMessage request13 = CertificateRequestMessage.Parse13(body);
-		return new CertificateRequestMessage { Context = request13.Context, SignatureSchemes = [0x0804], CertificateSignatureSchemes = request13.CertificateSignatureSchemes }.Encode13();
+		return new CertificateRequestMessage { Context = request13.Context, SignatureSchemes = [TlsSignatureScheme.RsaPssRsaeSha256], CertificateSignatureSchemes = request13.CertificateSignatureSchemes }.Encode13();
 	}
 }

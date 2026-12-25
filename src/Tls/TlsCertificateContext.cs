@@ -196,7 +196,7 @@ public sealed class TlsCertificateContext
 	/// <paramref name="privateKey" /> must match the leaf's SubjectPublicKeyInfo byte for byte, and must sign during validation.
 	/// A key that prompts the user may prompt again for an RSA fallback or a handshake signature.
 	/// A key that allows only some algorithms or hashes, such as one under an HSM policy, is accepted.
-	/// An rsaEncryption key that cannot sign with RSASSA-PSS falls back to RSASSA-PKCS1-v1_5; TLS 1.3 and DTLS 1.3 then use it only for a client CertificateVerify, with RFC 9963's code points, where AllowLegacyRsaPkcs1ClientSignatures allows it.
+	/// An rsaEncryption key that cannot sign with RSASSA-PSS falls back to RSASSA-PKCS1-v1_5; TLS 1.3 and DTLS 1.3 then use it only for a client CertificateVerify, with RFC 9963's code points, where AllowLegacyRsaPkcs1ClientSignatures or a list that names them allows it.
 	/// </para>
 	/// <para>
 	/// An id-RSASSA-PSS key signs with rsa_pss_pss_* only.

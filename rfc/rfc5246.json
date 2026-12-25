@@ -1241,7 +1241,7 @@
 			"quote": "If the client has offered the \"signature_algorithms\" extension, the signature algorithm and hash algorithm MUST be a pair listed in that extension.",
 			"level": "MUST",
 			"applies": "server",
-			"note": "When an RSA key cannot sign RSASSA-PSS, as on some TPMs and smart cards, it signs again with an `rsa_pkcs1_*` scheme that the client also lists (`SignatureSchemes.SelectRsaPkcs1`), and fails with internal_error when there is none (`HandshakeContext.Sign`)."
+			"note": "When an RSA key cannot sign RSASSA-PSS, as on some TPMs and smart cards, it signs again with an `rsa_pkcs1_*` scheme that the client lists and `LocalSignatureAlgorithms` allows (`SignatureSchemes.Select`), and fails with internal_error when there is none (`HandshakeContext.Sign`)."
 		},
 		{
 			"id": "5246-7.4.3-3",
@@ -1304,7 +1304,7 @@
 			"fix": "Keep it, as for 5246-7.4.2-13.",
 			"note": [
 				"A (D)TLS 1.2 client certificate whose chain uses a signature pair that CertificateRequest does not list, apart from that of a last certificate that the library takes as self-signed, is not suitable; when no credential suits, the client sends an empty Certificate as Section 7.4.6 says (`EngineCore.ClientHandshake.SelectClientCredential`).",
-				"The server lists all the schemes it supports.",
+				"By default the server lists all the schemes it supports in (D)TLS 1.2 handshakes, and `AcceptedSignatureAlgorithms` limits them (`SignaturePolicy.Accepted`).",
 				"Erratum 2865 (Verified) makes the list `<2..2^16-2>`, and the client answers an empty or odd-length list with decode_error (`CertificateRequestMessage.Parse12`)."
 			]
 		},

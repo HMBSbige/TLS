@@ -8,24 +8,30 @@ internal sealed partial class EngineCore
 	/// <summary>The client's side of raw public keys (RFC 7250).</summary>
 	private sealed partial class ClientHandshake
 	{
-		/// <summary>The types of the credentials that can sign; empty when the ClientHello leaves client_certificate_type out.</summary>
-		private ReadOnlySpan<TlsCertificateType> OfferedClientCertificateTypes => !Array.Exists(Settings.RawPublicKeys, CanSign) ? []
-			: Array.Exists(Settings.Identities, CanSign) ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509]
-			: [TlsCertificateType.RawPublicKey];
+		/// <summary>What client_certificate_type offers: the types whose credentials can sign, in the configured order; empty when X.509 alone is left.</summary>
+		//= 7250-4.1-1 7250-4.1-2
+		private TlsCertificateType[] OfferedClientCertificateTypes
+		{
+			get
+			{
+				if (!Settings.HasRawPublicKey)
+				{
+					return [];
+				}
 
-		/// <summary>Whether the client offers a cipher suite that <paramref name="credential" /> can sign with.</summary>
+				TlsCertificateType[] types = Array.FindAll(Settings.LocalCertificateTypes ?? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509], type => Array.Exists(Settings.CredentialsOf(type), CanSign));
+				return types.Contains(TlsCertificateType.RawPublicKey) ? types : [];
+			}
+		}
+
+		/// <summary>Whether <paramref name="credential" /> can sign, with a scheme that <see cref="ContextSettings.Signatures" /> allows, for a cipher suite that the client offers.</summary>
 		/// <remarks>
-		/// No 1.2 suite takes an SM2 or ML-DSA key, and the suites of RFC 8998 take SM2 alone.
+		/// An SM2 or ML-DSA key signs nothing in 1.2, and the suites of RFC 8998 take SM2 alone.
 		/// A server that chose the type of a credential that cannot sign would get an empty Certificate, even from a client whose credential of the other type can.
 		/// </remarks>
 		private bool CanSign(LocalCredential credential)
 		{
-			return Settings.CipherSuites.Any(suite => IsUsableClientSuite(suite, suite.Protocol) && suite switch
-			{
-				{ Protocol: Versions.V12 } => credential.Key.KeyExchange12 is not null,
-				{ IsShangMi: true } => credential.FitsShangMi,
-				_ => true
-			});
+			return Settings.CipherSuites.Any(suite => IsUsableClientSuite(suite, suite.Protocol) && Settings.Signatures.CanSign(credential.Key, suite.Protocol) && (!suite.IsShangMi || credential.FitsShangMi));
 		}
 
 		/// <summary>What to send if asked for a client certificate; X.509 unless negotiated otherwise (RFC 7250).</summary>
@@ -34,19 +40,19 @@ internal sealed partial class EngineCore
 		/// <summary>Offers client_certificate_type and server_certificate_type (RFC 7250, Section 4.1).</summary>
 		/// <remarks>
 		/// Each extension is omitted unless the client supports raw public keys in that direction.
-		/// Configured raw public keys go ahead of X.509 in client_certificate_type, as whoever configures one means to use it.
+		/// By default raw public keys go ahead of X.509 in client_certificate_type, as whoever configures one means to use it.
 		/// </remarks>
 		//= 7250-C3 7250-4.1-1 7250-4.1-2 7250-4.1-3 7250-4.1-4 7925-4.3-1 9846-4.5.1-15
 		private void AddCertificateTypes(List<Extension> extensions)
 		{
-			if (OfferedClientCertificateTypes is { IsEmpty: false } types)
+			if (OfferedClientCertificateTypes is { Length: not 0 } types)
 			{
 				extensions.Add(new Extension(ExtensionType.ClientCertificateType, CertificateTypeExtension.WriteList(types)));
 			}
 
 			if (Settings.AcceptsPeerRawPublicKey)
 			{
-				extensions.Add(new Extension(ExtensionType.ServerCertificateType, CertificateTypeExtension.WriteList(Settings.PeerCertificateTypes)));
+				extensions.Add(new Extension(ExtensionType.ServerCertificateType, CertificateTypeExtension.WriteList(Settings.AcceptedCertificateTypes)));
 			}
 		}
 
@@ -60,7 +66,7 @@ internal sealed partial class EngineCore
 		{
 			TlsCertificateType type = (TlsCertificateType)CertificateTypeExtension.Parse(extension.Data);
 			bool client = extension.Type is (ushort)ExtensionType.ClientCertificateType;
-			ReadOnlySpan<TlsCertificateType> offered = client ? OfferedClientCertificateTypes : Settings.PeerCertificateTypes;
+			ReadOnlySpan<TlsCertificateType> offered = client ? OfferedClientCertificateTypes : Settings.AcceptedCertificateTypes;
 			if (!offered.Contains(type))
 			{
 				throw AlertException.UnsupportedCertificate($"The server selected the {(client ? "client" : "server")} certificate type {(byte)type}, which the client did not offer.");
@@ -112,25 +118,6 @@ internal sealed partial class EngineCore
 			// RFC 7250, Section 3: opaque ASN.1_subjectPublicKeyInfo<1..2^24-1>.
 			List<byte[]> entries = CertificateTypeExtension.ParseRawPublicKey12(body);
 			return entries.Count is 0 ? throw AlertException.Decode("The server sent an empty raw public key.") : entries;
-		}
-
-		/// <summary>The first raw public key that answers a CertificateRequest, or null to send none.</summary>
-		/// <remarks>
-		/// The key must support an offered signature scheme and, in 1.2, match a requested certificate type (RFC 5246, Section 7.4.4 and RFC 8422, Section 3).
-		/// Certificate authorities do not apply, as a raw public key has no issuer.
-		/// </remarks>
-		//= 5246-7.4.4-3 8422-3-1 8422-3.1-1 8422-5.6-1 9846-4.5.1-14 9847-D9 9963-3-5 10015-2-5
-		private SigningCredential? SelectRawPublicKey(CertificateRequestMessage request)
-		{
-			foreach (LocalRawPublicKey rawPublicKey in Settings.RawPublicKeys)
-			{
-				if (SelectScheme(request, rawPublicKey) is { } scheme)
-				{
-					return new SigningCredential(rawPublicKey, scheme);
-				}
-			}
-
-			return null;
 		}
 	}
 }

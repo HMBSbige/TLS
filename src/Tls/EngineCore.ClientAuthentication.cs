@@ -28,6 +28,12 @@ internal sealed partial class EngineCore
 			throw new InvalidOperationException("The client did not offer post-handshake authentication.");
 		}
 
+		// A type is negotiated beside a CertificateRequest of the handshake alone (RFC 7250, Section 4.2), so a later one gets X.509 unless that settled a raw public key.
+		if (!_settings.AcceptedCertificateTypes.Contains(_context.PeerCertificateType))
+		{
+			throw new InvalidOperationException("The configuration accepts raw public keys alone, and the handshake negotiated none for the client: request it in the handshake.");
+		}
+
 		if (_clientAuthentication.IsPending || _suspension is not null)
 		{
 			throw new InvalidOperationException("A certificate request is outstanding.");
@@ -198,7 +204,7 @@ internal sealed partial class EngineCore
 					}
 
 					// The negotiated type still applies, not the identity restored from a session (RFC 9846, Section 4.5.1).
-					_context.HoldPeerCredential(chain.Count is 0 ? null : _session.Server.ReadClientCredential(chain));
+					_context.HoldPeerCredential(chain.Count is 0 ? null : _context.ReadPeerCredential(chain));
 					pending.Expected = chain.Count is 0 ? HandshakeType.Finished : HandshakeType.CertificateVerify;
 					break;
 				case HandshakeType.CertificateVerify when pending.Expected is HandshakeType.CertificateVerify:
@@ -221,12 +227,12 @@ internal sealed partial class EngineCore
 			return true;
 		}
 
-		private sealed class PendingRequest(byte[] context, List<ushort> signatureSchemes, Transcript transcript)
+		private sealed class PendingRequest(byte[] context, IReadOnlyList<TlsSignatureScheme> signatureSchemes, Transcript transcript)
 		{
 			public byte[] Context { get; } = context;
 
 			/// <summary>The client's CertificateVerify may use only these schemes (RFC 9963, Section 3).</summary>
-			public List<ushort> SignatureSchemes { get; } = signatureSchemes;
+			public IReadOnlyList<TlsSignatureScheme> SignatureSchemes { get; } = signatureSchemes;
 
 			public Transcript Transcript { get; } = transcript;
 

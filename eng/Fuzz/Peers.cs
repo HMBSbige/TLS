@@ -377,7 +377,7 @@ internal static class Configurations
 		options.ClientCertificateRequested = true;
 		options.ClientCertificateRequired = kind is ServerKind.ClientAuth;
 		options.CertificateValidator = Material.AcceptAny;
-		options.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		options.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		options.RawPublicKeyValidationCallback = Material.AcceptRawPublicKey;
 		options.ApplicationProtocols = [.. Material.ApplicationProtocols];
 		options.ResumptionKeys = Material.ResumptionKeys;
@@ -453,7 +453,7 @@ internal static class Configurations
 		{
 			options.CertificateValidator = Material.AcceptAnyStapled;
 			options.ClientCertificateContexts = [Material.Context];
-			options.ServerCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+			options.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 			options.RawPublicKeyValidationCallback = Material.AcceptRawPublicKey;
 		}
 	}

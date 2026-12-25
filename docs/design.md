@@ -61,6 +61,7 @@ draft-ietf-tls-rfc9147bis adopts the errata of RFC 9147, and the library follows
 - **Async wrappers are named by shape**: `TlsStream`, `TlsPipe`, `DtlsTransport`, like `SslStream` and `QuicConnection`. TLS has no listener because the application accepts TCP connections.
 - **Not `TlsContext` and `TlsSession`**: .NET 11 adds those names to System.Net.Security, which callers already import.
 - **Connection info, not session info**: in this library a session is the resumable state of tickets and the session store.
+- **`Local`, `Accepted` and `Remote`**: what this side authenticates itself with, what it takes from the peer, and what the peer used. An option then means the same on a client and a server, where a plain `SignatureAlgorithms` would read as what the server signs with.
 
 ## What is left out
 
@@ -70,6 +71,8 @@ draft-ietf-tls-rfc9147bis adopts the errata of RFC 9147, and the library follows
 - **tls-unique and `GetChannelBinding`**: tls-unique is undefined for TLS 1.3. tls-exporter is `ExportKeyingMaterial`, and tls-server-end-point is a hash of the certificate the application already has.
 - **Asynchronous signing**: `ISignatureKey.Sign` is synchronous. A remote key can be wrapped but blocks while signing. An async API could be added later without breaking changes.
 - **A DTLS pipe**: datagram boundaries do not survive a byte stream.
+- **Supplying a raw public key during the handshake**: a client may list RawPublicKey only when it has the key (RFC 7250, Section 4.1), so the key belongs in `ClientRawPublicKeys`. An X.509 certificate can wait until `CertificateRequested`, because a client that lists no types offers X.509.
+- **Signature preferences per credential**: `ISignatureKey.Supports` already says what one key may sign with, for certificates and raw public keys alike.
 - **OCSP and Certificate Transparency**: the client requests stapled OCSP only with a validator that checks it, and SCTs only with a `SignedCertificateTimestampValidationCallback`. The application chooses trusted logs and its SCT policy. The callback receives SCTs from the certificate, TLS extension and stapled response, plus the validated path.
 - **OCSP beyond the server's leaf**: responses for intermediates (RFC 9325 calls them impractical), status_request_v2, OCSP for client certificates, and the TLS feature extension of RFC 7633 (must-staple), so a certificate that demands a response passes without one wherever the validator takes an unknown status.
 - **Omitting record_size_limit from the ClientHello**: RFC 8449 asks endpoints to send it. It waits for a server that fails on it.

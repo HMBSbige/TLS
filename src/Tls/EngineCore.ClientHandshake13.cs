@@ -259,7 +259,7 @@ internal sealed partial class EngineCore
 			transcript?.Add(type, 0, body);
 			if (signing is { } chosen)
 			{
-				byte[] verify = SignCertificateVerify(chosen, request, _context.CertificateVerifyContent13(server: false, transcript)).Encode();
+				byte[] verify = _context.Sign(chosen, _context.CertificateVerifyContent13(server: false, transcript)).Encode();
 				_session.AddMessage(flight, HandshakeType.CertificateVerify, verify, epoch);
 				transcript?.Add(HandshakeType.CertificateVerify, 0, verify);
 			}

@@ -54,7 +54,7 @@
 			"quote": "Servers SHOULD NOT include MD5 and SHA-1 in CertificateRequest messages.",
 			"level": "SHOULD NOT",
 			"applies": "server",
-			"note": "CertificateRequest lists `Codes12` in (D)TLS 1.2, and `Codes13` and `Codes` in (D)TLS 1.3, none of which has SHA-1 or MD5."
+			"note": "By default CertificateRequest lists `Codes12` in (D)TLS 1.2, and `Codes13` and `Codes` in (D)TLS 1.3. An explicit list takes only the values of `TlsSignatureScheme`, none of which uses SHA-1 or MD5."
 		},
 		{
 			"id": "9155-4-1",

@@ -10,7 +10,9 @@ namespace Tls;
 /// The driver releases the token without canceling it when it accepts the result.
 /// </param>
 /// <remarks>
-/// The returned configuration must be a server configuration with a certificate.
+/// The returned configuration must be a server configuration with a certificate or raw public key.
+/// Its credentials, signature algorithms, certificate types and client authentication hold for the handshake; the configuration with the selector has none of them.
+/// The configuration with the selector negotiates the version, and in DTLS 1.3 the cipher suite and the group too, all of which the returned one must enable.
 /// The caller keeps ownership; the engine holds its own reference.
 /// DtlsTransport and DtlsListener call the selector on the thread pool, so the handshake deadline applies even to a selector that blocks.
 /// An exception from the selector fails the handshake with internal_error and is rethrown as is.

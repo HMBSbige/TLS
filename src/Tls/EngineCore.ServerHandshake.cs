@@ -24,7 +24,7 @@ internal sealed partial class EngineCore
 
 		/// <summary>The CertificateRequest's signature_algorithms, the only schemes the client's CertificateVerify may use (RFC 9963, Section 3).</summary>
 		//= 9963-3-4
-		private IReadOnlyList<ushort>? _requestedSignatureSchemes;
+		private IReadOnlyList<TlsSignatureScheme>? _requestedSignatureSchemes;
 		private bool _clientCertificateReceived;
 		private bool _clientKeyExchangeReceived;
 
@@ -520,20 +520,7 @@ internal sealed partial class EngineCore
 		//= 8422-4-C1
 		private static bool ListsCurveOf(ClientHello hello, CertificateKey key)
 		{
-			return key.Curve is not { } curve || hello.FindExtension(ExtensionType.SupportedGroups) is not { } groups || ExtensionCodec.ParseUInt16List(groups).Contains((ushort)curve);
-		}
-
-		//= 5246-7.4.1.4.1-4 5246-7.4.1.4.1-7 8701-3.2-2 8701-3.2-3
-		private static List<ushort> OfferedSignatureSchemes(ClientHello hello)
-		{
-			return hello.FindExtension(ExtensionType.SignatureAlgorithms) is { } algorithms ? ExtensionCodec.ParseUInt16List(algorithms) : [];
-		}
-
-		/// <summary>signature_algorithms_cert, which TLS 1.2 also honors (RFC 9846, Section 4.3.3), or else signature_algorithms (RFC 5246, Section 7.4.2).</summary>
-		//= 5246-7.4.2-13 8701-3.2-2 8701-3.2-3 9846-4.3.3-4
-		private static List<ushort> OfferedCertificateSignatureSchemes(ClientHello hello, List<ushort>? signatureSchemes = null)
-		{
-			return hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) is { } algorithms ? ExtensionCodec.ParseUInt16List(algorithms) : signatureSchemes ?? OfferedSignatureSchemes(hello);
+			return key.Curve is not { } curve || hello.Algorithms.SupportedGroups is not { } groups || groups.Contains(curve);
 		}
 
 		/// <summary>Selects ALPN and DTLS-SRTP from the client's offer in server preference order.</summary>
@@ -721,7 +708,7 @@ internal sealed partial class EngineCore
 				&& Settings.CipherSuites.Contains(state.Suite)
 				// A PSK suite asks for no client certificate, so a context that requires one still resumes its sessions, as it takes their full handshakes.
 				&& (state.Suite.UsesPsk || state.Peer is not null || !Settings.ClientCertificateRequired)
-				&& (state.Peer is not { Type: var type } || Settings.PeerCertificateTypes.Contains(type))
+				&& (state.Peer is not { } peer || (Settings.AcceptedCertificateTypes.Contains(peer.Type) && Settings.Signatures.Accepted(protocol).Contains(peer.Scheme)))
 				&& (!state.Suite.UsesPsk || Settings.HasPsk);
 		}
 

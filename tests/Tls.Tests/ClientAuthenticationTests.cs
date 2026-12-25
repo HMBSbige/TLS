@@ -352,13 +352,12 @@ public class ClientAuthenticationTests : DtlsTestBase
 	[Test]
 	[Covers("5246-7.4.4-1")]
 	[Covers("9846-4.3.4-3")]
-	[Arguments(TestProtocol.Tls12)]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls12)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task CertificateRequest_ListsNoAuthoritiesByDefault(TestProtocol protocol)
+	[MatrixDataSource]
+	public async Task CertificateRequest_WithoutClientCertificateIssuers_ListsNoAuthorities([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool emptyList)
 	{
-		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), ServerOptionsTrusting(_clientCertificate, required: true));
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: true);
+		serverOptions.ClientCertificateIssuers = emptyList ? [] : null;
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions);
 		List<byte[]> requests = RecordCertificateRequests(peers.Server);
 
 		peers.Handshake();
@@ -518,7 +517,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 		peers.Handshake();
 		List<(HandshakeType Type, byte[] Body)> answered = HandshakeEdits.RecordMessages(peers.Client);
 		// A server that asks all the same, as the library's own refuses to (RequestClientCertificate).
-		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [0x0403] }.Encode13());
+		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256] }.Encode13());
 
 		TlsAlertDescription? alert = ConformanceHandshake.Refusal(() => peers.DeliverTo(peers.Client, peers.Drain(peers.Server)));
 

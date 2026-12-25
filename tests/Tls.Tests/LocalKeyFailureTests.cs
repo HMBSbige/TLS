@@ -30,7 +30,7 @@ public class LocalKeyFailureTests : DtlsTestBase
 		byte[] expected = Cert.PublicKey.ExportSubjectPublicKeyInfo();
 		using DtlsEngine client = ClientEngine(new DtlsClientOptions
 		{
-			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = (received, _) => received.Encoded.Span.SequenceEqual(expected)
 		});
 		using DtlsEngine server = ServerEngine(new DtlsServerOptions { ServerRawPublicKeys = [key] });

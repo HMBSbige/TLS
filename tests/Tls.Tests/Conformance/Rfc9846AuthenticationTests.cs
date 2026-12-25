@@ -444,7 +444,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 
 		// A request that lists only rsa_pss_rsae_sha256, which the client's ECDSA key cannot make.
 		// It goes outside RequestClientCertificate, so the server takes the answer for an unexpected message; only the answer counts here.
-		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [0x0804] }.Encode13());
+		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [TlsSignatureScheme.RsaPssRsaeSha256] }.Encode13());
 		peers.DeliverTo(peers.Client, peers.Drain(peers.Server));
 
 		// 9846-4.7.2-4: a client that declines "MUST send a Certificate message containing no certificates followed by Finished."
@@ -486,7 +486,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
 		peers.Handshake();
 
-		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [0x0403] }.Encode13());
+		peers.Server.Core.SendPostHandshakeMessage(HandshakeType.CertificateRequest, new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256] }.Encode13());
 		TlsAlertDescription? alert = Refusal(() => peers.DeliverTo(peers.Client, peers.Drain(peers.Server)));
 
 		// 9846-4.7.2-6: "A client that receives a post-handshake CertificateRequest message without having sent the "post_handshake_auth" extension MUST send an "unexpected_message" fatal alert."
@@ -593,7 +593,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 	/// <summary>The body of a CertificateRequest of the handshake: an empty certificate_request_context, and signature_algorithms.</summary>
 	private static byte[] EmptyContextCertificateRequest()
 	{
-		return new CertificateRequestMessage { Context = [], SignatureSchemes = [0x0403] }.Encode13();
+		return new CertificateRequestMessage { Context = [], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256] }.Encode13();
 	}
 
 	/// <summary>A TLS handshake message: its type, the 24-bit length of its body, and the body (RFC 9846, Section 4).</summary>

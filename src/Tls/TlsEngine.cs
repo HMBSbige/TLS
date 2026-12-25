@@ -41,7 +41,7 @@ public sealed class TlsEngine(TlsConfiguration configuration, TlsEngineOptions? 
 		return Core.StreamDrainPendingOutput(destination, out bytesWritten);
 	}
 
-	/// <summary>Server, at NeedsConfiguration: continues with a TLS server configuration that has a certificate.</summary>
+	/// <summary>Server, at NeedsConfiguration: continues with a TLS server configuration that has a certificate or raw public key.</summary>
 	public void SetConfiguration(TlsConfiguration configuration)
 	{
 		Core.SetConfiguration(configuration);

@@ -19,9 +19,10 @@ public closed class TlsServerOptionsBase : TlsOptionsBase
 {
 	/// <summary>The certificates the server authenticates with, in preference order.</summary>
 	/// <remarks>
-	/// Each handshake takes the first certificate whose key and chain suit the client's signature schemes and, in (D)TLS 1.2, an allowed cipher suite (RFC 8422, Section 5.3); in (D)TLS 1.3 matching chains and CAs go first (RFC 9846, Section 4.5.1.2).
-	/// When none fits, the handshake fails with unrecognized_name if only the server name rules them out, and with handshake_failure otherwise.
+	/// Each handshake takes the first certificate whose key and chain suit the client's signature schemes, <see cref="TlsOptionsBase.LocalSignatureAlgorithms" /> and, in (D)TLS 1.2, an allowed cipher suite (RFC 8422, Section 5.3); in (D)TLS 1.3 matching chains and CAs go first (RFC 9846, Section 4.5.1.2).
+	/// When none fits, the handshake fails with unrecognized_name if none names the client's server name, and with handshake_failure otherwise.
 	/// With no certificates and no <see cref="ServerRawPublicKeys" />, certificate handshakes suspend with NeedsConfiguration so the caller can select a configuration by server name, or refuse with RejectCertificateHandshake.
+	/// The options of client authentication, the validators included, and the lists of signature algorithms and certificate types belong in that configuration then, and are refused in this one.
 	/// </remarks>
 	public List<TlsCertificateContext>? ServerCertificateContexts { get; set; }
 
@@ -48,13 +49,9 @@ public closed class TlsServerOptionsBase : TlsOptionsBase
 	/// <remarks>
 	/// Each is an ECDSA key on P-256, P-384 or P-521, an SM2 key (TLS only), an Ed25519, Ed448 or ML-DSA key, or an RSA key of at least 2048 bits.
 	/// An SM2 or ML-DSA key signs in (D)TLS 1.3 only.
-	/// The server answers the first type in the client's server_certificate_type list that it has a usable credential of; a client that lists neither type fails with unsupported_certificate.
+	/// The server answers server_certificate_type with the first type of <see cref="TlsOptionsBase.LocalCertificateTypes" />, or without it of the client's list, that both sides take and that it has a usable credential of; a client whose list has none of the server's types fails with unsupported_certificate.
 	/// </remarks>
 	public List<ISignatureKey>? ServerRawPublicKeys { get; set; }
-
-	/// <summary>The certificate types the server takes from clients; null takes X.509 alone.
-	/// RawPublicKey needs <see cref="TlsOptionsBase.RawPublicKeyValidationCallback" />.</summary>
-	public List<TlsCertificateType>? ClientCertificateTypes { get; set; }
 
 	/// <summary>Resolves external PSKs by identity; null disables external PSK.</summary>
 	/// <remarks>

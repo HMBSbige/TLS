@@ -1,4 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.X509;
 using System.Security.Cryptography;
 using Tls.Tests.Conformance;
 
@@ -72,6 +73,48 @@ public class RestrictedRsaKeyTests : RsaTestBase
 
 		// The server signs with the scheme of the one algorithm that the key allows, whose hash the client lists by default: rsa_pss_rsae_sha384 or rsa_pss_rsae_sha512 in either version, rsa_pkcs1_sha512 in 1.2 alone, as a 1.3 server signs no handshake with RSASSA-PKCS1-v1_5 (RFC 9963, Section 4), which leaves that key nothing to sign a 1.3 handshake with.
 		await Assert.That(alert is { } refused ? refused.ToString() : string.Join(",", schemes.Select(static scheme => $"0x{scheme:x4}"))).IsEqualTo(expected);
+	}
+
+	[Test]
+	[Covers("9846-4.5.1.2-2")]
+	[MatrixDataSource]
+	public async Task SameCertificateWithDifferentSigningLimits_IdentifiesOnlyTheKeyThatSigned([Matrix(TestProtocol.Tls12, TestProtocol.Dtls12, TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool restrictGlobally)
+	{
+		using ISignatureKey first = TestCredentials.PrivateKey(RsaCertificate);
+		using ISignatureKey second = TestCredentials.PrivateKey(RsaCertificate);
+		Certificate[] chain = TestCredentials.Chain(RsaCertificate);
+		bool tls13 = protocol.Versions is DtlsProtocols.Dtls13;
+		TlsSignatureScheme sha256 = tls13 ? TlsSignatureScheme.RsaPssRsaeSha256 : TlsSignatureScheme.RsaPkcs1Sha256;
+		TlsSignatureScheme sha384 = tls13 ? TlsSignatureScheme.RsaPssRsaeSha384 : TlsSignatureScheme.RsaPkcs1Sha384;
+		// Same signing primitive as sha256, but for an id-RSASSA-PSS key or a 1.3 client, not this server.
+		TlsSignatureScheme alias = tls13 ? TlsSignatureScheme.RsaPssPssSha256 : TlsSignatureScheme.RsaPkcs1Sha256Legacy;
+		DtlsClientOptions client = new()
+		{
+			TargetHost = "localhost",
+			CertificateValidator = Trusting(RsaCertificate),
+			EnabledProtocols = protocol.Versions,
+			AcceptedSignatureAlgorithms = [sha256, sha384]
+		};
+		DtlsServerOptions server = new()
+		{
+			EnabledProtocols = protocol.Versions,
+			ServerCertificateContexts = [TlsCertificateContext.Create(chain, first), TlsCertificateContext.Create(chain, second)],
+			LocalSignatureAlgorithms = restrictGlobally ? [sha256] : null,
+			LocalSignatureAlgorithmsByKey = new(ReferenceEqualityComparer.Instance)
+			{
+				[first] = [restrictGlobally ? sha384 : alias],
+				[second] = [sha384, sha256]
+			}
+		};
+		using ProtocolPeers peers = new(protocol, client, server);
+		server.LocalSignatureAlgorithmsByKey[second].Clear();
+		server.LocalSignatureAlgorithmsByKey.Clear();
+
+		peers.Handshake();
+
+		await Assert.That(peers.Server.Core.SignedWith(first)).IsFalse();
+		await Assert.That(peers.Server.Core.SignedWith(second)).IsTrue();
+		await Assert.That(peers.Server.LocalSignatureScheme).IsEqualTo(restrictGlobally ? sha256 : sha384);
 	}
 
 	/// <summary>

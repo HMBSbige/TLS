@@ -193,10 +193,11 @@
 				"2"
 			],
 			"quote": "The client indicates its willingness to use pre-shared key authentication by including one or more PSK ciphersuites in the ClientHello message. If the TLS server also wants to use pre-shared keys, it selects one of the PSK ciphersuites, places the selected ciphersuite in the ServerHello message ... The client indicates which key to use by including a \"PSK identity\" in the ClientKeyExchange message",
-			"applies": "client",
+			"applies": "both",
 			"note": [
 				"A (D)TLS 1.2 server picks the cipher suite before it learns the identity, so it could answer with a certificate even when it knows the PSK.",
-				"So a client with an external PSK offers only PSK suites for 1.2, and a client without one only certificate suites (`EngineCore.ClientHandshake.IsUsableClientSuite`)."
+				"So a client with an external PSK offers only PSK suites for 1.2, and a client without one only certificate suites (`EngineCore.ClientHandshake.IsUsableClientSuite`).",
+				"Other clients offer both kinds, so a server that selects its context by server name takes a PSK suite of its own before it asks for a context (`EngineCore.ServerHandshake.ContinueClientHello12`)."
 			]
 		}
 	]

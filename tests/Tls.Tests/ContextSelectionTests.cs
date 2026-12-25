@@ -1,4 +1,5 @@
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Tls.Engine;
@@ -71,7 +72,93 @@ public class ContextSelectionTests : DtlsTestBase
 
 		// RFC 9846, Section 4.5.1.2: "at least one of the certificates in the certificate chain SHOULD be issued by one of the listed CAs", which a server that selects among contexts by the selector can only do when the selector sees the list.
 		await Assert.That(issuers is [var issuer] ? Convert.ToHexString(issuer.Span) : null).IsEqualTo(Convert.ToHexString(authority.RawData));
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.TlsPipe13)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task ConfigurationWithRawPublicKeysAlone_IsSelected(TestProtocol protocol, CancellationToken cancellationToken)
+	{
+		using ECDsa serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		using TlsConfigurationBase selected = ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerRawPublicKeys = [TestCredentials.Key(serverKey)] });
+		using TlsConfigurationBase routingContext = ProtocolTransports.CreateRoutingServer(protocol, new DtlsServerOptions(), (_, _) => ValueTask.FromResult<TlsConfigurationBase?>(selected));
+		byte[] pinned = serverKey.ExportSubjectPublicKeyInfo();
+		DtlsClientOptions clientOptions = new() { EnabledProtocols = protocol.Versions, AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(pinned) };
+		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, clientContext, routingContext, cancellationToken);
+
+		await Assert.That(transports.Client.ConnectionInfo?.RemoteRawPublicKey?.Encoded.ToArray() ?? []).IsSequenceEqualTo(pinned);
 		await transports.AssertRoundTripAsync(cancellationToken);
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task OptionsForCertificatesOnAServerWithoutCredentials_AreRefused(
+		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
+		[Matrix(nameof(TlsOptionsBase.LocalSignatureAlgorithms), nameof(TlsOptionsBase.AcceptedSignatureAlgorithms), nameof(TlsOptionsBase.AcceptedCertificateSignatureAlgorithms), nameof(TlsOptionsBase.LocalCertificateTypes), nameof(TlsOptionsBase.AcceptedCertificateTypes), nameof(TlsServerOptionsBase.ClientCertificateRequired), nameof(TlsServerOptionsBase.ClientCertificateRequested), nameof(TlsServerOptionsBase.ClientCertificateIssuers), nameof(TlsOptionsBase.CertificateValidator), nameof(TlsOptionsBase.RawPublicKeyValidationCallback), nameof(TlsOptionsBase.AllowLegacyRsaPkcs1ClientSignatures))] string option,
+		[Matrix] bool routes)
+	{
+		// A server that routes by server name, or one with external PSKs alone, would never apply the option, so that a client that its author expects to be refused gets in.
+		DtlsServerOptions withoutCredentials = routes ? new DtlsServerOptions() : PskServerOptions();
+		// An empty list names no CA, as none does.
+		withoutCredentials.ClientCertificateIssuers = [];
+		DtlsServerOptions withCertificate = ServerOptions();
+		Create(withoutCredentials, routes).Dispose();
+		Set(withoutCredentials);
+		Set(withCertificate);
+
+		await Assert.That(() => Create(withoutCredentials, routes)).Throws<ArgumentException>().WithParameterName(option);
+		Create(withCertificate, routes: false).Dispose();
+
+		TlsConfigurationBase Create(DtlsServerOptions options, bool routes)
+		{
+			return routes ? ProtocolTransports.CreateRoutingServer(protocol, options, static (_, _) => ValueTask.FromResult<TlsConfigurationBase?>(null)) : ProtocolPeers.CreateServerConfiguration(protocol, options);
+		}
+
+		void Set(DtlsServerOptions options)
+		{
+			switch (option)
+			{
+				case nameof(TlsOptionsBase.LocalSignatureAlgorithms):
+					options.LocalSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+					break;
+				case nameof(TlsOptionsBase.AcceptedSignatureAlgorithms):
+					options.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+					break;
+				case nameof(TlsOptionsBase.AcceptedCertificateSignatureAlgorithms):
+					// An empty list has a meaning of its own, so it counts as set.
+					options.AcceptedCertificateSignatureAlgorithms = [];
+					break;
+				case nameof(TlsOptionsBase.LocalCertificateTypes):
+					options.LocalCertificateTypes = [TlsCertificateType.X509];
+					break;
+				case nameof(TlsOptionsBase.AcceptedCertificateTypes):
+					options.AcceptedCertificateTypes = [TlsCertificateType.X509];
+					break;
+				case nameof(TlsServerOptionsBase.ClientCertificateRequired):
+					options.ClientCertificateRequired = true;
+					break;
+				case nameof(TlsServerOptionsBase.ClientCertificateRequested):
+					options.ClientCertificateRequested = true;
+					break;
+				case nameof(TlsServerOptionsBase.ClientCertificateIssuers):
+					options.ClientCertificateIssuers = [Cert.IssuerName.RawData];
+					break;
+				case nameof(TlsOptionsBase.CertificateValidator):
+					options.CertificateValidator = FixtureTrust;
+					break;
+				case nameof(TlsOptionsBase.RawPublicKeyValidationCallback):
+					options.RawPublicKeyValidationCallback = static (_, _) => false;
+					break;
+				default:
+					options.AllowLegacyRsaPkcs1ClientSignatures = true;
+					break;
+			}
+		}
 	}
 
 	[Test]
@@ -259,19 +346,65 @@ public class ContextSelectionTests : DtlsTestBase
 	}
 
 	[Test]
-	public async Task Dtls13SuiteTheSelectedContextDoesNotAllow_IsRefused()
+	[Arguments(TestProtocol.Tls12, "version", "(D)TLS 1.2,")]
+	[Arguments(TestProtocol.Dtls12, "version", "(D)TLS 1.2,")]
+	[Arguments(TestProtocol.Tls13, "version", "(D)TLS 1.3 with TLS_AES_128_GCM_SHA256 and X25519,")]
+	[Arguments(TestProtocol.Dtls13, "version", "(D)TLS 1.3 with TLS_AES_128_GCM_SHA256 and X25519,")]
+	[Arguments(TestProtocol.Tls13, "suite", "(D)TLS 1.3 with TLS_AES_128_GCM_SHA256 and X25519,")]
+	[Arguments(TestProtocol.Dtls13, "suite", "(D)TLS 1.3 with TLS_AES_128_GCM_SHA256 and X25519,")]
+	[Arguments(TestProtocol.Tls13, "group", "(D)TLS 1.3 with TLS_AES_128_GCM_SHA256 and X25519,")]
+	[Arguments(TestProtocol.Dtls13, "group", "(D)TLS 1.3 with TLS_AES_128_GCM_SHA256 and X25519,")]
+	[Arguments(TestProtocol.Tls13, "RFC 8998 suite", "(D)TLS 1.3 with TLS_SM4_GCM_SM3 and CurveSM2,")]
+	public async Task WhatTheRoutingContextNegotiated_AndTheSelectedOneDoesNotEnable_IsRefused(TestProtocol protocol, string missing, string named)
 	{
+		bool shangMi = missing is "RFC 8998 suite";
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CipherSuites = shangMi ? [TlsCipherSuites.TLS_SM4_GCM_SM3] : null;
+		clientOptions.KeyExchangeGroups = shangMi ? null : [TlsKeyExchangeGroup.X25519];
 		DtlsServerOptions selectedOptions = ServerOptions();
-		selectedOptions.CipherSuites = [TlsCipherSuite.TLS_AES_256_GCM_SHA384];
-		using DtlsConfiguration selected = DtlsConfiguration.CreateServer(selectedOptions);
-		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13);
-		using DtlsEngine server = ServerEngine(new DtlsServerOptions());
+		switch (missing)
+		{
+			case "version":
+				selectedOptions.EnabledProtocols = AllProtocols & ~protocol.Versions;
+				break;
+			case "suite":
+				selectedOptions.CipherSuites = [TlsCipherSuite.TLS_AES_256_GCM_SHA384];
+				break;
+			case "group":
+				selectedOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
+				break;
+		}
 
-		await Assert.That(() => new SessionPump(client, server) { SelectedConfiguration = selected }.Handshake()).Throws<Exception>();
+		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+		using TlsConfigurationBase routingContext = ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { CipherSuites = clientOptions.CipherSuites });
+		using TlsConfigurationBase selected = ProtocolPeers.CreateServerConfiguration(protocol, selectedOptions);
+		using ProtocolPeers peers = new(protocol, clientContext, routingContext) { SelectedConfiguration = selected };
 
-		// The routing context negotiated TLS_AES_128_GCM_SHA256, its first choice, which the context for the server name does not allow.
-		TlsException? failure = await Assert.That(() => server.Handshake([], out _)).Throws<TlsException>();
-		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.HandshakeFailure);
+		await Assert.That(ConformanceHandshake.Refusal(peers, peers.Server)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
+		// The error names what the context for the server name lacks, as neither the client nor that context tells it.
+		await Assert.That(peers.Server.Core.Failure?.Message ?? "").Contains($"The configuration for the server name does not enable {named}");
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task CertificateSuiteThatTheSelectedContextAloneEnables_IsNegotiated(TestProtocol protocol)
+	{
+		// The suite that RFC 7925, Section 4.4 has constrained devices implement, and that no default enables.
+		const TlsCipherSuite suite = TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8;
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.CipherSuites = [suite];
+		DtlsServerOptions selectedOptions = ServerOptions();
+		selectedOptions.CipherSuites = [suite];
+		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+		using TlsConfigurationBase routingContext = ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions());
+		using TlsConfigurationBase selected = ProtocolPeers.CreateServerConfiguration(protocol, selectedOptions);
+		using ProtocolPeers peers = new(protocol, clientContext, routingContext) { SelectedConfiguration = selected };
+
+		peers.Handshake();
+
+		await Assert.That(peers.Server.NegotiatedCipherSuite).IsEqualTo(suite);
+		await AssertRoundTripAsync(peers);
 	}
 
 	[Test]
@@ -507,5 +640,25 @@ public class ContextSelectionTests : DtlsTestBase
 			await Assert.That(asked).IsFalse();
 			await Assert.That((thrown as TlsException ?? thrown?.InnerException as TlsException)?.Alert).IsEqualTo(TlsAlertDescription.DecryptError);
 		}
+	}
+
+	[Test]
+	[Covers("4279-2-C1")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Dtls12)]
+	public async Task RoutingServer12_GivesAClientThatOffersItsPskSuiteThePsk_WithoutSelectingAContext(TestProtocol protocol)
+	{
+		using TlsConfigurationBase routingContext = ProtocolTransports.CreateRoutingServer(protocol, PskServerOptions(), static (_, _) => throw new InvalidOperationException("The engine returns NeedsConfiguration instead."));
+		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, PskClientOptions(protocol));
+		using ProtocolPeers peers = new(protocol, clientContext, routingContext)
+		{
+			SelectConfiguration = static _ => throw new InvalidOperationException("The PSK needs no other context.")
+		};
+		// OpenSSL offers certificate suites ahead of the PSK suites.
+		peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHello(static hello => HandshakeEdits.With(hello, cipherSuites: [(ushort)TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, .. hello.CipherSuites]), protocol.IsStream);
+
+		peers.Handshake();
+
+		await Assert.That(peers.Server.PskIdentity ?? default).IsSequenceEqualTo("device-1"u8.ToArray());
 	}
 }

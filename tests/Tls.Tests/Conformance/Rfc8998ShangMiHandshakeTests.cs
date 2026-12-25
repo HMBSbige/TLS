@@ -140,7 +140,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 		// RFC 8998, Section 3.3.2, in the handshake and after it: the only signature algorithm of the CertificateRequest is sm2sig_sm3, which without signature_algorithms_cert holds for the client's certificate too; Section 3.3.4: the client's CertificateVerify is signed with it.
 		CertificateRequestMessage request = CertificateRequestMessage.Parse13(Single(serverMessages, HandshakeType.CertificateRequest));
-		await Assert.That(request.SignatureSchemes).IsSequenceEqualTo([(ushort)0x0708]);
+		await Assert.That(request.SignatureSchemes).IsSequenceEqualTo([TlsSignatureScheme.Sm2SigSm3]);
 		await Assert.That(request.CertificateSignatureSchemes).IsNull();
 		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
@@ -172,14 +172,14 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	public async Task ClientRawPublicKeyWithAnotherKey_IsNotOfferedWithTheSuitesOfRfc8998Alone()
 	{
 		// The client's raw public key is ECDSA and its certificate SM2: with such a suite, a CertificateVerify is signed with sm2sig_sm3 (RFC 8998, Section 3.3.4), so the client cannot provide the raw public key and omits its type (RFC 7250, Section 4.1).
-		// The server takes both types and follows the client's list, so with that type there the certificate would never go.
+		// The server prefers raw public keys, so with that type there the certificate would never go.
 		using EcdsaP256 rawPublicKey = EcdsaP256.GenerateKey();
 		DtlsClientOptions clientOptions = ShangMiClient(TlsCipherSuites.TLS_SM4_GCM_SM3);
 		clientOptions.ClientRawPublicKeys = [rawPublicKey];
 		clientOptions.ClientCertificateContexts = [TlsCertificateContext.Create([_clientCertificate], _clientKey)];
 		DtlsServerOptions serverOptions = ShangMiServer(TlsCipherSuites.TLS_SM4_GCM_SM3);
 		serverOptions.ClientCertificateRequired = true;
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		serverOptions.CertificateValidator = TestValidators.TrustAnchor(_clientCertificate);
 		serverOptions.RawPublicKeyValidationCallback = static (_, _) => false;
 		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, serverOptions);
@@ -386,9 +386,9 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 	public async Task ClientHelloWithOrWithoutSignatureAlgorithmsCert_IsWithinTheProfile([Matrix] bool withCertificateSchemes)
 	{
 		// RFC 8998, Section 3.3.1.1: sm2sig_sm3 is in signature_algorithms_cert "if present".
-		// The default sends the extension with sm2sig_sm3 first, as the client prefers these suites, and an empty CertificateSignatureAlgorithms sends none; the server takes the suite from either.
+		// The default sends the extension with sm2sig_sm3 first, as the client prefers these suites, and an empty AcceptedCertificateSignatureAlgorithms sends none; the server takes the suite from either.
 		DtlsClientOptions clientOptions = ShangMiClient(TlsCipherSuites.TLS_SM4_GCM_SM3);
-		clientOptions.CertificateSignatureAlgorithms = withCertificateSchemes ? null : [];
+		clientOptions.AcceptedCertificateSignatureAlgorithms = withCertificateSchemes ? null : [];
 		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, ShangMiServer(TlsCipherSuites.TLS_SM4_GCM_SM3));
 		List<(HandshakeType Type, byte[] Body)> clientMessages = RecordMessages(peers.Client);
 		peers.Handshake();
@@ -573,7 +573,7 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 			TargetHost = "localhost",
 			CertificateValidator = TestValidators.TrustAnchor(_serverCertificate),
 			EnabledProtocols = DtlsProtocols.Dtls13,
-			SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3]
+			AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3]
 		};
 		DtlsServerOptions serverOptions = new() { ServerCertificateContexts = [TlsCertificateContext.Create([_serverCertificate], _serverKey)], EnabledProtocols = DtlsProtocols.Dtls13 };
 		using ProtocolPeers peers = new(TestProtocol.Tls13, clientOptions, serverOptions);
@@ -607,8 +607,8 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 
 		CertificateRequestMessage request = CertificateRequestMessage.Parse13(Single(serverMessages, HandshakeType.CertificateRequest));
 		await Assert.That(peers.Client.NegotiatedCipherSuite).IsEqualTo(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
-		await Assert.That(request.SignatureSchemes.IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes13.Length);
-		await Assert.That((request.CertificateSignatureSchemes ?? []).IndexOf(Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes.Length);
+		await Assert.That(request.SignatureSchemes.ToList().IndexOf(TlsSignatureScheme.Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes13.Length);
+		await Assert.That((request.CertificateSignatureSchemes ?? []).ToList().IndexOf(TlsSignatureScheme.Sm2SigSm3)).IsEqualTo(prefersShangMi ? 0 : SignatureSchemes.Codes.Length);
 		await Assert.That(clientSchemes).IsSequenceEqualTo([(ushort)0x0708]);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 	}

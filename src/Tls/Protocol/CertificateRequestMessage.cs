@@ -17,10 +17,10 @@ internal sealed class CertificateRequestMessage
 	/// <summary>The 1.2 certificate_types, which the client's key must match (RFC 5246, Section 7.4.4); null in 1.3.</summary>
 	public byte[]? CertificateTypes { get; init; }
 
-	public required List<ushort> SignatureSchemes { get; init; }
+	public required IReadOnlyList<TlsSignatureScheme> SignatureSchemes { get; init; }
 
 	/// <summary>The (D)TLS 1.3 signature_algorithms_cert list; null when absent, so <see cref="SignatureSchemes" /> covers certificates too (RFC 9846, Section 4.3.3).</summary>
-	public List<ushort>? CertificateSignatureSchemes { get; init; }
+	public IReadOnlyList<TlsSignatureScheme>? CertificateSignatureSchemes { get; init; }
 
 	public List<byte[]> CertificateAuthorities { get; init; } = [];
 
@@ -33,7 +33,7 @@ internal sealed class CertificateRequestMessage
 	{
 		BufferWriter writer = new();
 		writer.WriteVector8([RsaSign, EcdsaSign]);
-		ExtensionCodec.WriteUInt16List(writer, SignatureSchemes);
+		ExtensionCodec.WriteUInt16List(writer, SignatureSchemes.Select(static scheme => (ushort)scheme));
 		ExtensionCodec.WriteCertificateAuthorities(writer, CertificateAuthorities);
 		return writer.ToArray();
 	}
@@ -54,7 +54,7 @@ internal sealed class CertificateRequestMessage
 		return new CertificateRequestMessage
 		{
 			CertificateTypes = certificateTypes,
-			SignatureSchemes = ExtensionCodec.ReadUInt16Items<ushort>(schemes, "Invalid signature algorithm list."),
+			SignatureSchemes = ExtensionCodec.ReadUInt16Items<TlsSignatureScheme>(schemes, "Invalid signature algorithm list.").AsReadOnly(),
 			CertificateAuthorities = ExtensionCodec.ReadVector16Items(authorities)
 		};
 	}
@@ -110,9 +110,10 @@ internal sealed class CertificateRequestMessage
 		return extensions;
 	}
 
-	private IEnumerable<ushort> WithGrease(List<ushort> schemes)
+	private IEnumerable<ushort> WithGrease(IReadOnlyList<TlsSignatureScheme> schemes)
 	{
-		return Grease is { } grease ? schemes.Prepend(grease.SignatureScheme) : schemes;
+		IEnumerable<ushort> codes = schemes.Select(static scheme => (ushort)scheme);
+		return Grease is { } grease ? codes.Prepend(grease.SignatureScheme) : codes;
 	}
 
 	//= 8701-4.2-1 8701-4.2-3 8879-3-2 9846-4.3-7 9846-4.3.4-1 9846-4.4.2-7 9846-4.5.1.2-6 9846-4.5.2-5 9846-9.2-3 9846-9.2-10 9846-9.3-6
@@ -132,8 +133,8 @@ internal sealed class CertificateRequestMessage
 		return new CertificateRequestMessage
 		{
 			Context = context,
-			SignatureSchemes = ExtensionCodec.ParseUInt16List(schemes),
-			CertificateSignatureSchemes = Extension.Find(extensions, ExtensionType.SignatureAlgorithmsCert) is { } certificateSchemes ? ExtensionCodec.ParseUInt16List(certificateSchemes) : null,
+			SignatureSchemes = ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(schemes),
+			CertificateSignatureSchemes = Extension.Find(extensions, ExtensionType.SignatureAlgorithmsCert) is { } certificateSchemes ? ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(certificateSchemes) : null,
 			CertificateAuthorities = Extension.Find(extensions, ExtensionType.CertificateAuthorities) is { } authorities ? ExtensionCodec.ParseCertificateAuthorities(authorities) : [],
 			CompressionAlgorithms = Extension.Find(extensions, ExtensionType.CompressCertificate) is { } compression ? CompressedCertificateMessage.ParseAlgorithms(compression) : null
 		};

@@ -1,3 +1,4 @@
+using CryptoBase.Abstractions.Signatures;
 using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
@@ -220,6 +221,12 @@ internal sealed partial class EngineCore : IDisposable
 	public SubjectPublicKeyInfo? LocalRawPublicKey => (_context.SentCredential?.Credential as LocalRawPublicKey)?.PublicKey;
 
 	public TlsSignatureScheme? LocalSignatureScheme => _context.SentCredential?.Scheme;
+
+	/// <summary>Whether this endpoint signed with the supplied key instance, even when other credentials have the same public key.</summary>
+	internal bool SignedWith(ISignatureKey key)
+	{
+		return _context.SentCredential is { } signing && ReferenceEquals(signing.Credential.Key.Key, key);
+	}
 
 	public TlsSignatureScheme? RemoteSignatureScheme => _context.Peer?.Scheme;
 
@@ -759,20 +766,20 @@ internal sealed partial class EngineCore : IDisposable
 
 	/// <summary>Acquires the settings of <paramref name="configuration" />; the core then holds the reference.</summary>
 	/// <exception cref="ObjectDisposedException">The configuration was disposed.</exception>
-	/// <exception cref="ArgumentException">It is not a server configuration of the session's protocol with a certificate.</exception>
+	/// <exception cref="ArgumentException">It is not a server configuration of the session's protocol with a certificate or raw public key.</exception>
 	private ContextSettings AcquireServerSettings(TlsConfigurationBase configuration)
 	{
 		ContextSettings settings = configuration.AcquireSettings();
-		if (!settings.IsServer || !settings.HasCertificate || settings.IsStream != _settings.IsStream)
+		if (!settings.IsServer || settings.RoutesByServerName || settings.IsStream != _settings.IsStream)
 		{
 			settings.Release();
-			throw new ArgumentException("The configuration must be a server configuration of the same protocol, with a certificate.", nameof(configuration));
+			throw new ArgumentException("The configuration must be a server configuration of the same protocol, with a certificate or raw public key.", nameof(configuration));
 		}
 
 		return settings;
 	}
 
-	/// <remarks>Runs at most once: only a routing context without a certificate waits at NeedsConfiguration, and the settings it takes have one.</remarks>
+	/// <remarks>Runs at most once: only a routing context without a credential waits at NeedsConfiguration, and the settings it takes have one.</remarks>
 	private void UseSettings(ContextSettings settings)
 	{
 		if (_routingSettings is not null)
@@ -886,7 +893,7 @@ internal sealed partial class EngineCore : IDisposable
 		TlsAlertDescription refusal = _context.Peer?.Type is TlsCertificateType.RawPublicKey
 			? TlsAlertDescription.CertificateUnknown
 			: Uses13Alerts ? TlsAlertDescription.CertificateRequired : TlsAlertDescription.HandshakeFailure;
-		return new CertificateValidation.Rules(_context.PeerCertificates, _settings.IsServer, CertificateHostName, StapledOcspResponse.Length is not 0, refusal, _client?.TimestampCheck);
+		return new CertificateValidation.Rules(_context.PeerCertificates, _settings.IsServer, CertificateHostName, StapledOcspResponse.Length is not 0, refusal, _settings.Signatures.RequiredOfCertificates, _protocol, _client?.TimestampCheck);
 	}
 
 	/// <summary>Tests: the SignedCertificateTimestampList that the server sent with its certificate, for the BoGo shim to compare; empty for none.</summary>

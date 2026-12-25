@@ -232,7 +232,7 @@ public closed class TlsEngineBase : IDisposable
 	}
 
 	/// <summary>
-	/// Resolves NeedsConfiguration when the server has no configuration with a certificate at all, such as one with external PSKs only: fails the handshake with handshake_failure (RFC 9846, Section 4.2.1).
+	/// Resolves NeedsConfiguration when the server has no configuration with a certificate or raw public key at all, such as one with external PSKs only: fails the handshake with handshake_failure (RFC 9846, Section 4.2.1).
 	/// </summary>
 	public void RejectCertificateHandshake()
 	{
@@ -316,13 +316,16 @@ public closed class TlsEngineBase : IDisposable
 	/// Otherwise the client reports NameMismatch for a valid result or preserves the errors of an invalid result.
 	/// </para>
 	/// <para>
+	/// With a list in <see cref="TlsOptionsBase.AcceptedCertificateSignatureAlgorithms" />, or an empty one beside a list in <see cref="TlsOptionsBase.AcceptedSignatureAlgorithms" />, a path accepted so far that relies on a signature of another scheme is then refused for UnsupportedAlgorithm, with unsupported_certificate.
+	/// </para>
+	/// <para>
 	/// On a client with SignedCertificateTimestampValidationCallback, a result for a certificate that these rules accept then goes to the callback with the server's signed certificate timestamps (RFC 6962), which a client that asked for them checks (<see cref="TlsSignedCertificateTimestampContext" />).
 	/// The callback runs within this call, on its thread, so a caller that must not block, such as a UI thread, makes this call elsewhere for a callback that may take long, one call on the engine at a time.
 	/// A CryptographicException from the callback is thrown as a <see cref="TlsException" />; anything else it throws propagates unchanged.
 	/// The result then refuses the certificate, with its path, for Unspecified when the callback refuses, for Malformed when the embedded timestamps do not decode, and for InvalidOcspResponse when those of the stapled OCSP response do not, in a SingleResponse that names the certificate with the key of its issuer that the validation established (<see cref="TlsSignedCertificateTimestampContext.IssuerKey" />).
 	/// </para>
 	/// <para>
-	/// A refusal queues a fatal alert chosen from the errors, in this order: bad_certificate, unknown_ca, certificate_revoked, certificate_expired, unsupported_certificate, on a client whose server stapled an OCSP response bad_certificate_status_response for <see cref="CertificateValidationError.InvalidOcspResponse" /> (RFC 6066, Section 8), then certificate_unknown.
+	/// Any other refusal queues a fatal alert chosen from the errors, in this order: bad_certificate, unknown_ca, certificate_revoked, certificate_expired, unsupported_certificate, on a client whose server stapled an OCSP response bad_certificate_status_response for <see cref="CertificateValidationError.InvalidOcspResponse" /> (RFC 6066, Section 8), then certificate_unknown.
 	/// The failure's message omits the result's message, which may hold the host name and subject.
 	/// </para>
 	/// </remarks>
@@ -457,6 +460,7 @@ public closed class TlsEngineBase : IDisposable
 	/// </remarks>
 	/// <exception cref="InvalidOperationException">
 	/// The connection is not an established (D)TLS 1.3 server, an external PSK authenticated it, the client did not offer post-handshake authentication, a request or validation is pending, or either endpoint closed the connection.
+	/// Or the configuration accepts raw public keys alone and the handshake asked for none, which alone could negotiate them (RFC 7250, Section 4.2).
 	/// </exception>
 	public void RequestClientCertificate()
 	{

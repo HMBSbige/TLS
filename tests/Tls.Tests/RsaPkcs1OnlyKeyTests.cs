@@ -127,7 +127,7 @@ public class RsaPkcs1OnlyKeyTests : RsaTestBase
 	[Arguments(DtlsProtocols.Dtls12, true, false, "0x0401")]
 	[Arguments(DtlsProtocols.Dtls13, false, true, "0x0420")]
 	[Arguments(DtlsProtocols.Dtls13, true, true, "0x0420")]
-	[Arguments(DtlsProtocols.Dtls13, false, false, "CertificateRequired")]
+	[Arguments(DtlsProtocols.Dtls13, false, false, "UnsupportedCertificate")]
 	[Arguments(DtlsProtocols.Dtls13, true, false, "InternalError")]
 	public async Task RawPublicKeyClient_SignsWithRsaPkcs1(DtlsProtocols protocol, bool failsOnlyWhenSigning, bool allowLegacy, string expected)
 	{
@@ -140,7 +140,7 @@ public class RsaPkcs1OnlyKeyTests : RsaTestBase
 		{
 			ServerRawPublicKeys = [TestCredentials.Key(serverKey)],
 			ClientCertificateRequired = true,
-			ClientCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = Pin(clientKey),
 			AllowLegacyRsaPkcs1ClientSignatures = true
 		};
@@ -152,7 +152,7 @@ public class RsaPkcs1OnlyKeyTests : RsaTestBase
 
 		// DTLS 1.2 signs with rsa_pkcs1_* whatever the option says.
 		// RFC 9963, Section 3 permits these client CertificateVerify schemes with either certificate type, including a negotiated raw public key.
-		// When the client does not, the key that says it makes no RSASSA-PSS sends an empty Certificate, which this server refuses (RFC 9846, Section 4.5.1.3), and the other fails to sign.
+		// When the client does not, the key that says it makes no RSASSA-PSS signs nothing, so the client lists no raw public key, which this server requires (RFC 7250, Section 4.2), and the other fails to sign.
 		await Assert.That(outcome).IsEqualTo(expected);
 		if (expected.StartsWith("0x", StringComparison.Ordinal))
 		{
@@ -171,23 +171,26 @@ public class RsaPkcs1OnlyKeyTests : RsaTestBase
 	{
 		using RSA serverKey = RSA.Create(2048);
 		DtlsClientOptions clientOptions = RpkClientOptions(serverKey, DtlsProtocols.Dtls13);
-		clientOptions.AllowLegacyRsaPkcs1ClientSignatures = true;
 		using DtlsEngine client = ClientEngine(clientOptions);
+		// A client that lists rsa_pss_rsae_sha256 and, against RFC 9963, Section 3, rsa_pkcs1_sha256_legacy.
+		client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(static extensions => HandshakeEdits.Replace(extensions, new Extension(ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List([0x0804, 0x0420]))));
 		using DtlsEngine server = ServerEngine(new DtlsServerOptions { ServerRawPublicKeys = [LegacyDeviceKey.ForKey(serverKey, failsOnlyWhenSigning)], AllowLegacyRsaPkcs1ClientSignatures = true });
 		List<ushort> schemes = HandshakeEdits.RecordSchemes(server);
 
 		string outcome = Outcome(new SessionPump(client, server), schemes);
 
 		// RFC 9963's code points are for the client alone (Sections 3 and 4), and DTLS 1.3 takes no rsa_pkcs1_* (RFC 9846, Section 4.3.3), so the server has nothing to sign with.
-		// The key that says it makes no RSASSA-PSS fits no scheme the client lists, and the other fails to sign.
+		// The key that says it makes no RSASSA-PSS fits no other scheme that the client lists, and the other fails to sign.
 		await Assert.That(outcome).IsEqualTo(expected);
 		await Assert.That(schemes).IsEmpty();
+		// The error blames the key, as no list of the client would do.
+		await Assert.That(server.Core.Failure?.Message.StartsWith("No raw public key of the server", StringComparison.Ordinal)).IsEqualTo(!failsOnlyWhenSigning);
 	}
 
 	/// <summary>Client options that take the server's raw public key alone and pin it.</summary>
 	private static DtlsClientOptions RpkClientOptions(RSA serverKey, DtlsProtocols protocols)
 	{
-		return new DtlsClientOptions { EnabledProtocols = protocols, ServerCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = Pin(serverKey) };
+		return new DtlsClientOptions { EnabledProtocols = protocols, AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = Pin(serverKey) };
 	}
 
 	private static TlsRawPublicKeyValidationCallback Pin(AsymmetricAlgorithm expected)
@@ -229,7 +232,7 @@ public class RsaPkcs1OnlyKeyTests : RsaTestBase
 			}
 
 			CertificateRequestMessage request = CertificateRequestMessage.Parse12(body);
-			return new CertificateRequestMessage { CertificateTypes = request.CertificateTypes, SignatureSchemes = [.. schemes], CertificateAuthorities = request.CertificateAuthorities }.Encode12();
+			return new CertificateRequestMessage { CertificateTypes = request.CertificateTypes, SignatureSchemes = [.. schemes.Select(static code => (TlsSignatureScheme)code)], CertificateAuthorities = request.CertificateAuthorities }.Encode12();
 		};
 	}
 

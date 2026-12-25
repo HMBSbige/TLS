@@ -187,7 +187,7 @@ public class RsaCertificateTests : RsaTestBase
 	{
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateRsaSelfSigned();
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: true));
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [(ushort)TlsSignatureScheme.RsaPkcs1Sha256] }.Encode12() : body;
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.RsaPkcs1Sha256] }.Encode12() : body;
 		List<ushort> clientSchemes = HandshakeEdits.RecordSchemes(peers.Client);
 		peers.Handshake();
 

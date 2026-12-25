@@ -251,7 +251,7 @@ public class Rfc8701GreaseFromPeerTests : DtlsTestBase
 	{
 		BufferWriter writer = new(256);
 		writer.WriteVector8([0x0B, .. request.CertificateTypes ?? []]);
-		writer.WriteBytes(ExtensionCodec.WriteUInt16List([GreaseScheme, .. request.SignatureSchemes]));
+		writer.WriteBytes(ExtensionCodec.WriteUInt16List([GreaseScheme, .. request.SignatureSchemes.Select(static scheme => (ushort)scheme)]));
 		writer.WriteBytes(ExtensionCodec.WriteCertificateAuthorities(request.CertificateAuthorities));
 		return writer.ToArray();
 	}

@@ -190,17 +190,13 @@ internal sealed partial class EngineCore
 		private ServerCredentialChoice? SelectServerCredential13(ClientHello hello, TlsCertificateType type, out AlertException? failure)
 		{
 			List<RankedCredential> credentials = RankServerCredentials(hello, type, dtls13: true);
-			if (!Settings.AllowUnrecognizedServerName)
+			if (credentials.Count is 0)
 			{
-				_ = credentials.RemoveAll(static credential => !credential.Named);
-				if (credentials.Count is 0)
-				{
-					failure = UnrecognizedServerName();
-					return null;
-				}
+				failure = UnrecognizedServerName();
+				return null;
 			}
 
-			if (hello.FindExtension(ExtensionType.SignatureAlgorithms) is not { } algorithms)
+			if (hello.Algorithms.SignatureAlgorithms is not { } accepted)
 			{
 				failure = AlertException.MissingExtension("The ClientHello lacks signature_algorithms.");
 				return null;
@@ -224,17 +220,16 @@ internal sealed partial class EngineCore
 				}
 			}
 
-			List<ushort> offered = ExtensionCodec.ParseUInt16List(algorithms);
 			foreach (RankedCredential candidate in credentials)
 			{
-				if (SignatureSchemes.Select(offered, candidate.Credential.Key, Versions.V13) is { } scheme)
+				if (Settings.Signatures.Select(candidate.Credential, accepted, Versions.V13) is { } signing)
 				{
 					failure = null;
-					return candidate.Choose(scheme);
+					return candidate.Choose(signing);
 				}
 			}
 
-			failure = AlertException.HandshakeFailure(credentials.Count is 1 ? "The client does not accept the certificate's signature scheme." : "The client accepts the signature scheme of none of the server's credentials.");
+			failure = AlertException.HandshakeFailure(NoSignatureScheme(type, credentials, Versions.V13));
 			return null;
 		}
 
@@ -255,12 +250,12 @@ internal sealed partial class EngineCore
 				throw AlertException.HandshakeFailure("The client offered its PSKs only with psk_ke, and none was accepted.");
 			}
 
-			ReadOnlySpan<TlsCertificateType> types = [];
+			List<TlsCertificateType> types = [];
 			bool typeAnswered = false;
 			if (!_context.PskAccepted)
 			{
 				types = OfferedServerCertificateTypes(hello, out typeAnswered);
-				if (types.Length is 0)
+				if (types.Count is 0)
 				{
 					throw NoCommonServerCertificateType(hello);
 				}
@@ -278,10 +273,10 @@ internal sealed partial class EngineCore
 				AnswerServerCertificateTypeOfResumption(hello, Versions.V13);
 			}
 
-			// The routing context negotiated the suite and group before a context was selected by server name, which must allow them too.
+			// The routing context negotiated the version, suite and group before a context was selected by server name, which must allow them too.
 			if (!Settings.CipherSuites.Contains(_context.Suite) || (clientShare?.Group is { } group && !Settings.KeyExchangeGroups.Contains((TlsKeyExchangeGroup)group)))
 			{
-				throw AlertException.HandshakeFailure("The configuration for the server name does not allow the negotiated cipher suite or group.");
+				throw AlertException.HandshakeFailure($"The configuration for the server name does not enable (D)TLS 1.3 with {_context.Suite.Name} and {(TlsKeyExchangeGroup?)clientShare?.Group}, which were negotiated before it was selected.");
 			}
 
 			SigningCredential? signing = null;
@@ -294,7 +289,7 @@ internal sealed partial class EngineCore
 			// Negotiated before the handshake keys exist, so that no_application_protocol goes out unprotected, which the client can still read.
 			List<Extension> encrypted = [];
 			AddNegotiatedExtensions(hello, encrypted);
-			AddCertificateTypeAnswers(encrypted);
+			AddCertificateTypeAnswers(hello, encrypted);
 			// RFC 9846, Section 4.3.7: a server that prefers a group other than the client's key share SHOULD send its supported_groups.
 			TlsKeyExchangeGroup[] groups = _session.RoutingSettings.KeyExchangeGroups;
 			if (clientShare is { } share && share.Group != (ushort)groups[0])
@@ -359,7 +354,7 @@ internal sealed partial class EngineCore
 			_session.AddMessage(flight, HandshakeType.EncryptedExtensions, writer.ToArray(), 2);
 			if (signing is { } signer)
 			{
-				if (Settings.ClientCertificateRequested)
+				if (_requestedCertificateType is not null)
 				{
 					CertificateRequestMessage request = Settings.CertificateRequest13([], _context.Suite.IsShangMi, Grease);
 					_requestedSignatureSchemes = request.SignatureSchemes;
@@ -367,7 +362,7 @@ internal sealed partial class EngineCore
 				}
 
 				_session.AddCertificate13(flight, CertificateMessage.Encode13([], signer.Credential.Entries, _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
-				_session.AddMessage(flight, HandshakeType.CertificateVerify, _context.Sign(signer, fallback: null, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
+				_session.AddMessage(flight, HandshakeType.CertificateVerify, _context.Sign(signer, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
 			}
 
 			_session.AddMessage(flight, HandshakeType.Finished, _context.Finished13(_context.ServerHandshakeSecret), 2);
@@ -396,7 +391,7 @@ internal sealed partial class EngineCore
 					_clientCertificateReceived = true;
 					if (chain.Count is not 0)
 					{
-						_context.HoldPeerCredential(ReadClientCredential(chain));
+						_context.HoldPeerCredential(_context.ReadPeerCredential(chain));
 					}
 					else if (Settings.ClientCertificateRequired)
 					{

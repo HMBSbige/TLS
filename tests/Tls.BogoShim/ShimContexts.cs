@@ -137,7 +137,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	/// </summary>
 	private static Capability RefusalCapability(Exception exception)
 	{
-		if (exception is ArgumentException { ParamName: nameof(DtlsClientOptions.SignatureAlgorithms) })
+		if (exception is ArgumentException { ParamName: nameof(DtlsClientOptions.AcceptedSignatureAlgorithms) })
 		{
 			return Capabilities.SignatureAlgorithmList;
 		}

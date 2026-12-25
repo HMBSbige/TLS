@@ -151,7 +151,7 @@ A configuration is immutable and thread-safe. Create one and share it across con
 - To check revocation, set `X509RevocationMode.Online` or `Offline` on the validator. A `TrustAnchorCertificateValidator` then also checks a stapled OCSP response.
 - For Certificate Transparency, set `SignedCertificateTimestampValidationCallback`. The client then asks for signed certificate timestamps (RFC 6962) and passes those of the certificate, the TLS extension and a stapled OCSP response to the callback, which verifies them with the keys of the logs it trusts through `TlsSignedCertificateTimestampContext.VerifyTimestamp`. The client asks for a stapled OCSP response only for a validator that checks one, such as a `TrustAnchorCertificateValidator` that checks revocation, so the default validator gets no timestamps from OCSP. A server sends the list set with `TlsCertificateContext.UpdateSignedCertificateTimestampList`.
 - The platform validator verifies only what the operating system does: no SM2 chains, no Ed25519 or Ed448 chains on Windows, and no ML-DSA chains on older systems. A `TrustAnchorCertificateValidator` verifies them all everywhere.
-- A client offers Ed25519, Ed448 and ML-DSA whatever its validator. Where the validator cannot verify one, leave it out of `SignatureAlgorithms` and `CertificateSignatureAlgorithms`, so that a server with several chains sends another.
+- Both sides list Ed25519, Ed448 and ML-DSA for the peer whatever their validator. Where the validator cannot verify one, leave it out of `AcceptedSignatureAlgorithms` and `AcceptedCertificateSignatureAlgorithms`, so that a peer with several chains sends another. An explicit `AcceptedCertificateSignatureAlgorithms` also refuses a chain that relies on another signature, even when the validator takes it.
 
 ### Certificates and client authentication
 
@@ -173,16 +173,21 @@ using DtlsConfiguration router = DtlsConfiguration.CreateServer(new DtlsServerOp
 
 Server names arrive in lowercase. Returning null refuses the handshake.
 
+The configurations that it selects hold the lists of signature algorithms and certificate types and the options of client authentication, `CertificateValidator` included; the router refuses them. The router itself negotiates the version, and in the 1.3 versions the cipher suite and the group too, so those configurations must enable what it does.
+
 ### Raw public keys
 
 ```csharp
 using DtlsConfiguration client = DtlsConfiguration.CreateClient(new DtlsClientOptions
 {
-    ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+    AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
     RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(pinnedServerKey),
 });
 using DtlsConfiguration server = DtlsConfiguration.CreateServer(new DtlsServerOptions { ServerRawPublicKeys = [serverKey] });
 ```
+
+- `LocalCertificateTypes` limits and orders the types that this side sends, by default those that it has a credential for. `AcceptedCertificateTypes` lists those that it takes from the peer, by default X.509 certificates alone.
+- Each side lists types in preference order, and an explicit list of the server decides. Without a type in common the handshake fails, except that a server which only requests a client certificate goes on without one when the client listed no types or the server takes X.509 alone.
 
 ### Pre-shared keys
 
@@ -274,13 +279,13 @@ TlsClientOptions options = new()
 | Signatures | ECDSA P-256/384/521, Ed25519, Ed448, RSASSA-PSS, RSASSA-PKCS1-v1_5 (1.2 handshakes and certificates), ML-DSA-44/65/87 (1.3 only) | `sm2sig_sm3` (TLS 1.3) |
 | Certificate compression | brotli, zlib | zstd (.NET 11) |
 
-- `CipherSuites`, `KeyExchangeGroups`, `SignatureAlgorithms` and the compression lists override the defaults.
+- `CipherSuites`, `KeyExchangeGroups`, the three lists of signature algorithms and those of compression algorithms override the defaults.
 - ML-DSA signs in the 1.3 versions for the certificates and raw public keys of both sides, post-handshake client authentication included. Both sides list it by default, after the classical schemes. In the 1.2 versions, the library sends no chain with an ML-DSA signature for the peer to verify, even for an ECDSA leaf.
 - MLKEM512, MLKEM768 and MLKEM1024 have no ECDHE part. The default hybrids stay secure while either part does, so list these only where a policy asks for ML-KEM alone.
 - At the AEAD usage limit the 1.3 versions update keys, and the 1.2 versions close the connection with `TlsError.KeyUsageLimitReached`. Prefer 1.3 for long-lived, high-volume connections.
 - CCM_8 suites need deployment safeguards against forgery, such as a closed network.
 - The ShangMi suites (RFC 8998) need an SM2 certificate whose key is `SM2Key`.
-- For TPM and smart card client keys that cannot sign RSASSA-PSS, set `AllowLegacyRsaPkcs1ClientSignatures` on both sides (RFC 9963).
+- For TPM and smart card client keys that cannot sign RSASSA-PSS, set `AllowLegacyRsaPkcs1ClientSignatures` on both sides, or list the legacy schemes in the server's `AcceptedSignatureAlgorithms` and the client's `LocalSignatureAlgorithms` (RFC 9963).
 
 ## Standards
 

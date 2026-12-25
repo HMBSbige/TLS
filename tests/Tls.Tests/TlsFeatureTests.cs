@@ -217,7 +217,7 @@ public class TlsFeatureTests : IDisposable
 		TlsClientOptions clientOptions = new()
 		{
 			EnabledProtocols = protocols,
-			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = Pin(server),
 			ClientRawPublicKeys = [clientSigner]
 		};
@@ -225,7 +225,7 @@ public class TlsFeatureTests : IDisposable
 		{
 			ServerRawPublicKeys = [server],
 			ClientCertificateRequired = true,
-			ClientCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = Pin(clientSigner)
 		};
 		using EnginePair pair = new(clientOptions, serverOptions);
@@ -413,7 +413,7 @@ public class TlsFeatureTests : IDisposable
 
 		// The first extension, after the context and the length of the list, has a reserved type, and a reserved scheme leads signature_algorithms.
 		await Assert.That(Grease.IsReserved((ushort)(request[1 + request[0] + 2] << 8 | request[1 + request[0] + 3]))).IsTrue();
-		await Assert.That(Grease.IsReserved(CertificateRequestMessage.Parse13(request).SignatureSchemes[0])).IsTrue();
+		await Assert.That(Grease.IsReserved((ushort)CertificateRequestMessage.Parse13(request).SignatureSchemes[0])).IsTrue();
 		// The ticket's only extension, the last five bytes: its reserved type, a length of 1 and one byte.
 		await Assert.That(Grease.IsReserved((ushort)(ticket[^5] << 8 | ticket[^4]))).IsTrue();
 		await Assert.That(resumed).IsTrue();

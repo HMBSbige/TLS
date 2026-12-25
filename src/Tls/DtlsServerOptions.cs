@@ -13,6 +13,7 @@ public sealed class DtlsServerOptions : TlsServerOptionsBase
 	/// DtlsTransport and DtlsListener call it; DtlsEngine returns NeedsConfiguration instead.</summary>
 	/// <remarks>
 	/// With PskKeyResolver beside it, a DTLS 1.3 client that offers an unknown PSK identity with a key share falls back to a certificate handshake through the selected configuration (RFC 9846, Section 4.3.11).
+	/// In DTLS 1.2 a client that offers a PSK suite of this configuration gets a PSK handshake, and the selector is not asked.
 	/// When the configuration has neither credentials nor a selector, DtlsTransport and DtlsListener fail every handshake that needs certificate authentication with handshake_failure, as RejectCertificateHandshake does for a DtlsEngine.
 	/// </remarks>
 	public DtlsServerConfigurationSelector? ServerConfigurationSelector { get; set; }

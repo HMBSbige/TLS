@@ -768,6 +768,7 @@ public class ResumptionTests : DtlsTestBase
 	public async Task ExternalPskSessionOf12_Resumes_WhereCertificateHandshakesRequireAClientCertificate(TestProtocol protocol)
 	{
 		DtlsServerOptions serverOptions = PskServerOptions();
+		serverOptions.ServerCertificateContexts = [TestCredentials.Context(Cert)];
 		serverOptions.ClientCertificateRequired = true;
 		using ProtocolEndpoints endpoints = new(protocol, PskClientKeepingSessions(protocol), serverOptions);
 		endpoints.Connect().Dispose();

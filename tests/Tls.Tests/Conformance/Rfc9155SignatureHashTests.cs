@@ -113,7 +113,7 @@ public class Rfc9155SignatureHashTests : ProtocolTestBase
 		serverOptions.ClientCertificateRequested = true;
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(certificate, protocol), serverOptions);
 		// The CertificateRequest lists the MD5 and SHA-1 schemes first, then rsa_pkcs1_sha256 and ecdsa_secp256r1_sha256, or nothing else.
-		List<ushort> requested = [.. Md5AndSha1Schemes, .. sha256Listed ? [0x0401, 0x0403] : Array.Empty<ushort>()];
+		List<TlsSignatureScheme> requested = [.. Md5AndSha1Schemes.Select(static code => (TlsSignatureScheme)code), .. sha256Listed ? [TlsSignatureScheme.RsaPkcs1Sha256, TlsSignatureScheme.EcdsaSecp256r1Sha256] : Array.Empty<TlsSignatureScheme>()];
 		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = requested }.Encode12() : body;
 		List<ushort> signed = [];
 		List<int> certificates = [];

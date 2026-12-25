@@ -1,3 +1,4 @@
+using CryptoBase.Abstractions.Signatures;
 using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -70,10 +71,95 @@ public closed class TlsOptionsBase
 	/// <summary>Confirms the peer's raw public key in place of chain and name validation, for AcceptWithDefaultValidation and the transports.</summary>
 	public TlsRawPublicKeyValidationCallback? RawPublicKeyValidationCallback { get; set; }
 
+	/// <summary>
+	/// The signature schemes this side signs the handshake with, in preference order, after the handshake too.
+	/// Null takes every scheme that the key makes: that of an ECDSA key's own curve first, and RSASSA-PSS ahead of RSASSA-PKCS1-v1_5.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A handshake takes the first listed scheme that its credential's key makes in the negotiated version and the peer accepts.
+	/// The order of the credentials decides which key signs; this list decides only how it signs.
+	/// Nothing outside the list is used, so a key that fails to make RSASSA-PSS turns to RSASSA-PKCS1-v1_5 only when the list has it.
+	/// Where nothing fits, a server fails with handshake_failure and a client sends no certificate.
+	/// A list that no credential of the configuration signs with is refused, as is one that leaves a server of (D)TLS 1.3 without a scheme to sign there, unless it resolves external PSKs.
+	/// A server with RFC 8998 suites needs Sm2SigSm3 in it.
+	/// </para>
+	/// <para>
+	/// In (D)TLS 1.2 an ECDSA scheme names the hash alone, whatever the curve of the key.
+	/// A client may list RFC 9963's legacy schemes; one is used in (D)TLS 1.3 alone, by a key that makes no RSASSA-PSS scheme of the list.
+	/// The signatures in the certificates that this side sends are their CA's, and the list does not limit them.
+	/// </para>
+	/// </remarks>
+	public List<TlsSignatureScheme>? LocalSignatureAlgorithms { get; set; }
+
+	/// <summary>Handshake schemes in preference order for individual signing key instances. An explicit <see cref="LocalSignatureAlgorithms" /> further limits them and takes precedence in ordering.</summary>
+	internal Dictionary<ISignatureKey, List<TlsSignatureScheme>>? LocalSignatureAlgorithmsByKey { get; set; }
+
+	/// <summary>
+	/// The signature schemes this side accepts in the peer's handshake signature, in preference order: a client lists them in signature_algorithms, and a server in its CertificateRequests.
+	/// Null accepts ECDSA, Ed25519, Ed448 and RSASSA-PSS, RSASSA-PKCS1-v1_5 in (D)TLS 1.2, ML-DSA in (D)TLS 1.3, and sm2sig_sm3 with RFC 8998 suites.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A peer that signs with another scheme fails with illegal_parameter, and a server does not resume a session whose client signed with one.
+	/// (D)TLS 1.3 needs a scheme other than RSASSA-PKCS1-v1_5; a (D)TLS 1.2 client needs one with SHA-256 (RFC 9325, Section 4.5), and RFC 8998 suites need Sm2SigSm3, the only scheme of their handshakes.
+	/// Schemes that sign (D)TLS 1.3 handshakes alone are left out where only (D)TLS 1.2 is offered or negotiated.
+	/// Only a server may list RFC 9963's legacy schemes, as no ClientHello carries them.
+	/// </para>
+	/// <para>
+	/// A (D)TLS 1.2 CertificateRequest has this list alone, by which the client also chooses its chain (RFC 5246, Section 7.4.4): list RsaPkcs1Sha256 to get leaves that a CA signed with it.
+	/// </para>
+	/// </remarks>
+	public List<TlsSignatureScheme>? AcceptedSignatureAlgorithms { get; set; }
+
+	/// <summary>
+	/// The signature schemes this side accepts in the peer's certificates, in preference order, sent in signature_algorithms_cert.
+	/// Null sends the library's defaults to guide the peer, and leaves the decision to <see cref="CertificateValidator" />.
+	/// Empty sends no such list, so that <see cref="AcceptedSignatureAlgorithms" /> covers certificates too.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A list is enforced after the validator: a path that relies on another signature fails with unsupported_certificate, as a peer that has no listed chain may send one of its choice (RFC 9846, Section 4.5.1.2).
+	/// The signature of a trust anchor is not relied on, and a validator that reports no path answers for its result itself.
+	/// RFC 8998 suites need Sm2SigSm3 in a list.
+	/// The defaults do not depend on the validator, though <see cref="PlatformCertificateValidator" /> verifies Ed25519, Ed448 and ML-DSA only where the operating system does.
+	/// </para>
+	/// <para>
+	/// In (D)TLS 1.3 an ECDSA scheme names the issuer's curve as well, so a list refuses what a P-384 CA signed with SHA-256; in (D)TLS 1.2 no scheme names an ML-DSA signature, so any list refuses one.
+	/// A (D)TLS 1.2 CertificateRequest cannot carry the list, which the client then learns from the refusal alone.
+	/// Resumption does not check it again, so change <see cref="TlsServerOptionsBase.ResumptionScope" /> with it.
+	/// </para>
+	/// </remarks>
+	public List<TlsSignatureScheme>? AcceptedCertificateSignatureAlgorithms { get; set; }
+
+	/// <summary>
+	/// The certificate types this side may authenticate with, in preference order.
+	/// Null takes those of its credentials: a client offers its raw public keys ahead of its certificates, and a server follows the client's order.
+	/// </summary>
+	/// <remarks>
+	/// A client offers those types of the list that its credentials can sign for in client_certificate_type; a server answers server_certificate_type with the first type of the list that the client accepts and that it has a usable credential of (RFC 7250).
+	/// Credentials of a type left out are never sent, not even to a peer that falls back to X.509.
+	/// Each listed type needs a credential in this configuration (RFC 7250, Section 4.1), so leave this null to give a client's certificate at CertificateRequested.
+	/// </remarks>
+	public List<TlsCertificateType>? LocalCertificateTypes { get; set; }
+
+	/// <summary>
+	/// The certificate types this side accepts from the peer, in preference order; null accepts X.509 alone.
+	/// RawPublicKey needs <see cref="RawPublicKeyValidationCallback" /> (RFC 7250, Section 6).
+	/// </summary>
+	/// <remarks>
+	/// A client offers the list in server_certificate_type, and a server that authenticates with another type fails with unsupported_certificate.
+	/// A server that accepts raw public keys asks for the first type of the list that the client offers, and a client that offers none of them fails with unsupported_certificate.
+	/// One that accepts X.509 alone asks for a certificate whatever the client offers.
+	/// A client that offers no list has X.509 alone: a server that does not accept it refuses the client when it requires a certificate, and otherwise asks for none.
+	/// </remarks>
+	public List<TlsCertificateType>? AcceptedCertificateTypes { get; set; }
+
 	/// <summary>Enables the legacy RSASSA-PKCS1-v1_5 code points of RFC 9963 for the client's (D)TLS 1.3 CertificateVerify; off by default, as Section 3 recommends.</summary>
 	/// <remarks>
 	/// A server offers and accepts these signatures. A client uses them only if offered and its RSA key cannot make RSASSA-PSS signatures.
 	/// The client tries RSASSA-PSS first, so a key that prompts the user, as a smart card may, can prompt twice.
+	/// It extends the defaults alone: with a list for the client's signatures, a client's LocalSignatureAlgorithms or a server's AcceptedSignatureAlgorithms, name the legacy schemes there instead.
 	/// </remarks>
 	//= 9963-3-3 9963-3-5 9963-3-7
 	public bool AllowLegacyRsaPkcs1ClientSignatures { get; set; }

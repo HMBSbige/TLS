@@ -47,7 +47,7 @@ internal sealed partial class EngineCore
 
 			// RFC 8422, Section 5.1.2: ec_point_formats must list the uncompressed format when supported_groups lists a curve defined there, x25519 and x448 included.
 			if (hello.FindExtension(ExtensionType.EcPointFormats) is { } formats && !ExtensionCodec.ParseByteList(formats).Contains((byte)0)
-				&& hello.FindExtension(ExtensionType.SupportedGroups) is { } curves && ExtensionCodec.ParseUInt16List(curves).Exists(static group => group is >= 23 and <= 25 or 29 or 30))
+				&& hello.Algorithms.SupportedGroups?.Any(static group => (ushort)group is >= 23 and <= 25 or 29 or 30) is true)
 			{
 				throw AlertException.IllegalParameter("ec_point_formats lacks the uncompressed format.");
 			}
@@ -98,14 +98,21 @@ internal sealed partial class EngineCore
 			}
 		}
 
-		//= 4279-5.2-1 5077-3.2-3 5077-3.2-4 5077-3.4-1 5246-7.4-1 5246-7.4.1.2-2 5246-7.4.1.2-3 5246-7.4.2-1 5246-7.4.2-13 5246-7.4.3-2
+		//= 4279-2-C1 4279-5.2-1 5077-3.2-3 5077-3.2-4 5077-3.4-1 5246-7.4-1 5246-7.4.1.2-2 5246-7.4.1.2-3 5246-7.4.2-1 5246-7.4.2-13 5246-7.4.3-2
 		//= 5246-7.4.6-2 5246-7.4.8-2 5489-2-1 6066-3-9 7250-4.2-5 7925-9-1 8422-2.1-2 8422-5.3-5 8442-3-2 8701-3.2-2 8701-3.2-3 9155-3-1
 		//= 9155-4-1 9325-4.2.1-2 9325-7.4-3 9846-4.2.2-13 9846-4.2.3-13 9846-4.3.1-11 9846-4.3.8-12 9846-F.1-1 9963-3-4 10015-2-2 10015-2-4
 		//= 10015-2-6 10015-3-2 10015-4-2 10015-5.2-2
 		private void ContinueClientHello12(ClientHello hello, bool secureRenegotiation)
 		{
-			bool certificateSuiteOffered = Settings.CipherSuites.Any(candidate => candidate is { Protocol: Versions.V12, UsesCertificate: true } && hello.CipherSuites.Contains((ushort)candidate.Id));
-			ReadOnlySpan<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool typeAnswered);
+			// The routing context negotiated the version before a context was selected by server name, which must allow it too.
+			if (!Settings.EnabledProtocols.HasFlag(Versions.V12))
+			{
+				throw AlertException.HandshakeFailure("The configuration for the server name does not enable (D)TLS 1.2, which was negotiated before it was selected.");
+			}
+
+			// The routing context authenticates with no suite itself, so whether it enables one the client offers says nothing about the contexts it selects.
+			bool certificateSuiteOffered = (Settings.RoutesByServerName ? CipherSuiteInfo.All : Settings.CipherSuites).Any(candidate => candidate is { Protocol: Versions.V12, UsesCertificate: true } && hello.CipherSuites.Contains((ushort)candidate.Id));
+			List<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool typeAnswered);
 			ServerCredentialChoice? choice = null;
 			AlertException? failure = null;
 			if (certificateSuiteOffered && !Settings.RoutesByServerName)
@@ -113,6 +120,7 @@ internal sealed partial class EngineCore
 				choice = SelectServerCredential(hello, types, Versions.V12, out failure);
 			}
 
+			// A routing context has no certificate suite to put ahead of its PSK suites, so a client that offers one of those gets it, and no other context is selected.
 			CipherSuiteInfo? suite = SelectSuite12(hello, choice?.Suite12);
 			if (suite is null && certificateSuiteOffered)
 			{
@@ -162,9 +170,7 @@ internal sealed partial class EngineCore
 				byte[] serverKeyExchange;
 				if (signing is { } signer)
 				{
-					// A key that fails to sign with RSASSA-PSS falls back to an rsa_pkcs1_* scheme the client lists, as a key without PSS support would.
-					TlsSignatureScheme? fallback = SignatureSchemes.SelectRsaPkcs1(OfferedSignatureSchemes(hello), signer.Credential.Key, Versions.V12);
-					serverKeyExchange = KeyExchangeMessages.EncodeEcdheServerKeyExchange(parameters, _context.Sign(signer, fallback, [.. _context.ClientRandom, .. _context.ServerRandom, .. parameters]));
+					serverKeyExchange = KeyExchangeMessages.EncodeEcdheServerKeyExchange(parameters, _context.Sign(signer, [.. _context.ClientRandom, .. _context.ServerRandom, .. parameters]));
 				}
 				else
 				{
@@ -179,11 +185,11 @@ internal sealed partial class EngineCore
 				_session.AddMessage(flight, HandshakeType.ServerKeyExchange, KeyExchangeMessages.EncodePskIdentity(Settings.PskIdentityHint), 0);
 			}
 
-			if (signing is not null && Settings.ClientCertificateRequested)
+			if (_requestedCertificateType is not null)
 			{
 				// The legacy code points are for 1.3 (RFC 9963, Section 3); 1.2 signs with rsa_pkcs1_* itself.
-				_requestedSignatureSchemes = SignatureSchemes.Codes12;
-				_session.AddMessage(flight, HandshakeType.CertificateRequest, new CertificateRequestMessage { SignatureSchemes = [.. _requestedSignatureSchemes], CertificateAuthorities = [.. Settings.ClientCertificateIssuers] }.Encode12(), 0);
+				_requestedSignatureSchemes = Settings.Signatures.Accepted(Versions.V12);
+				_session.AddMessage(flight, HandshakeType.CertificateRequest, new CertificateRequestMessage { SignatureSchemes = _requestedSignatureSchemes, CertificateAuthorities = [.. Settings.ClientCertificateIssuers] }.Encode12(), 0);
 			}
 
 			_session.AddMessage(flight, HandshakeType.ServerHelloDone, [], 0);
@@ -221,7 +227,7 @@ internal sealed partial class EngineCore
 
 			AddConnectionIdExtension(hello, extensions, Settings);
 			AddNegotiatedExtensions(hello, extensions);
-			AddCertificateTypeAnswers(extensions);
+			AddCertificateTypeAnswers(hello, extensions);
 			//= 6066-8-6
 			if (_ocspResponse is not null)
 			{
@@ -256,24 +262,23 @@ internal sealed partial class EngineCore
 		private ServerCredentialChoice? SelectServerCredential12(ClientHello hello, TlsCertificateType type, out AlertException? failure)
 		{
 			List<RankedCredential> credentials = RankServerCredentials(hello, type, dtls13: false);
+			if (credentials.Count is 0)
+			{
+				failure = UnrecognizedServerName();
+				return null;
+			}
+
 			_ = credentials.RemoveAll(static candidate => !candidate.IssuerAllowed);
 			foreach (RankedCredential candidate in credentials)
 			{
 				if (FirstCertificateSuite12(hello, candidate) is { } choice)
 				{
-					// Credentials that name the server rank first, so an unnamed one comes up only when no named one has a suite.
-					if (!candidate.Named && !Settings.AllowUnrecognizedServerName)
-					{
-						failure = UnrecognizedServerName();
-						return null;
-					}
-
 					failure = null;
 					return choice;
 				}
 			}
 
-			failure = AlertException.HandshakeFailure(type is TlsCertificateType.X509 ? NoCertificateSuite12(hello, credentials) : "No common cipher suite.");
+			failure = AlertException.HandshakeFailure(NoCertificateSuite12(hello, type, credentials));
 			return null;
 		}
 
@@ -299,7 +304,7 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>Why no certificate suite goes to a client that offered one, for the alert message.</summary>
-		private static string NoCertificateSuite12(ClientHello hello, List<RankedCredential> allowed)
+		private string NoCertificateSuite12(ClientHello hello, TlsCertificateType type, List<RankedCredential> allowed)
 		{
 			if (allowed.Count is 0)
 			{
@@ -308,17 +313,21 @@ internal sealed partial class EngineCore
 
 			if (allowed.TrueForAll(static candidate => candidate.Credential.Key.KeyExchange12 is null))
 			{
-				return "Every key signs (D)TLS 1.3 handshakes alone, as SM2 and ML-DSA keys do.";
+				return $"Every {NameOf(type)} signs (D)TLS 1.3 handshakes alone, as SM2 and ML-DSA keys do.";
 			}
 
 			if (allowed.TrueForAll(candidate => !ListsCurveOf(hello, candidate.Credential.Key)))
 			{
-				return "The client lists the curve of none of the certificates (RFC 8422, Section 5.3).";
+				return $"The client lists the curve of no {NameOf(type)} (RFC 8422, Section 5.3).";
 			}
 
-			List<ushort> schemes = OfferedCertificateSignatureSchemes(hello);
-			return allowed.TrueForAll(candidate => candidate.Credential is LocalIdentity identity && !identity.IsChainSignedWith(schemes, Versions.V12))
-				? "Every certificate chain has a certificate signed with an algorithm that the client does not list for (D)TLS 1.2 (RFC 5246, Section 7.4.2)."
+			if (allowed.TrueForAll(candidate => Settings.Signatures.Select(candidate.Credential, hello.Algorithms.SignatureAlgorithms ?? [], Versions.V12) is null))
+			{
+				return NoSignatureScheme(type, allowed, Versions.V12);
+			}
+
+			return allowed.TrueForAll(candidate => candidate.Credential is LocalIdentity identity && !identity.IsChainSignedWith(hello.Algorithms.ForCertificates, Versions.V12))
+				? "Every certificate chain for this client has a certificate signed with an algorithm that the client does not list for (D)TLS 1.2 (RFC 5246, Section 7.4.2)."
 				: "No common cipher suite.";
 		}
 
@@ -342,10 +351,9 @@ internal sealed partial class EngineCore
 					return null;
 				}
 
-				List<ushort> offered = OfferedSignatureSchemes(hello);
-				return SignatureSchemes.Select(offered, key, Versions.V12) is { } scheme
-					&& (candidate.Credential is not LocalIdentity identity || identity.IsChainSignedWith(OfferedCertificateSignatureSchemes(hello, offered), Versions.V12))
-					? candidate.Choose(scheme, suite)
+				return Settings.Signatures.Select(candidate.Credential, hello.Algorithms.SignatureAlgorithms ?? [], Versions.V12) is { } signing
+					&& (candidate.Credential is not LocalIdentity identity || identity.IsChainSignedWith(hello.Algorithms.ForCertificates, Versions.V12))
+					? candidate.Choose(signing, suite)
 					: null;
 			}
 
@@ -362,10 +370,10 @@ internal sealed partial class EngineCore
 				return null;
 			}
 
-			List<ushort> offered = hello.FindExtension(ExtensionType.SupportedGroups) is { } groups ? ExtensionCodec.ParseUInt16List(groups) : [(ushort)TlsKeyExchangeGroup.Secp256r1];
+			IReadOnlyList<TlsKeyExchangeGroup> offered = hello.Algorithms.SupportedGroups ?? [TlsKeyExchangeGroup.Secp256r1];
 			foreach (TlsKeyExchangeGroup group in Settings.KeyExchangeGroups)
 			{
-				if (KeyShare.IsEcdhe((ushort)group) && offered.Contains((ushort)group))
+				if (KeyShare.IsEcdhe((ushort)group) && offered.Contains(group))
 				{
 					return group;
 				}
@@ -448,7 +456,7 @@ internal sealed partial class EngineCore
 			List<byte[]> entries = _context.PeerCertificateType is TlsCertificateType.RawPublicKey ? CertificateTypeExtension.ParseRawPublicKey12(body) : CertificateMessage.Parse12(body);
 			if (entries.Count is not 0)
 			{
-				return ReadClientCredential(entries);
+				return _context.ReadPeerCredential(entries);
 			}
 
 			return Settings.ClientCertificateRequired ? throw new AlertException(TlsAlertDescription.HandshakeFailure, "The client sent no certificate.") { IsAuthentication = true } : null;

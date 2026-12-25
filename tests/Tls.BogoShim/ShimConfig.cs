@@ -557,7 +557,7 @@ internal sealed class ShimConfig
 		options.TargetHost = ClientTargetHost;
 		options.ClientCertificateContexts = UseOldClientCertCallback ? null : certificates;
 		options.ClientRawPublicKeys = rawPublicKeys;
-		options.ServerCertificateTypes = PeerCertificateTypes;
+		options.AcceptedCertificateTypes = PeerCertificateTypes;
 		options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
 		// The context's validator controls status_request, while each connection validates using its own flags.
 		options.CertificateValidator = new ShimCertificateValidator(this);
@@ -565,7 +565,7 @@ internal sealed class ShimConfig
 		options.SignedCertificateTimestampValidationCallback = EnableSignedCertificateTimestamps ? static _ => true : null;
 		options.CipherSuites = CipherSuites;
 		options.KeyExchangeGroups = KeyExchangeGroups;
-		options.SignatureAlgorithms = SignatureAlgorithms;
+		options.AcceptedSignatureAlgorithms = SignatureAlgorithms;
 		options.ApplicationProtocols = ParseAlpnList(AdvertiseAlpn);
 		options.AllowResumption = !NoTicket;
 		// BoringSSL clients take a TLS 1.2 server without extended_master_secret.
@@ -618,11 +618,16 @@ internal sealed class ShimConfig
 			: new TlsServerOptions { EnabledProtocols = (TlsProtocols)(int)EnabledProtocols };
 		options.ServerCertificateContexts = certificates;
 		options.ServerRawPublicKeys = rawPublicKeys;
-		options.ClientCertificateTypes = PeerCertificateTypes;
-		options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
-		// Both flags request a client certificate, but bssl_shim applies -verify-peer last, clearing SSL_VERIFY_FAIL_IF_NO_PEER_CERT.
-		options.ClientCertificateRequested = VerifyPeer || RequireAnyClientCertificate;
-		options.ClientCertificateRequired = RequireAnyClientCertificate && !VerifyPeer;
+		// A server without credentials takes these from the configuration that it selects by server name.
+		if (certificates.Count + rawPublicKeys.Count is not 0)
+		{
+			options.AcceptedCertificateTypes = PeerCertificateTypes;
+			options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
+			// Both flags request a client certificate, but bssl_shim applies -verify-peer last, clearing SSL_VERIFY_FAIL_IF_NO_PEER_CERT.
+			options.ClientCertificateRequested = VerifyPeer || RequireAnyClientCertificate;
+			options.ClientCertificateRequired = RequireAnyClientCertificate && !VerifyPeer;
+		}
+
 		// The runner expects the default server credential to serve unrecognized names.
 		options.AllowUnrecognizedServerName = true;
 		// GREASE-Server-TLS13 expects a GREASE extension in TLS 1.3 tickets.

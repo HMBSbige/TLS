@@ -26,10 +26,10 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 
 	/// <summary>The certificates the client answers a CertificateRequest with, in preference order.</summary>
 	/// <remarks>
-	/// The client selects a compatible certificate in list order, subject to the requested certificate types in (D)TLS 1.2 and any acceptable issuers the server names (RFC 5246, Section 7.4.6).
+	/// The client selects a compatible certificate in list order, subject to <see cref="TlsOptionsBase.LocalSignatureAlgorithms" />, the requested certificate types in (D)TLS 1.2 and any acceptable issuers the server names (RFC 5246, Section 7.4.6).
 	/// In (D)TLS 1.3 it prefers a chain signed with the requested algorithms and can use another compatible chain as a fallback (RFC 9846, Section 4.5.1.2).
 	/// If none suits, the client sends an empty Certificate.
-	/// When null or empty, the handshake returns CertificateRequested so the caller can choose a certificate per server.
+	/// When null or empty, the handshake returns CertificateRequested so the caller can choose a certificate per server, unless <see cref="TlsOptionsBase.LocalCertificateTypes" /> is set.
 	/// </remarks>
 	public List<TlsCertificateContext>? ClientCertificateContexts { get; set; }
 
@@ -48,13 +48,6 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	/// An SM2 or ML-DSA key signs in (D)TLS 1.3 only.
 	/// </remarks>
 	public List<ISignatureKey>? ClientRawPublicKeys { get; set; }
-
-	/// <summary>
-	/// The certificate types the client takes from the server, in preference order; null takes X.509 alone.
-	/// RawPublicKey needs <see cref="TlsOptionsBase.RawPublicKeyValidationCallback" /> (RFC 7250, Section 6).
-	/// Any other type fails with unsupported_certificate.
-	/// </summary>
-	public List<TlsCertificateType>? ServerCertificateTypes { get; set; }
 
 	/// <summary>
 	/// Checks the signed certificate timestamps of the server's certificate (RFC 6962) against the application's Certificate Transparency policy; null checks none, and asks for none.
@@ -93,32 +86,6 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	/// Engines that offer Encrypted Client Hello neither use nor update it, since a remembered group would reveal earlier connections to the true server name (RFC 9849, Section 10.5).
 	/// </remarks>
 	public bool RememberKeyExchangeGroups { get; set; } = true;
-
-	/// <summary>
-	/// The signature schemes offered in signature_algorithms, in preference order; null offers ECDSA, Ed25519, Ed448 and RSASSA-PSS, plus sm2sig_sm3 for RFC 8998 suites.
-	/// The defaults include RSASSA-PKCS1-v1_5 when offering (D)TLS 1.2, and ML-DSA when offering (D)TLS 1.3.
-	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// A server that signs with an unlisted scheme fails with illegal_parameter.
-	/// (D)TLS 1.3 needs a scheme other than RSASSA-PKCS1-v1_5, and (D)TLS 1.2 a SHA-256 scheme (RFC 9325, Section 4.5).
-	/// </para>
-	/// <para>
-	/// A client of (D)TLS 1.2 alone leaves out the listed schemes that sign (D)TLS 1.3 handshakes only, ML-DSA and sm2sig_sm3, and refuses a list of nothing else.
-	/// RFC 9963's legacy schemes, which go in no ClientHello, are refused in any list.
-	/// </para>
-	/// </remarks>
-	public List<TlsSignatureScheme>? SignatureAlgorithms { get; set; }
-
-	/// <summary>
-	/// The signature schemes offered in signature_algorithms_cert for the server's certificates, in preference order; null offers ECDSA, Ed25519, Ed448, RSASSA-PSS and RSASSA-PKCS1-v1_5, plus ML-DSA when offering (D)TLS 1.3 and sm2sig_sm3 for RFC 8998 suites, and empty sends no extension (RFC 9846, Section 4.3.3).
-	/// </summary>
-	/// <remarks>
-	/// The list guides the server's choice of chain; <see cref="TlsOptionsBase.CertificateValidator" /> decides what is accepted.
-	/// The defaults do not depend on the validator, though <see cref="PlatformCertificateValidator" /> verifies Ed25519, Ed448 and ML-DSA only where the operating system does.
-	/// Listed schemes are left out and refused as in <see cref="SignatureAlgorithms" />.
-	/// </remarks>
-	public List<TlsSignatureScheme>? CertificateSignatureAlgorithms { get; set; }
 
 	/// <summary>The external PSK identity, configured together with <see cref="PskKey" />.
 	/// It can be sent in the clear, so it should reveal nothing about the device or user.</summary>

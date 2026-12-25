@@ -69,7 +69,7 @@ public class Rfc5246DigestInfoTests : DtlsTestBase
 		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateRsaSelfSigned();
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(clientCertificate, protocol), ServerOptionsTrusting(clientCertificate, required: true));
 		// The server takes rsa_pkcs1_sha256 alone in client signatures.
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [0x0401] }.Encode12() : body;
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.RsaPkcs1Sha256] }.Encode12() : body;
 		byte[]? certificateVerify = null;
 		peers.Client.Core.OutgoingMessageFilter = (type, body) =>
 		{

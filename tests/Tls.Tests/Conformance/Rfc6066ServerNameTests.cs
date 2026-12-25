@@ -83,7 +83,7 @@ public class Rfc6066ServerNameTests : DtlsTestBase
 				break;
 			case "a raw public key":
 				serverOptions = new DtlsServerOptions { ServerRawPublicKeys = [TestCredentials.Key(serverKey)] };
-				clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+				clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 				clientOptions.RawPublicKeyValidationCallback = (key, _) => key.Encoded.Span.SequenceEqual(pinned);
 				break;
 			case "an external PSK":

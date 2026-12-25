@@ -60,8 +60,8 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		List<ushort> groups = Values(hello, ExtensionType.SupportedGroups);
 		List<ushort> schemes = Values(hello, ExtensionType.SignatureAlgorithms);
 		List<ushort> shares = KeyShareGroups(hello);
-		ushort[] expectedSchemes = prefersShangMi ? [Sm2SigSm3, .. SignatureSchemes.Codes13] : [.. SignatureSchemes.Codes13, Sm2SigSm3];
-		ushort[] expectedCertificateSchemes = prefersShangMi ? [Sm2SigSm3, .. SignatureSchemes.Codes] : [.. SignatureSchemes.Codes, Sm2SigSm3];
+		ushort[] expectedSchemes = prefersShangMi ? [Sm2SigSm3, .. Values(SignatureSchemes.Codes13)] : [.. Values(SignatureSchemes.Codes13), Sm2SigSm3];
+		ushort[] expectedCertificateSchemes = prefersShangMi ? [Sm2SigSm3, .. Values(SignatureSchemes.Codes)] : [.. Values(SignatureSchemes.Codes), Sm2SigSm3];
 
 		ushort[] expectedSuites = prefersShangMi ? [0x00C6, 0x00C7, 0x1301] : [0x1301, 0x00C7];
 		await Assert.That(hello.CipherSuites).IsSequenceEqualTo(expectedSuites);
@@ -84,40 +84,40 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		options.CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256, TlsCipherSuites.TLS_SM4_GCM_SM3, TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256];
 		ClientHello hello = FirstClientHello(TestProtocol.Tls, options);
 
-		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo([.. SignatureSchemes.Codes, Sm2SigSm3]);
-		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo([.. SignatureSchemes.Codes, Sm2SigSm3]);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithms)).IsSequenceEqualTo([.. Values(SignatureSchemes.Codes), Sm2SigSm3]);
+		await Assert.That(Values(hello, ExtensionType.SignatureAlgorithmsCert)).IsSequenceEqualTo([.. Values(SignatureSchemes.Codes), Sm2SigSm3]);
 	}
 
 	[Test]
 	[Covers("8998-3.3.1.1-3")]
 	[Covers("9846-4.3.3-5")]
-	[Arguments(nameof(TlsClientOptions.SignatureAlgorithms))]
-	[Arguments(nameof(TlsClientOptions.CertificateSignatureAlgorithms))]
-	[Arguments("empty " + nameof(TlsClientOptions.CertificateSignatureAlgorithms))]
+	[Arguments(nameof(TlsClientOptions.AcceptedSignatureAlgorithms))]
+	[Arguments(nameof(TlsClientOptions.AcceptedCertificateSignatureAlgorithms))]
+	[Arguments("empty " + nameof(TlsClientOptions.AcceptedCertificateSignatureAlgorithms))]
 	public async Task ClientListOfItsOwn_GoesAsListedWithASuiteOfRfc8998(string option)
 	{
-		// A list of the application goes as it is: SignatureAlgorithms in signature_algorithms, and a CertificateSignatureAlgorithms in signature_algorithms_cert, which an empty one leaves out.
+		// A list of the application goes as it is: AcceptedSignatureAlgorithms in signature_algorithms, and AcceptedCertificateSignatureAlgorithms in signature_algorithms_cert, which an empty one leaves out.
 		DtlsClientOptions options = ClientOptions(TestProtocol.Tls13);
 		options.CipherSuites = [TlsCipherSuite.TLS_AES_128_GCM_SHA256, TlsCipherSuites.TLS_SM4_GCM_SM3];
 		switch (option)
 		{
-			case nameof(TlsClientOptions.SignatureAlgorithms):
-				options.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3];
+			case nameof(TlsClientOptions.AcceptedSignatureAlgorithms):
+				options.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3];
 				break;
-			case nameof(TlsClientOptions.CertificateSignatureAlgorithms):
-				options.CertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPkcs1Sha256, TlsSignatureScheme.Sm2SigSm3];
+			case nameof(TlsClientOptions.AcceptedCertificateSignatureAlgorithms):
+				options.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPkcs1Sha256, TlsSignatureScheme.Sm2SigSm3];
 				break;
 			default:
-				options.CertificateSignatureAlgorithms = [];
+				options.AcceptedCertificateSignatureAlgorithms = [];
 				break;
 		}
 
 		ClientHello hello = FirstClientHello(TestProtocol.Tls13, options);
-		ushort[] expectedSchemes = option is nameof(TlsClientOptions.SignatureAlgorithms) ? [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256, Sm2SigSm3] : [.. SignatureSchemes.Codes13, Sm2SigSm3];
+		ushort[] expectedSchemes = option is nameof(TlsClientOptions.AcceptedSignatureAlgorithms) ? [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256, Sm2SigSm3] : [.. Values(SignatureSchemes.Codes13), Sm2SigSm3];
 		ushort[]? expectedCertificateSchemes = option switch
 		{
-			nameof(TlsClientOptions.SignatureAlgorithms) => [.. SignatureSchemes.Codes, Sm2SigSm3],
-			nameof(TlsClientOptions.CertificateSignatureAlgorithms) => [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256, (ushort)TlsSignatureScheme.RsaPkcs1Sha256, Sm2SigSm3],
+			nameof(TlsClientOptions.AcceptedSignatureAlgorithms) => [.. Values(SignatureSchemes.Codes), Sm2SigSm3],
+			nameof(TlsClientOptions.AcceptedCertificateSignatureAlgorithms) => [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256, (ushort)TlsSignatureScheme.RsaPkcs1Sha256, Sm2SigSm3],
 			_ => null
 		};
 
@@ -162,8 +162,8 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 	[Covers("8998-3.3.1.1-4")]
 	[Arguments(nameof(TlsClientOptions.KeyExchangeGroups))]
 	[Arguments(nameof(TlsClientOptions.InitialKeyShareGroups))]
-	[Arguments(nameof(TlsClientOptions.SignatureAlgorithms))]
-	[Arguments(nameof(TlsClientOptions.CertificateSignatureAlgorithms))]
+	[Arguments(nameof(TlsClientOptions.AcceptedSignatureAlgorithms))]
+	[Arguments(nameof(TlsClientOptions.AcceptedCertificateSignatureAlgorithms))]
 	[Arguments(nameof(TlsClientOptions.UsePskWithoutForwardSecrecy))]
 	public async Task ClientListWithoutWhatTheProfileRequires_IsRefusedWithASuiteOfRfc8998(string option)
 	{
@@ -179,11 +179,11 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 			case nameof(TlsClientOptions.InitialKeyShareGroups):
 				options.InitialKeyShareGroups = [TlsKeyExchangeGroup.X25519];
 				break;
-			case nameof(TlsClientOptions.SignatureAlgorithms):
-				options.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+			case nameof(TlsClientOptions.AcceptedSignatureAlgorithms):
+				options.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
 				break;
-			case nameof(TlsClientOptions.CertificateSignatureAlgorithms):
-				options.CertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+			case nameof(TlsClientOptions.AcceptedCertificateSignatureAlgorithms):
+				options.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
 				break;
 			default:
 				options.PskIdentity = "device-1"u8.ToArray();
@@ -210,8 +210,8 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		options.CipherSuites = [TlsCipherSuites.TLS_SM4_GCM_SM3];
 		options.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.CurveSM2];
 		options.InitialKeyShareGroups = [TlsKeyExchangeGroup.CurveSM2];
-		options.SignatureAlgorithms = [TlsSignatureScheme.Sm2SigSm3];
-		options.CertificateSignatureAlgorithms = [TlsSignatureScheme.Sm2SigSm3];
+		options.AcceptedSignatureAlgorithms = [TlsSignatureScheme.Sm2SigSm3];
+		options.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.Sm2SigSm3];
 		ClientHello hello = FirstClientHello(TestProtocol.Tls13, options);
 
 		await Assert.That(Values(hello, ExtensionType.SupportedGroups)).IsSequenceEqualTo([(ushort)TlsKeyExchangeGroup.X25519, CurveSM2]);
@@ -231,6 +231,34 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 		ArgumentException? refusal = await Assert.That(() => ProtocolPeers.CreateServerConfiguration(TestProtocol.Tls13, options)).Throws<ArgumentException>();
 
 		await Assert.That(refusal?.ParamName).IsEqualTo(nameof(TlsServerOptions.KeyExchangeGroups));
+	}
+
+	[Test]
+	[Covers("8998-3.3.2-2")]
+	[Covers("8998-3.3.4-1")]
+	[MatrixDataSource]
+	public async Task ServerListWithoutSm2SigSm3_IsRefusedWithASuiteOfRfc8998([Matrix(nameof(TlsServerOptions.LocalSignatureAlgorithms), nameof(TlsServerOptions.AcceptedSignatureAlgorithms), nameof(TlsServerOptions.AcceptedCertificateSignatureAlgorithms))] string option, [Matrix] bool listed)
+	{
+		// RFC 8998, Sections 3.3.2 and 3.3.4: with these suites the CertificateRequest lists sm2sig_sm3 alone, and the server's CertificateVerify is signed with it.
+		// The ECDSA certificate and the AES suite would serve handshakes with the other scheme, so the profile alone refuses the list.
+		DtlsServerOptions options = ShangMiServer();
+		options.ServerCertificateContexts?.Add(TestCredentials.Context(Cert));
+		options.CipherSuites?.Add(TlsCipherSuite.TLS_AES_128_GCM_SHA256);
+		List<TlsSignatureScheme> schemes = listed ? [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3] : [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		switch (option)
+		{
+			case nameof(TlsServerOptions.LocalSignatureAlgorithms):
+				options.LocalSignatureAlgorithms = schemes;
+				break;
+			case nameof(TlsServerOptions.AcceptedSignatureAlgorithms):
+				options.AcceptedSignatureAlgorithms = schemes;
+				break;
+			default:
+				options.AcceptedCertificateSignatureAlgorithms = schemes;
+				break;
+		}
+
+		await Assert.That(SignatureAlgorithmOptionTests.Refused(TestProtocol.Tls13, options)).IsEqualTo(listed ? null : (typeof(ArgumentException), option));
 	}
 
 	[Test]
@@ -254,8 +282,8 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 	[Covers("9147-5.3-C3")]
 	[Arguments(nameof(DtlsClientOptions.CipherSuites))]
 	[Arguments(nameof(DtlsClientOptions.KeyExchangeGroups))]
-	[Arguments(nameof(DtlsClientOptions.SignatureAlgorithms))]
-	[Arguments(nameof(DtlsClientOptions.CertificateSignatureAlgorithms))]
+	[Arguments(nameof(DtlsClientOptions.AcceptedSignatureAlgorithms))]
+	[Arguments(nameof(DtlsClientOptions.AcceptedCertificateSignatureAlgorithms))]
 	[Arguments(nameof(DtlsClientOptions.ClientCertificateContexts))]
 	[Arguments(nameof(DtlsClientOptions.ClientRawPublicKeys))]
 	public async Task DtlsClient_RefusesWhatRfc8998DefinesForTls13(string option)
@@ -271,11 +299,11 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 			case nameof(DtlsClientOptions.KeyExchangeGroups):
 				options.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.CurveSM2];
 				break;
-			case nameof(DtlsClientOptions.SignatureAlgorithms):
-				options.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3];
+			case nameof(DtlsClientOptions.AcceptedSignatureAlgorithms):
+				options.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3];
 				break;
-			case nameof(DtlsClientOptions.CertificateSignatureAlgorithms):
-				options.CertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3];
+			case nameof(DtlsClientOptions.AcceptedCertificateSignatureAlgorithms):
+				options.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3];
 				break;
 			case nameof(DtlsClientOptions.ClientCertificateContexts):
 				options.ClientCertificateContexts = [TlsCertificateContext.Create([certificate], _key)];
@@ -404,6 +432,11 @@ public class Rfc8998ShangMiConfigurationTests : ProtocolTestBase
 	private static List<ushort> Values(ClientHello hello, ExtensionType type)
 	{
 		return ExtensionCodec.ParseUInt16List(hello.FindExtension(type) ?? throw new InvalidOperationException($"The ClientHello has no {type}."));
+	}
+
+	private static IEnumerable<ushort> Values(TlsSignatureScheme[] schemes)
+	{
+		return schemes.Select(static scheme => (ushort)scheme);
 	}
 
 	private static List<ushort> KeyShareGroups(ClientHello hello)

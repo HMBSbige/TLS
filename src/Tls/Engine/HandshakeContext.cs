@@ -503,7 +503,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// <summary>Verifies a peer's handshake <paramref name="signature" /> over <paramref name="content" /> with the key of <see cref="UnprovenPeer" />, in the negotiated version.</summary>
 	/// <remarks><paramref name="offered" /> lists the schemes from the ClientHello or CertificateRequest.</remarks>
 	/// <returns>What the peer authenticated with, for <see cref="TakePeer" />; the context itself stays as it is.</returns>
-	public PeerAuthentication AuthenticatePeer(SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
+	public PeerAuthentication AuthenticatePeer(SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<TlsSignatureScheme> offered)
 	{
 		PeerCredential credential = UnprovenPeer ?? throw new InvalidOperationException();
 		return new PeerAuthentication(credential.Identity, VerifySignature(credential.Key, signature, content, protocol, offered));
@@ -691,15 +691,15 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	//= 5246-7.4.3-4 5246-7.4.8-2 5246-7.4.8-3 8422-2.1-2 8422-5.10-4 8701-3.1-17 8701-3.1-18 8701-4.1-5 8701-4.1-7 9155-1-1 9155-4-2
 	//= 9155-5-2 9846-4.3.3-1 9846-4.3.3-6 9846-4.3.3-14 9846-4.3.3-20 9846-4.5.2-7 9846-4.5.2-8 9846-4.5.2-9 9847-D7 9963-3-2 9963-3-4
 	//= 9963-4-3
-	public static TlsSignatureScheme VerifySignature(CertificateKey key, SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<ushort> offered)
+	public static TlsSignatureScheme VerifySignature(CertificateKey key, SignedData signature, ReadOnlySpan<byte> content, Versions protocol, IReadOnlyList<TlsSignatureScheme> offered)
 	{
-		if (!offered.Contains(signature.Scheme))
+		TlsSignatureScheme scheme = (TlsSignatureScheme)signature.Scheme;
+		if (!offered.Contains(scheme))
 		{
 			throw AlertException.IllegalParameter("The signature scheme was not offered.");
 		}
 
 		// A ClientHello that offers both versions lists schemes that sign the handshakes of only one: rsa_pkcs1_* and the ML-DSA ones.
-		TlsSignatureScheme scheme = (TlsSignatureScheme)signature.Scheme;
 		if (!SignatureSchemes.Fits(scheme, key, protocol))
 		{
 			throw AlertException.IllegalParameter("The signature scheme does not fit the certificate key in the negotiated version.");
@@ -715,12 +715,12 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 
 	/// <summary>
 	/// Signs with a local credential, which becomes <see cref="SentCredential" /> together with the scheme that made the signature.
-	/// If the key throws CryptographicException or NotSupportedException for an rsa_pss_rsae_* scheme, signs again with <paramref name="fallback" /> when there is one.
+	/// If the key throws CryptographicException or NotSupportedException for an rsa_pss_rsae_* scheme, signs again with the fallback of <paramref name="signing" /> when there is one.
 	/// </summary>
 	/// <remarks>
 	/// <para>
 	/// A key can report RSASSA-PSS that it cannot make, such as a PlatformRsaKey whose caller names its algorithms, so a device key that makes only RSASSA-PKCS1-v1_5 signatures, as some TPMs and smart cards do, may reveal it only by failing here.
-	/// The fallback is an RSASSA-PKCS1-v1_5 scheme the peer lists (<see cref="SignatureSchemes.SelectRsaPkcs1" />); a key that prompts the user prompts twice.
+	/// The fallback is an RSASSA-PKCS1-v1_5 scheme the peer lists (<see cref="SignatureSchemes.Select" />); a key that prompts the user prompts twice.
 	/// </para>
 	/// <para>
 	/// The key is the application's.
@@ -731,9 +731,9 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	/// </remarks>
 	/// <exception cref="CryptographicException">The key failed to sign; a non-cryptographic cause is the inner exception.</exception>
 	//= 5246-7.4.3-2 9846-4.3.3-18 9846-6.2-2 9963-3-5 9963-3-6
-	public SignedData Sign(SigningCredential signing, TlsSignatureScheme? fallback, ReadOnlySpan<byte> content)
+	public SignedData Sign(SigningCredential signing, ReadOnlySpan<byte> content)
 	{
-		(LocalCredential credential, TlsSignatureScheme scheme) = signing;
+		(LocalCredential credential, TlsSignatureScheme scheme, TlsSignatureScheme? fallback) = signing;
 		byte[] signature;
 		try
 		{
@@ -741,7 +741,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 			{
 				signature = credential.Key.Sign(scheme, content);
 			}
-			catch (Exception exception) when (exception is CryptographicException or NotSupportedException && scheme.IsRsaPssRsae && fallback is { } pkcs1)
+			catch (Exception exception) when (exception is CryptographicException or NotSupportedException && fallback is { } pkcs1)
 			{
 				scheme = pkcs1;
 				signature = credential.Key.Sign(scheme, content);

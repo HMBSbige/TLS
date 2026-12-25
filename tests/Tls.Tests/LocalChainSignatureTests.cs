@@ -112,7 +112,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		using X509Certificate2 clientCertificate = IssueWithPrivateKey();
 		using ProtocolPeers peers = Peers(protocol, Cert, clientCertificate);
 		// The server takes ECDSA and RSASSA-PSS but not rsa_pkcs1_sha256, which signs the client's certificate.
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [EcdsaSecp256r1Sha256, RsaPssRsaeSha256] }.Encode12() : body;
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPssRsaeSha256] }.Encode12() : body;
 		List<int> sentChains = [];
 		peers.Client.Core.OutgoingMessageFilter = (type, body) =>
 		{
@@ -151,7 +151,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		};
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		// The server lists the client certificate's ecdsa_secp256r1_sha256 but not the root's ecdsa_sha1.
-		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [EcdsaSecp256r1Sha256, RsaPssRsaeSha256] }.Encode12() : body;
+		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPssRsaeSha256] }.Encode12() : body;
 		List<byte[]> sentChain = [];
 		peers.Client.Core.OutgoingMessageFilter = (type, body) =>
 		{
@@ -194,7 +194,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 		using X509Certificate2 clientCertificate = IssueWithPrivateKey();
 		using ProtocolPeers peers = Peers(protocol, Cert, clientCertificate);
 		peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest
-			? new CertificateRequestMessage { SignatureSchemes = [EcdsaSecp256r1Sha256], CertificateSignatureSchemes = [EcdsaSecp256r1Sha256] }.Encode13()
+			? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256], CertificateSignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256] }.Encode13()
 			: body;
 		peers.Handshake();
 
@@ -296,8 +296,8 @@ public class LocalChainSignatureTests : DtlsTestBase
 		using X509Certificate2 issued = leafRequest.Create(root.SubjectName, X509SignatureGenerator.CreateForRSA(issuerKey, RSASignaturePadding.Pkcs1), now.AddMinutes(-1), now.AddHours(1), [1]);
 		using X509Certificate2 leaf = TestCertificateFactory.WithPrivateKey(issued, leafKey);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.SignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
-		clientOptions.CertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
 		clientOptions.CertificateValidator = TestValidators.Trusting(root, Cert);
 		DtlsServerOptions serverOptions = new()
 		{

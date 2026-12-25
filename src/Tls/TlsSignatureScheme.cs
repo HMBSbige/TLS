@@ -8,7 +8,8 @@ namespace Tls;
 /// </para>
 /// <para>In TLS 1.2 the values are (hash, signature) pairs, so the ECDSA ones do not bind the curve (RFC 5246, Section 7.4.1.4.1).</para>
 /// <para>
-/// A client offers these schemes with <see cref="TlsClientOptionsBase.SignatureAlgorithms" /> and <see cref="TlsClientOptionsBase.CertificateSignatureAlgorithms" />, except RFC 9963's legacy RSASSA-PKCS1-v1_5 ones, which never go in a ClientHello (RFC 9963, Section 3).
+/// Each side signs with those of <see cref="TlsOptionsBase.LocalSignatureAlgorithms" /> and accepts those of <see cref="TlsOptionsBase.AcceptedSignatureAlgorithms" /> and <see cref="TlsOptionsBase.AcceptedCertificateSignatureAlgorithms" />.
+/// RFC 9963's legacy RSASSA-PKCS1-v1_5 ones sign a (D)TLS 1.3 client's CertificateVerify alone, and never go in a ClientHello (RFC 9963, Section 3).
 /// </para>
 /// </remarks>
 public enum TlsSignatureScheme : ushort
@@ -80,7 +81,7 @@ public enum TlsSignatureScheme : ushort
 	//= draft-ietf-tls-mldsa-06-3-C1
 	MLDsa87 = 0x0906,
 
-	/// <summary>RSASSA-PKCS1-v1_5 with SHA-256 in a TLS 1.3 client's CertificateVerify, which needs <see cref="TlsOptionsBase.AllowLegacyRsaPkcs1ClientSignatures" /> (RFC 9963); no option lists it.</summary>
+	/// <summary>RSASSA-PKCS1-v1_5 with SHA-256 in a TLS 1.3 client's CertificateVerify, which needs <see cref="TlsOptionsBase.AllowLegacyRsaPkcs1ClientSignatures" /> or a list that names it (RFC 9963).</summary>
 	RsaPkcs1Sha256Legacy = 0x0420,
 
 	/// <summary>RSASSA-PKCS1-v1_5 with SHA-384 in a TLS 1.3 client's CertificateVerify, as <see cref="RsaPkcs1Sha256Legacy" />.</summary>

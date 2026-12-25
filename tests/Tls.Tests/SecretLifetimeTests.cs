@@ -499,10 +499,10 @@ public class SecretLifetimeTests : DtlsTestBase
 
 	[Test]
 	[Arguments(TestProtocol.Tls, nameof(DtlsClientOptions.TargetHost), false)]
-	[Arguments(TestProtocol.Tls, nameof(DtlsClientOptions.ServerCertificateTypes), false)]
+	[Arguments(TestProtocol.Tls, nameof(DtlsClientOptions.AcceptedCertificateTypes), false)]
 	[Arguments(TestProtocol.Tls13, nameof(DtlsClientOptions.TargetHost), true)]
 	[Arguments(TestProtocol.Dtls, nameof(DtlsClientOptions.TargetHost), false)]
-	[Arguments(TestProtocol.Dtls, nameof(DtlsClientOptions.ServerCertificateTypes), false)]
+	[Arguments(TestProtocol.Dtls, nameof(DtlsClientOptions.AcceptedCertificateTypes), false)]
 	[Arguments(TestProtocol.Dtls13, nameof(DtlsClientOptions.TargetHost), true)]
 	public async Task ClientConfigurationThatFailsToBuild_LeavesNoCopyOfThePsk(TestProtocol protocol, string invalid, bool importer)
 	{
@@ -515,7 +515,7 @@ public class SecretLifetimeTests : DtlsTestBase
 		}
 		else
 		{
-			options.ServerCertificateTypes = [];
+			options.AcceptedCertificateTypes = [];
 		}
 
 		List<byte[]> made = [];

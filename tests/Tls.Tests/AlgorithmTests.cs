@@ -484,7 +484,7 @@ public class AlgorithmTests : DtlsTestBase
 		// RFC 8422, Section 5.3: no ECDHE_ECDSA suite then, and the server has no other; its error names the curve as the reason.
 		await Assert.That(peers.Server.Core.IsFaulted).IsTrue();
 		await Assert.That(refused?.Alert).IsEqualTo(TlsAlertDescription.HandshakeFailure);
-		await Assert.That(refused?.Message).IsEqualTo("The client lists the curve of none of the certificates (RFC 8422, Section 5.3).");
+		await Assert.That(refused?.Message).IsEqualTo("The client lists the curve of no certificate of the server for this client (RFC 8422, Section 5.3).");
 	}
 
 	[Test]
@@ -504,7 +504,7 @@ public class AlgorithmTests : DtlsTestBase
 		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp384r1];
 		if (rawPublicKey)
 		{
-			clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+			clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			clientOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 			serverOptions.ServerCertificateContexts = null;
 			serverOptions.ServerRawPublicKeys = [TestCredentials.Key(serverKey)];

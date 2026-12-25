@@ -20,11 +20,11 @@ public class CertificateSelectionTests : RsaTestBase
 	private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
 
 	// A client list without rsa_pss_pss_* and SHA-1: ECDSA, rsa_pss_rsae_* and rsa_pkcs1_* with SHA-256, SHA-384 and SHA-512.
-	private static readonly ushort[] SchemesWithoutRsaPssPss = [0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601];
+	private static readonly TlsSignatureScheme[] SchemesWithoutRsaPssPss = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.RsaPkcs1Sha256, TlsSignatureScheme.EcdsaSecp384r1Sha384, TlsSignatureScheme.RsaPssRsaeSha384, TlsSignatureScheme.RsaPkcs1Sha384, TlsSignatureScheme.RsaPssRsaeSha512, TlsSignatureScheme.RsaPkcs1Sha512];
 
-	private static readonly ushort[] EcdsaP256Only = [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256];
+	private static readonly TlsSignatureScheme[] EcdsaP256Only = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
 
-	private static readonly ushort[] RsaOnly = [(ushort)TlsSignatureScheme.RsaPssRsaeSha256, (ushort)TlsSignatureScheme.RsaPssRsaeSha384, (ushort)TlsSignatureScheme.RsaPssRsaeSha512, (ushort)TlsSignatureScheme.RsaPkcs1Sha256];
+	private static readonly TlsSignatureScheme[] RsaOnly = [TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.RsaPssRsaeSha384, TlsSignatureScheme.RsaPssRsaeSha512, TlsSignatureScheme.RsaPkcs1Sha256];
 
 	[Test]
 	[Covers("5246-7.4.2-2")]
@@ -108,6 +108,34 @@ public class CertificateSelectionTests : RsaTestBase
 		{
 			await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(expected is "a.example" ? a.Thumbprint : b.Thumbprint);
 		}
+	}
+
+	[Test]
+	[Covers("6066-3-4")]
+	[MatrixDataSource]
+	public async Task Server_WhoseCertificateOfTheServerNameMayNotSign_RecognizesTheName_AndTellsWhichSideForbidsIt([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool byTheServer)
+	{
+		// One side allows no signature of the RSA certificate of the name that the client asks for, but allows that of another name.
+		using X509Certificate2 named = TestCertificateFactory.CreateRsaSelfSigned();
+		using X509Certificate2 other = TestCertificateFactory.CreateEcdsaSelfSigned("CN=other.example", static names => names.AddDnsName("other.example"));
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		DtlsServerOptions serverOptions = new() { ServerCertificateContexts = [TestCredentials.Context(named), TestCredentials.Context(other)] };
+		if (byTheServer)
+		{
+			serverOptions.LocalSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		}
+		else
+		{
+			clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		}
+
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+
+		TlsAlertDescription? refusal = ConformanceHandshake.Refusal(peers, peers.Server);
+
+		// unrecognized_name is for a server that does not know the name (RFC 9846, Section 6.2), which would send its operator after the wrong certificate.
+		await Assert.That(refusal).IsEqualTo(TlsAlertDescription.HandshakeFailure);
+		await Assert.That(peers.Server.Core.Failure?.Message ?? "").StartsWith(byTheServer ? "No certificate of the server for this client makes" : "The client accepts no signature scheme that a certificate of the server for this client signs");
 	}
 
 	[Test]
@@ -209,7 +237,7 @@ public class CertificateSelectionTests : RsaTestBase
 			if (listed is not "default")
 			{
 				// Ed25519 alone signs neither chain.
-				EditClientHello(peers.Client, certificateSchemes: listed is "ECDSA" ? EcdsaP256Only : [(ushort)TlsSignatureScheme.Ed25519]);
+				EditClientHello(peers.Client, certificateSchemes: listed is "ECDSA" ? EcdsaP256Only : [TlsSignatureScheme.Ed25519]);
 			}
 
 			TlsAlertDescription? refusal = ConformanceHandshake.Refusal(peers.Handshake);
@@ -231,23 +259,26 @@ public class CertificateSelectionTests : RsaTestBase
 	[Covers("5246-7.4.2-13")]
 	[Covers("9846-4.3.3-1")]
 	[Covers("9846-4.5.1.2-9")]
+	[Covers("9846-4.5.1.2-14")]
 	[MatrixDataSource]
 	public async Task Server_PrefersAChainWhoseEcdsaIssuersAreOnTheCurvesOfTheSchemesTheClientLists([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool rootsSent)
 	{
 		// Both CAs sign with SHA-256, the first with a key on P-384, which no 1.3 scheme pairs with SHA-256.
 		using CurveChains chains = new(rootsSent);
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.CertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
 		clientOptions.CertificateValidator = TestValidators.Trusting(chains.Root384, chains.Root256);
 		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [chains.Context384, chains.Context256] });
 
-		peers.Handshake();
+		TlsAlertDescription? refusal = ConformanceHandshake.Refusal(peers.Handshake);
 
 		// RFC 9846, Section 4.3.3: ecdsa_secp256r1_sha256 is ECDSA on P-256 with SHA-256, so only the second chain is signed with what the client lists, which goes first (Section 4.5.1.2).
 		// A chain that leaves its root out does not tell the curve of its issuer, which then counts as that of the hash, and the order of the context decides.
+		// The client, whose path tells it the curve, then refuses what its list leaves out.
 		// In 1.2 the advertised ECDSA/SHA-256 pair permits either signing curve (RFC 8422, Section 2.4 and RFC 5246, Section 7.4.2), so the first chain qualifies.
-		bool curvesTold = rootsSent && protocol.Versions is DtlsProtocols.Dtls13;
-		await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(curvesTold ? chains.Leaf256.Thumbprint : chains.Leaf384.Thumbprint);
+		bool in13 = protocol.Versions is DtlsProtocols.Dtls13;
+		await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(in13 && rootsSent ? chains.Leaf256.Thumbprint : chains.Leaf384.Thumbprint);
+		await Assert.That(refusal).IsEqualTo(in13 && !rootsSent ? TlsAlertDescription.UnsupportedCertificate : null);
 	}
 
 	[Test]
@@ -299,7 +330,7 @@ public class CertificateSelectionTests : RsaTestBase
 	{
 		using RSA rsa = RSA.Create(2048);
 		using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-		DtlsClientOptions clientOptions = new() { EnabledProtocols = protocol.Versions, ServerCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = static (_, _) => true };
+		DtlsClientOptions clientOptions = new() { EnabledProtocols = protocol.Versions, AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey], RawPublicKeyValidationCallback = static (_, _) => true };
 		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerRawPublicKeys = [TestCredentials.Key(rsa), TestCredentials.Key(ecdsa)] });
 		if (ecdsaOnly)
 		{
@@ -477,7 +508,7 @@ public class CertificateSelectionTests : RsaTestBase
 		using X509Certificate2 leaf = TestCertificateFactory.Create("CN=localhost", new PublicKey(leafKey), new X500DistinguishedName("CN=Test CA"), X509SignatureGenerator.CreateForECDsa(caKey));
 		SubjectPublicKeyInfo? issuerKey = NewPublicKey(nextKey);
 
-		ushort[] schemes = CertificateSignatures.GetSchemes(TestCredentials.Decode(leaf), issuerKey, tls13 ? Versions.V13 : Versions.V12);
+		TlsSignatureScheme[] schemes = CertificateSignatures.GetSchemes(TestCredentials.Decode(leaf), issuerKey, tls13 ? Versions.V13 : Versions.V12);
 
 		// RFC 9846, Section 4.3.3: ecdsa_secp256r1_sha256 names P-256, so in 1.3 a P-384 issuer's SHA-256 signature matches no scheme.
 		// A key that is not an ECDSA key cannot have made the signature, so the real issuer is unknown, as at the end of a chain, and the scheme stands.
@@ -491,11 +522,11 @@ public class CertificateSelectionTests : RsaTestBase
 	[Covers("9846-4.5.1.2-9")]
 	[RunsTls]
 	[RunsDtls]
-	[Arguments("none", new ushort[] { 0x0804, 0x0809 })]
-	[Arguments("RSA", new ushort[] { 0x0804 })]
-	[Arguments("RSASSA-PSS", new ushort[] { 0x0809 })]
-	[Arguments("P-256", new ushort[] { 0x0804, 0x0809 })]
-	public async Task RsaPssChainSignature_MatchesTheSchemeOfTheNextKeysAlgorithm(string nextKey, ushort[] expected)
+	[Arguments("none", new[] { TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.RsaPssPssSha256 })]
+	[Arguments("RSA", new[] { TlsSignatureScheme.RsaPssRsaeSha256 })]
+	[Arguments("RSASSA-PSS", new[] { TlsSignatureScheme.RsaPssPssSha256 })]
+	[Arguments("P-256", new[] { TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.RsaPssPssSha256 })]
+	public async Task RsaPssChainSignature_MatchesTheSchemeOfTheNextKeysAlgorithm(string nextKey, TlsSignatureScheme[] expected)
 	{
 		// A CA signs the leaf with RSASSA-PSS and SHA-256, which an rsaEncryption key makes as rsa_pss_rsae_sha256 and an id-RSASSA-PSS key as rsa_pss_pss_sha256 (RFC 9846, Section 4.3.3).
 		// At the end of the chain, or before a key that is not an RSA key, the issuer is unknown, and either scheme may name the signature.
@@ -509,19 +540,33 @@ public class CertificateSelectionTests : RsaTestBase
 	}
 
 	[Test]
+	[RunsTls]
+	[RunsDtls]
+	[Arguments(32, new[] { TlsSignatureScheme.RsaPssRsaeSha256 })]
+	[Arguments(20, new TlsSignatureScheme[0])]
+	public async Task RsaPssChainSignature_MatchesNoSchemeWithASaltOfAnotherLength(int saltLength, TlsSignatureScheme[] expected)
+	{
+		// RFC 9846, Section 4.3.3: the salt of the rsa_pss_* schemes is as long as the hash, 32 bytes for SHA-256, so no list allows a certificate that a CA signed with the 20 bytes of RFC 4055.
+		using RSA caKey = RSA.Create(2048);
+		using X509Certificate2 leaf = TestCertificateFactory.Create("CN=localhost", Cert.PublicKey, new X500DistinguishedName("CN=Test CA"), TestCertificateFactory.PssSha256Generator(caKey, saltLength));
+
+		await Assert.That(CertificateSignatures.GetSchemes(TestCredentials.Decode(leaf), TestCredentials.PublicKey(caKey), Versions.V13)).IsSequenceEqualTo(expected);
+	}
+
+	[Test]
 	[Covers("9846-4.5.1.2-9")]
 	[Covers("9881-3-4")]
 	[Covers("draft-ietf-tls-mldsa-06-3.1-C1")]
 	[RunsTls]
 	[RunsDtls]
-	[Arguments(SignatureAlgorithm.RsaPkcs1Sha256, (ushort)0x0401, true)]
-	[Arguments(SignatureAlgorithm.RsaPkcs1Sha384, (ushort)0x0501, true)]
-	[Arguments(SignatureAlgorithm.RsaPkcs1Sha512, (ushort)0x0601, true)]
-	[Arguments(SignatureAlgorithm.SM2SM3, (ushort)0x0708, true)]
-	[Arguments(SignatureAlgorithm.MLDsa44, (ushort)0x0904, false)]
-	[Arguments(SignatureAlgorithm.MLDsa65, (ushort)0x0905, false)]
-	[Arguments(SignatureAlgorithm.MLDsa87, (ushort)0x0906, false)]
-	public async Task CaSignature_MatchesTheOneSchemeThatNamesItInCertificates(SignatureAlgorithm algorithm, ushort scheme, bool in12)
+	[Arguments(SignatureAlgorithm.RsaPkcs1Sha256, TlsSignatureScheme.RsaPkcs1Sha256, true)]
+	[Arguments(SignatureAlgorithm.RsaPkcs1Sha384, TlsSignatureScheme.RsaPkcs1Sha384, true)]
+	[Arguments(SignatureAlgorithm.RsaPkcs1Sha512, TlsSignatureScheme.RsaPkcs1Sha512, true)]
+	[Arguments(SignatureAlgorithm.SM2SM3, TlsSignatureScheme.Sm2SigSm3, true)]
+	[Arguments(SignatureAlgorithm.MLDsa44, TlsSignatureScheme.MLDsa44, false)]
+	[Arguments(SignatureAlgorithm.MLDsa65, TlsSignatureScheme.MLDsa65, false)]
+	[Arguments(SignatureAlgorithm.MLDsa87, TlsSignatureScheme.MLDsa87, false)]
+	public async Task CaSignature_MatchesTheOneSchemeThatNamesItInCertificates(SignatureAlgorithm algorithm, TlsSignatureScheme scheme, bool in12)
 	{
 		using ISignatureKey caKey = algorithm switch
 		{
@@ -532,13 +577,107 @@ public class CertificateSelectionTests : RsaTestBase
 			_ => RsaKey.GenerateKey(2048)
 		};
 		Certificate root = TestCertificateFactory.CreateRoot(caKey, algorithm);
-		ushort[] expected12 = in12 ? [scheme] : [];
+		TlsSignatureScheme[] expected12 = in12 ? [scheme] : [];
 
 		// A client of both versions lists its schemes for certificates once.
 		// The rsa_pkcs1_*_legacy code points are for a 1.3 client's CertificateVerify alone (RFC 9963, Section 3), so rsa_pkcs1_* name RSASSA-PKCS1-v1_5 in certificates.
 		// In 1.2 sm2sig_sm3 still names the signature of a certificate, while the ML-DSA schemes name nothing outside 1.3 (draft-ietf-tls-mldsa-06).
 		await Assert.That(CertificateSignatures.GetSchemes(root, root.PublicKeyInfo, Versions.V13)).IsSequenceEqualTo([scheme]);
 		await Assert.That(CertificateSignatures.GetSchemes(root, root.PublicKeyInfo, Versions.V12)).IsSequenceEqualTo(expected12);
+	}
+
+	[Test]
+	[Covers("5246-7.4.2-13")]
+	[Covers("9846-4.5.1.2-14")]
+	[MatrixDataSource]
+	public async Task AcceptedCertificateSignatureAlgorithms_RefuseAPathOutsideThem([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ofAServer)
+	{
+		// The peer has one chain, a leaf whose P-256 key signs the handshake, which the root signed with RSASSA-PKCS1-v1_5 and SHA-256.
+		const TlsSignatureScheme pkcs1 = TlsSignatureScheme.RsaPkcs1Sha256, p256 = TlsSignatureScheme.EcdsaSecp256r1Sha256;
+		using X509Certificate2 root = TestCertificateFactory.CreateRsaRoot();
+		(X509Certificate2 leaf, TlsCertificateContext context) = Issue(root);
+		using X509Certificate2 disposableLeaf = leaf;
+
+		// RFC 9846, Section 4.5.1.2: a (D)TLS 1.3 peer without a chain of what this side lists may send another, so this side refuses the path with unsupported_certificate.
+		// A (D)TLS 1.2 server must send a chain of what the client lists (RFC 5246, Section 7.4.2), and refuses the handshake itself without one.
+		// A (D)TLS 1.2 client knows the list of its CertificateRequest alone, which has no list for certificates: it then sends no certificate, which this server requires.
+		(string Case, List<TlsSignatureScheme>? InCertificates, List<TlsSignatureScheme>? InHandshakes, TlsAlertDescription? In13, TlsAlertDescription? OfAServerIn12, TlsAlertDescription? OfAClientIn12)[] cases =
+		[
+			// The library's defaults guide the peer and refuse nothing.
+			("no list", null, null, null, null, null),
+			("listed", [pkcs1], null, null, null, null),
+			("left out", [p256], null, TlsAlertDescription.UnsupportedCertificate, TlsAlertDescription.UnsupportedCertificate, TlsAlertDescription.HandshakeFailure),
+			// An empty list leaves certificates to the other one, whose defaults refuse nothing either.
+			("empty", [], null, null, null, null),
+			("empty, and listed for handshakes", [], [p256, pkcs1], null, null, null),
+			("empty, and left out for handshakes", [], [TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.Ed25519, p256], TlsAlertDescription.UnsupportedCertificate, TlsAlertDescription.HandshakeFailure, TlsAlertDescription.HandshakeFailure),
+			("left out for handshakes alone", null, [p256], null, TlsAlertDescription.HandshakeFailure, null)
+		];
+		foreach ((string name, List<TlsSignatureScheme>? inCertificates, List<TlsSignatureScheme>? inHandshakes, TlsAlertDescription? in13, TlsAlertDescription? ofAServerIn12, TlsAlertDescription? ofAClientIn12) in cases)
+		{
+			DtlsClientOptions clientOptions = ClientOptions(protocol);
+			DtlsServerOptions serverOptions = ServerOptions();
+			TlsOptionsBase options = ofAServer ? serverOptions : clientOptions;
+			options.CertificateValidator = TestValidators.Trusting(root);
+			options.AcceptedCertificateSignatureAlgorithms = inCertificates;
+			options.AcceptedSignatureAlgorithms = inHandshakes;
+			if (ofAServer)
+			{
+				clientOptions.ClientCertificateContexts = [context];
+				serverOptions.ClientCertificateRequired = true;
+			}
+			else
+			{
+				serverOptions.ServerCertificateContexts = [context];
+			}
+
+			using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+			TlsAlertDescription? expected = protocol.Versions is DtlsProtocols.Dtls13 ? in13 : ofAServer ? ofAServerIn12 : ofAClientIn12;
+			TlsEngineBase refusing = ofAServer || expected is TlsAlertDescription.HandshakeFailure ? peers.Server : peers.Client;
+
+			TlsAlertDescription? refusal = ConformanceHandshake.Refusal(peers, refusing);
+
+			await Assert.That((name, refusal)).IsEqualTo((name, expected));
+
+			if (expected is TlsAlertDescription.UnsupportedCertificate)
+			{
+				// The error names the option that holds the path to its list, and the version, in which the schemes may name other signatures.
+				string option = inCertificates is [] ? nameof(TlsOptionsBase.AcceptedSignatureAlgorithms) : nameof(TlsOptionsBase.AcceptedCertificateSignatureAlgorithms);
+				await Assert.That((name, refusing.Core.Failure?.Message ?? "")).Satisfies(failure => failure.Item2.Contains($"a signature that {option} does not cover in (D)TLS {(protocol.Versions is DtlsProtocols.Dtls12 ? "1.2" : "1.3")}.", StringComparison.Ordinal));
+			}
+		}
+	}
+
+	[Test]
+	[Covers("9846-4.5.1.2-14")]
+	[Arguments(TestProtocol.Tls13, null, null)]
+	[Arguments(TestProtocol.Tls13, TlsSignatureScheme.RsaPkcs1Sha256, null)]
+	[Arguments(TestProtocol.Tls13, TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsAlertDescription.UnsupportedCertificate)]
+	[Arguments(TestProtocol.Dtls13, null, null)]
+	[Arguments(TestProtocol.Dtls13, TlsSignatureScheme.RsaPkcs1Sha256, null)]
+	[Arguments(TestProtocol.Dtls13, TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsAlertDescription.UnsupportedCertificate)]
+	public async Task AcceptedCertificateSignatureAlgorithms_RefuseAPathOutsideThem_AfterTheHandshakeToo(TestProtocol protocol, TlsSignatureScheme? listed, TlsAlertDescription? expected)
+	{
+		using X509Certificate2 root = TestCertificateFactory.CreateRsaRoot();
+		(X509Certificate2 leaf, TlsCertificateContext context) = Issue(root);
+		using X509Certificate2 disposableLeaf = leaf;
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.ClientCertificateContexts = [context];
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.CertificateValidator = TestValidators.Trusting(root);
+		serverOptions.AcceptedCertificateSignatureAlgorithms = listed is { } scheme ? [scheme] : null;
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		peers.Handshake();
+
+		TlsAlertDescription? refusal = ConformanceHandshake.Refusal(() =>
+		{
+			peers.Server.RequestClientCertificate();
+			peers.DeliverPending();
+		});
+
+		await Assert.That(refusal).IsEqualTo(expected);
+		await Assert.That(peers.Server.Core.IsFaulted).IsEqualTo(expected is not null);
+		await Assert.That(peers.Client.LocalCertificate?.Thumbprint).IsEqualTo(leaf.Thumbprint);
 	}
 
 	[Test]
@@ -552,7 +691,7 @@ public class CertificateSelectionTests : RsaTestBase
 		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(rsa), TestCredentials.Key(ecdsa)];
 		DtlsServerOptions serverOptions = ServerOptions(protocol.Versions);
 		serverOptions.ClientCertificateRequired = true;
-		serverOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+		serverOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 		serverOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		EditCertificateRequest(peers.Server, protocol, EcdsaP256Only, certificateTypes: [CertificateRequestMessage.EcdsaSign]);
@@ -659,7 +798,7 @@ public class CertificateSelectionTests : RsaTestBase
 	}
 
 	/// <summary>Rewrites the client's ClientHellos to list <paramref name="schemes" />, <paramref name="certificateSchemes" /> in signature_algorithms_cert and <paramref name="authorities" /> in certificate_authorities, each when given.</summary>
-	private static void EditClientHello(TlsEngineBase client, ushort[]? schemes = null, ushort[]? certificateSchemes = null, byte[][]? authorities = null)
+	private static void EditClientHello(TlsEngineBase client, TlsSignatureScheme[]? schemes = null, TlsSignatureScheme[]? certificateSchemes = null, byte[][]? authorities = null)
 	{
 		bool stream = client is TlsEngine;
 		client.Core.OutgoingMessageFilter = (type, body) =>
@@ -672,12 +811,12 @@ public class CertificateSelectionTests : RsaTestBase
 			ClientHello hello = ClientHello.Parse(body, stream);
 			if (schemes is not null)
 			{
-				SetExtension(hello.Extensions, ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List(schemes));
+				SetExtension(hello.Extensions, ExtensionType.SignatureAlgorithms, WriteSchemes(schemes));
 			}
 
 			if (certificateSchemes is not null)
 			{
-				SetExtension(hello.Extensions, ExtensionType.SignatureAlgorithmsCert, ExtensionCodec.WriteUInt16List(certificateSchemes));
+				SetExtension(hello.Extensions, ExtensionType.SignatureAlgorithmsCert, WriteSchemes(certificateSchemes));
 			}
 
 			if (authorities is not null)
@@ -692,7 +831,7 @@ public class CertificateSelectionTests : RsaTestBase
 	/// <summary>
 	/// Rewrites the server's CertificateRequest to list <paramref name="schemes" />, and <paramref name="certificateSchemes" /> in signature_algorithms_cert of 1.3 or <paramref name="certificateTypes" /> in the certificate_types of 1.2, when given.
 	/// </summary>
-	private static void EditCertificateRequest(TlsEngineBase server, TestProtocol protocol, ushort[] schemes, ushort[]? certificateSchemes = null, byte[]? certificateTypes = null)
+	private static void EditCertificateRequest(TlsEngineBase server, TestProtocol protocol, TlsSignatureScheme[] schemes, TlsSignatureScheme[]? certificateSchemes = null, byte[]? certificateTypes = null)
 	{
 		server.Core.OutgoingMessageFilter = (type, body) =>
 		{
@@ -707,8 +846,8 @@ public class CertificateSelectionTests : RsaTestBase
 				return new CertificateRequestMessage
 				{
 					Context = request.Context,
-					SignatureSchemes = [.. schemes],
-					CertificateSignatureSchemes = certificateSchemes is null ? request.CertificateSignatureSchemes : [.. certificateSchemes],
+					SignatureSchemes = schemes,
+					CertificateSignatureSchemes = certificateSchemes ?? request.CertificateSignatureSchemes,
 					CertificateAuthorities = request.CertificateAuthorities,
 					CompressionAlgorithms = request.CompressionAlgorithms
 				}.Encode13();
@@ -716,8 +855,13 @@ public class CertificateSelectionTests : RsaTestBase
 
 			CertificateRequestMessage original = CertificateRequestMessage.Parse12(body);
 			byte[] types = certificateTypes ?? original.CertificateTypes ?? [];
-			return [(byte)types.Length, .. types, .. ExtensionCodec.WriteUInt16List(schemes), .. ExtensionCodec.WriteCertificateAuthorities(original.CertificateAuthorities)];
+			return [(byte)types.Length, .. types, .. WriteSchemes(schemes), .. ExtensionCodec.WriteCertificateAuthorities(original.CertificateAuthorities)];
 		};
+	}
+
+	private static byte[] WriteSchemes(TlsSignatureScheme[] schemes)
+	{
+		return ExtensionCodec.WriteUInt16List(schemes.Select(static scheme => (ushort)scheme));
 	}
 
 	private static void SetExtension(List<Extension> extensions, ExtensionType type, byte[] data)

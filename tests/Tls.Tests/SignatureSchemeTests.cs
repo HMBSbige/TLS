@@ -33,7 +33,7 @@ public class SignatureSchemeTests : RsaTestBase
 	private static readonly byte[] Content = "content"u8.ToArray();
 
 	/// <summary>The schemes a ClientHello that offers both versions lists, which every handshake signature these tests verify may use but for the version.</summary>
-	private static readonly ushort[] Offered = SignatureSchemes.Codes;
+	private static readonly TlsSignatureScheme[] Offered = SignatureSchemes.Codes;
 
 	// The library's defaults: the schemes that sign the handshakes of both versions, those of 1.2 handshakes and of certificates alone, and those of 1.3 alone, in this order.
 	private static readonly ushort[] SharedDefaults = [0x0403, 0x0503, 0x0603, 0x0807, 0x0808, 0x0804, 0x0805, 0x0806, 0x0809, 0x080A, 0x080B];
@@ -56,7 +56,7 @@ public class SignatureSchemeTests : RsaTestBase
 		CertificateKey key = TestCredentials.Context(RsaCertificate).Identity.Key;
 
 		// RSASSA-PSS before the rsa_pkcs1_* schemes, which 1.3 handshakes do not take, and never SHA-1 (RFC 9155) or the schemes of another key type.
-		await Assert.That((ushort?)SignatureSchemes.Select(peerSchemes, key, (Versions)protocol) ?? 0).IsEqualTo(expected);
+		await Assert.That(Selected(key, peerSchemes, protocol)).IsEqualTo(expected);
 	}
 
 	[Test]
@@ -75,7 +75,7 @@ public class SignatureSchemeTests : RsaTestBase
 		CertificateKey key = TestCredentials.Context(certificate).Identity.Key;
 
 		// 1.3 binds the scheme to the curve; a 1.2 scheme names only the hash (RFC 9846, Section 4.3.3).
-		await Assert.That((ushort?)SignatureSchemes.Select(peerSchemes, key, (Versions)protocol) ?? 0).IsEqualTo(expected);
+		await Assert.That(Selected(key, peerSchemes, protocol)).IsEqualTo(expected);
 	}
 
 	[Test]
@@ -138,8 +138,7 @@ public class SignatureSchemeTests : RsaTestBase
 
 		// RFC 9846, Section 4.3.3: rsa_pss_pss_* with the hash of the parameters alone, and neither rsa_pss_rsae_* nor RSASSA-PKCS1-v1_5, whatever the key reports.
 		await Assert.That(schemes.Where(scheme => SignatureSchemes.Fits(scheme, key, (Versions)protocol))).IsSequenceEqualTo([TlsSignatureScheme.RsaPssPssSha384]);
-		await Assert.That(SignatureSchemes.Select([(ushort)TlsSignatureScheme.RsaPssPssSha256, (ushort)TlsSignatureScheme.RsaPssRsaeSha384, (ushort)TlsSignatureScheme.RsaPkcs1Sha384], key, (Versions)protocol)).IsNull();
-		await Assert.That(SignatureSchemes.SelectRsaPkcs1([(ushort)TlsSignatureScheme.RsaPkcs1Sha256, (ushort)TlsSignatureScheme.RsaPkcs1Sha256Legacy], key, (Versions)protocol)).IsNull();
+		await Assert.That(SignatureSchemes.Select(schemes, [.. schemes.Except([TlsSignatureScheme.RsaPssPssSha384])], key, (Versions)protocol)).IsNull();
 	}
 
 	[Test]
@@ -153,7 +152,7 @@ public class SignatureSchemeTests : RsaTestBase
 		using CertificateKey key = PeerKey(RsaCertificate);
 		HashAlgorithmName hash = scheme switch { 0x0420 => HashAlgorithmName.SHA256, 0x0520 => HashAlgorithmName.SHA384, _ => HashAlgorithmName.SHA512 };
 		SignedData signature = new(scheme, rsa.SignData(Content, hash, RSASignaturePadding.Pkcs1));
-		ushort[] offered = [.. SignatureSchemes.Codes13, .. SignatureSchemes.LegacyCodes];
+		TlsSignatureScheme[] offered = [.. SignatureSchemes.Codes13, .. SignatureSchemes.LegacyCodes];
 
 		HandshakeContext.VerifySignature(key, signature, Content, Versions.V13, offered);
 
@@ -466,9 +465,15 @@ public class SignatureSchemeTests : RsaTestBase
 		await Assert.That(request.CertificateTypes ?? []).IsSequenceEqualTo(expectedTypes);
 		// Only the version 1.2 request lists the rsa_pkcs1_* schemes for CertificateVerify (RFC 9846, Section 4.3.3), and only that of 1.3 the ML-DSA ones.
 		// Neither lists SHA-1 (RFC 9155) or, by default, the rsa_pkcs1_*_legacy code points (RFC 9963, Section 3).
-		await Assert.That(request.SignatureSchemes).IsSequenceEqualTo([.. SharedDefaults, .. version12 ? Pkcs1Defaults : MLDsaDefaults]);
+		await Assert.That(request.SignatureSchemes.Select(static scheme => (ushort)scheme)).IsSequenceEqualTo([.. SharedDefaults, .. version12 ? Pkcs1Defaults : MLDsaDefaults]);
 		ushort[] expectedCertificateSchemes = version12 ? [] : [.. SharedDefaults, .. Pkcs1Defaults, .. MLDsaDefaults];
-		await Assert.That(request.CertificateSignatureSchemes ?? []).IsSequenceEqualTo(expectedCertificateSchemes);
+		await Assert.That((request.CertificateSignatureSchemes ?? []).Select(static scheme => (ushort)scheme)).IsSequenceEqualTo(expectedCertificateSchemes);
+	}
+
+	/// <summary>The code point that <paramref name="key" /> signs with by default for a peer that lists <paramref name="peerSchemes" />; 0 for none.</summary>
+	private static ushort Selected(CertificateKey key, ushort[] peerSchemes, DtlsProtocols protocol)
+	{
+		return (ushort)(SignatureSchemes.Select(SignatureSchemes.PreferencesOf(key.KeyAlgorithm), [.. peerSchemes.Select(static code => (TlsSignatureScheme)code)], key, (Versions)protocol)?.Scheme ?? 0);
 	}
 
 	private static CertificateKey PeerKey(X509Certificate2 certificate)
@@ -489,7 +494,7 @@ public class SignatureSchemeTests : RsaTestBase
 		}
 	}
 
-	private static TlsAlertDescription? Refusal(CertificateKey key, SignedData signature, DtlsProtocols protocol, IReadOnlyList<ushort>? offered = null)
+	private static TlsAlertDescription? Refusal(CertificateKey key, SignedData signature, DtlsProtocols protocol, IReadOnlyList<TlsSignatureScheme>? offered = null)
 	{
 		try
 		{

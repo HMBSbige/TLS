@@ -31,5 +31,5 @@ internal closed class LocalCredential(CertificateKey key, byte[][] entries)
 	}
 }
 
-/// <summary>A local credential and the scheme that it signs the handshake with.</summary>
-internal readonly record struct SigningCredential(LocalCredential Credential, TlsSignatureScheme Scheme);
+/// <summary>A local credential, the scheme that it signs the handshake with, and the one to turn to if its key then fails to make RSASSA-PSS.</summary>
+internal readonly record struct SigningCredential(LocalCredential Credential, TlsSignatureScheme Scheme, TlsSignatureScheme? Fallback = null);

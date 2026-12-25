@@ -11,6 +11,8 @@ public sealed class TlsServerOptions : TlsServerOptionsBase
 	/// Selects a configuration by server name when this one has neither a certificate nor a raw public key; a TlsEngine returns NeedsConfiguration instead.
 	/// </summary>
 	/// <remarks>
+	/// With PskKeyResolver beside it, a TLS 1.3 client that offers an unknown PSK identity with a key share falls back to a certificate handshake through the selected configuration (RFC 9846, Section 4.3.11).
+	/// In TLS 1.2 a client that offers a PSK suite of this configuration gets a PSK handshake, and the selector is not asked.
 	/// Without a selector, such a configuration fails every handshake that needs certificate authentication with handshake_failure, as a server with external PSKs alone must.
 	/// </remarks>
 	public TlsServerConfigurationSelector? ServerConfigurationSelector { get; set; }

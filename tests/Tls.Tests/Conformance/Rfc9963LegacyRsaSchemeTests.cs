@@ -59,7 +59,7 @@ public class Rfc9963LegacyRsaSchemeTests : DtlsTestBase
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_rsaCertificate, protocol), ServerOptionsTrusting(_rsaCertificate, required: true));
 		peers.Client.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateVerify ? SignLegacy(peers.Client, _rsaCertificate, scheme, nullParameters) : body;
-		List<ushort> requested = [];
+		List<TlsSignatureScheme> requested = [];
 		peers.Server.Core.OutgoingMessageFilter = (type, body) =>
 		{
 			requested.AddRange(type is HandshakeType.CertificateRequest ? CertificateRequestMessage.Parse13(body).SignatureSchemes : []);
@@ -69,7 +69,7 @@ public class Rfc9963LegacyRsaSchemeTests : DtlsTestBase
 		TlsAlertDescription? alert = Refusal(peers, peers.Server);
 
 		// 9963-3-4: "Servers MUST NOT accept these code points if not offered in the CertificateRequest message", and this one offers none.
-		await Assert.That(requested).IsNotEmpty().And.DoesNotContain(scheme);
+		await Assert.That(requested).IsNotEmpty().And.DoesNotContain((TlsSignatureScheme)scheme);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
 

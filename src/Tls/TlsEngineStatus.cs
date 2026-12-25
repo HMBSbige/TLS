@@ -23,17 +23,17 @@ public enum TlsEngineStatus
 	/// </summary>
 	NeedsCertificateValidation,
 	/// <summary>
-	/// Client: the server asked for an X.509 certificate during the handshake and the configuration has no ClientCertificateContexts.
+	/// Client: the server asked for an X.509 certificate during the handshake, and the configuration has neither ClientCertificateContexts nor LocalCertificateTypes.
 	/// Call SetClientCertificateContext, with null to send none.
 	/// </summary>
 	/// <remarks>
-	/// With ClientCertificateContexts, and for requests after the handshake, the client sends the first suitable certificate, or none, without suspending.
+	/// With either, and for requests after the handshake, the client sends the first suitable certificate, or none, without suspending.
 	/// After the server rejected Encrypted Client Hello, the client sends none.
 	/// </remarks>
 	CertificateRequested,
 	/// <summary>
 	/// Server: the configuration has neither certificates nor raw public keys, and the ClientHello needs a configuration for its server name.
-	/// Call SetConfiguration, RejectConfiguration when none serves the name, or RejectCertificateHandshake when the server has no certificate configuration.
+	/// Call SetConfiguration, RejectConfiguration when none serves the name, or RejectCertificateHandshake when the server has no configuration with a certificate or raw public key.
 	/// </summary>
 	NeedsConfiguration,
 	/// <summary>

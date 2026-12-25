@@ -86,7 +86,7 @@ public sealed class DtlsEngine(DtlsConfiguration configuration, DtlsEngineOption
 		Core.HandleTimeout();
 	}
 
-	/// <summary>Server, at NeedsConfiguration: continues with a DTLS server configuration that has a certificate.</summary>
+	/// <summary>Server, at NeedsConfiguration: continues with a DTLS server configuration that has a certificate or raw public key.</summary>
 	public void SetConfiguration(DtlsConfiguration configuration)
 	{
 		Core.SetConfiguration(configuration);

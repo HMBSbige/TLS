@@ -360,7 +360,7 @@ internal sealed partial class EngineCore
 
 			if (signing is { } chosen)
 			{
-				_session.AddMessage(flight, HandshakeType.CertificateVerify, SignCertificateVerify(chosen, CertificateRequest ?? throw new InvalidOperationException(), _context.Transcript.GetBytes(Versions.V12)).Encode(), 0);
+				_session.AddMessage(flight, HandshakeType.CertificateVerify, _context.Sign(chosen, _context.Transcript.GetBytes(Versions.V12)).Encode(), 0);
 			}
 
 			flight.AddChangeCipherSpec();

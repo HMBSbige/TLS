@@ -254,7 +254,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 
 		if (reason is "raw public key")
 		{
-			options.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+			options.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			options.RawPublicKeyValidationCallback = static (_, _) => true;
 		}
 
@@ -546,7 +546,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
 		if (credential is "raw public key")
 		{
-			clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+			clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			clientOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 		}
 
@@ -564,7 +564,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		int calls = 0;
 		SignedCertificateTimestampCheck timestamps = new(_ => ++calls > 0, [leaf], "localhost", [], [], DateTimeOffset.UtcNow);
 		Pending validator = new();
-		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps);
+		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, required: null, Versions.V13, timestamps);
 		CertificateValidation.Request.Certificates request = new(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
 		using CancellationTokenSource abandoned = new();
 
@@ -591,7 +591,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 			return true;
 		}, [leaf], "localhost", [], [], DateTimeOffset.UtcNow);
 		Pending validator = new(inlineContinuations: true);
-		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps);
+		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, required: null, Versions.V13, timestamps);
 		CertificateValidation.Request.Certificates request = new(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
 
 		ValueTask<CertificateValidation.Verdict> validation = request.RunAsync(CancellationToken.None);
@@ -617,7 +617,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 			return true;
 		}, [leaf], "localhost", [], [], DateTimeOffset.UtcNow);
 		Pending validator = new();
-		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, timestamps);
+		CertificateValidation.Rules rules = new([leaf], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateUnknown, required: null, Versions.V13, timestamps);
 		CertificateValidation.Request.Certificates request = new(validator, new CertificateValidationContext([leaf], CertificateUsage.ServerAuthentication), rules);
 		Task completing = Task.Run(async () =>
 		{
@@ -661,7 +661,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 			received = context;
 			return true;
 		}, [leaf, presented], "localhost", extensionTimestamps, [], DateTimeOffset.UtcNow);
-		CertificateValidation.Rules rules = new([leaf, presented], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateRequired, timestamps);
+		CertificateValidation.Rules rules = new([leaf, presented], isServer: false, "localhost", stapled: false, TlsAlertDescription.CertificateRequired, required: null, Versions.V13, timestamps);
 
 		CertificateValidation.Verdict verdict = rules.Apply(result);
 
@@ -911,7 +911,7 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		using ECDsa serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 		// A client that takes a raw public key or a certificate, and so asks for timestamps, from a server with a raw public key, which sends none itself.
 		DtlsClientOptions clientOptions = ClientOptions(protocol);
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		clientOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 		clientOptions.SignedCertificateTimestampValidationCallback = static _ => true;
 		using ProtocolPeers peers = new(protocol, clientOptions, WithCookie(protocol, new DtlsServerOptions { ServerRawPublicKeys = [TestCredentials.Key(serverKey)] }, cookieRequired: false));

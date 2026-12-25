@@ -151,7 +151,7 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"A client that lists one of the suites adds sm2sig_sm3 to its default schemes (`ContextSettings.WithShangMi`), and `ContextSettings.ValidateSignatureAlgorithms` refuses a list without it.",
+				"A client that lists one of the suites adds sm2sig_sm3 to its default schemes (`SignaturePolicy.Accepted`), and `SignaturePolicy.CheckShangMi` refuses a list without it.",
 				"The server takes such a suite only when the ClientHello lists the scheme."
 			]
 		},
@@ -164,8 +164,8 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"By default the client sends signature_algorithms_cert with sm2sig_sm3 (`ContextSettings.WithShangMi`), and `ContextSettings.ValidateCertificateSignatureAlgorithms` refuses a non-empty list without it.",
-				"An empty `CertificateSignatureAlgorithms` sends no such extension."
+				"By default the client sends signature_algorithms_cert with sm2sig_sm3 (`SignaturePolicy.AcceptedInCertificates`), and `SignaturePolicy.CheckShangMi` refuses a non-empty list without it.",
+				"An empty `AcceptedCertificateSignatureAlgorithms` sends no such extension."
 			]
 		},
 		{
@@ -248,7 +248,10 @@
 			"quote": "The only valid signature algorithm present in \"signature_algorithms\" extension MUST be \"sm2sig_sm3\".",
 			"level": "MUST",
 			"applies": "server",
-			"note": "With one of the suites, `ContextSettings.CertificateRequest13` lists only sm2sig_sm3 and no signature_algorithms_cert."
+			"note": [
+				"With one of the suites, `ContextSettings.CertificateRequest13` lists only sm2sig_sm3 and no signature_algorithms_cert.",
+				"With one of the suites enabled, an explicit `AcceptedSignatureAlgorithms` must have sm2sig_sm3 (`SignaturePolicy.CheckShangMi`), so the request never goes beyond that list."
+			]
 		},
 		{
 			"id": "8998-3.3.2-3",
@@ -286,7 +289,7 @@
 			"applies": "server",
 			"note": [
 				"With one of the suites the server sends only a certificate signed with SM2 and SM3 (`LocalIdentity.FitsShangMi`).",
-				"The client leaves chain signatures to its validator."
+				"The client leaves chain signatures to its validator and to an explicit `AcceptedCertificateSignatureAlgorithms` (9846-4.5.1.2-14)."
 			]
 		},
 		{

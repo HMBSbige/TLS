@@ -19,7 +19,7 @@ internal static class CertificateSignatures
 	/// </remarks>
 	/// <returns>The code points; empty when none fits.</returns>
 	//= 9881-2-1 9881-3-1 9881-3-2 9881-3-4 9881-8.3-1
-	public static ushort[] GetSchemes(Certificate certificate, SubjectPublicKeyInfo? issuerKey, Versions protocol)
+	public static TlsSignatureScheme[] GetSchemes(Certificate certificate, SubjectPublicKeyInfo? issuerKey, Versions protocol)
 	{
 		return certificate.SignatureAlgorithm.TryGetSignatureAlgorithm(out SignatureAlgorithm algorithm) ? SignatureSchemes.OfCertificateSignature(algorithm, issuerKey?.KeyAlgorithm, protocol) : [];
 	}

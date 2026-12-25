@@ -139,15 +139,15 @@ public class ShangMiPrimitiveTests
 		using EcdsaP256 ecdsa = EcdsaP256.GenerateKey();
 		using CertificateKey sm2Key = CertificateKey.FromLocalRawKey(key, nameof(key)).Key;
 		using CertificateKey ecdsaKey = CertificateKey.FromLocalRawKey(ecdsa, nameof(ecdsa)).Key;
-		ushort[] offered = [(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256, (ushort)TlsSignatureScheme.Sm2SigSm3, (ushort)TlsSignatureScheme.Ed25519];
+		TlsSignatureScheme[] offered = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.Sm2SigSm3, TlsSignatureScheme.Ed25519];
 
 		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.Sm2SigSm3, sm2Key, Versions.V13)).IsTrue();
 		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.Sm2SigSm3, sm2Key, Versions.V12)).IsFalse();
 		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.EcdsaSecp256r1Sha256, sm2Key, Versions.V13)).IsFalse();
 		await Assert.That(SignatureSchemes.Fits(TlsSignatureScheme.Sm2SigSm3, ecdsaKey, Versions.V13)).IsFalse();
-		await Assert.That(SignatureSchemes.Select(offered, sm2Key, Versions.V13)).IsEqualTo(TlsSignatureScheme.Sm2SigSm3);
-		await Assert.That(SignatureSchemes.Select(offered, sm2Key, Versions.V12)).IsNull();
-		await Assert.That(SignatureSchemes.Select([(ushort)TlsSignatureScheme.EcdsaSecp256r1Sha256], sm2Key, Versions.V13)).IsNull();
+		await Assert.That(SignatureSchemes.Select(SignatureSchemes.PreferencesOf(PublicKeyAlgorithm.SM2), offered, sm2Key, Versions.V13)?.Scheme).IsEqualTo(TlsSignatureScheme.Sm2SigSm3);
+		await Assert.That(SignatureSchemes.Select(SignatureSchemes.PreferencesOf(PublicKeyAlgorithm.SM2), offered, sm2Key, Versions.V12)).IsNull();
+		await Assert.That(SignatureSchemes.Select(SignatureSchemes.PreferencesOf(PublicKeyAlgorithm.SM2), [TlsSignatureScheme.EcdsaSecp256r1Sha256], sm2Key, Versions.V13)).IsNull();
 		await Assert.That(sm2Key.KeyExchange12).IsNull();
 		await Assert.That(sm2Key.Curve).IsNull();
 	}

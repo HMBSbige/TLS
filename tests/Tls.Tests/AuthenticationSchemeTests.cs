@@ -46,7 +46,7 @@ public class AuthenticationSchemeTests : RsaTestBase
 			TargetHost = "localhost",
 			EnabledProtocols = protocol.Versions,
 			CipherSuites = suites,
-			ServerCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = static (_, _) => true,
 			ClientRawPublicKeys = [clientKey]
 		};
@@ -56,7 +56,7 @@ public class AuthenticationSchemeTests : RsaTestBase
 			CipherSuites = suites,
 			ServerRawPublicKeys = [serverKey],
 			ClientCertificateRequired = true,
-			ClientCertificateTypes = [TlsCertificateType.RawPublicKey],
+			AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey],
 			RawPublicKeyValidationCallback = static (_, _) => true
 		};
 		using ProtocolEndpoints endpoints = new(protocol, clientOptions, serverOptions);
@@ -154,12 +154,12 @@ public class AuthenticationSchemeTests : RsaTestBase
 		else
 		{
 			clientOptions.CertificateValidator = Trusting(RsaCertificate);
-			clientOptions.SignatureAlgorithms = [TlsSignatureScheme.RsaPssRsaeSha256];
+			clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.RsaPssRsaeSha256];
 			serverOptions.ServerCertificateContexts = [device.CreateContext(RsaCertificate)];
 		}
 
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
-		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateRequest && protocol.Versions is DtlsProtocols.Dtls12 ? new CertificateRequestMessage { SignatureSchemes = [(ushort)TlsSignatureScheme.RsaPssRsaeSha256] }.Encode12() : body;
+		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateRequest && protocol.Versions is DtlsProtocols.Dtls12 ? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.RsaPssRsaeSha256] }.Encode12() : body;
 		TlsEngineBase signer = ofTheClient ? peers.Client : peers.Server;
 		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, signer);
 

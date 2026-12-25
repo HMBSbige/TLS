@@ -1030,7 +1030,7 @@
 			"quote": "In addition, the use of the SHA-256 hash algorithm is RECOMMENDED",
 			"level": "RECOMMENDED",
 			"applies": "both",
-			"note": "SHA-256 comes first in each family that has it, which EdDSA and ML-DSA do not; in (D)TLS 1.3, ECDSA binds the hash to the curve."
+			"note": "By default SHA-256 comes first in each family that has it, which EdDSA and ML-DSA do not; in (D)TLS 1.3, ECDSA binds the hash to the curve."
 		},
 		{
 			"id": "9325-4.5-5",
@@ -1055,9 +1055,9 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"The default list puts the SHA-256 scheme first in each algorithm family that has one, which EdDSA and ML-DSA do not (`SignatureSchemes.Codes13`, `SignatureSchemes.Codes12`), and an explicit `SignatureAlgorithms` is sent in its own order.",
+				"The default list puts the SHA-256 scheme first in each algorithm family that has one, which EdDSA and ML-DSA do not (`SignatureSchemes.Codes13`, `SignatureSchemes.Codes12`), and an explicit `AcceptedSignatureAlgorithms` is sent in its own order.",
 				"When `TlsOptionsBase.UseGrease` covers `TlsGreaseFields.SignatureAlgorithms`, a GREASE scheme goes before either list (RFC 8701, Section 3.1).",
-				"With (D)TLS 1.2 enabled, an explicit list must hold a SHA-256 scheme (`ContextSettings.ValidateSignatureAlgorithms`).",
+				"With (D)TLS 1.2 enabled, an explicit list of a client must hold a SHA-256 scheme (`SignaturePolicy.CheckAccepted`).",
 				"For (D)TLS 1.3 this section refers to RFC 8446, now RFC 9846, which requires sending the extension (9846-4.3.3-2) and, in the absence of an application profile that says otherwise, supporting those schemes (9846-9.1-4 to 9846-9.1-6), not listing them, so an explicit list without SHA-256 is accepted there."
 			]
 		},

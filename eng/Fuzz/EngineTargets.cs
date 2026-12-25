@@ -596,7 +596,7 @@ internal sealed class PostHandshakeTarget : EngineTarget
 	public override IEnumerable<byte[]> Seeds(Recording recording)
 	{
 		byte[] ticket = new NewSessionTicketMessage { LifetimeSeconds = 60, AgeAdd = 7, Nonce = [1], Ticket = [1, 2, 3, 4] }.Encode13();
-		byte[] request = new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [0x0403, 0x0804] }.Encode13();
+		byte[] request = new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPssRsaeSha256] }.Encode13();
 		byte[] ack = [0, 32, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1];
 		Operation[][] sequences =
 		[

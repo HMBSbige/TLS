@@ -523,7 +523,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 		// 8701-4.1-2 and 8701-4.1-3 cover GREASE extensions and schemes in both CertificateRequests.
 		// 8701-4.1-4 permits a GREASE extension in each ticket, and 8701-4.2-1 requires the client to ignore it.
 		await Assert.That(requests).Count().IsEqualTo(2);
-		await Assert.That(requests).All(static body => Grease.IsReserved(RequestExtensionTypes(body)[0]) && CertificateRequestMessage.Parse13(body) is { CertificateSignatureSchemes: [var certificate, ..] } request && Grease.IsReserved(request.SignatureSchemes[0]) && Grease.IsReserved(certificate));
+		await Assert.That(requests).All(static body => Grease.IsReserved(RequestExtensionTypes(body)[0]) && CertificateRequestMessage.Parse13(body) is { CertificateSignatureSchemes: [var certificate, ..] } request && Grease.IsReserved((ushort)request.SignatureSchemes[0]) && Grease.IsReserved((ushort)certificate));
 		await Assert.That(tickets).IsNotEmpty();
 		await Assert.That(tickets).All(static ticket => TicketExtensionTypes(ticket) is [var type] && Grease.IsReserved(type));
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(clientCertificate.Thumbprint);
@@ -545,7 +545,7 @@ public class Rfc8701GreaseTests : DtlsTestBase
 		List<byte[]> tickets = [.. sent.Where(static message => message.Type is HandshakeType.NewSessionTicket).Select(static message => message.Body)];
 
 		await Assert.That(RequestExtensionTypes(body)).DoesNotContain(Grease.IsReserved);
-		await Assert.That(request.SignatureSchemes).DoesNotContain(Grease.IsReserved);
+		await Assert.That(request.SignatureSchemes).DoesNotContain(static scheme => Grease.IsReserved((ushort)scheme));
 		await Assert.That(tickets).All(static ticket => TicketExtensionTypes(ticket).Count is 0);
 	}
 

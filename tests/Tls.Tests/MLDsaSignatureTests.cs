@@ -63,7 +63,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 		using ISignatureKey key = MLDsa65.GenerateKey();
 		Certificate certificate = TestCertificateFactory.CreateSelfSigned(key, SignatureAlgorithm.MLDsa65);
 		DtlsClientOptions clientOptions = ClientOptionsTrusting(protocol, certificate);
-		clientOptions.SignatureAlgorithms = [TlsSignatureScheme.MLDsa44, TlsSignatureScheme.MLDsa87, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.MLDsa44, TlsSignatureScheme.MLDsa87, TlsSignatureScheme.EcdsaSecp256r1Sha256];
 		using ProtocolPeers peers = Peers(protocol, clientOptions, ServerOptionsWith(TlsCertificateContext.Create([certificate], key)));
 
 		await Assert.That(ConformanceHandshake.Refusal(peers, peers.Server)).IsEqualTo(TlsAlertDescription.HandshakeFailure);
@@ -77,7 +77,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 		using ISignatureKey key = MLDsa65.GenerateKey();
 		Certificate certificate = TestCertificateFactory.CreateSelfSigned(key, SignatureAlgorithm.MLDsa65);
 		DtlsClientOptions clientOptions = ClientOptionsTrusting(protocol, certificate);
-		clientOptions.SignatureAlgorithms = [TlsSignatureScheme.MLDsa44, listed ? TlsSignatureScheme.MLDsa65 : TlsSignatureScheme.MLDsa87];
+		clientOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.MLDsa44, listed ? TlsSignatureScheme.MLDsa65 : TlsSignatureScheme.MLDsa87];
 		using ProtocolPeers peers = Peers(protocol, clientOptions, ServerOptionsWith(TlsCertificateContext.Create([certificate], key)));
 		// The ClientHello on the wire lists ml_dsa_65 either way, so the server signs with it as one that ignores the client's list would.
 		peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(static extensions => HandshakeEdits.Replace(extensions, new Extension(ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List([0x0905]))), protocol.IsStream);
@@ -298,7 +298,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 		using X509Certificate2 certificate = TestCertificateFactory.Create("CN=localhost", new PublicKey(leaf), new X500DistinguishedName("CN=Issuer"), generator);
 		Certificate decoded = TestCredentials.Decode(certificate);
 
-		ushort[] schemes = verifies.HasValue ? [0x0905] : [];
+		TlsSignatureScheme[] schemes = verifies.HasValue ? [TlsSignatureScheme.MLDsa65] : [];
 		await Assert.That(CertificateSignatures.GetSchemes(decoded, issuer, Versions.V13)).IsSequenceEqualTo(schemes);
 		await Assert.That(CertificateSignatures.Verifies(decoded, issuer)).IsEqualTo(verifies);
 	}
@@ -355,7 +355,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 		bool refused = version12 && !withEcdsa;
 		ushort[] expected = !version12 ? [0x0905] : withEcdsa ? [0x0403] : [];
 		await Assert.That(refusal).IsEqualTo(refused ? TlsAlertDescription.HandshakeFailure : null);
-		await Assert.That(peers.Server.Core.Failure?.Message.Contains("Every key signs (D)TLS 1.3 handshakes alone") ?? false).IsEqualTo(refused);
+		await Assert.That(peers.Server.Core.Failure?.Message.Contains("Every certificate of the server for this client signs (D)TLS 1.3 handshakes alone") ?? false).IsEqualTo(refused);
 		await Assert.That(schemes).IsSequenceEqualTo(expected);
 	}
 
@@ -401,7 +401,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 		TestProtocol both = protocol.WithVersions(DtlsProtocols.Dtls12 | DtlsProtocols.Dtls13);
 		DtlsClientOptions clientOptions = ClientOptions(both);
 		clientOptions.CertificateValidator = TestValidators.TrustAnchor(mlDsaRoot, ecdsaRoot);
-		clientOptions.CertificateSignatureAlgorithms = [listed ? TlsSignatureScheme.MLDsa65 : TlsSignatureScheme.MLDsa87, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		clientOptions.AcceptedCertificateSignatureAlgorithms = [listed ? TlsSignatureScheme.MLDsa65 : TlsSignatureScheme.MLDsa87, TlsSignatureScheme.EcdsaSecp256r1Sha256];
 		DtlsServerOptions serverOptions = ServerOptionsWith(TlsCertificateContext.Create([first], key), TlsCertificateContext.Create([second], key));
 		serverOptions.EnabledProtocols = protocol.Versions;
 		using ProtocolPeers peers = Peers(both, clientOptions, serverOptions);
@@ -446,7 +446,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 		if (listed)
 		{
 			// Not even a server that lists the scheme gets a signature in 1.2 with it.
-			peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [0x0905, 0x0403] }.Encode12() : body;
+			peers.Server.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.CertificateRequest ? new CertificateRequestMessage { SignatureSchemes = [TlsSignatureScheme.MLDsa65, TlsSignatureScheme.EcdsaSecp256r1Sha256] }.Encode12() : body;
 		}
 
 		List<(HandshakeType Type, byte[] Body)> sent = HandshakeEdits.RecordMessages(peers.Client);
@@ -568,7 +568,7 @@ public class MLDsaSignatureTests : ProtocolTestBase
 	/// <summary>The alert that refuses a signature of <see cref="Content" /> which names a scheme that the verifier listed, or null when it verifies.</summary>
 	private static TlsAlertDescription? Refusal(CertificateKey key, ushort scheme, byte[] signature, Versions protocol = Versions.V13)
 	{
-		ushort[] offered = [.. SignatureSchemes.Codes, .. SignatureSchemes.ShangMiCodes, .. SignatureSchemes.LegacyCodes];
+		TlsSignatureScheme[] offered = [.. SignatureSchemes.Codes, .. SignatureSchemes.ShangMiCodes, .. SignatureSchemes.LegacyCodes];
 		return Alert(() => HandshakeContext.VerifySignature(key, new SignedData(scheme, signature), Content, protocol, offered));
 	}
 

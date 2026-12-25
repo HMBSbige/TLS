@@ -358,7 +358,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <exception cref="ArgumentException">An option that TLS does not have is set.</exception>
 	public static TlsClientOptions ToTls(DtlsClientOptions options)
 	{
-		TlsClientOptions tls = new() { EnabledProtocols = (TlsProtocols)options.EnabledProtocols };
+		TlsClientOptions tls = new() { EnabledProtocols = (TlsProtocols)options.EnabledProtocols, LocalSignatureAlgorithmsByKey = options.LocalSignatureAlgorithmsByKey };
 		CopyShared(options, tls, nameof(DtlsClientOptions.EnabledProtocols));
 		return tls;
 	}
@@ -366,7 +366,7 @@ internal sealed class ProtocolPeers : HandshakeResolver, IDisposable
 	/// <inheritdoc cref="ToTls(DtlsClientOptions)" />
 	public static TlsServerOptions ToTls(DtlsServerOptions options)
 	{
-		TlsServerOptions tls = new() { EnabledProtocols = (TlsProtocols)options.EnabledProtocols };
+		TlsServerOptions tls = new() { EnabledProtocols = (TlsProtocols)options.EnabledProtocols, LocalSignatureAlgorithmsByKey = options.LocalSignatureAlgorithmsByKey };
 		CopyShared(options, tls, nameof(DtlsServerOptions.EnabledProtocols));
 		return tls;
 	}

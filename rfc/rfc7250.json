@@ -19,7 +19,7 @@
 		{
 			"body": [
 				"- **Errata**: 5013 only states the code points, which match `ExtensionType.ClientCertificateType` and `ExtensionType.ServerCertificateType`.",
-				"- **How the RFC applies**: to client and server in (D)TLS 1.2 and 1.3. In (D)TLS 1.3 the extensions and Certificate follow RFC 9846, Sections 4.2 and 4.5.1, and the server answers in EncryptedExtensions, so the rules on the \"server hello\" fall on it there. Only a context configured with raw public keys negotiates them (`TlsClientOptionsBase.ClientRawPublicKeys`, `TlsServerOptionsBase.ServerRawPublicKeys`).",
+				"- **How the RFC applies**: to client and server in (D)TLS 1.2 and 1.3. In (D)TLS 1.3 the extensions and Certificate follow RFC 9846, Sections 4.2 and 4.5.1, and the server answers in EncryptedExtensions, so the rules on the \"server hello\" fall on it there. Only a context that has raw public keys (`TlsClientOptionsBase.ClientRawPublicKeys`, `TlsServerOptionsBase.ServerRawPublicKeys`) or takes them (`TlsOptionsBase.AcceptedCertificateTypes`) negotiates them, and `TlsOptionsBase.LocalCertificateTypes` limits and orders the types that it sends.",
 				"",
 				"Each of the 10 keyword sentences of Sections 3 to 7 is one requirement. Rules without keywords are listed in \"Constraints without keywords\" and not counted."
 			]
@@ -52,7 +52,10 @@
 			"quote": "The TLS client MUST omit certificate types from the client_certificate_type extension in the client hello if it does not possess the corresponding raw public key or certificate that it can provide to the server when requested using a certificate_request message, or if it is not configured to use one with the given TLS server.",
 			"level": "MUST",
 			"applies": "client",
-			"note": "The client lists RawPublicKey only when `ClientRawPublicKeys` has a key that signs with a cipher suite the client offers, and X.509 only when `ClientCertificateContexts` has such a certificate too."
+			"note": [
+				"By default the client lists the types of its credentials that can sign for a cipher suite it offers with a scheme that `LocalSignatureAlgorithms` allows, RawPublicKey first; `LocalCertificateTypes` orders and limits them (`EngineCore.ClientHandshake.OfferedClientCertificateTypes`).",
+				"A list with a type that the configuration has no credential of is refused (`ContextSettings.ValidateLocalCertificateTypes`)."
+			]
 		},
 		{
 			"id": "7250-4.1-2",
@@ -62,7 +65,7 @@
 			"quote": "If the client has no remaining certificate types to send in the client hello, other than the default X.509 type, it MUST omit the client_certificate_type extension in the client hello.",
 			"level": "MUST",
 			"applies": "client",
-			"note": "Without a raw public key that signs with a cipher suite it offers, the client does not send this extension."
+			"note": "The client does not send this extension without a raw public key that can sign, or when `LocalCertificateTypes` leaves RawPublicKey out."
 		},
 		{
 			"id": "7250-4.1-3",
@@ -73,7 +76,7 @@
 			"level": "MUST",
 			"applies": "client",
 			"note": [
-				"The list comes from `ServerCertificateTypes`.",
+				"The list comes from `AcceptedCertificateTypes`.",
 				"Listing RawPublicKey without a callback that confirms the key throws `ArgumentException`."
 			]
 		},
@@ -96,8 +99,9 @@
 			"level": "MUST",
 			"applies": "server",
 			"note": [
-				"A server whose `ClientCertificateTypes` contains RawPublicKey answers the selected type whenever it sends CertificateRequest.",
-				"A server without raw public keys behaves as one without the extension."
+				"A server whose `AcceptedCertificateTypes` contains RawPublicKey answers the selected type whenever its handshake sends CertificateRequest to a client that listed types.",
+				"A client that listed none can only have X.509, so a server that takes raw public keys alone sends it no CertificateRequest (7250-4.2-4).",
+				"A server that takes X.509 alone behaves as one without the extension."
 			]
 		},
 		{
@@ -108,7 +112,7 @@
 			"quote": "The value conveyed in the client_certificate_type extension MUST be selected from one of the values provided in the client_certificate_type extension sent in the client hello.",
 			"level": "MUST",
 			"applies": "server",
-			"note": "The server takes the first type in the client's list that it accepts, and skips unknown values."
+			"note": "The server takes the first of its `AcceptedCertificateTypes` that the client lists, and skips unknown values (`EngineCore.ServerHandshake.SelectClientCertificateType`)."
 		},
 		{
 			"id": "7250-4.2-3",
@@ -129,8 +133,9 @@
 			"level": "MUST",
 			"applies": "server",
 			"note": [
-				"Without CertificateRequest or a shared type the server does not answer, which means X.509.",
-				"A server that accepts only raw public keys answers an X.509 certificate with unsupported_certificate."
+				"Without CertificateRequest the server does not answer.",
+				"A server that shares no type with the client's list ends the handshake (7250-C5), so it never omits the answer for that reason alone.",
+				"A client without the list has X.509 at most: a server that takes raw public keys alone refuses it with unsupported_certificate when it requires a certificate, and otherwise sends no CertificateRequest."
 			]
 		},
 		{
@@ -171,8 +176,9 @@
 			],
 			"summary": "The two lists are \"sorted by client preference\"",
 			"note": [
-				"The client sends the types in the order of `ServerCertificateTypes`.",
-				"The server takes the first type for which it has a usable credential, and otherwise the next (`RawPublicKeyTests.ServerWithBoth_TakesTheNextTypeWhenTheClientCannotTakeItsRawPublicKey`)."
+				"The client sends the types in the order of `LocalCertificateTypes` and `AcceptedCertificateTypes`.",
+				"A server with those lists goes by its own order, as for cipher suites; without `LocalCertificateTypes` it sends the type that the client prefers.",
+				"It takes the first type for which it has a usable credential, and otherwise the next (`RawPublicKeyTests.ServerWithBoth_TakesTheNextTypeWhenTheClientCannotTakeItsRawPublicKey`)."
 			]
 		},
 		{
@@ -182,7 +188,7 @@
 				"4.2"
 			],
 			"summary": "The first outcome: a server that does not support the two extensions answers with ServerHello as usual, without them",
-			"note": "A server without raw public keys ignores both extensions, and behaves on the wire as one that does not implement them."
+			"note": "A server that sends X.509 alone ignores server_certificate_type, and one that takes X.509 alone ignores client_certificate_type; each behaves on the wire as one that does not implement that extension."
 		},
 		{
 			"id": "7250-C5",
@@ -193,7 +199,7 @@
 			"summary": "The second outcome: a server that supports them but shares no type ends the handshake with unsupported_certificate",
 			"note": [
 				"A server with only a raw public key answers handshake_failure to a client that sends no server_certificate_type.",
-				"For client_certificate_type the server omits the answer instead (7250-4.2-4)."
+				"A client_certificate_type without a type that the server takes gets unsupported_certificate too, whether the server requires a certificate or only requests one (`EngineCore.ServerHandshake.SelectClientCertificateType`)."
 			]
 		},
 		{
@@ -253,7 +259,8 @@
 			"summary": "When RawPublicKey is negotiated, certificate_list has at most one entry; the type negotiated in the handshake also applies to a post-handshake CertificateRequest",
 			"note": [
 				"See 9846-4.5.1-14 in `rfc9846-part2.md`; more than one entry gets illegal_parameter.",
-				"A post-handshake request on a resumed connection takes X.509 (`RawPublicKeyTests.ResumedSessionOfARawPublicKey_TakesTheX509CertificateThatAnswersALaterRequest`)."
+				"A post-handshake request on a resumed connection takes X.509 (`RawPublicKeyTests.ResumedSessionOfARawPublicKey_TakesTheX509CertificateThatAnswersALaterRequest`).",
+				"A server that takes raw public keys alone cannot send one unless the handshake negotiated the type (`EngineCore.RequestClientCertificate`)."
 			]
 		}
 	]

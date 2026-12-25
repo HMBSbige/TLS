@@ -108,7 +108,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		options.CertificateValidator = chain.Validator();
 		if (authentication is not "PSK")
 		{
-			options.ServerCertificateTypes = [TlsCertificateType.RawPublicKey];
+			options.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			options.RawPublicKeyValidationCallback = static (_, _) => true;
 		}
 
@@ -433,7 +433,7 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		using ECDsa serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 		// A client that takes a raw public key or a certificate, and so asks for OCSP, from a server with a raw public key, which staples nothing itself.
 		DtlsClientOptions clientOptions = StaplingClientOptions(protocol, chain.Validator());
-		clientOptions.ServerCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
+		clientOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey, TlsCertificateType.X509];
 		clientOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 		using ProtocolPeers peers = new(protocol, clientOptions, WithCookie(protocol, new DtlsServerOptions { ServerRawPublicKeys = [TestCredentials.Key(serverKey)] }, cookieRequired: false));
 		byte[] status = CertificateStatus.Encode(chain.Response());

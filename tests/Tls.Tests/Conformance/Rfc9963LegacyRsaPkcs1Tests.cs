@@ -12,7 +12,7 @@ namespace Tls.Tests.Conformance;
 /// </summary>
 public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 {
-	private static readonly ushort[] LegacyCodes = [0x0420, 0x0520, 0x0620];
+	private static readonly TlsSignatureScheme[] LegacyCodes = [(TlsSignatureScheme)0x0420, (TlsSignatureScheme)0x0520, (TlsSignatureScheme)0x0620];
 
 	private readonly X509Certificate2 _clientCertificate = TestCertificateFactory.CreateRsaSelfSigned();
 
@@ -108,7 +108,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 			}
 
 			CertificateRequestMessage request = CertificateRequestMessage.Parse13(body);
-			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [0x0403, .. LegacyCodes], CertificateSignatureSchemes = [.. SignatureSchemes.Codes], CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
+			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256, .. LegacyCodes], CertificateSignatureSchemes = SignatureSchemes.Codes, CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
 		};
 		List<int> sentChains = [];
 		List<byte[]> verifies = [];
@@ -154,6 +154,53 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9963-3-3")]
+	[Covers("9963-3-5")]
+	[Covers("9963-3-6")]
+	[Arguments(TestProtocol.Tls13, true, new[] { TlsSignatureScheme.RsaPkcs1Sha384Legacy, TlsSignatureScheme.RsaPkcs1Sha256Legacy }, (ushort)0x0520)]
+	[Arguments(TestProtocol.Tls13, false, new[] { TlsSignatureScheme.RsaPkcs1Sha256Legacy }, (ushort)0x0420)]
+	[Arguments(TestProtocol.Tls13, false, new[] { TlsSignatureScheme.RsaPkcs1Sha256Legacy, TlsSignatureScheme.RsaPssRsaeSha256 }, (ushort)0x0804)]
+	[Arguments(TestProtocol.Dtls13, true, new[] { TlsSignatureScheme.RsaPkcs1Sha384Legacy, TlsSignatureScheme.RsaPkcs1Sha256Legacy }, (ushort)0x0520)]
+	[Arguments(TestProtocol.Dtls13, false, new[] { TlsSignatureScheme.RsaPkcs1Sha256Legacy }, (ushort)0x0420)]
+	[Arguments(TestProtocol.Dtls13, false, new[] { TlsSignatureScheme.RsaPkcs1Sha256Legacy, TlsSignatureScheme.RsaPssRsaeSha256 }, (ushort)0x0804)]
+	public async Task ListsThatNameThem_AllowThemWithoutTheSwitch(TestProtocol protocol, bool pkcs1Only, TlsSignatureScheme[] listed, ushort expected)
+	{
+		DtlsClientOptions clientOptions = ClientOptions(protocol, allowed: false, key: pkcs1Only ? LegacyDeviceKey.ForCertificate(_clientCertificate, failsOnlyWhenSigning: false) : null);
+		clientOptions.LocalSignatureAlgorithms = [.. listed];
+		DtlsServerOptions serverOptions = ServerOptions(allowed: false, required: true);
+		serverOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.RsaPssRsaeSha256, .. LegacyCodes];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		List<byte[]> verifies = Record(peers.Client, HandshakeType.CertificateVerify);
+
+		peers.Handshake();
+
+		// The client takes them in the order of its own list, not the server's, but only for a key that makes no RSASSA-PSS scheme of the list, wherever the list has it (RFC 9963, Section 3).
+		// Without any RSASSA-PSS in its list, a client asks for them outright.
+		await Assert.That(BinaryPrimitives.ReadUInt16BigEndian(verifies.Single())).IsEqualTo(expected);
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
+	}
+
+	[Test]
+	[Covers("9963-3-6")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task ListWithPssToo_DoesNotTurnToThemWhenTheServerListsNoPss(TestProtocol protocol)
+	{
+		DtlsClientOptions clientOptions = ClientOptions(protocol, allowed: false);
+		clientOptions.LocalSignatureAlgorithms = [TlsSignatureScheme.RsaPkcs1Sha256Legacy, TlsSignatureScheme.RsaPssRsaeSha256];
+		DtlsServerOptions serverOptions = ServerOptions(allowed: false, required: true);
+		serverOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256, .. LegacyCodes];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		List<byte[]> verifies = Record(peers.Client, HandshakeType.CertificateVerify);
+
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Server);
+
+		// The key makes the RSASSA-PSS scheme of the list, so the client sends no certificate, which this server requires, rather than a legacy signature that both lists name.
+		await Assert.That(verifies).IsEmpty();
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.CertificateRequired);
+	}
+
+	[Test]
 	[Covers("9963-3-4")]
 	[Covers("9963-3-7")]
 	[MatrixDataSource]
@@ -176,7 +223,7 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 
 			requests.Add(body);
 			CertificateRequestMessage request = CertificateRequestMessage.Parse13(body);
-			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [.. request.SignatureSchemes, .. LegacyCodes], CertificateSignatureSchemes = [.. SignatureSchemes.Codes], CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
+			return new CertificateRequestMessage { Context = request.Context, SignatureSchemes = [.. request.SignatureSchemes, .. LegacyCodes], CertificateSignatureSchemes = SignatureSchemes.Codes, CompressionAlgorithms = request.CompressionAlgorithms }.Encode13();
 		};
 		List<byte[]> verifies = Record(peers.Client, HandshakeType.CertificateVerify);
 
@@ -219,8 +266,8 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 
 		// RFC 9963, Section 3: "Clients MUST NOT advertise these values in the signature_algorithms extension of the ClientHello".
 		ClientHello hello = ClientHello.Parse(hellos[0], protocol.IsStream);
-		await Assert.That(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithms) ?? throw new InvalidOperationException()).Intersect(LegacyCodes)).IsEmpty();
-		await Assert.That(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? throw new InvalidOperationException()).Intersect(LegacyCodes)).IsEmpty();
+		await Assert.That(ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(hello.FindExtension(ExtensionType.SignatureAlgorithms) ?? throw new InvalidOperationException()).Intersect(LegacyCodes)).IsEmpty();
+		await Assert.That(ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) ?? throw new InvalidOperationException()).Intersect(LegacyCodes)).IsEmpty();
 	}
 
 	[Test]
@@ -296,10 +343,10 @@ public class Rfc9963LegacyRsaPkcs1Tests : DtlsTestBase
 	}
 
 	/// <summary>The signature_algorithms_cert of a 1.3 CertificateRequest.</summary>
-	private static List<ushort> CertificateSignatureSchemes(byte[] request)
+	private static IReadOnlyList<TlsSignatureScheme> CertificateSignatureSchemes(byte[] request)
 	{
 		BufferReader reader = new(request);
 		reader.ReadVector8();
-		return ExtensionCodec.ParseUInt16List(Extension.Find(Extension.ParseList(reader.ReadVector16()), ExtensionType.SignatureAlgorithmsCert) ?? throw new InvalidOperationException("No signature_algorithms_cert."));
+		return ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(Extension.Find(Extension.ParseList(reader.ReadVector16()), ExtensionType.SignatureAlgorithmsCert) ?? throw new InvalidOperationException("No signature_algorithms_cert."));
 	}
 }

@@ -1,6 +1,7 @@
 using CryptoBase.X509;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Tls.Crypto;
 
 namespace Tls.Engine;
 
@@ -185,6 +186,27 @@ internal static class CertificateValidation
 			: null;
 	}
 
+	/// <summary>Refuses an accepted path that relies on a signature whose scheme <paramref name="required" /> leaves out, with the default alert of RFC 9846, Section 4.5.1.2.</summary>
+	/// <remarks>The last signature of the path is relied on only when a trust anchor of a name and a key made it, as in <see cref="CheckPath" />.</remarks>
+	//= 9846-4.5.1.2-10 9846-4.5.1.2-14
+	private static Verdict RefuseUnlistedSignature(Verdict verdict, (TlsSignatureScheme[] Schemes, string Option) required, Versions protocol)
+	{
+		CertificateValidationResult result = verdict.Result;
+		SubjectPublicKeyInfo? anchorKey = result.TrustAnchor is { Certificate: null } anchor ? anchor.PublicKeyInfo : null;
+		for (int i = 0; i < result.Path.Count; ++i)
+		{
+			SubjectPublicKeyInfo? issuerKey = i + 1 < result.Path.Count ? result.Path[i + 1].PublicKeyInfo : anchorKey;
+			if (issuerKey is not null && !required.Schemes.ContainsAny(CertificateSignatures.GetSchemes(result.Path[i], issuerKey, protocol)))
+			{
+				string reason = $"The path relies on a signature that {required.Option} does not cover in (D)TLS {(protocol is Versions.V12 ? "1.2" : "1.3")}.";
+				CertificateValidationResult refused = CertificateValidationResult.Create([CertificateValidationError.UnsupportedAlgorithm], result.Path, result.PathEnd, WithReason(result.Message, reason), result.TrustAnchor);
+				return new Verdict(refused, TlsAlertDescription.UnsupportedCertificate, reason);
+			}
+		}
+
+		return verdict;
+	}
+
 	private static bool TrustsItself(CertificateValidationResult result, Certificate leaf)
 	{
 		return result is { IsValid: true, Path: [_], TrustAnchor.Certificate: { } anchor } && anchor.Encoded.Span.SequenceEqual(leaf.Encoded.Span);
@@ -212,8 +234,10 @@ internal static class CertificateValidation
 	/// <param name="hostName">The name that the server's certificate must identify; null on a server.</param>
 	/// <param name="stapled">Whether the server stapled an OCSP response; false on a server.</param>
 	/// <param name="refusal">The alert that refuses a raw public key or a missing certificate.</param>
+	/// <param name="required">The schemes that every signature the path relies on must be of, and their option (<see cref="SignaturePolicy.RequiredOfCertificates" />); null for any.</param>
+	/// <param name="protocol">The negotiated version, which decides what the schemes name.</param>
 	/// <param name="timestamps">The application's check of the server's signed certificate timestamps, if any.</param>
-	internal readonly struct Rules(IReadOnlyList<Certificate>? certificates, bool isServer, string? hostName, bool stapled, TlsAlertDescription refusal, SignedCertificateTimestampCheck? timestamps)
+	internal readonly struct Rules(IReadOnlyList<Certificate>? certificates, bool isServer, string? hostName, bool stapled, TlsAlertDescription refusal, (TlsSignatureScheme[] Schemes, string Option)? required, Versions protocol, SignedCertificateTimestampCheck? timestamps)
 	{
 		/// <summary>
 		/// Applies the library's rules to the validator's <paramref name="result" />, then hands what they accept to the check of the timestamps, so that the application judges the timestamps of certificates that the library takes alone.
@@ -228,6 +252,11 @@ internal static class CertificateValidation
 			}
 
 			Verdict verdict = Review(result, certificates, isServer, hostName, stapled);
+			if (verdict.Alert is null && required is { } listed)
+			{
+				verdict = RefuseUnlistedSignature(verdict, listed, protocol);
+			}
+
 			return verdict.Alert is null && timestamps is not null ? timestamps.Run(verdict, cancellationToken) : verdict;
 		}
 	}

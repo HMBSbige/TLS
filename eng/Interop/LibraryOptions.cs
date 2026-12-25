@@ -39,7 +39,7 @@ internal static class LibraryOptions
 			case { Feature: Feature.Signature, Scheme: { } scheme }:
 				// In TLS 1.2 the client must advertise SHA-256 (RFC 9325, Section 4.5).
 				// An RSA scheme satisfies this requirement without adding a second choice for an EC or EdDSA key.
-				options.SignatureAlgorithms = @case.Is13 || scheme is TlsSignatureScheme.RsaPssRsaeSha256 or TlsSignatureScheme.RsaPkcs1Sha256 ? [scheme] : [scheme, TlsSignatureScheme.RsaPssRsaeSha256];
+				options.AcceptedSignatureAlgorithms = @case.Is13 || scheme is TlsSignatureScheme.RsaPssRsaeSha256 or TlsSignatureScheme.RsaPkcs1Sha256 ? [scheme] : [scheme, TlsSignatureScheme.RsaPssRsaeSha256];
 				break;
 			case { Feature: Feature.Alpn }:
 				options.ApplicationProtocols = [Unknown, SslApplicationProtocol.Http11];

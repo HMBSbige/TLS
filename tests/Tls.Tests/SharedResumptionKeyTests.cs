@@ -76,7 +76,7 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		if (withRawPublicKey)
 		{
 			issuingOptions.ClientCertificateRequired = true;
-			issuingOptions.ClientCertificateTypes = [TlsCertificateType.RawPublicKey];
+			issuingOptions.AcceptedCertificateTypes = [TlsCertificateType.RawPublicKey];
 			issuingOptions.RawPublicKeyValidationCallback = static (_, _) => true;
 		}
 

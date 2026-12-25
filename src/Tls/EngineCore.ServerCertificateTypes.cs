@@ -19,10 +19,11 @@ internal sealed partial class EngineCore
 		/// </summary>
 		private TlsCertificateType? _negotiatedServerCertificateType;
 
-		private bool _clientCertificateTypeAnswered;
+		/// <summary>The type that this handshake's CertificateRequest asks for; null when it sends none.</summary>
+		private TlsCertificateType? _requestedCertificateType;
 
 		/// <summary>
-		/// The types of the client's server_certificate_type list that the server has a credential of, in the client's order of preference (RFC 7250, Sections 4.1 and 4.2).
+		/// The types of the client's server_certificate_type list that the server may send and has a credential of, in the order of LocalCertificateTypes, or without it in the client's (RFC 7250, Sections 4.1 and 4.2).
 		/// Without the list, X.509 alone, unless the server has only raw public keys.
 		/// </summary>
 		/// <remarks>
@@ -31,32 +32,27 @@ internal sealed partial class EngineCore
 		/// <paramref name="answered" /> receives whether the server answers server_certificate_type: it has a raw public key and the client sent the list.
 		/// </remarks>
 		//= 7250-C3 7250-C4 7925-4.3-1 9846-4.5.1-15
-		private ReadOnlySpan<TlsCertificateType> OfferedServerCertificateTypes(ClientHello hello, out bool answered)
+		private List<TlsCertificateType> OfferedServerCertificateTypes(ClientHello hello, out bool answered)
 		{
-			answered = false;
-			if (!Settings.HasRawPublicKey)
+			byte[]? offer = Settings.HasRawPublicKey ? hello.FindExtension(ExtensionType.ServerCertificateType) : null;
+			answered = offer is not null;
+			if (offer is null)
 			{
-				return [TlsCertificateType.X509];
+				return Settings.HasCertificate || !Settings.HasRawPublicKey ? [TlsCertificateType.X509] : [];
 			}
 
-			if (hello.FindExtension(ExtensionType.ServerCertificateType) is not { } offer)
+			ReadOnlySpan<TlsCertificateType> offered = CertificateTypeExtension.ParseList(offer);
+			List<TlsCertificateType> types = [];
+			foreach (TlsCertificateType type in Settings.LocalCertificateTypes ?? offered)
 			{
-				return Settings.HasCertificate ? [TlsCertificateType.X509] : [];
+				// The first occurrence sets the preference, even when a type appears more than once.
+				if (offered.Contains(type) && Settings.CredentialsOf(type).Length is not 0 && !types.Contains(type))
+				{
+					types.Add(type);
+				}
 			}
 
-			answered = true;
-			// The first occurrence sets the preference, even when a type appears more than once.
-			ReadOnlySpan<TlsCertificateType> types = CertificateTypeExtension.ParseList(offer);
-			int certificate = Settings.HasCertificate ? types.IndexOf(TlsCertificateType.X509) : -1;
-			int raw = types.IndexOf(TlsCertificateType.RawPublicKey);
-			return (certificate, raw) switch
-			{
-				(-1, -1) => [],
-				(-1, _) => [TlsCertificateType.RawPublicKey],
-				(_, -1) => [TlsCertificateType.X509],
-				_ when certificate < raw => [TlsCertificateType.X509, TlsCertificateType.RawPublicKey],
-				_ => [TlsCertificateType.RawPublicKey, TlsCertificateType.X509]
-			};
+			return types;
 		}
 
 		/// <summary>
@@ -67,15 +63,15 @@ internal sealed partial class EngineCore
 		{
 			return hello.FindExtension(ExtensionType.ServerCertificateType) is not null
 				? AlertException.UnsupportedCertificate("The client takes none of the server's certificate types.")
-				: AlertException.HandshakeFailure("The client takes X.509 alone, and the server has only a raw public key.");
+				: AlertException.HandshakeFailure("The client takes X.509 alone, and the server sends raw public keys alone.");
 		}
 
 		/// <summary>A raw public key has neither a name nor an issuer, so both checks pass.</summary>
 		private readonly record struct RankedCredential(LocalCredential Credential, bool Named, bool IssuerAllowed, (int Rank, int Order) Preference = default)
 		{
-			public ServerCredentialChoice Choose(TlsSignatureScheme scheme, CipherSuiteInfo? suite12 = null)
+			public ServerCredentialChoice Choose(SigningCredential signing, CipherSuiteInfo? suite12 = null)
 			{
-				return new ServerCredentialChoice(new SigningCredential(Credential, scheme), Named, suite12);
+				return new ServerCredentialChoice(signing, Named, suite12);
 			}
 		}
 
@@ -90,7 +86,7 @@ internal sealed partial class EngineCore
 		/// On failure, <paramref name="failure" /> holds the first type's error, or null for an empty list.
 		/// </remarks>
 		//= 7250-C3
-		private ServerCredentialChoice? SelectServerCredential(ClientHello hello, ReadOnlySpan<TlsCertificateType> types, Versions protocol, out AlertException? failure)
+		private ServerCredentialChoice? SelectServerCredential(ClientHello hello, List<TlsCertificateType> types, Versions protocol, out AlertException? failure)
 		{
 			failure = null;
 			foreach (TlsCertificateType type in types)
@@ -114,14 +110,13 @@ internal sealed partial class EngineCore
 		/// </summary>
 		private void AnswerServerCertificateTypeOfResumption(ClientHello hello, Versions protocol)
 		{
-			ReadOnlySpan<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool answered);
+			List<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool answered);
 			_negotiatedServerCertificateType = answered ? SelectServerCredential(hello, types, protocol, out _)?.Signing.Credential.Type : null;
 		}
 
-		/// <summary>The server's credentials of <paramref name="type" />, best first.</summary>
+		/// <summary>The server's credentials of <paramref name="type" /> that may serve the server name, best first; without AllowUnrecognizedServerName, only certificates that name it.</summary>
 		/// <remarks>
-		/// Without AllowUnrecognizedServerName, certificates that name the server name rank first, as only they may serve it.
-		/// Next, in 1.3, chains signed with algorithms the client lists, which RFC 9846, Section 4.5.1.2 requires when available.
+		/// First, in 1.3, chains signed with algorithms the client lists, which RFC 9846, Section 4.5.1.2 requires when available.
 		/// Next, chains with a certificate issued by a CA in the client's certificate_authorities (RFC 9846, Section 4.3.4).
 		/// Next, with AllowUnrecognizedServerName, certificates that name the server name.
 		/// The context's order breaks ties.
@@ -135,16 +130,19 @@ internal sealed partial class EngineCore
 				return [.. Settings.RawPublicKeys.Select(static key => new RankedCredential(key, Named: true, IssuerAllowed: true))];
 			}
 
-			bool strict = !Settings.AllowUnrecognizedServerName;
-			List<ushort>? certificateSchemes = dtls13 ? OfferedCertificateSignatureSchemes(hello) : null;
 			IReadOnlyList<ReadOnlyMemory<byte>>? authorities = ClientCertificateAuthorities;
 			List<RankedCredential> ranked = [with(capacity: Settings.Identities.Length)];
 			foreach (LocalIdentity identity in Settings.Identities)
 			{
 				bool named = NamesServerName(identity);
+				if (!named && !Settings.AllowUnrecognizedServerName)
+				{
+					continue;
+				}
+
 				bool issued = authorities is not null && identity.IsIssuedByAnyOf(authorities);
-				int rank = (named ? 0 : strict ? 8 : 1)
-					+ (certificateSchemes is null || identity.IsChainSignedWith(certificateSchemes, Versions.V13) ? 0 : 4)
+				int rank = (named ? 0 : 1)
+					+ (!dtls13 || identity.IsChainSignedWith(hello.Algorithms.ForCertificates, Versions.V13) ? 0 : 4)
 					+ (authorities is null || issued ? 0 : 2);
 				ranked.Add(new RankedCredential(identity, named, !identity.RequiresAcceptableIssuer || issued, (rank, ranked.Count)));
 			}
@@ -155,6 +153,21 @@ internal sealed partial class EngineCore
 		}
 
 		private const string NoMatchingIssuer = "The client names no CA that issued a certificate that requires an acceptable issuer.";
+
+		/// <summary>What the alert messages call the credentials of <paramref name="type" /> that may go to the client, as they tell of no others.</summary>
+		private static string NameOf(TlsCertificateType type)
+		{
+			return type is TlsCertificateType.RawPublicKey ? "raw public key of the server" : "certificate of the server for this client";
+		}
+
+		/// <summary>Why the server signs with none of its credentials of <paramref name="type" />, for the alert message: its own policy rules them all out, or else the client's list does.</summary>
+		private string NoSignatureScheme(TlsCertificateType type, List<RankedCredential> credentials, Versions protocol)
+		{
+			string version = protocol is Versions.V12 ? "1.2" : "1.3";
+			return credentials.Exists(candidate => Settings.Signatures.CanSign(candidate.Credential.Key, protocol))
+				? $"The client accepts no signature scheme that a {NameOf(type)} signs (D)TLS {version} handshakes with."
+				: $"No {NameOf(type)} makes a (D)TLS {version} handshake signature that LocalSignatureAlgorithms allows{(protocol is Versions.V13 ? "; an RSA key needs RSASSA-PSS" : "")}.";
+		}
 
 		/// <summary>Whether a certificate names the client's server name (RFC 9525 matching, wildcards included), or the client sent none.</summary>
 		private bool NamesServerName(LocalIdentity identity)
@@ -206,9 +219,9 @@ internal sealed partial class EngineCore
 			IdentityAttachments attachments = identity?.Attachments ?? IdentityAttachments.None;
 			_ocspResponse = StapledOcspResponse(hello, attachments.OcspResponse);
 			_timestampList = TimestampList(hello, attachments.TimestampList);
-			if (Settings.ClientCertificateRequested)
+			if (Settings.ClientCertificateRequested && SelectClientCertificateType(hello) is { } type)
 			{
-				SelectClientCertificateType(hello);
+				_requestedCertificateType = _context.PeerCertificateType = type;
 			}
 
 			return choice.Signing;
@@ -248,31 +261,26 @@ internal sealed partial class EngineCore
 			};
 		}
 
-		/// <summary>
-		/// Selects the type the CertificateRequest asks for: the first of the client's client_certificate_type list that the server takes (RFC 7250, Section 4.2), or X.509 without the list.
-		/// </summary>
+		/// <summary>The type to ask the client for: the first that the server accepts and the client offers, which is X.509 alone without its list; null to ask for none.</summary>
 		/// <remarks>
-		/// When the server takes none of the client's types, it leaves client_certificate_type out, which means X.509 (RFC 7250, Section 4.2).
+		/// Without its list a client may have no credential at all, as it must then leave the list out (RFC 7250, Section 4.1), so a server that only requests a raw public key goes on without one.
 		/// </remarks>
-		//= 7250-C3 7250-C4 7250-4.2-1 7250-4.2-2 7250-4.2-4 9846-4.5.1-15
-		private void SelectClientCertificateType(ClientHello hello)
+		/// <exception cref="AlertException">unsupported_certificate: the client's list has none of the server's types (RFC 7250, Section 4.2, outcome 2), or it sent none to a server that requires a raw public key.</exception>
+		//= 7250-C3 7250-C4 7250-C5 7250-4.2-1 7250-4.2-2 7250-4.2-4 9846-4.5.1-15
+		private TlsCertificateType? SelectClientCertificateType(ClientHello hello)
 		{
-			_context.PeerCertificateType = TlsCertificateType.X509;
-			_clientCertificateTypeAnswered = false;
-			if (!Settings.AcceptsPeerRawPublicKey || hello.FindExtension(ExtensionType.ClientCertificateType) is not { } offer)
+			// A server that accepts X.509 alone does not support the extension (outcome 1).
+			byte[]? offer = Settings.AcceptsPeerRawPublicKey ? hello.FindExtension(ExtensionType.ClientCertificateType) : null;
+			ReadOnlySpan<TlsCertificateType> offered = offer is null ? [TlsCertificateType.X509] : CertificateTypeExtension.ParseList(offer);
+			foreach (TlsCertificateType type in Settings.AcceptedCertificateTypes)
 			{
-				return;
-			}
-
-			foreach (TlsCertificateType type in CertificateTypeExtension.ParseList(offer))
-			{
-				if (type is TlsCertificateType.X509 or TlsCertificateType.RawPublicKey && Array.IndexOf(Settings.PeerCertificateTypes, type) >= 0)
+				if (offered.Contains(type))
 				{
-					_context.PeerCertificateType = type;
-					_clientCertificateTypeAnswered = true;
-					return;
+					return type;
 				}
 			}
+
+			return offer is null && !Settings.ClientCertificateRequired ? null : throw AlertException.UnsupportedCertificate("The client has none of the certificate types that the server accepts.");
 		}
 
 		/// <summary>Answers the negotiated certificate type extensions in the 1.2 ServerHello or the 1.3 EncryptedExtensions.</summary>
@@ -287,31 +295,17 @@ internal sealed partial class EngineCore
 		/// </para>
 		/// </remarks>
 		//= 7250-C6 7250-4.2-1 7250-4.2-3 7250-4.2-4
-		private void AddCertificateTypeAnswers(List<Extension> extensions)
+		private void AddCertificateTypeAnswers(ClientHello hello, List<Extension> extensions)
 		{
 			if (_negotiatedServerCertificateType is { } serverType)
 			{
 				extensions.Add(new Extension(ExtensionType.ServerCertificateType, CertificateTypeExtension.Write(serverType)));
 			}
 
-			if (_clientCertificateTypeAnswered)
+			if (_requestedCertificateType is { } clientType && Settings.AcceptsPeerRawPublicKey && hello.FindExtension(ExtensionType.ClientCertificateType) is not null)
 			{
-				extensions.Add(new Extension(ExtensionType.ClientCertificateType, CertificateTypeExtension.Write(_context.PeerCertificateType)));
+				extensions.Add(new Extension(ExtensionType.ClientCertificateType, CertificateTypeExtension.Write(clientType)));
 			}
-		}
-
-		/// <summary>
-		/// Reads the client's credential without taking it (<see cref="HandshakeContext.ReadPeerCredential" />).
-		/// The caller takes or disposes its key.
-		/// </summary>
-		public PeerCredential ReadClientCredential(List<byte[]> entries)
-		{
-			if (_context.PeerCertificateType is TlsCertificateType.X509 && !Settings.AcceptsPeerCertificate)
-			{
-				throw AlertException.UnsupportedCertificate("The client sent an X.509 certificate, and the server takes raw public keys alone.");
-			}
-
-			return _context.ReadPeerCredential(entries);
 		}
 	}
 }

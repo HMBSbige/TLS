@@ -77,6 +77,12 @@ internal sealed class CipherSuiteInfo(TlsCipherSuite id, Versions protocol, KeyE
 	/// <summary>Whether the suite is an RFC 8998 suite, which requires curveSM2 and sm2sig_sm3 (RFC 8998, Sections 3.3.1 to 3.3.4).</summary>
 	public bool IsShangMi => Hash is HashKind.Sm3;
 
+	/// <summary>Whether an RFC 8998 suite leads the 1.3 suites of <paramref name="suites" />, which puts curveSM2 and sm2sig_sm3 first in the defaults.</summary>
+	public static bool PrefersShangMi(CipherSuiteInfo[] suites)
+	{
+		return Array.Find(suites, static suite => suite.Protocol is Versions.V13) is { IsShangMi: true };
+	}
+
 	/// <summary>The IANA name, which <see cref="TlsCipherSuite" /> lacks for the suites of <see cref="TlsCipherSuites" />.</summary>
 	public string Name => Id switch
 	{
