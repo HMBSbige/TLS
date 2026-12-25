@@ -3,6 +3,7 @@ using CryptoBase.Signatures;
 using CryptoBase.Signatures.Ecdsa;
 using CryptoBase.SM2;
 using CryptoBase.X509;
+using Microsoft.Extensions.Logging;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -71,6 +72,24 @@ public class Rfc8998ShangMiHandshakeTests : ProtocolTestBase
 		await Assert.That(peers.Client.NegotiatedKeyExchangeGroup).IsEqualTo(TlsKeyExchangeGroup.CurveSM2);
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_serverCertificate.Thumbprint);
 		await AssertRoundTripAsync(peers);
+	}
+
+	[Test]
+	[Arguments(TlsCipherSuites.TLS_SM4_GCM_SM3, "TLS_SM4_GCM_SM3")]
+	[Arguments(TlsCipherSuites.TLS_SM4_CCM_SM3, "TLS_SM4_CCM_SM3")]
+	public async Task CompletedHandshake_LogsTheSuiteByNameAndKeepsItsId(TlsCipherSuite suite, string name)
+	{
+		CapturingLoggerProvider log = new();
+		using ILoggerFactory factory = log.CreateFactory();
+		DtlsClientOptions client = ShangMiClient(suite);
+		client.LoggerFactory = factory;
+		using ProtocolPeers peers = new(TestProtocol.Tls13, client, ShangMiServer(suite));
+		peers.Handshake();
+
+		LogEntry completed = await Assert.That(log.WithId(2)).HasSingleItem();
+		await Assert.That(completed.Message).Contains($"{name} (0x{(ushort)suite:X4})");
+		await Assert.That(completed["CipherSuite"]).IsEqualTo(suite);
+		await Assert.That(completed["CipherSuiteName"]).IsEqualTo(name);
 	}
 
 	[Test]

@@ -1375,7 +1375,8 @@ internal sealed partial class EngineCore : IDisposable
 		_stream?.CompleteHandshake();
 		if (_logger.IsEnabled(LogLevel.Information))
 		{
-			_logger.HandshakeCompleted(Role, PeerEndPoint, _settings.IsStream ? (TlsProtocols)_protocol : (DtlsProtocols)_protocol, _context.NegotiatedSuite?.Id ?? default, _context.KeyExchangeGroup?.ToString() ?? "none", _context.Resumed);
+			Enum protocol = _settings.IsStream ? (TlsProtocols)_protocol : (DtlsProtocols)_protocol;
+			_logger.HandshakeCompleted(Role, protocol, _context.Suite.Name, _context.Suite.Id, _context.KeyExchangeGroup?.ToString() ?? "none", _context.Resumed, PeerEndPoint);
 		}
 	}
 

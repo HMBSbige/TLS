@@ -27,8 +27,8 @@ internal static partial class TlsLog
 	public static partial void HandshakeStarted(this ILogger logger, string role, EndPoint? remoteEndPoint);
 
 	/// <remarks><paramref name="protocol" /> is the negotiated version: a TlsProtocols in TLS and a DtlsProtocols in DTLS.</remarks>
-	[LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Handshake as the {Role} with {RemoteEndPoint} completed: {Protocol}, {CipherSuite}, key exchange {KeyExchangeGroup}, resumed {IsResumed}", SkipEnabledCheck = true)]
-	public static partial void HandshakeCompleted(this ILogger logger, string role, EndPoint? remoteEndPoint, Enum protocol, TlsCipherSuite cipherSuite, string keyExchangeGroup, bool isResumed);
+	[LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Handshake as the {Role} completed: {Protocol}, {CipherSuiteName} (0x{CipherSuite:X}), key exchange {KeyExchangeGroup}, resumed {IsResumed}, peer '{RemoteEndPoint}'", SkipEnabledCheck = true)]
+	public static partial void HandshakeCompleted(this ILogger logger, string role, Enum protocol, string cipherSuiteName, TlsCipherSuite cipherSuite, string keyExchangeGroup, bool isResumed, EndPoint? remoteEndPoint);
 
 	/// <remarks>
 	/// <paramref name="level" /> is Warning on a client, which chose its server, and Information on a server, whose clients may be anyone.
