@@ -7,11 +7,9 @@ namespace Interop;
 
 internal sealed partial class OpenSslPeer : Peer
 {
-	private const string AllTls13Suites = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256:TLS_AES_128_CCM_8_SHA256";
-
 	private const string PskSuite12 = "ECDHE-PSK-CHACHA20-POLY1305";
 
-	/// <summary>OpenSSL 3 puts the CCM_8 suites, whose tags are 64 bits, below its default security level.</summary>
+	/// <summary>OpenSSL puts the CCM_8 suites, whose tags are 64 bits, below its default security level.</summary>
 	private const string LowestSecurityLevel = "@SECLEVEL=0";
 
 	private static readonly (TlsKeyExchangeGroup Group, string Name)[] GroupNames =
@@ -42,10 +40,10 @@ internal sealed partial class OpenSslPeer : Peer
 		(TlsSignatureScheme.MLDsa87, "mldsa87")
 	];
 
-	/// <summary>OpenSSL suite names for the TLS and DTLS 1.2 -cipher option.</summary>
+	/// <summary>OpenSSL suite names for -cipher (1.2) and -ciphersuites (1.3).</summary>
 	private readonly Dictionary<TlsCipherSuite, string> _suiteNames;
 
-	/// <summary>Whether s_client takes -ocsp_check_leaf (OpenSSL 3.6 and later), which fails the handshake unless a stapled response says that the leaf is good.</summary>
+	/// <summary>Whether s_client takes -ocsp_check_leaf, which fails the handshake unless a stapled response says that the leaf is good.</summary>
 	private readonly bool _checksStapledResponse;
 
 	/// <summary>Whether a trace shows a DTLS message as it was sent: before OpenSSL 3.5.1, the header of each fragment after the first overwrites a part of the message before the trace shows it.</summary>
@@ -88,7 +86,21 @@ internal sealed partial class OpenSslPeer : Peer
 	/// <summary>On Windows, the tools take a piped stdin as always ready and block reading it: s_client once its socket is quiet for a second, and s_server before each read of its socket.</summary>
 	public override bool WaitsOnStdin => OperatingSystem.IsWindows();
 
-	public override string ServerReadyMarker => "ACCEPT";
+	public override ServerStatus GetServerStatus(string output, string errors)
+	{
+		if (errors.Contains("Address already in use", StringComparison.Ordinal))
+		{
+			return ServerStatus.PortInUse;
+		}
+
+		return output.Contains("ACCEPT", StringComparison.Ordinal) || errors.Contains("ACCEPT", StringComparison.Ordinal)
+			? ServerStatus.Listening : ServerStatus.Starting;
+	}
+
+	public override int? StdinPiece(InteropCase @case)
+	{
+		return WaitsOnStdin ? null : base.StdinPiece(@case);
+	}
 
 	public override ResumptionStyle ClientResumption => ResumptionStyle.SeparateProcesses;
 
@@ -105,52 +117,60 @@ internal sealed partial class OpenSslPeer : Peer
 			["OpenSSL", { } number, ..] => number,
 			_ => throw new InteropException($"{program} version printed no OpenSSL version.")
 		};
-		string help = await RunToolAsync(program, ["s_client", "-help"], cancellationToken);
-		string serverHelp = await RunToolAsync(program, ["s_server", "-help"], cancellationToken);
-		List<WireProtocol> protocols = [];
-		foreach (WireProtocol protocol in Enum.GetValues<WireProtocol>())
-		{
-			if (HasOption(help, VersionOption(protocol)))
-			{
-				protocols.Add(protocol);
-			}
-		}
+		HashSet<string> client = await OptionsAsync("s_client");
+		HashSet<string> server = await OptionsAsync("s_server");
+		HashSet<string> list = await OptionsAsync("list");
 
-		// OpenSSL lists its groups since 3.5, which brought ML-KEM, and its schemes since 3.4, before ML-DSA; an older one has every other name of the tables.
-		HashSet<string>? groups = await ListAsync(program, "-tls-groups", cancellationToken);
-		HashSet<string>? schemes = await ListAsync(program, "-tls-signature-algorithms", cancellationToken);
-		List<TlsCipherSuite> suites = [];
-		foreach (Match match in SuiteLine().Matches(await RunToolAsync(program, ["ciphers", "-stdname", "-s", "-tls1_3", "-ciphersuites", AllTls13Suites, "DEFAULT:" + LowestSecurityLevel], cancellationToken)))
-		{
-			if (Enum.TryParse(match.Groups["standard"].Value, out TlsCipherSuite suite) && Matrix.Suites.Contains(suite))
-			{
-				suites.Add(suite);
-			}
-		}
+		// Tools predating group and signature enumeration also predate ML-KEM and ML-DSA, respectively.
+		HashSet<string>? groups = await ListAsync("-tls-groups");
+		HashSet<string>? schemes = await ListAsync("-tls-signature-algorithms");
 
+		// The cipher list alone does not include the non-default TLS 1.3 suites.
+		string ciphers = await RunToolAsync(program, ["ciphers", "-stdname", "-s", "-ciphersuites", string.Join(':', Matrix.Suites13), "ALL:COMPLEMENTOFALL:" + LowestSecurityLevel], cancellationToken);
 		Dictionary<TlsCipherSuite, string> suiteNames = [];
-		foreach (Match match in SuiteLine().Matches(await RunToolAsync(program, ["ciphers", "-stdname", "-s", "-tls1_2", "ALL:COMPLEMENTOFALL:" + LowestSecurityLevel], cancellationToken)))
+		foreach (Match match in SuiteLine().Matches(ciphers))
 		{
 			if (Enum.TryParse(match.Groups["standard"].Value, out TlsCipherSuite suite) && Matrix.Suites.Contains(suite))
 			{
-				suites.Add(suite);
 				suiteNames[suite] = match.Groups["openssl"].Value;
 			}
 		}
 
-		HashSet<string> disabled = new((await RunToolAsync(program, ["list", "-disabled"], cancellationToken)).Split('\n', StringSplitOptions.TrimEntries).Select(static line => line.TrimStart('-', ' ')), StringComparer.OrdinalIgnoreCase);
+		HashSet<string>? disabled = server.Contains("-cert_comp") ? await ListAsync("-disabled") : null;
 		PeerCapabilities capabilities = new()
 		{
-			Protocols = protocols,
-			Suites = suites,
+			Protocols = [.. Enum.GetValues<WireProtocol>().Where(protocol => Both(VersionOption(protocol)))],
+			Suites = [.. suiteNames.Keys],
 			Groups = [.. GroupNames.Where(entry => groups?.Contains(entry.Name) ?? !entry.Name.Contains("MLKEM", StringComparison.Ordinal)).Select(static entry => entry.Group)],
 			Schemes = [.. SchemeNames.Where(entry => schemes?.Contains(entry.Name) ?? !entry.Name.StartsWith("mldsa", StringComparison.Ordinal)).Select(static entry => entry.Scheme)],
-			CertificateCompression = HasOption(serverHelp, "-cert_comp") ? [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => !disabled.Contains(algorithm.ToString()))] : [],
-			Ech = help.Contains("-ech_config_list", StringComparison.Ordinal),
-			OcspStapling = HasOption(help, "-status") && HasOption(serverHelp, "-status_file"),
-			HandshakeLog = HasOption(help, "-trace") && HasOption(serverHelp, "-trace")
+			CertificateCompression = disabled is null ? [] : [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => !disabled.Contains(algorithm.ToString()))],
+			Ech = client.Contains("-ech_config_list") && server.Contains("-ech_key"),
+			OcspStapling = client.Contains("-status") && server.Contains("-status_file"),
+			HandshakeLog = Both("-trace") && Both("-msgfile")
 		};
-		return new OpenSslPeer(program, version, capabilities, suiteNames, HasOption(help, "-ocsp_check_leaf"));
+		return new OpenSslPeer(program, version, capabilities, suiteNames, client.Contains("-ocsp_check_leaf"));
+
+		bool Both(string option)
+		{
+			return client.Contains(option) && server.Contains(option);
+		}
+
+		async Task<HashSet<string>> OptionsAsync(string command)
+		{
+			string help = await RunToolAsync(program, [command, "-help"], cancellationToken);
+			return new(OptionLine().Matches(help).Select(static match => match.Groups[1].Value), StringComparer.Ordinal);
+		}
+
+		async Task<HashSet<string>?> ListAsync(string option)
+		{
+			if (!list.Contains(option))
+			{
+				return null;
+			}
+
+			string names = await RunToolAsync(program, ["list", option], cancellationToken);
+			return new(names.Split([':', '\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+		}
 	}
 
 	public override string? Limitation(InteropCase @case)
@@ -324,19 +344,6 @@ internal sealed partial class OpenSslPeer : Peer
 		return block.Success ? Convert.FromBase64String(block.Groups["body"].Value) : throw new InteropException($"{file} holds no ECHCONFIG.");
 	}
 
-	/// <summary>The names that an option of openssl list prints, or null when this version lacks the option.</summary>
-	private static async Task<HashSet<string>?> ListAsync(string program, string option, CancellationToken cancellationToken)
-	{
-		return HasOption(await RunToolAsync(program, ["list", "-help"], cancellationToken), option)
-			? new((await RunToolAsync(program, ["list", option], cancellationToken)).Split([':', '\n', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase)
-			: null;
-	}
-
-	private static bool HasOption(string help, string option)
-	{
-		return Regex.IsMatch(help, $@"^\s*{option}\s", RegexOptions.Multiline);
-	}
-
 	/// <summary>Whether the server relays stdin rather than run -rev: for the KeyUpdate or CertificateRequest it sends on command, and in DTLS, which -rev does not take.</summary>
 	private static bool RelaysStdio(InteropCase @case)
 	{
@@ -379,7 +386,7 @@ internal sealed partial class OpenSslPeer : Peer
 		switch (@case)
 		{
 			case { Suite: { } suite } when @case.Is13:
-				arguments.AddRange("-ciphersuites", suite.ToString(), "-cipher", "DEFAULT:" + LowestSecurityLevel);
+				arguments.AddRange("-ciphersuites", _suiteNames[suite], "-cipher", "DEFAULT:" + LowestSecurityLevel);
 				break;
 			case { Suite: { } suite }:
 				arguments.AddRange("-cipher", $"{_suiteNames[suite]}:{LowestSecurityLevel}");
@@ -399,6 +406,9 @@ internal sealed partial class OpenSslPeer : Peer
 				break;
 		}
 	}
+
+	[GeneratedRegex(@"^[ \t]*(-\S+)", RegexOptions.Multiline)]
+	private static partial Regex OptionLine();
 
 	[GeneratedRegex(@"^(?<standard>TLS_\w+)\s+-\s+(?<openssl>\S+)", RegexOptions.Multiline)]
 	private static partial Regex SuiteLine();

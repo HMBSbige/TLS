@@ -35,18 +35,18 @@ internal sealed partial class GnuTlsPeer : Peer
 		(TlsKeyExchangeGroup.SecP384r1MLKEM1024, "GROUP-SECP384R1-MLKEM1024")
 	];
 
-	private static readonly (TlsSignatureScheme Scheme, string Names)[] SchemeNames =
+	private static readonly (TlsSignatureScheme Scheme, string PublicKey, string[] Names)[] SchemeNames =
 	[
-		(TlsSignatureScheme.RsaPssRsaeSha256, "SIGN-RSA-PSS-RSAE-SHA256"),
-		(TlsSignatureScheme.RsaPkcs1Sha256, "SIGN-RSA-SHA256"),
+		(TlsSignatureScheme.RsaPssRsaeSha256, "RSA", ["RSA-PSS-RSAE-SHA256"]),
+		(TlsSignatureScheme.RsaPkcs1Sha256, "RSA", ["RSA-SHA256"]),
 		// The 1.2 ECDSA priority names specify only the hash, while the 1.3 names include the curve.
-		(TlsSignatureScheme.EcdsaSecp256r1Sha256, "SIGN-ECDSA-SHA256:+SIGN-ECDSA-SECP256R1-SHA256"),
-		(TlsSignatureScheme.EcdsaSecp384r1Sha384, "SIGN-ECDSA-SHA384:+SIGN-ECDSA-SECP384R1-SHA384"),
-		(TlsSignatureScheme.Ed25519, "SIGN-EdDSA-Ed25519"),
-		(TlsSignatureScheme.Ed448, "SIGN-EdDSA-Ed448"),
-		(TlsSignatureScheme.MLDsa44, "SIGN-ML-DSA-44"),
-		(TlsSignatureScheme.MLDsa65, "SIGN-ML-DSA-65"),
-		(TlsSignatureScheme.MLDsa87, "SIGN-ML-DSA-87")
+		(TlsSignatureScheme.EcdsaSecp256r1Sha256, "EC/ECDSA", ["ECDSA-SHA256", "ECDSA-SECP256R1-SHA256"]),
+		(TlsSignatureScheme.EcdsaSecp384r1Sha384, "EC/ECDSA", ["ECDSA-SHA384", "ECDSA-SECP384R1-SHA384"]),
+		(TlsSignatureScheme.Ed25519, "EdDSA (Ed25519)", ["EdDSA-Ed25519"]),
+		(TlsSignatureScheme.Ed448, "EdDSA (Ed448)", ["EdDSA-Ed448"]),
+		(TlsSignatureScheme.MLDsa44, "ML-DSA-44", ["ML-DSA-44"]),
+		(TlsSignatureScheme.MLDsa65, "ML-DSA-65", ["ML-DSA-65"]),
+		(TlsSignatureScheme.MLDsa87, "ML-DSA-87", ["ML-DSA-87"])
 	];
 
 	private readonly string _server;
@@ -74,10 +74,33 @@ internal sealed partial class GnuTlsPeer : Peer
 		return static text => text is Reauthenticate ? Reauthenticated : text;
 	}
 
-	/// <summary>gnutls-serv 3.8.10 reads 254 bytes at a time over UDP: MAX_BUFFER (255) of its src/udp-serv.c, less the terminating zero.</summary>
+	/// <summary>gnutls-serv reads MAX_BUFFER bytes less the terminating zero over UDP.</summary>
 	public override int EchoPiece => 254;
 
-	public override string ServerReadyMarker => "listening on";
+	public override ServerStatus GetServerStatus(string output, string errors)
+	{
+		// The prefix precedes bind(). IPv6 can succeed even when the IPv4 port we need is taken.
+		foreach (ReadOnlySpan<char> line in errors.AsSpan().EnumerateLines())
+		{
+			if (line.Contains("listening on IPv4 ", StringComparison.Ordinal))
+			{
+				if (line.Contains("Address already in use", StringComparison.Ordinal))
+				{
+					return ServerStatus.PortInUse;
+				}
+
+				return line.EndsWith("...done", StringComparison.Ordinal) ? ServerStatus.Listening : ServerStatus.Starting;
+			}
+		}
+
+		return ServerStatus.Starting;
+	}
+
+	// gnutls-cli drops the tail of a stdin read larger than the negotiated record size.
+	public override int? StdinPiece(InteropCase @case)
+	{
+		return @case.Feature is Feature.RecordSizeLimit ? 256 : base.StdinPiece(@case);
+	}
 
 	public override ResumptionStyle ClientResumption => ResumptionStyle.SingleProcess;
 
@@ -96,33 +119,77 @@ internal sealed partial class GnuTlsPeer : Peer
 			_ => throw new InteropException($"{client} --version printed no version.")
 		};
 		string list = await RunToolAsync(client, ["-l"], cancellationToken);
-		// Only a list by priority names every signature scheme, such as ML-DSA, and only it gives the code points of the suites.
 		string prioritized = await RunToolAsync(client, ["-l", "--priority", $"NORMAL:{Ccm}:+VERS-DTLS1.2"], cancellationToken);
-		string clientHelp = await RunToolAsync(client, ["--help"], cancellationToken);
-		string serverHelp = await RunToolAsync(server, ["--help"], cancellationToken);
-		HashSet<string> names = new(NameList().Matches(list + prioritized).Select(static match => match.Value), StringComparer.Ordinal);
+		string clientHelp = await ReadHelpAsync(client, cancellationToken);
+		string serverHelp = await ReadHelpAsync(server, cancellationToken);
+
+		string[] protocols = ReadNames(list, "Protocols:");
+		string[] groups = ReadNames(list, "Groups:");
+		string[] compression = clientHelp.Contains("--compress-cert=", StringComparison.Ordinal) && serverHelp.Contains("--compress-cert=", StringComparison.Ordinal)
+			? ReadNames(list, "Compression:")
+			: [];
+		string[] publicKeys = ReadNames(list, "Public Key Systems:");
+		string[] signatures = ReadNames(prioritized, "PK-signatures:");
+
+		// Priorities can name schemes whose public key backend is absent, notably ML-DSA.
+		bool Listed(string name)
+		{
+			return signatures.Contains("SIGN-" + name);
+		}
+
+		PeerCapabilities capabilities = new()
+		{
+			Protocols = [.. VersionNames.Where(entry => protocols.Contains(entry.Name)).Select(static entry => entry.Protocol)],
+			Suites = ReadSuites(prioritized),
+			Groups = [.. GroupNames.Where(entry => groups.Contains(entry.Name)).Select(static entry => entry.Group)],
+			Schemes = [.. SchemeNames.Where(entry => publicKeys.Contains(entry.PublicKey) && entry.Names.All(Listed)).Select(static entry => entry.Scheme)],
+			CertificateCompression = [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => compression.Contains("COMP-" + algorithm.ToString().ToUpperInvariant()))],
+			Ech = false,
+			OcspStapling = clientHelp.Contains("--save-ocsp=", StringComparison.Ordinal) && serverHelp.Contains("--ocsp-response=", StringComparison.Ordinal),
+			HandshakeLog = true
+		};
+		return new GnuTlsPeer(client, server, version, capabilities);
+	}
+
+	private static async Task<string> ReadHelpAsync(string program, CancellationToken cancellationToken)
+	{
+		string help = await RunToolAsync(program, ["--help"], cancellationToken);
+		if (!help.Contains("--debug=", StringComparison.Ordinal))
+		{
+			throw new InteropException($"{program} --help lists no --debug option for handshake logging.");
+		}
+
+		return help;
+	}
+
+	private static string[] ReadNames(string list, string heading)
+	{
+		foreach (ReadOnlySpan<char> line in list.AsSpan().EnumerateLines())
+		{
+			if (line.StartsWith(heading, StringComparison.Ordinal))
+			{
+				return line[heading.Length..].ToString().Split(',', StringSplitOptions.TrimEntries);
+			}
+		}
+
+		throw new InteropException($"gnutls-cli did not list '{heading}'.");
+	}
+
+	private static List<TlsCipherSuite> ReadSuites(string prioritized)
+	{
 		List<TlsCipherSuite> suites = [];
 		foreach (Match match in SuiteCode().Matches(prioritized))
 		{
-			TlsCipherSuite suite = (TlsCipherSuite)(ushort)(int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) << 8 | int.Parse(match.Groups[2].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+			int high = int.Parse(match.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+			int low = int.Parse(match.Groups[2].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+			TlsCipherSuite suite = (TlsCipherSuite)(high << 8 | low);
 			if (Matrix.Suites.Contains(suite))
 			{
 				suites.Add(suite);
 			}
 		}
 
-		PeerCapabilities capabilities = new()
-		{
-			Protocols = [.. VersionNames.Where(entry => names.Contains(entry.Name)).Select(static entry => entry.Protocol)],
-			Suites = suites,
-			Groups = [.. GroupNames.Where(entry => names.Contains(entry.Name)).Select(static entry => entry.Group)],
-			Schemes = [.. SchemeNames.Where(entry => names.Contains(entry.Names.Split(":+")[^1])).Select(static entry => entry.Scheme)],
-			CertificateCompression = [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => names.Contains("COMP-" + algorithm.ToString().ToUpperInvariant()))],
-			Ech = false,
-			OcspStapling = clientHelp.Contains("--save-ocsp=", StringComparison.Ordinal) && serverHelp.Contains("--ocsp-response=", StringComparison.Ordinal),
-			HandshakeLog = true
-		};
-		return new GnuTlsPeer(client, server, version, capabilities);
+		return suites;
 	}
 
 	public override string? Limitation(InteropCase @case)
@@ -246,7 +313,7 @@ internal sealed partial class GnuTlsPeer : Peer
 	public override async Task<IReadOnlyList<PeerHandshake>> EndAsync(PeerProcess process, CancellationToken cancellationToken)
 	{
 		await process.KillAsync();
-		return ReadHandshakes(process.Errors, LogEvent(), static group => GroupNames.Single(entry => entry.Name == "GROUP-" + group).Group, static scheme => SchemeNames.Single(entry => entry.Names.Split(":+").Contains("SIGN-" + scheme)).Scheme);
+		return ReadHandshakes(process.Errors, LogEvent(), static group => GroupNames.Single(entry => entry.Name == "GROUP-" + group).Group, static scheme => SchemeNames.Single(entry => entry.Names.Contains(scheme)).Scheme);
 	}
 
 	private static string StapledResponseFile(CaseContext context)
@@ -261,12 +328,18 @@ internal sealed partial class GnuTlsPeer : Peer
 		{
 			{ Suite: { } suite } => SuitePriority(suite),
 			{ Group: { } group } => $":-GROUP-ALL{(client && @case.Feature is Feature.HelloRetryRequest ? ":+GROUP-X25519" : "")}:+{GroupNames.Single(entry => entry.Group == group).Name}",
-			{ Feature: Feature.Signature, Scheme: { } scheme } when client => ":-SIGN-ALL" + string.Concat(SchemeNames.Where(entry => entry.Scheme == scheme || entry.Scheme == @case.ChainScheme12).Select(static entry => $":+{entry.Names}")),
+			{ Feature: Feature.Signature, Scheme: { } scheme } when client => SignaturePriority(scheme, @case.ChainScheme12),
 			// GnuTLS prefers certificates to a PSK in 1.2.
 			{ Feature: Feature.Psk } => @case.Is13 ? ":+ECDHE-PSK" : ":-KX-ALL:+ECDHE-PSK",
 			_ => ""
 		};
 		return priority;
+	}
+
+	private static string SignaturePriority(TlsSignatureScheme scheme, TlsSignatureScheme? chainScheme)
+	{
+		IEnumerable<string> names = SchemeNames.Where(entry => entry.Scheme == scheme || entry.Scheme == chainScheme).SelectMany(static entry => entry.Names);
+		return ":-SIGN-ALL:+SIGN-" + string.Join(":+SIGN-", names);
 	}
 
 	private static string SuitePriority(TlsCipherSuite suite)
@@ -314,9 +387,6 @@ internal sealed partial class GnuTlsPeer : Peer
 
 	[GeneratedRegex(@"gnutls-cli (\d+\.\d+\.\d+)")]
 	private static partial Regex VersionLine();
-
-	[GeneratedRegex(@"\b(?:VERS|GROUP|SIGN|COMP)-[\w.-]+")]
-	private static partial Regex NameList();
 
 	/// <summary>Of the --debug 4 log, the ClientHello and Finished messages, the group that a HelloRetryRequest asks for, the one selected in the end, the request_update of a KeyUpdate, and the scheme of each signature made or verified.</summary>
 	[GeneratedRegex(@"HSK\[\w+\]: (?:(?<hello>CLIENT HELLO)|(?<finished>FINISHED)|Selected group (?<group>[\w-]+)) |(?:requesting retry with group|HRR key share with) (?<retry>[\w-]+)|key update \((?<update>\d)\)|(?:handshake data|cert vrfy):? (?:using|picked) (?<scheme>[\w-]+)")]

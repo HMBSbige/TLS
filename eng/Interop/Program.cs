@@ -197,6 +197,11 @@ internal static class Program
 				continue;
 			}
 
+			if (peer.Capabilities.Protocols.Count is 0 || peer.Capabilities.Suites.Count is 0)
+			{
+				throw new InteropException($"{peer.Id} reported no usable protocols or cipher suites for the test matrix.");
+			}
+
 			peers.Add(peer);
 		}
 

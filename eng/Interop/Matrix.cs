@@ -5,7 +5,7 @@ namespace Interop;
 
 internal static class Matrix
 {
-	private static readonly TlsCipherSuite[] Suites13 =
+	public static IReadOnlyList<TlsCipherSuite> Suites13 { get; } =
 	[
 		TlsCipherSuite.TLS_AES_128_GCM_SHA256,
 		TlsCipherSuite.TLS_AES_256_GCM_SHA384,

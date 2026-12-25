@@ -38,6 +38,7 @@ internal sealed class PeerProcess : IAsyncDisposable
 			StandardInputEncoding = new UTF8Encoding(false),
 			WorkingDirectory = launch.WorkingDirectory
 		};
+		start.Environment["LC_ALL"] = "C";
 		_process = new Process { StartInfo = start, EnableRaisingEvents = true };
 		_process.Exited += (_, _) =>
 		{

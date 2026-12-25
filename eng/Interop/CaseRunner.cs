@@ -20,6 +20,9 @@ internal sealed record CaseResult(string Peer, string Case, Outcome Outcome, str
 
 internal sealed class CaseRunner(Peer peer, Credentials credentials, string root, string workDirectory)
 {
+	// External tools cannot inherit our bound socket. Serialize only the gap from port selection to bind.
+	private static readonly SemaphoreSlim ServerStartup = new(1, 1);
+
 	private const int SmallSize = 64;
 
 	private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(15);
@@ -204,13 +207,12 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		{
 			case Feature.BulkData:
 				int bulk = @case.IsDatagram ? 64 * 1024 : 1024 * 1024;
-				// A DTLS peer sends each stdin read as one record. On Windows OpenSSL waits a second per read and batches the input itself.
-				await ConverseAsync(library, process, echo, bulk, Math.Min(bulk, peer.MaxStdinBulk), @case.IsDatagram, log, cancellationToken, @case.IsDatagram && !peer.WaitsOnStdin ? 512 : null);
+				await ConverseAsync(library, process, echo, bulk, Math.Min(bulk, peer.MaxStdinBulk), @case.IsDatagram, log, cancellationToken, peer.StdinPiece(@case));
 				break;
 			case Feature.RecordSizeLimit or Feature.MaxFragmentLength:
 				// 16 KiB each way makes records that the limit splits.
 				// Over DTLS the peers send each read of their stdin as one record, which their limit does not split, so they send less.
-				await ConverseAsync(library, process, echo, 16 * 1024, @case.IsDatagram ? 512 : 16 * 1024, @case.IsDatagram, log, cancellationToken, @case.Feature is Feature.RecordSizeLimit ? 256 : null);
+				await ConverseAsync(library, process, echo, 16 * 1024, @case.IsDatagram ? 512 : 16 * 1024, @case.IsDatagram, log, cancellationToken, peer.StdinPiece(@case));
 				break;
 			case Feature.KeyUpdate:
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
@@ -414,7 +416,6 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			int written = 0;
 			while (received.Length < expected.Length || !Holds(received.ToString(), expected, datagram))
 			{
-				// gnutls-cli drops the tail of a stdin read that exceeds the negotiated record_size_limit.
 				if (input is { } stdin && received.Length >= written && written < expected.Length)
 				{
 					int size = Math.Min(stdin.Size, expected.Length - written);
@@ -557,23 +558,31 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 
 	private async Task<PeerProcess> StartServerAsync(CaseContext context, CaseLog log, List<PeerProcess> processes, CancellationToken cancellationToken)
 	{
-		// Another case can take the probed port before the peer binds it; a new port then serves.
-		for (int attempt = 1; ; attempt++)
+		await ServerStartup.WaitAsync(cancellationToken);
+		try
 		{
-			context.Port = FreePort(context.Case.IsDatagram);
-			PeerProcess server = PeerProcess.Start(peer.Server(context));
-			processes.Add(server);
-			log.Write($"started {server.CommandLine}");
-			string marker = peer.ServerReadyMarker;
-			try
+			for (int attempt = 0; attempt < 3; attempt++)
 			{
-				await server.WaitForAsync((output, errors) => output.Contains(marker, StringComparison.Ordinal) || errors.Contains(marker, StringComparison.Ordinal), "the peer's server to listen", StepTimeout, cancellationToken);
-				return server;
+				context.Port = FreePort(context.Case.IsDatagram);
+				PeerProcess server = PeerProcess.Start(peer.Server(context));
+				processes.Add(server);
+				log.Write($"started {server.CommandLine}");
+				ServerStatus status = ServerStatus.Starting;
+				await server.WaitForAsync((output, errors) => (status = peer.GetServerStatus(output, errors)) != ServerStatus.Starting, "the peer's server to listen", StepTimeout, cancellationToken);
+				if (status is ServerStatus.Listening)
+				{
+					return server;
+				}
+
+				log.Write($"port {context.Port} was taken");
+				await server.KillAsync();
 			}
-			catch (InteropException) when (attempt < 3 && server.HasExited)
-			{
-				log.Write("the peer's server did not start; trying another port");
-			}
+
+			throw new InteropException("The peer's server could not bind after three attempts.");
+		}
+		finally
+		{
+			ServerStartup.Release();
 		}
 	}
 
@@ -590,9 +599,10 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			return new DtlsLibraryConnection(transport);
 		}
 
-		TcpClient tcp = await ConnectTcpAsync(context.Port, cancellationToken);
+		TcpClient tcp = new(AddressFamily.InterNetwork);
 		try
 		{
+			await tcp.ConnectAsync(IPAddress.Loopback, context.Port, cancellationToken);
 			CountingStream counter = new(tcp.GetStream());
 			TlsStream stream = new(counter, (TlsConfiguration)configuration);
 			try
@@ -614,33 +624,6 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		}
 	}
 
-	/// <summary>Retries refused TCP connections because gnutls-serv 3.8.10 prints its readiness marker before calling listen.</summary>
-	private static async Task<TcpClient> ConnectTcpAsync(int port, CancellationToken cancellationToken)
-	{
-		long start = Stopwatch.GetTimestamp();
-		while (true)
-		{
-			// A socket whose connect failed takes no other connect on Linux.
-			TcpClient tcp = new(AddressFamily.InterNetwork);
-			try
-			{
-				await tcp.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
-				return tcp;
-			}
-			catch (SocketException exception) when (exception.SocketErrorCode is SocketError.ConnectionRefused && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(5))
-			{
-				tcp.Dispose();
-				await Task.Delay(50, cancellationToken);
-			}
-			catch
-			{
-				tcp.Dispose();
-				throw;
-			}
-		}
-	}
-
-	/// <summary>Accepts the library's next connection, or fails once the peer's client exits, as one whose handshake failed does.</summary>
 	private static async Task<LibraryConnection> AcceptAsync(Server server, PeerProcess client, CancellationToken cancellationToken)
 	{
 		using CancellationTokenSource accepting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

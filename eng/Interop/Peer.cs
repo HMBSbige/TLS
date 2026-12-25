@@ -80,6 +80,13 @@ internal enum ResumptionStyle
 	SingleProcess
 }
 
+internal enum ServerStatus
+{
+	Starting,
+	Listening,
+	PortInUse
+}
+
 internal abstract class Peer
 {
 	public abstract string Name { get; }
@@ -104,7 +111,13 @@ internal abstract class Peer
 	/// <summary>The line that has the peer's server request a client certificate after the handshake: an echo server reads it from the connection, and any other from its stdin.</summary>
 	public abstract string ClientCertificateRequest { get; }
 
-	public abstract string ServerReadyMarker { get; }
+	public abstract ServerStatus GetServerStatus(string output, string errors);
+
+	/// <summary>Wait for each piece to arrive before sending more when a tool cannot split a stdin read across records.</summary>
+	public virtual int? StdinPiece(InteropCase @case)
+	{
+		return @case is { IsDatagram: true, Feature: Feature.BulkData } ? 512 : null;
+	}
 
 	public abstract ResumptionStyle ClientResumption { get; }
 
@@ -202,6 +215,10 @@ internal abstract class Peer
 			{
 				finished = true;
 			}
+			else if (handshakes.Count is 0)
+			{
+				throw new InteropException($"The peer logged '{match.Value}' before a recognizable ClientHello.");
+			}
 			else if (match.Groups["retry"] is { Success: true, Value: { } retry })
 			{
 				handshakes[^1].RetryGroup = group(retry);
@@ -228,9 +245,14 @@ internal abstract class Peer
 	{
 		await using PeerProcess process = PeerProcess.Start(new PeerLaunch(program, [.. arguments], Environment.CurrentDirectory));
 		process.CloseInput();
-		if (await process.WaitForExitAsync(ToolTimeout, cancellationToken) is null)
+		if (await process.WaitForExitAsync(ToolTimeout, cancellationToken) is not { } exitCode)
 		{
 			throw new InteropException($"{process.CommandLine} did not exit within {ToolTimeout.TotalSeconds:0} s.");
+		}
+
+		if (exitCode != 0)
+		{
+			throw new InteropException($"{process.CommandLine} exited with {exitCode}: {process.Errors.Trim()}");
 		}
 
 		return process.Output + process.Errors;
