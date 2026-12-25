@@ -85,18 +85,22 @@ public class TlsEngineTests : IDisposable
 	}
 
 	[Test]
-	public async Task Handshake_CompletesAfterAHelloRetryRequestForAnotherGroup()
+	[Covers("9846-4.2.1-3")]
+	[Arguments(TlsKeyExchangeGroup.X25519, false)]
+	[Arguments(TlsKeyExchangeGroup.Secp256r1, true)]
+	public async Task Handshake_ReportsAHelloRetryRequestForAMissingKeyShare(TlsKeyExchangeGroup group, bool retry)
 	{
 		TlsClientOptions clientOptions = ClientOptions();
 		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519, TlsKeyExchangeGroup.Secp256r1];
+		clientOptions.InitialKeyShareGroups = [TlsKeyExchangeGroup.X25519];
 		TlsServerOptions serverOptions = ServerOptions();
-		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
+		serverOptions.KeyExchangeGroups = [group];
 		using EnginePair pair = new(clientOptions, serverOptions);
 
 		pair.Connect();
 
-		await Assert.That(pair.Client.IsHandshakeComplete).IsTrue();
-		await Assert.That(pair.Server.IsHandshakeComplete).IsTrue();
+		await Assert.That(pair.Client.Core.UsedHelloRetryRequest).IsEqualTo(retry);
+		await Assert.That(pair.Server.Core.UsedHelloRetryRequest).IsEqualTo(retry);
 	}
 
 	[Test]

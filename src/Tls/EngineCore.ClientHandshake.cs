@@ -25,7 +25,6 @@ internal sealed partial class EngineCore
 		/// <summary>Fixed by the first ClientHello, as a HelloRetryRequest may drop every PSK.</summary>
 		private bool _offersPskModes;
 
-		private CipherSuiteInfo? _retrySuite;
 		private bool _serverKeyExchangeReceived;
 		private bool _serverCertificateReceived;
 
@@ -121,7 +120,7 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>Whether the server can answer only in 1.3: the ClientHello offered nothing else, or a HelloRetryRequest selected it.</summary>
-		public bool Expects13 => !_offered12 || _retrySuite is not null;
+		public bool Expects13 => !_offered12 || _session.UsedHelloRetryRequest;
 
 		public CertificateRequestMessage? CertificateRequest
 		{
@@ -670,7 +669,7 @@ internal sealed partial class EngineCore
 
 			// RFC 9147, Section 4: every ClientHello not sent after a HelloRetryRequest is initial, including the answer to a HelloVerifyRequest.
 			//= 9147-4-2 9846-5.1-16
-			OutgoingFlight flight = new(FlightCategory.Handshake) { InitialClientHello = _retrySuite is null };
+			OutgoingFlight flight = new(FlightCategory.Handshake) { InitialClientHello = !_session.UsedHelloRetryRequest };
 			_session.AddMessage(flight, HandshakeType.ClientHello, body, 0);
 			if (_ech is { Status: not EchStatus.Rejected } ech)
 			{
@@ -747,7 +746,7 @@ internal sealed partial class EngineCore
 			return _state switch
 			{
 				// A HelloVerifyRequest comes only from a DTLS 1.2 server, so it cannot follow a HelloRetryRequest.
-				ClientState.WaitServerHello => epoch is 0 && (type is HandshakeType.ServerHello || (type is HandshakeType.HelloVerifyRequest && _offered12 && _retrySuite is null && !Settings.IsStream)),
+				ClientState.WaitServerHello => epoch is 0 && (type is HandshakeType.ServerHello || (type is HandshakeType.HelloVerifyRequest && _offered12 && !_session.UsedHelloRetryRequest && !Settings.IsStream)),
 				ClientState.Wait12ServerFlight => epoch is 0 && TakesInServerFlight12(type),
 				ClientState.Wait12Finished or ClientState.Wait12ResumedFinished => (type, epoch) switch
 				{
@@ -829,7 +828,7 @@ internal sealed partial class EngineCore
 		//= 9846-9.2-2 9846-E.5-9 9954-2-2 9954-3.2-3
 		private void HandleHelloRetryRequest(ServerHello retry, HandshakeMessage message)
 		{
-			if (_retrySuite is not null || !Offered13)
+			if (_session.UsedHelloRetryRequest || !Offered13)
 			{
 				throw AlertException.Unexpected("Unexpected HelloRetryRequest.");
 			}
@@ -889,7 +888,7 @@ internal sealed partial class EngineCore
 				throw AlertException.IllegalParameter("The HelloRetryRequest selected a cipher suite of RFC 8998 and another group than curveSM2.");
 			}
 
-			_retrySuite = suite;
+			_session.UsedHelloRetryRequest = true;
 			_context.NegotiatedSuite = suite;
 			// RFC 9846, Section 4.2.2: drop PSKs whose hash does not fit the suite; the rest get new binders.
 			_offeredPsks.RemoveAll(psk => psk.Hash != suite.Hash);
@@ -931,7 +930,7 @@ internal sealed partial class EngineCore
 			}
 
 			// RFC 9846, Section 4.2.4: the ServerHello keeps the version the HelloRetryRequest selected.
-			if (_retrySuite is not null && !dtls13)
+			if (_session.UsedHelloRetryRequest && !dtls13)
 			{
 				throw AlertException.IllegalParameter("The ServerHello does not keep the version of the HelloRetryRequest.");
 			}
@@ -948,7 +947,7 @@ internal sealed partial class EngineCore
 			}
 
 			CipherSuiteInfo suite = OfferedSuite(hello.CipherSuite) ?? throw AlertException.IllegalParameter("The server selected an unoffered suite.");
-			if (suite.Protocol != (dtls13 ? Versions.V13 : Versions.V12) || hello.CompressionMethod is not 0 || (_retrySuite is { } retrySuite && retrySuite != suite))
+			if (suite.Protocol != (dtls13 ? Versions.V13 : Versions.V12) || hello.CompressionMethod is not 0 || (_session.UsedHelloRetryRequest && _context.Suite != suite))
 			{
 				throw AlertException.IllegalParameter("Invalid ServerHello parameters.");
 			}

@@ -35,7 +35,6 @@ internal sealed class ShimConnection : IDisposable
 
 	private readonly byte[] _output = new byte[ushort.MaxValue];
 
-	private readonly HelloRetryRequests _helloRetryRequests = new();
 
 	/// <summary>
 	/// DTLS input holds one datagram.
@@ -250,7 +249,7 @@ internal sealed class ShimConnection : IDisposable
 			CheckPeerChain(expectedChain);
 		}
 
-		bool helloRetryRequest = _helloRetryRequests.Seen;
+		bool helloRetryRequest = _session.Core.UsedHelloRetryRequest;
 		if ((_config.ExpectHelloRetryRequest && !helloRetryRequest) || (_config.ExpectNoHelloRetryRequest && helloRetryRequest))
 		{
 			throw new ShimException($"Got {(helloRetryRequest ? "" : "no ")}HelloRetryRequest, but wanted the opposite.");
@@ -575,11 +574,6 @@ internal sealed class ShimConnection : IDisposable
 					_input = body;
 					_inputOffset = 0;
 					_inputEnd = body.Length;
-					if (!_config.IsServer && !_session.IsHandshakeComplete)
-					{
-						_helloRetryRequests.Inspect(_input);
-					}
-
 					return true;
 				case PacketAdapter.OpcodeTimeout:
 					AdvanceClock(BinaryPrimitives.ReadUInt64BigEndian(body));
@@ -620,11 +614,6 @@ internal sealed class ShimConnection : IDisposable
 		_inputEnd = pending;
 		int read = _connection.Read(_input.AsSpan(_inputEnd));
 		_inputEnd += read;
-		if (!_config.IsServer && !_session.IsHandshakeComplete)
-		{
-			_helloRetryRequests.InspectStream(_input.AsSpan(_inputEnd - read, read));
-		}
-
 		return read is not 0;
 	}
 
@@ -771,20 +760,7 @@ internal sealed class ShimConnection : IDisposable
 		while (_session.HasPendingOutput)
 		{
 			_session.DrainPendingOutput(_output, out int written);
-			ReadOnlySpan<byte> datagram = _output.AsSpan(0, written);
-			if (_config.IsServer && !_session.IsHandshakeComplete)
-			{
-				if (_dtls is null)
-				{
-					_helloRetryRequests.InspectStream(datagram);
-				}
-				else
-				{
-					_helloRetryRequests.Inspect(datagram);
-				}
-			}
-
-			Send(datagram);
+			Send(_output.AsSpan(0, written));
 		}
 	}
 

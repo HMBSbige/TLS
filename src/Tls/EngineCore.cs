@@ -253,6 +253,9 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>Null for a 1.2 plain PSK suite or 1.3 psk_ke.</summary>
 	internal TlsKeyExchangeGroup? KeyExchangeGroup => _context.KeyExchangeGroup;
 
+	/// <summary>Whether a HelloRetryRequest fixed the suite for this handshake.</summary>
+	internal bool UsedHelloRetryRequest { get; private set; }
+
 	/// <summary>Tests: whether the session still holds a PSK, which goes once nothing more derives from it.</summary>
 	internal bool HoldsPreSharedKey => _server is { HoldsPreSharedKey: true };
 

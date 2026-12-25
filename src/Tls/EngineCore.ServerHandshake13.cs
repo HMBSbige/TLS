@@ -67,23 +67,23 @@ internal sealed partial class EngineCore
 
 			AcceptClientHello(message);
 			_session._protocol = Versions.V13;
+			_session.UsedHelloRetryRequest = retry is not null;
 			// Every later client handshake message is protected, in epoch 2 or later (RFC 9147, Section 6.1).
 			_session._reassembler.RaiseMinimumEpoch(2);
 			_session._clientAuthentication.IsOffered = hello.FindExtension(ExtensionType.PostHandshakeAuth) is not null;
 			_pskDheOffered = offer.PskDheKe;
 			_clientCompressionAlgorithms = hello.FindExtension(ExtensionType.CompressCertificate) is { } compression ? CompressedCertificateMessage.ParseAlgorithms(compression) : null;
 			KeyShareEntry? clientShare = share ?? (pskOnly ? null : throw AlertException.HandshakeFailure("No usable key share."));
-			ContinueWithPsk13(hello, body, message, suite, clientShare, pskOnly, suiteFixed: retry is not null);
+			ContinueWithPsk13(hello, body, message, suite, clientShare, pskOnly);
 		}
 
 		/// <summary>Resumes from a ticket or takes an external PSK when the client offers one that this server accepts, then continues the handshake.</summary>
 		/// <remarks>
 		/// <paramref name="body" /> is the ClientHello, whose binders the PSK checks, as the transcript takes it: the ClientHelloInner when ECH is accepted.
-		/// <paramref name="suiteFixed" /> is true when a HelloRetryRequest already fixed the suite.
 		/// </remarks>
 		//= 7925-4.2-2 9257-6-8 9257-6-9 9257-6.1.2-1 9325-3.4-8 9846-2.2-2 9846-4.2.1-2 9846-4.3.8-20 9846-4.3.9-4 9846-4.3.9-7
 		//= 9846-4.3.11-2 9846-4.3.11-3 9846-4.3.11-4 9846-4.3.11-6 9846-4.3.11-7 9846-4.3.11-9 9846-4.3.11-11 9846-4.3.11-12 9846-6.2-8
-		private void ContinueWithPsk13(ClientHello hello, byte[] body, HandshakeMessage message, CipherSuiteInfo suite, KeyShareEntry? clientShare, bool pskOnly, bool suiteFixed)
+		private void ContinueWithPsk13(ClientHello hello, byte[] body, HandshakeMessage message, CipherSuiteInfo suite, KeyShareEntry? clientShare, bool pskOnly)
 		{
 			if (hello.FindExtension(ExtensionType.PreSharedKey) is not null && (_pskDheOffered || pskOnly))
 			{
@@ -94,13 +94,13 @@ internal sealed partial class EngineCore
 				{
 					// The resumption follows the context for the server name, as the handshake that issued the ticket did (RFC 6066, Section 3).
 					_serverNameUsed = true;
-					_session.Suspend(TlsEngineStatus.NeedsConfiguration, () => ContinueWithPsk13(hello, body, message, suite, clientShare, pskOnly, suiteFixed));
+					_session.Suspend(TlsEngineStatus.NeedsConfiguration, () => ContinueWithPsk13(hello, body, message, suite, clientShare, pskOnly));
 					return;
 				}
 
 				// Tickets resume only with psk_dhe_ke, which does a new key exchange (RFC 9325, Section 3.4).
 				// After that decision the other tickets' secrets are erased; only which identities are tickets still counts.
-				bool resumed = _pskDheOffered && TryResume13(hello, body, tickets, binders, bindersSize, ref suite, suiteFixed);
+				bool resumed = _pskDheOffered && TryResume13(hello, body, tickets, binders, bindersSize, ref suite);
 				tickets.Erase();
 				if (resumed)
 				{
@@ -439,10 +439,10 @@ internal sealed partial class EngineCore
 		/// <remarks>
 		/// The accepted ticket's secret goes to the handshake, which erases it once the early secret is derived.
 		/// <paramref name="tickets" /> keeps the others, including one whose binder fails, for the caller or the session failure to erase.
-		/// <paramref name="suiteFixed" /> is true when a HelloRetryRequest already fixed the suite, so the ticket must share its hash.
+		/// A HelloRetryRequest fixes the suite, so the ticket must share its hash.
 		/// </remarks>
 		//= 6066-3-15 9846-4.3.11-4 9846-4.3.11-6 9846-4.3.11-9 9846-4.3.11-11 9846-4.3.11-12 9846-4.4.2-8 9846-4.7.1-6 9846-7.1-1
-		private bool TryResume13(ClientHello hello, byte[] body, OfferedTickets tickets, List<byte[]> binders, int bindersSize, ref CipherSuiteInfo suite, bool suiteFixed)
+		private bool TryResume13(ClientHello hello, byte[] body, OfferedTickets tickets, List<byte[]> binders, int bindersSize, ref CipherSuiteInfo suite)
 		{
 			for (int index = 0; index < tickets.Count; ++index)
 			{
@@ -457,7 +457,7 @@ internal sealed partial class EngineCore
 				HashKind hash = state.Suite.Hash;
 				//= 8998-3.3.1.2-5
 				CipherSuiteInfo? chosen = suite.Hash == hash ? suite
-					: suiteFixed ? null
+					: _session.UsedHelloRetryRequest ? null
 					: Array.Find(_session.RoutingSettings.CipherSuites, candidate => candidate.Protocol is Versions.V13 && !candidate.IsShangMi && candidate.Hash == hash && hello.CipherSuites.Contains((ushort)candidate.Id) && Settings.CipherSuites.Contains(candidate));
 				if (chosen is null)
 				{
