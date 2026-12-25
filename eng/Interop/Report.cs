@@ -9,7 +9,7 @@ internal sealed record PeerInfo(string Id, string Name, string Version, string L
 /// <param name="Started">Run start time in UTC.</param>
 /// <param name="Host">Operating system and architecture recorded for the run.</param>
 /// <param name="Filter">Semicolon-separated --case globs, or null for an unfiltered run.</param>
-/// <param name="Full">Whether no --case filter limited the run, so that a non-intermittent expected failure that matched no case of a peer that ran is stale.</param>
+/// <param name="Full">Whether no --case filter limited the run, so that an expected failure that matched no case of a peer that ran is stale.</param>
 /// <param name="Peers">Detected peers included in this run.</param>
 /// <param name="Results">Case outcomes including skips.</param>
 internal sealed record RunRecord(DateTimeOffset Started, string Host, string? Filter, bool Full, IReadOnlyList<PeerInfo> Peers, IReadOnlyList<CaseResult> Results)
@@ -27,7 +27,7 @@ internal sealed record RunRecord(DateTimeOffset Started, string Host, string? Fi
 
 internal sealed record Judged(CaseResult Result, ConfigEntry? Expected)
 {
-	public bool IsProblem => (Result.Outcome, Expected) is (Outcome.Fail, null) or (Outcome.Pass, { Intermittent: false });
+	public bool IsProblem => (Result.Outcome, Expected) is (Outcome.Fail, null) or (Outcome.Pass, not null);
 }
 
 internal sealed class Analysis
@@ -58,7 +58,7 @@ internal sealed class Analysis
 
 		if (run.Full)
 		{
-			foreach (ConfigEntry entry in config.ExpectedFailures.Where(static entry => !entry.Intermittent))
+			foreach (ConfigEntry entry in config.ExpectedFailures)
 			{
 				bool peerRan = run.Peers.Any(peer => Glob.Matches(entry.Peers, peer.Id));
 				// A peer skips some cases on some platforms, so an entry whose cases were all skipped there may still hold elsewhere.
@@ -184,7 +184,7 @@ internal sealed class Analysis
 		{
 			IEnumerable<string> cells = columns.Select(column => byCase.TryGetValue($"{column}/{row}", out Judged? item) ? item switch
 			{
-				{ Result.Outcome: Outcome.Pass, Expected: null or { Intermittent: true } } => "ok",
+				{ Result.Outcome: Outcome.Pass, Expected: null } => "ok",
 				{ Result.Outcome: Outcome.Pass } => "PASS (expected to fail)",
 				{ Result.Outcome: Outcome.Fail, Expected: null } => "FAIL",
 				{ Result.Outcome: Outcome.Fail } => "xfail",

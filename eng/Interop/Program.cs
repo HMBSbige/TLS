@@ -25,7 +25,7 @@ internal static class Program
 
 		Options:
 		  --peer <names>        Comma-separated peers to run: openssl, gnutls; every one found by default.
-		  --openssl <path>      The openssl program; the one on the PATH by default.
+		  --openssl <path>      OpenSSL with list -tls-groups and -tls-signature-algorithms; the one on the PATH by default.
 		  --gnutls-cli <path>   The gnutls-cli program; the one on the PATH by default; gnutls-serv is taken from its directory.
 		  --case <patterns>     Semicolon-separated globs of case ids, such as tls13/*/group/*;dtls12/lib-server/*; all by default.
 		  --parallel <n>        How many cases run at once; 8 or the number of processors, whichever is less, by default.
@@ -104,7 +104,6 @@ internal static class Program
 		}
 
 		Credentials credentials = Credentials.Create(paths.Credentials);
-		await WarmUp.RunAsync(credentials, cancellationToken);
 		List<(Peer Peer, InteropCase Case)> work = [.. peers.SelectMany(static peer => Matrix.All.Select(@case => (peer, @case))).Where(item => filter is null || Glob.MatchesAny(filter, item.@case.Id))];
 		CaseResult[] results = new CaseResult[work.Count];
 		DateTimeOffset started = DateTimeOffset.UtcNow;
@@ -113,7 +112,7 @@ internal static class Program
 		await Parallel.ForEachAsync(Enumerable.Range(0, work.Count), new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = cancellationToken }, async (index, token) =>
 		{
 			(Peer peer, InteropCase @case) = work[index];
-			string? skip = config.Skips.FirstOrDefault(entry => entry.Matches(peer.Id, @case.Id))?.Reason ?? peer.Limitation(@case);
+			string? skip = peer.Limitation(@case);
 			CaseResult result = skip is not null
 				? new CaseResult(peer.Id, @case.Id, Outcome.Skip, skip, 0, null)
 				: await new CaseRunner(peer, credentials, paths.Root, paths.Cases).RunAsync(@case, token);

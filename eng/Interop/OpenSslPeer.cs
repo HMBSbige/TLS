@@ -46,9 +46,6 @@ internal sealed partial class OpenSslPeer : Peer
 	/// <summary>Whether s_client takes -ocsp_check_leaf, which fails the handshake unless a stapled response says that the leaf is good.</summary>
 	private readonly bool _checksStapledResponse;
 
-	/// <summary>Whether a trace shows a DTLS message as it was sent: before OpenSSL 3.5.1, the header of each fragment after the first overwrites a part of the message before the trace shows it.</summary>
-	private readonly bool _tracesFragments;
-
 	private OpenSslPeer(string program, string version, PeerCapabilities capabilities, Dictionary<TlsCipherSuite, string> suiteNames, bool checksStapledResponse)
 	{
 		Location = program;
@@ -56,7 +53,6 @@ internal sealed partial class OpenSslPeer : Peer
 		Capabilities = capabilities;
 		_suiteNames = suiteNames;
 		_checksStapledResponse = checksStapledResponse;
-		_tracesFragments = System.Version.TryParse(version.Split('-')[0], out Version? number) && number >= new Version(3, 5, 1);
 	}
 
 	public override string Name => "openssl";
@@ -119,11 +115,8 @@ internal sealed partial class OpenSslPeer : Peer
 		};
 		HashSet<string> client = await OptionsAsync("s_client");
 		HashSet<string> server = await OptionsAsync("s_server");
-		HashSet<string> list = await OptionsAsync("list");
-
-		// Tools predating group and signature enumeration also predate ML-KEM and ML-DSA, respectively.
-		HashSet<string>? groups = await ListAsync("-tls-groups");
-		HashSet<string>? schemes = await ListAsync("-tls-signature-algorithms");
+		HashSet<string> groups = await ListAsync("-tls-groups");
+		HashSet<string> schemes = await ListAsync("-tls-signature-algorithms");
 
 		// The cipher list alone does not include the non-default TLS 1.3 suites.
 		string ciphers = await RunToolAsync(program, ["ciphers", "-stdname", "-s", "-ciphersuites", string.Join(':', Matrix.Suites13), "ALL:COMPLEMENTOFALL:" + LowestSecurityLevel], cancellationToken);
@@ -141,8 +134,8 @@ internal sealed partial class OpenSslPeer : Peer
 		{
 			Protocols = [.. Enum.GetValues<WireProtocol>().Where(protocol => Both(VersionOption(protocol)))],
 			Suites = [.. suiteNames.Keys],
-			Groups = [.. GroupNames.Where(entry => groups?.Contains(entry.Name) ?? !entry.Name.Contains("MLKEM", StringComparison.Ordinal)).Select(static entry => entry.Group)],
-			Schemes = [.. SchemeNames.Where(entry => schemes?.Contains(entry.Name) ?? !entry.Name.StartsWith("mldsa", StringComparison.Ordinal)).Select(static entry => entry.Scheme)],
+			Groups = [.. GroupNames.Where(entry => groups.Contains(entry.Name)).Select(static entry => entry.Group)],
+			Schemes = [.. SchemeNames.Where(entry => schemes.Contains(entry.Name)).Select(static entry => entry.Scheme)],
 			CertificateCompression = disabled is null ? [] : [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => !disabled.Contains(algorithm.ToString()))],
 			Ech = client.Contains("-ech_config_list") && server.Contains("-ech_key"),
 			OcspStapling = client.Contains("-status") && server.Contains("-status_file"),
@@ -161,13 +154,8 @@ internal sealed partial class OpenSslPeer : Peer
 			return new(OptionLine().Matches(help).Select(static match => match.Groups[1].Value), StringComparer.Ordinal);
 		}
 
-		async Task<HashSet<string>?> ListAsync(string option)
+		async Task<HashSet<string>> ListAsync(string option)
 		{
-			if (!list.Contains(option))
-			{
-				return null;
-			}
-
 			string names = await RunToolAsync(program, ["list", option], cancellationToken);
 			return new(names.Split([':', '\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
 		}
@@ -274,7 +262,7 @@ internal sealed partial class OpenSslPeer : Peer
 				break;
 			case Feature.OcspStapling:
 				arguments.Add("-status");
-				// OpenSSL 4.1.0 checks the leaf's status as the Certificate arrives, so in (D)TLS 1.2, whose CertificateStatus follows it, -ocsp_check_leaf finds no response and fails the handshake, also against s_server.
+				// In (D)TLS 1.2 the stapled response arrives in CertificateStatus, after -ocsp_check_leaf runs.
 				if (_checksStapledResponse && @case.Is13)
 				{
 					arguments.Add("-ocsp_check_leaf");
@@ -367,12 +355,6 @@ internal sealed partial class OpenSslPeer : Peer
 		if (!Capabilities.HandshakeLog)
 		{
 			return new PeerLaunch(Location, arguments, context.Directory);
-		}
-
-		if (context.Case.IsDatagram && !_tracesFragments)
-		{
-			// Room for every message in one fragment.
-			arguments.AddRange("-mtu", "16384");
 		}
 
 		string file = Path.Combine(context.Directory, trace);
