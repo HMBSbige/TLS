@@ -134,6 +134,7 @@ internal static class Matrix
 				{
 					Add(Feature.KeyUpdate, "requested");
 					Add(Feature.KeyUpdate, "not-requested");
+					Add(Feature.KeyUpdate, "by-library");
 				}
 
 				if (datagram)

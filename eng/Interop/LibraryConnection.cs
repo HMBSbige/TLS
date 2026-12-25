@@ -29,6 +29,9 @@ internal abstract class LibraryConnection : IAsyncDisposable
 	/// <summary>Server: requests a client certificate after the handshake, and completes once it is validated.</summary>
 	public abstract ValueTask NegotiateClientCertificateAsync(CancellationToken cancellationToken);
 
+	/// <summary>Sends a KeyUpdate that asks the peer for one too; false while an earlier one is on its way.</summary>
+	public abstract bool UpdateKeys();
+
 	public abstract ValueTask ShutdownAsync(CancellationToken cancellationToken);
 
 	public abstract ValueTask DisposeAsync();
@@ -66,6 +69,11 @@ internal sealed class TlsLibraryConnection(TlsStream stream, CountingStream coun
 	public override ValueTask NegotiateClientCertificateAsync(CancellationToken cancellationToken)
 	{
 		return stream.NegotiateClientCertificateAsync(cancellationToken);
+	}
+
+	public override bool UpdateKeys()
+	{
+		return stream.UpdateKeys(requestPeerUpdate: true);
 	}
 
 	public override ValueTask ShutdownAsync(CancellationToken cancellationToken)
@@ -122,6 +130,11 @@ internal sealed class DtlsLibraryConnection(DtlsTransport transport) : LibraryCo
 	public override ValueTask NegotiateClientCertificateAsync(CancellationToken cancellationToken)
 	{
 		return transport.NegotiateClientCertificateAsync(cancellationToken);
+	}
+
+	public override bool UpdateKeys()
+	{
+		return transport.UpdateKeys(requestPeerUpdate: true);
 	}
 
 	public override ValueTask ShutdownAsync(CancellationToken cancellationToken)

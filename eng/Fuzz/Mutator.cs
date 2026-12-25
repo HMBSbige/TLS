@@ -524,7 +524,7 @@ internal sealed class Mutator(Random random)
 /// <summary>An operation of the engine/post-handshake and dtls/reassembler targets: [kind][type][u16 length][content].</summary>
 internal readonly record struct Operation(byte Kind, byte Type, byte[] Content)
 {
-	public const int Kinds = 5;
+	public const int Kinds = 6;
 
 	/// <summary>A record of content type <see cref="Type" /> that the peer seals under its current keys.</summary>
 	public const int Record = 0;
@@ -540,6 +540,9 @@ internal readonly record struct Operation(byte Kind, byte Type, byte[] Content)
 
 	/// <summary>A datagram, or stream bytes, that anyone could send, delivered to the target unsealed.</summary>
 	public const int Raw = 4;
+
+	/// <summary>The target updates its own keys; an odd <see cref="Type" /> asks its peer to update too.</summary>
+	public const int UpdateKeys = 5;
 
 	public static List<Operation> Decode(ReadOnlySpan<byte> data)
 	{

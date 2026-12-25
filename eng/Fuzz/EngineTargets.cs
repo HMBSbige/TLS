@@ -441,7 +441,7 @@ internal sealed class PostHandshakeTarget : EngineTarget
 
 	public override string Name => "engine/post-handshake";
 
-	public override string Description => "After an honest handshake (every protocol; rich or PSK), the client or the server (by selector) reads what the operations make its peer send: sealed records of any content type (ACK, alerts, return_routability_check, handshake fragments), post-handshake messages (KeyUpdate, NewSessionTicket, CertificateRequest, NewConnectionId, RequestConnectionId), data, timeouts; TlsException or AuthenticationException alone, with a consistent alert";
+	public override string Description => "After an honest handshake (every protocol; rich or PSK), the client or the server (by selector) reads what the operations make its peer send: sealed records of any content type (ACK, alerts, return_routability_check, handshake fragments), post-handshake messages (KeyUpdate, NewSessionTicket, CertificateRequest, NewConnectionId, RequestConnectionId), data, timeouts, between key updates of its own; TlsException or AuthenticationException alone, with a consistent alert";
 
 	public override InputLayout Layout => InputLayout.Operations;
 
@@ -477,6 +477,10 @@ internal sealed class PostHandshakeTarget : EngineTarget
 				{
 					Forge(target, operation.Content);
 					outcomes.Add("forged");
+				}
+				else if (operation.Kind % Operation.Kinds is Operation.UpdateKeys)
+				{
+					outcomes.Add($"update:{UpdateKeys(target, (operation.Type & 1) is not 0)}");
 				}
 				else
 				{
@@ -525,6 +529,19 @@ internal sealed class PostHandshakeTarget : EngineTarget
 		}
 
 		return $"{string.Join(',', outcomes.Distinct())}|{(target.IsClosed ? "closed" : "alive")}";
+	}
+
+	/// <summary>A key update of the target's own; one that it may not make leaves the session as it was.</summary>
+	private static string UpdateKeys(Endpoint target, bool requestPeerUpdate)
+	{
+		try
+		{
+			return target.Engine.UpdateKeys(requestPeerUpdate) ? "sent" : "waits";
+		}
+		catch (InvalidOperationException) when (target.Engine.Core.Failure is null)
+		{
+			return "refused";
+		}
 	}
 
 	/// <summary>
@@ -599,7 +616,9 @@ internal sealed class PostHandshakeTarget : EngineTarget
 			[new(Operation.Record, (byte)ContentType.ChangeCipherSpec, [1])],
 			[new(Operation.Record, (byte)ContentType.Handshake, [24, 0, 0, 1, 0, 9, 0, 0, 0, 0, 0, 1, 1])],
 			[new(Operation.Record, 24, [1, 0, 16, .. new byte[32]])],
-			[new(Operation.Data, 0, new byte[1024]), new(Operation.Timeout, 0, []), new(Operation.Handshake, (byte)HandshakeType.KeyUpdate, [1])]
+			[new(Operation.Data, 0, new byte[1024]), new(Operation.Timeout, 0, []), new(Operation.Handshake, (byte)HandshakeType.KeyUpdate, [1])],
+			[new(Operation.UpdateKeys, 1, []), new(Operation.UpdateKeys, 1, []), new(Operation.Timeout, 0, []), new(Operation.Data, 0, "after"u8.ToArray()), new(Operation.UpdateKeys, 0, []), new(Operation.Timeout, 0, []), new(Operation.Data, 0, "again"u8.ToArray())],
+			[new(Operation.UpdateKeys, 1, []), new(Operation.Handshake, (byte)HandshakeType.KeyUpdate, [1])]
 		];
 		for (int scenario = 0; scenario < Scenarios.Length; ++scenario)
 		{

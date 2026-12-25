@@ -194,6 +194,21 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		throw new InteropException("The handshake completed, although the peer stapled a response that says that its certificate is revoked.");
 	}
 
+	private async Task HaveThePeerUpdateKeysAsync(InteropCase @case, PeerProcess process, CancellationToken cancellationToken)
+	{
+		(string command, string? done) = peer.KeyUpdate(@case.Side, @case.Parameter is "requested") ?? throw new InteropException("The peer sends no KeyUpdate.");
+		await process.WriteAsync(command, StepTimeout, cancellationToken);
+		if (done is null)
+		{
+			// The peer must read the KeyUpdate command separately from application data.
+			await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+		}
+		else
+		{
+			await process.WaitForAsync((output, errors) => output.Contains(done, StringComparison.Ordinal) || errors.Contains(done, StringComparison.Ordinal), "the peer to send its KeyUpdate", StepTimeout, cancellationToken);
+		}
+	}
+
 	private async Task RunFeatureAsync(CaseContext context, LibraryConnection library, PeerProcess process, Func<string, string>? echo, CaseLog log, CancellationToken cancellationToken)
 	{
 		InteropCase @case = context.Case;
@@ -216,19 +231,17 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				break;
 			case Feature.KeyUpdate:
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
-				(string command, string? done) = peer.KeyUpdate(@case.Side, @case.Parameter is "requested") ?? throw new InteropException("The peer sends no KeyUpdate.");
-				await process.WriteAsync(command, StepTimeout, cancellationToken);
-				if (done is null)
+				if (@case.Parameter is "by-library")
 				{
-					// The peer must read the KeyUpdate command separately from application data.
-					await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+					Expect(library.UpdateKeys(), "the library sent no KeyUpdate");
+					log.Write("the library sent a KeyUpdate");
 				}
 				else
 				{
-					await process.WaitForAsync((output, errors) => output.Contains(done, StringComparison.Ordinal) || errors.Contains(done, StringComparison.Ordinal), "the peer to send its KeyUpdate", StepTimeout, cancellationToken);
+					await HaveThePeerUpdateKeysAsync(@case, process, cancellationToken);
+					log.Write("the peer sent a KeyUpdate");
 				}
 
-				log.Write("the peer sent a KeyUpdate");
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
 				await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
 				break;
@@ -782,10 +795,10 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			// A client that offers one group alone sends its key share in the first ClientHello, so only the HelloRetryRequest cases have a retry for it.
 			TlsKeyExchangeGroup? retryGroup = @case.Feature is Feature.HelloRetryRequest ? @case.Group : null;
 			Expect(@case.Group is null || handshake.RetryGroup == retryGroup, $"{logged}, not retry group {Name(retryGroup)}");
-			// The library sends a KeyUpdate only to answer one that asks for it.
+			// The keys see too few records here for an update that nobody asks for.
 			bool[] updates = @case switch
 			{
-				{ Feature: Feature.KeyUpdate, Parameter: "requested" } => [true, false],
+				{ Feature: Feature.KeyUpdate, Parameter: "requested" or "by-library" } => [true, false],
 				{ Feature: Feature.KeyUpdate } => [false],
 				_ => []
 			};
