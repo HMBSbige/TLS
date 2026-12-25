@@ -33,7 +33,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 
 	public static TimeSpan Timeout(InteropCase @case)
 	{
-		return @case.Feature is Feature.PacketLoss or Feature.BulkData or Feature.RecordSizeLimit or Feature.MaxFragmentLength ? TimeSpan.FromSeconds(60) : TimeSpan.FromSeconds(30);
+		return @case.Feature is Feature.PacketLoss or Feature.BulkData or Feature.RecordSizeLimit ? TimeSpan.FromSeconds(60) : TimeSpan.FromSeconds(30);
 	}
 
 	public async Task<CaseResult> RunAsync(InteropCase @case, CancellationToken cancellationToken)
@@ -197,7 +197,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	private async Task RunFeatureAsync(CaseContext context, LibraryConnection library, PeerProcess process, Func<string, string>? echo, CaseLog log, CancellationToken cancellationToken)
 	{
 		InteropCase @case = context.Case;
-		if (@case is { IsDatagram: true, Feature: Feature.BulkData or Feature.RecordSizeLimit or Feature.MaxFragmentLength })
+		if (@case is { IsDatagram: true, Feature: Feature.BulkData or Feature.RecordSizeLimit })
 		{
 			// Small messages, resent until they arrive, show that the peer has the last handshake flight before data that is sent only once.
 			await ConverseAsync(library, process, echo, SmallSize, @case.IsDatagram, log, cancellationToken);
@@ -209,7 +209,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				int bulk = @case.IsDatagram ? 64 * 1024 : 1024 * 1024;
 				await ConverseAsync(library, process, echo, bulk, Math.Min(bulk, peer.MaxStdinBulk), @case.IsDatagram, log, cancellationToken, peer.StdinPiece(@case));
 				break;
-			case Feature.RecordSizeLimit or Feature.MaxFragmentLength:
+			case Feature.RecordSizeLimit:
 				// 16 KiB each way makes records that the limit splits.
 				// Over DTLS the peers send each read of their stdin as one record, which their limit does not split, so they send less.
 				await ConverseAsync(library, process, echo, 16 * 1024, @case.IsDatagram ? 512 : 16 * 1024, @case.IsDatagram, log, cancellationToken, peer.StdinPiece(@case));
@@ -736,10 +736,6 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			case { Feature: Feature.RecordSizeLimit }:
 				Expect(info.RemoteRecordSizeLimit is not null, "the peer advertised no record_size_limit");
 				break;
-			case { Feature: Feature.MaxFragmentLength }:
-				// RFC 8449, Section 5 requires a server that supports record_size_limit to ignore max_fragment_length when the client offers both; the library's record_size_limit then caps its records at the same 1024 bytes.
-				Expect(info.MaxFragmentLength is 1024 || info.RemoteRecordSizeLimit is not null, $"max_fragment_length is '{info.MaxFragmentLength}', not 1024, and the peer sent no record_size_limit");
-				break;
 			case { Feature: Feature.CertificateCompression }:
 				long bytes = proxy?.BytesFromServer ?? (server ? library.BytesSent : library.BytesReceived);
 				// The server's certificate is over 16 KiB uncompressed, and a few hundred bytes compressed.
@@ -839,7 +835,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	private static void LogHandshake(CaseLog log, LibraryConnection library, UdpProxy? proxy)
 	{
 		TlsConnectionInfoBase info = library.Info;
-		log.Write($"handshake: {library.Protocol} {info.CipherSuite} {info.KeyExchangeGroup} alpn='{info.ApplicationProtocol}' sni={info.ServerName} resumed={info.IsResumed} ems={info.UsesExtendedMainSecret} mfl={info.MaxFragmentLength} rsl={info.RemoteRecordSizeLimit} ech={info.IsEncryptedClientHelloAccepted} sent={library.BytesSent} received={library.BytesReceived}"
+		log.Write($"handshake: {library.Protocol} {info.CipherSuite} {info.KeyExchangeGroup} alpn='{info.ApplicationProtocol}' sni={info.ServerName} resumed={info.IsResumed} ems={info.UsesExtendedMainSecret} rsl={info.RemoteRecordSizeLimit} ech={info.IsEncryptedClientHelloAccepted} sent={library.BytesSent} received={library.BytesReceived}"
 			+ (proxy is null ? "" : $" proxy: clientHellos={proxy.ClientHellos} dropped={proxy.Dropped} fromServer={proxy.BytesFromServer} fromClient={proxy.BytesFromClient}"));
 	}
 

@@ -1,10 +1,8 @@
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using Tls.Connections;
 using Tls.Protocol;
 using static Tls.Tests.Conformance.ConformanceHandshake;
-using static Tls.Tests.Conformance.HandshakeEdits;
 using static Tls.Tests.Conformance.StreamFlights;
 
 namespace Tls.Tests.Conformance;
@@ -16,36 +14,6 @@ namespace Tls.Tests.Conformance;
 public class Rfc9846StreamRecordTests : DtlsTestBase
 {
 	private static readonly TlsRecord ChangeCipherSpec = new(ContentType.ChangeCipherSpec, ProtocolVersion.Tls12, [1]);
-
-	[Test]
-	[Covers("9846-5.1-3")]
-	[Covers("9846-5.1-4")]
-	[Arguments(TestProtocol.Tls12)]
-	[Arguments(TestProtocol.Tls13)]
-	public async Task HandshakeMessageOverSeveralRecords_HasNoOtherRecordBetweenThem(TestProtocol protocol)
-	{
-		// Records of the 512 bytes of the client's max_fragment_length, which a server that gets no record_size_limit holds its unprotected records to (RFC 6066, Section 4), and which the hybrid key share of the ServerHello of 1.3, and the RSA certificate of 1.2, do not fit in.
-		using X509Certificate2 rsa = TestCertificateFactory.CreateRsaSelfSigned();
-		DtlsClientOptions clientOptions = new()
-		{
-			TargetHost = "localhost",
-			CertificateValidator = Trusting(rsa),
-			EnabledProtocols = protocol.Versions,
-			InitialKeyShareGroups = [TlsKeyExchangeGroup.X25519MLKEM768],
-			MaxFragmentLength = 512
-		};
-		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(rsa)] });
-		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(static extensions => Without(extensions, ExtensionType.RecordSizeLimit), stream: true);
-
-		peers.Handshake();
-		(int split, string interleaved) = SplitMessages(TlsRecords(peers.ServerSent));
-
-		// 9846-5.1-3: "Handshake messages MUST NOT be interleaved with other record types"; 9846-5.1-4: "if a handshake message is split over two or more records, there MUST NOT be any other records between them".
-		// The server's unprotected messages go over several records here, and the ChangeCipherSpec of middlebox compatibility mode that follows the ServerHello of 1.3 comes after its last record.
-		await Assert.That(peers.Client.NegotiatedProtocol).IsEqualTo(protocol);
-		await Assert.That(split).IsGreaterThan(0);
-		await Assert.That(interleaved).IsEmpty();
-	}
 
 	[Test]
 	[Covers("9846-5.1-3")]
@@ -74,6 +42,8 @@ public class Rfc9846StreamRecordTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-5.1-3")]
+	[Covers("9846-5.1-4")]
 	[Covers("9846-5.1-16")]
 	[Covers("9846-5.1-20")]
 	[Arguments(TestProtocol.Tls12, false)]
@@ -81,18 +51,21 @@ public class Rfc9846StreamRecordTests : DtlsTestBase
 	[Arguments(TestProtocol.Tls13, true)]
 	[Arguments(TestProtocol.Tls, false)]
 	[Arguments(TestProtocol.Tls, true)]
-	public async Task RecordsOfTheInitialClientHello_SayTls10_AndEveryOtherRecordTls12(TestProtocol protocol, bool helloRetryRequest)
+	public async Task InitialClientHelloSpansOnlyHandshakeRecordsOfTls10_AndEveryOtherRecordSaysTls12(TestProtocol protocol, bool helloRetryRequest)
 	{
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.ClientHelloLayout = new TlsClientHelloLayout { PaddedLength = 20_000 };
 		DtlsServerOptions serverOptions = ServerOptions();
 		serverOptions.KeyExchangeGroups = helloRetryRequest ? [TlsKeyExchangeGroup.Secp256r1] : null;
-		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		peers.Handshake();
 		peers.Exchange("data"u8);
 		List<TlsRecord> initial = TlsRecords([peers.ClientSent[0]]);
 		List<TlsRecord> later = TlsRecords(peers.ClientSent.Skip(1));
 
+		// The padded ClientHello spans records without another record type between them (9846-5.1-3, 9846-5.1-4).
 		// The initial ClientHello records use 0x0301, and all later records, including those carrying a second ClientHello, use 0x0303 (RFC 9846, Section 5.1).
-		await Assert.That(initial).IsNotEmpty();
+		await Assert.That(initial).Count().IsGreaterThan(1);
 		await Assert.That(initial).All(static record => record.Type is ContentType.Handshake && record.Version is ProtocolVersion.Tls10);
 		await Assert.That(PlaintextMessages(protocol, [peers.ClientSent[0]]).Single().Type).IsEqualTo(HandshakeType.ClientHello);
 		await Assert.That(later).IsNotEmpty();
@@ -154,42 +127,5 @@ public class Rfc9846StreamRecordTests : DtlsTestBase
 		await Assert.That(records[0].Payload.Length).IsEqualTo(records[1].Payload.Length);
 		await Assert.That(records[0].Payload.Length - records[2].Payload.Length).IsEqualTo(2 * (1 << 14) - (data.Length - (1 << 14)));
 		await Assert.That(received).IsSequenceEqualTo(data);
-	}
-
-	/// <summary>
-	/// Counts splits and interleaved record types in cleartext handshake messages until a non-handshake record occurs at a message boundary.
-	/// </summary>
-	private static (int Split, string Interleaved) SplitMessages(List<TlsRecord> records)
-	{
-		List<byte> pending = [];
-		int split = 0;
-		List<string> interleaved = [];
-		foreach (TlsRecord record in records)
-		{
-			if (pending.Count is not 0 && record.Type is not ContentType.Handshake)
-			{
-				interleaved.Add(record.Type.ToString());
-				continue;
-			}
-
-			// TLS 1.2 protects the records after a ChangeCipherSpec, and TLS 1.3 those of application_data.
-			if (record.Type is not ContentType.Handshake)
-			{
-				break;
-			}
-
-			pending.AddRange(record.Payload);
-			while (pending.Count >= 4 && pending.Count >= 4 + (pending[1] << 16 | pending[2] << 8 | pending[3]))
-			{
-				pending.RemoveRange(0, 4 + (pending[1] << 16 | pending[2] << 8 | pending[3]));
-			}
-
-			if (pending.Count is not 0)
-			{
-				++split;
-			}
-		}
-
-		return (split, string.Join(",", interleaved));
 	}
 }

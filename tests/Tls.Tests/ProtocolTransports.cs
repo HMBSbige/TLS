@@ -335,8 +335,6 @@ internal closed class ProtocolTransport(bool isServer) : IAsyncDisposable
 
 	public ReadOnlyMemory<byte> ClientHelloOuter => ConnectionInfo?.ClientHelloOuter ?? default;
 
-	public int? NegotiatedMaxFragmentLength => ConnectionInfo?.MaxFragmentLength;
-
 	public int? RemoteRecordSizeLimit => ConnectionInfo?.RemoteRecordSizeLimit;
 
 	public bool IsResumed => ConnectionInfo?.IsResumed ?? false;

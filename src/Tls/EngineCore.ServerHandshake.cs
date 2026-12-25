@@ -517,7 +517,7 @@ internal sealed partial class EngineCore
 
 		/// <summary>Selects ALPN and DTLS-SRTP from the client's offer in server preference order.</summary>
 		//= 5246-7.4.1.4-1 5764-4.1-1 5764-4.1.1-2 5764-4.1.1-3 5764-4.1.1-4 5764-4.1.1-5 5764-4.1.1-6 5764-4.1.3-5 6066-1.1-4 6066-3-10
-		//= 6066-3-11 6066-3-15 6066-4-3 7301-3.1-5 7301-3.1-7 7301-3.2-1 7301-3.2-2 7301-3.2-3 7301-3.2-4 7714-1-3 8449-4-8 8701-3.2-2
+		//= 6066-3-11 6066-3-15 7301-3.1-5 7301-3.1-7 7301-3.2-1 7301-3.2-2 7301-3.2-3 7301-3.2-4 7714-1-3 8449-4-8 8701-3.2-2
 		//= 8701-3.2-3 9325-3.8-1 9325-3.8-2 9846-4.3-5 9846-4.3.6-2 9846-4.3.9-6 9846-4.5.1.1-3 9846-9.2-7
 		private void AddNegotiatedExtensions(ClientHello hello, List<Extension> extensions)
 		{
@@ -566,7 +566,7 @@ internal sealed partial class EngineCore
 				extensions.Add(new Extension(ExtensionType.ServerName, []));
 			}
 
-			_session._recordSizeLimits.Answer(hello, extensions);
+			_session.AnswerRecordSizeLimit(hello, extensions);
 		}
 
 		/// <summary>Answers connection_id, and rrc when also offered and allowed, unless the version refuses connection IDs (RFC 9146, Section 8).</summary>

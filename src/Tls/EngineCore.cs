@@ -79,7 +79,6 @@ internal sealed partial class EngineCore : IDisposable
 	private readonly ClientAuthentication _clientAuthentication;
 	private readonly ConnectionIds _connectionIds;
 	private readonly ReturnRoutability _returnRoutability;
-	private readonly RecordSizeLimits _recordSizeLimits;
 
 	/// <summary>Ignores what the application's logger throws (<see cref="BestEffortLogger" />), so that logging never interrupts the session, such as before keys are erased.</summary>
 	private readonly ILogger _logger;
@@ -118,7 +117,6 @@ internal sealed partial class EngineCore : IDisposable
 		_clientAuthentication = new ClientAuthentication(this);
 		_connectionIds = new ConnectionIds(this, options);
 		_returnRoutability = new ReturnRoutability(this);
-		_recordSizeLimits = new RecordSizeLimits(this);
 		_datagramMtu = options.DatagramMtu;
 		Owner = this;
 	}
@@ -208,7 +206,7 @@ internal sealed partial class EngineCore : IDisposable
 	//= 9846-E-6
 	public bool UsesExtendedMainSecret => IsHandshakeComplete && !_context.LegacyMasterSecret;
 
-	//= 6066-4-7 6066-11.2-C1 6347-4.1.1-1 6347-4.1.1-2 6347-4.1.1.1-5 8449-4-1 9147-4.3-2 9147-4.3-3 9147-4.4-4 9147-4.4-5 9147-4.4-6 9846-5.2-1
+	//= 6347-4.1.1-1 6347-4.1.1-2 6347-4.1.1.1-5 8449-4-1 9147-4.3-2 9147-4.3-3 9147-4.4-4 9147-4.4-5 9147-4.4-6 9846-5.2-1
 	//= 9846-5.4-7
 	public int MaxApplicationDataSize => IsHandshakeComplete && _writeEpochs.Application is { } keys
 		? _stream is null ? Math.Min(_writeEpochs.Limit.GetMaxContentLength(keys), _datagramMtu - keys.Overhead) : _writeEpochs.Limit.GetMaxContentLength(keys)
@@ -216,9 +214,7 @@ internal sealed partial class EngineCore : IDisposable
 
 	internal int ApplicationRecordOverhead => IsHandshakeComplete && _writeEpochs.Application is { } keys ? keys.Overhead : 0;
 
-	public int? NegotiatedMaxFragmentLength => IsHandshakeComplete ? _recordSizeLimits.MaxFragmentLength : null;
-
-	public int? RemoteRecordSizeLimit => IsHandshakeComplete ? _recordSizeLimits.RemoteRecordSizeLimit : null;
+	public int? RemoteRecordSizeLimit => IsHandshakeComplete ? _writeEpochs.Limit.Value : null;
 
 	public Certificate? LocalCertificate => (_context.SentCredential?.Credential as LocalIdentity)?.Certificate;
 

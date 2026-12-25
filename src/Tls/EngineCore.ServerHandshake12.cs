@@ -527,21 +527,7 @@ internal sealed partial class EngineCore
 				return false;
 			}
 
-			// The handshake owns the state's copy of the master secret until the context takes it, so a malformed max_fragment_length must erase it.
-			int? requestedFragmentLength;
-			try
-			{
-				requestedFragmentLength = RecordSizeLimits.RequestedMaxFragmentLength(hello);
-			}
-			catch
-			{
-				//= 5246-7.2.2-1
-				CryptographicOperations.ZeroMemory(state.Secret);
-				throw;
-			}
-
-			// RFC 6066, Section 4: the max_fragment_length of a session lasts through its resumptions, so a request for another one gets a full handshake.
-			if (!hello.CipherSuites.Contains((ushort)state.Suite.Id) || state.MaxFragmentLength != requestedFragmentLength)
+			if (!hello.CipherSuites.Contains((ushort)state.Suite.Id))
 			{
 				CryptographicOperations.ZeroMemory(state.Secret);
 				return false;

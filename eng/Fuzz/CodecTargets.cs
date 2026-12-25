@@ -34,7 +34,6 @@ internal static class Codecs
 		string? outcome = (ExtensionType)type switch
 		{
 			ExtensionType.ServerName => Try(() => ExtensionCodec.ParseServerName(data)),
-			ExtensionType.MaxFragmentLength => Try(() => RecordSizeExtensions.ParseMaxFragmentLength(data)),
 			ExtensionType.StatusRequest when client => Try(() => CertificateStatus.RequestsOcsp(data)),
 			ExtensionType.StatusRequest => Try(() => CertificateStatus.ReadOcspResponse(data)),
 			ExtensionType.SignedCertificateTimestamp when !client => Try(() => SignedCertificateTimestampList.Read(data)),

@@ -279,24 +279,20 @@ public class SessionTests : DtlsTestBase
 	[Arguments(TestProtocol.Dtls12)]
 	public async Task EmptyHandshakeMessage_IsSentWhenTheRecordOrDatagramIsNearlyFull(TestProtocol protocol)
 	{
-		// The identity hint moves the end of ServerKeyExchange through the last bytes of a record of 512 bytes, the max_fragment_length of the TLS client, or of the first datagram of 256 bytes in DTLS, where the empty ServerHelloDone that follows must start a new one.
-		// The TLS client sends no record_size_limit, so that the server holds its unprotected records to the length too (RFC 6066, Section 4), rather than ignore it for record_size_limit, which bounds only protected records (RFC 8449, Sections 4 and 5).
+		// Vary the identity hint so ServerKeyExchange ends at and around the first TLS record or DTLS datagram boundary, just before the empty ServerHelloDone.
 		const TlsCipherSuite suite = TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256;
-		DtlsEngineOptions? options = protocol.IsStream ? null : new DtlsEngineOptions { DatagramMtu = 256 };
+		const int mtu = 256;
+		DtlsEngineOptions? options = protocol.IsStream ? null : new DtlsEngineOptions { DatagramMtu = mtu };
+		int boundary = options?.DatagramMtu ?? TlsEngineBase.MaxPlaintextRecordSize;
+		DtlsClientOptions clientOptions = PskClientOptions(protocol, suite);
 		List<int> stalled = [];
 		List<int> emptyRecords = [];
 		int alone = 0;
-		for (int hintLength = 1; hintLength <= (protocol.IsStream ? 520 : 200); ++hintLength)
+		for (int hintLength = boundary - mtu + 1; hintLength <= boundary; ++hintLength)
 		{
-			DtlsClientOptions clientOptions = PskClientOptions(protocol, suite);
-			clientOptions.MaxFragmentLength = protocol.IsStream ? 512 : null;
 			DtlsServerOptions serverOptions = PskServerOptions(suite);
 			serverOptions.PskIdentityHint = new byte[hintLength];
 			using ProtocolPeers peers = new(protocol, clientOptions, serverOptions, options);
-			if (protocol.IsStream)
-			{
-				peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(static extensions => HandshakeEdits.Without(extensions, ExtensionType.RecordSizeLimit), stream: true);
-			}
 
 			try
 			{
@@ -332,16 +328,16 @@ public class SessionTests : DtlsTestBase
 	[Covers("5246-6.2.1-1")]
 	public async Task ServerFlightOf12_SharesRecords_AndSplitsAMessageWhereARecordIsFull()
 	{
-		// A ServerKeyExchange longer than the 512 bytes of the client's max_fragment_length, which a server that gets no record_size_limit holds its unprotected records to (RFC 6066, Section 4); TLS has no datagrams that would split the flight otherwise, as FlightTests check for DTLS.
+		const int recordSize = TlsEngineBase.MaxPlaintextRecordSize;
 		const TlsCipherSuite suite = TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256;
 		DtlsClientOptions clientOptions = PskClientOptions(TestProtocol.Tls12, suite);
-		clientOptions.MaxFragmentLength = 512;
+		// record_size_limit only bounds protected records, so the plaintext ServerKeyExchange still fills a full-sized record.
+		clientOptions.RecordSizeLimit = 512;
 		// A client that keeps no session, so that no NewSessionTicket follows the flight before the ChangeCipherSpec.
 		clientOptions.AllowResumption = false;
 		DtlsServerOptions serverOptions = PskServerOptions(suite);
-		serverOptions.PskIdentityHint = new byte[600];
+		serverOptions.PskIdentityHint = new byte[recordSize];
 		using ProtocolPeers peers = new(TestProtocol.Tls12, clientOptions, serverOptions);
-		peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(static extensions => HandshakeEdits.Without(extensions, ExtensionType.RecordSizeLimit), stream: true);
 
 		peers.Handshake();
 		List<TlsRecord> records = [.. ConformanceHandshake.TlsRecords(peers.ServerSent).TakeWhile(static record => record.Type is not ContentType.ChangeCipherSpec)];
@@ -350,7 +346,7 @@ public class SessionTests : DtlsTestBase
 
 		// RFC 5246, Section 6.2.1: the messages of the flight share records, and the ServerKeyExchange, which the first record has no room for whole, goes on in the second, which the ServerHelloDone ends.
 		await Assert.That(messages.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.ServerHello, HandshakeType.ServerKeyExchange, HandshakeType.ServerHelloDone]);
-		await Assert.That(records.Select(static record => record.Payload.Length)).IsSequenceEqualTo([512, serverHello + 4 + messages[1].Body.Length + 4 - 512]);
+		await Assert.That(records.Select(static record => record.Payload.Length)).IsSequenceEqualTo([recordSize, serverHello + 4 + messages[1].Body.Length + 4 - recordSize]);
 		await Assert.That(records[0].Payload[serverHello]).IsEqualTo((byte)HandshakeType.ServerKeyExchange);
 		await Assert.That(Convert.ToHexString(records[1].Payload.AsSpan(records[1].Payload.Length - 4))).IsEqualTo("0E000000");
 	}

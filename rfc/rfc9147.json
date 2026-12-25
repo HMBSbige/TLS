@@ -31,7 +31,7 @@
 						"",
 						"- Rules that constrain only DTLS 1.2 (RFC 6347) are not in this report.",
 						"- 0-RTT, reliable transport (RFC 6083), renegotiation and compression are not supported, so their rules are not-applicable. ECH is in [rfc9849.md](rfc9849.md).",
-						"- record_size_limit, max_fragment_length, certificate compression and raw public keys have their own reports and no rules in Sections 1 to 5.7."
+						"- record_size_limit, certificate compression and raw public keys have their own reports and no rules in Sections 1 to 5.7."
 					]
 				},
 				{

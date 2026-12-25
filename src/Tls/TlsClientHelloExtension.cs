@@ -11,9 +11,6 @@ public enum TlsClientHelloExtension : ushort
 	/// <summary>server_name (RFC 6066, Section 3).</summary>
 	ServerName = 0,
 
-	/// <summary>max_fragment_length (RFC 6066, Section 4), when MaxFragmentLength is set.</summary>
-	MaxFragmentLength = 1,
-
 	/// <summary>
 	/// status_request (RFC 6066, Section 8), which asks for a stapled OCSP response, when the CertificateValidator checks one (<see cref="CryptoBase.X509.ICertificateValidator.UsesStapledOcspResponse" />) and a server may authenticate with an X.509 certificate: not when the client takes raw public keys alone, or offers 1.2 alone with a PSK.
 	/// </summary>

@@ -16,7 +16,7 @@ A modern, fully managed TLS and DTLS stack for .NET.
 | Resumption | Tickets, 1.2 session IDs, ticket keys shared across servers, a pluggable session store |
 | Privacy | Encrypted Client Hello (client, shared-mode server, split-mode backend), GREASE, ClientHello padding and extension order |
 | DTLS | Stateless cookies, connection IDs, return routability checks (RFC 9853), DTLS-SRTP, path MTU handling |
-| Extensions | SNI, ALPN, OCSP stapling, signed certificate timestamps, certificate compression, record_size_limit, max_fragment_length, keying material exporters |
+| Extensions | SNI, ALPN, OCSP stapling, signed certificate timestamps, certificate compression, record_size_limit, keying material exporters |
 
 ## Usage
 
@@ -289,7 +289,7 @@ TlsClientOptions options = new()
 | 1.2 cipher suites | RFC 5289, RFC 7251, RFC 7905, RFC 4279, RFC 5487, RFC 5489, RFC 6655, RFC 8442 |
 | ShangMi | RFC 8998 (TLS 1.3, opt-in) |
 | External PSKs | RFC 9257, importer (RFC 9258) |
-| Extensions | RFC 6066 (server_name, max_fragment_length, status_request), RFC 6962 (signed_certificate_timestamp), RFC 7301, RFC 7250, RFC 5764, RFC 7714, RFC 7627, RFC 5746, RFC 5077, RFC 7507 (servers), RFC 8449, RFC 8879, RFC 7685 (clients) |
+| Extensions | RFC 6066 (server_name, status_request), RFC 6962 (signed_certificate_timestamp), RFC 7301, RFC 7250, RFC 5764, RFC 7714, RFC 7627, RFC 5746, RFC 5077, RFC 7507 (servers), RFC 8449, RFC 8879, RFC 7685 (clients) |
 | Exporters | RFC 5705, RFC 9846 Section 7.5 |
 | Certificates | RFC 5280 path validation, RFC 9525 name matching |
 | Encrypted Client Hello | RFC 9849, HPKE (RFC 9180) |

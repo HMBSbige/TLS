@@ -143,7 +143,6 @@ internal static class Matrix
 				}
 
 				Add(Feature.RecordSizeLimit);
-				Add(Feature.MaxFragmentLength);
 				if (is13)
 				{
 					foreach (TlsCertificateCompressionAlgorithm algorithm in Enum.GetValues<TlsCertificateCompressionAlgorithm>())

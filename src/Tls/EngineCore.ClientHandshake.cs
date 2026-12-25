@@ -420,7 +420,7 @@ internal sealed partial class EngineCore
 				extensions.Add(new Extension(ExtensionType.UseSrtp, ExtensionCodec.WriteUseSrtp(profiles.Select(static profile => (ushort)profile))));
 			}
 
-			_session._recordSizeLimits.AddClientExtensions(extensions, Offered13 ? Versions.V13 : Versions.V12);
+			_session.AddRecordSizeLimit(extensions, Offered13 ? Versions.V13 : Versions.V12);
 
 			if (offered12)
 			{

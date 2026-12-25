@@ -190,7 +190,6 @@ public class Rfc5077SessionTicketTests : DtlsTestBase
 				Ticket = session.Ticket,
 				SessionId = session.SessionId,
 				Secret = [.. session.Secret],
-				MaxFragmentLength = session.MaxFragmentLength,
 				ReceivedAt = session.ReceivedAt,
 				AuthenticatedAt = session.AuthenticatedAt,
 				ExpiresAt = session.ExpiresAt,

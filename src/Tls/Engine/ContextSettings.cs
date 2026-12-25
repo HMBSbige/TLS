@@ -254,9 +254,6 @@ internal sealed class ContextSettings
 	/// <summary>The record_size_limit to advertise (RFC 8449), capped by the protocol maximum; null for that maximum.</summary>
 	public int? RecordSizeLimit { get; }
 
-	/// <summary>Client: the max_fragment_length to ask for in bytes (RFC 6066, Section 4), or null.</summary>
-	public int? MaxFragmentLength { get; }
-
 	/// <summary>Server: a PSK resolver is set.
 	/// Client: an external PSK is configured, possibly only in imported form.</summary>
 	public bool HasPsk => IsServer ? PskResolver is not null : PskKey is not null || ImportedPsks.Length is not 0;
@@ -302,11 +299,9 @@ internal sealed class ContextSettings
 		UseGrease = options.UseGrease;
 		EchPadding = options.UseEncryptedClientHelloPadding;
 		RecordSizeLimit = RecordSizeExtensions.ValidateRecordSizeLimit(options.RecordSizeLimit, nameof(options.RecordSizeLimit));
-		MaxFragmentLength = RecordSizeExtensions.ValidateMaxFragmentLength(client?.MaxFragmentLength, nameof(client.MaxFragmentLength));
-		RecordSizeLimit ??= MaxFragmentLength;
 	}
 
-	//= 5077-3.2-2 8442-5-1 8449-4-9 8449-5-4 9257-6-9 9325-3.4-7 9846-2.2-1 9846-2.2-2 9846-4.2.2-14 9846-4.3.7-4 9846-4.3.11-3
+	//= 5077-3.2-2 8442-5-1 8449-4-9 9257-6-9 9325-3.4-7 9846-2.2-1 9846-2.2-2 9846-4.2.2-14 9846-4.3.7-4 9846-4.3.11-3
 	/// <param name="options">The client's TLS or DTLS options.</param>
 	/// <param name="secretMade">Tests: sees each secret the settings make, to check that it is erased.</param>
 	public static ContextSettings ForClient(TlsClientOptionsBase options, Action<byte[]>? secretMade = null)

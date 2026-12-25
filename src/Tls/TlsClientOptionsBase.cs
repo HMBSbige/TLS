@@ -177,12 +177,4 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	/// </summary>
 	//= 9849-6.1.3-1
 	public List<SslApplicationProtocol>? EncryptedClientHelloLongestApplicationProtocols { get; set; }
-
-	/// <summary>Asks the server for max_fragment_length (RFC 6066, Section 4): 512, 1024, 2048 or 4096 bytes per record; null asks for none.</summary>
-	/// <remarks>
-	/// RFC 8449 deprecates it; set it only for a constrained client (RFC 7925, Section 15) whose servers lack record_size_limit.
-	/// A server that receives both answers record_size_limit alone (RFC 8449, Section 5).
-	/// </remarks>
-	//= 6066-4-1 7925-15-1 8449-5-4
-	public int? MaxFragmentLength { get; set; }
 }

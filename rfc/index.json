@@ -93,7 +93,7 @@
 				"",
 				"### F. Record size limits, raw public keys and certificate compression",
 				"",
-				"- max_fragment_length and record_size_limit (6066-4-1 to 6066-4-9, 7925-15-1); see the [RFC 8449 report](rfc8449.md). record_size_limit is advertised by default. max_fragment_length is requested only through an option, and the server accepts it.",
+				"- The client always offers record_size_limit and the server accepts it; see the [RFC 8449 report](rfc8449.md). Neither endpoint negotiates the deprecated max_fragment_length, so the client does not meet the IoT profile requirement (7925-15-1).",
 				"- Raw public keys (RFC 7250, DTLS 1.2 and 1.3, both endpoints; 7925-4.3-1, 9846-4.5.1-14); see the [RFC 7250 report](rfc7250.md). They are offered and accepted only with `RawPublicKeyValidationCallback`. RFC 7925, Section 6 forbids certificate alerts for raw public keys, but RFC 7250, Section 4.2 and RFC 9846, Section 4.5.1.2 require them. The library follows the latter, so 7925-6-2 and 7925-6-3 are partial.",
 				"- Certificate compression (RFC 8879, DTLS 1.3, brotli and zlib); see the [RFC 8879 report](rfc8879.md). It is on by default. `CertificateCompressionAlgorithms` and `CertificateDecompressionAlgorithms` control each direction, and an empty list turns it off.",
 				"",

@@ -680,7 +680,7 @@ internal sealed partial class EngineCore
 	/// During the handshake our next flight acknowledges the records it had no room for; after it, the next ACK lists them.
 	/// After our close_notify nothing goes out (RFC 9846, Section 6.1).
 	/// </remarks>
-	//= 6066-4-7 8449-4-1 9147-4.3-2 9147-7-3 9147-7-5 9147-7-6 9147-7-7 9147-7.1-9 9846-4.5.3-4 9846-5-5
+	//= 8449-4-1 9147-4.3-2 9147-7-3 9147-7-5 9147-7-6 9147-7-7 9147-7.1-9 9846-4.5.3-4 9846-5-5
 	private void SendAck()
 	{
 		if (_stream is not null)

@@ -24,9 +24,6 @@ internal sealed class ClientTicket
 
 	public uint AgeAdd { get; init; }
 
-	/// <summary>1.2: the negotiated max_fragment_length, which resumption keeps (RFC 6066, Section 4).</summary>
-	public int? MaxFragmentLength { get; init; }
-
 	public required DateTimeOffset ReceivedAt { get; init; }
 
 	/// <summary>When the original full handshake completed.</summary>

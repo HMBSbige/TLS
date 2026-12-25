@@ -120,6 +120,7 @@ internal sealed partial class EngineCore
 					BufferReader reader = new(message.Body);
 					List<Extension> extensions = Extension.ParseList(reader.ReadVector16());
 					reader.EnsureEmpty();
+					_session.AcceptRecordSizeLimit(extensions);
 					foreach (Extension extension in extensions)
 					{
 						ExtensionRules.CheckAnswer(extension, ExtensionContext.EncryptedExtensions, Offer.Extensions);
@@ -142,7 +143,6 @@ internal sealed partial class EngineCore
 					}
 
 					RequireSrtp(extensions);
-					_session._recordSizeLimits.AcceptServerExtensions(extensions);
 					_state = _context.PskAccepted ? ClientState.Wait13Finished : ClientState.Wait13CertificateOrRequest;
 					break;
 				case (ClientState.Wait13CertificateOrRequest, HandshakeType.CertificateRequest):

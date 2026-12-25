@@ -745,12 +745,11 @@ public class SecretLifetimeTests : DtlsTestBase
 		using ProtocolPeers peers = endpoints.CreatePeers();
 		List<byte[]> taken = [];
 		peers.Server.Core.ResumptionSecretTaken = taken.Add;
-		// A max_fragment_length of a code that RFC 6066, Section 4 does not define, without the record_size_limit that would take its place.
-		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(static extensions => Insert(Without(extensions, ExtensionType.RecordSizeLimit), new Extension(ExtensionType.MaxFragmentLength, [9])), protocol.IsStream);
+		// The server checks record_size_limit when preparing the resumed ServerHello, after taking the master secret.
+		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(static extensions => Replace(extensions, new Extension(ExtensionType.RecordSizeLimit, [0, 63])), protocol.IsStream);
 
 		TlsAlertDescription? refusal = Refusal(peers, peers.Server);
 
-		// The server takes the session's master secret before it checks the max_fragment_length, which a resumption must repeat; the copy goes with the handshake that fails on the extension (RFC 5246, Section 7.2.2).
 		await Assert.That(refusal).IsEqualTo(TlsAlertDescription.IllegalParameter);
 		byte[] secret = await Assert.That(taken).HasSingleItem();
 		await Assert.That(IsErased(secret)).IsTrue();

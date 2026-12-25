@@ -254,9 +254,6 @@ internal sealed partial class OpenSslPeer : Peer
 			case Feature.PostHandshakeAuthentication:
 				arguments.Add("-enable_pha");
 				break;
-			case Feature.MaxFragmentLength:
-				arguments.AddRange("-maxfraglen", "1024");
-				break;
 			case Feature.Ech:
 				arguments.AddRange("-ech_config_list", Convert.ToBase64String(context.LibraryEchConfigList ?? throw new InvalidOperationException("The case made no ECHConfigList for the peer's client.")));
 				break;

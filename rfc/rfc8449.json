@@ -10,8 +10,8 @@
 	"prose": [
 		{
 			"body": [
-				"- **Updates**: it updates RFC 6066",
-				"- **Scope**: (D)TLS 1.2 and 1.3. The rules of max_fragment_length are 6066-4-1 to 6066-4-9 in `rfc6066.md`, and rules without keywords are in \"Constraints without keywords\""
+				"- **Updates**: Section 5 replaces the max_fragment_length extension of RFC 6066 with record_size_limit.",
+				"- **Scope**: (D)TLS 1.2 and 1.3. Rules without keywords are in \"Constraints without keywords\"."
 			]
 		},
 		{
@@ -22,7 +22,7 @@
 				"",
 				"- **What the value means**: the limit is on the plaintext of protected records, including the inner content type where there is one (`RecordSizeLimit.GetMaxProtectedPlaintextLength`). Test: `Rfc8449RecordSizeLimitTests.ProtectedRecords_StayWithinThePeersLimit`.",
 				"- **Plaintext records are not limited**. Test: `Rfc8449RecordSizeLimitTests.UnprotectedRecords_AreNotSubjectToTheLimit`.",
-				"- **No limit without negotiation** (`EngineCore.RecordSizeLimits.Apply`). Test: `Rfc8449RecordSizeLimitTests.LimitNotNegotiated_BoundsNoRecords`.",
+				"- **No limit without negotiation** (`EngineCore.ApplyRecordSizeLimit`). Test: `Rfc8449RecordSizeLimitTests.LimitNotNegotiated_BoundsNoRecords`.",
 				"- **The DTLS 1.3 server answers in EncryptedExtensions**, and the extension gets illegal_parameter in a DTLS 1.3 ServerHello (`ExtensionRules.AllowedIn`). Test: `Rfc8449RecordSizeLimitTests.Server_AnswersWithItsLimit_InTheServerHelloOrEncryptedExtensions`.",
 				"- **Resumption negotiates the limit again**, and it holds for the whole session. Tests: `Rfc8449RecordSizeLimitTests.Resumption_NegotiatesTheLimitAgain`, `Rfc8449RecordSizeLimitTests.LimitAfterAKeyUpdate_StillHolds`.",
 				"- **Code point**: 28 (`ExtensionType.RecordSizeLimit`)."
@@ -105,7 +105,7 @@
 			"tls": {
 				"note": [
 					"A protected record over the advertised limit gets record_overflow before it is decrypted (`StreamRecords.Open`).",
-					"Records that a TLS 1.3 client opened before EncryptedExtensions settled the limit are held to it once it is settled (`EngineCore.RecordSizeLimits.Apply`)."
+					"Records that a TLS 1.3 client opened before EncryptedExtensions settled the limit are held to it once it is settled (`EngineCore.ApplyRecordSizeLimit`)."
 				]
 			}
 		},
@@ -120,10 +120,7 @@
 			"protocols": [
 				"dtls"
 			],
-			"note": [
-				"The library discards a protected record over its advertised limit before decryption, and the session continues.",
-				"No alert goes out for an unauthenticated record, which also meets 6066-4-9."
-			]
+			"note": "The library silently discards a protected record over its advertised limit before decryption, and the session continues."
 		},
 		{
 			"id": "8449-4-8",
@@ -193,7 +190,7 @@
 			"quote": "A server that supports the \"record_size_limit\" extension MUST ignore a \"max_fragment_length\" that appears in a ClientHello if both extensions appear.",
 			"level": "MUST",
 			"applies": "server",
-			"note": "When both are present, the server ignores max_fragment_length."
+			"note": "The server ignores max_fragment_length without parsing its value, whether or not the client also offers record_size_limit."
 		},
 		{
 			"id": "8449-5-2",
@@ -213,7 +210,7 @@
 			"quote": "and it SHOULD generate an \"illegal_parameter\" alert.",
 			"level": "SHOULD",
 			"applies": "client",
-			"note": "The client answers illegal_parameter."
+			"note": "The client sends illegal_parameter when both extensions appear. It rejects max_fragment_length alone with unsupported_extension because it never requested it."
 		},
 		{
 			"id": "8449-5-4",
@@ -223,10 +220,8 @@
 			"quote": "Clients that depend on having a small record size MAY continue to advertise the \"max_fragment_length\".",
 			"level": "MAY",
 			"applies": "client",
-			"note": [
-				"`MaxFragmentLength` is null by default.",
-				"When it is set, the client also sends record_size_limit with the same length, so a server that ignores max_fragment_length still sends small records."
-			]
+			"status": "optional-unimplemented",
+			"reason": "The client advertises only record_size_limit, even when configured for small records."
 		}
 	]
 }

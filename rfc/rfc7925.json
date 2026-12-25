@@ -30,7 +30,7 @@
 			"body": [
 				"- **Levels**: the REQUIRES of Section 17 and the RECOMMENDS of Section 21 count as REQUIRED and RECOMMENDED.",
 				"- **Successor draft**: draft-ietf-uta-tls13-iot-profile-25 is in the RFC Editor queue; it is noted where relevant but is not a basis.",
-				"- **How the RFC applies**: RFC 7925 is an IoT profile of (D)TLS 1.2, and the library does not claim to conform to it; this report only records how far it meets the profile. Raw public keys and max_fragment_length are implemented, and cached_info, client_certificate_url, trusted_ca_keys, heartbeat and False Start are not planned. Requirements on certificate contents, device provisioning or SMS transport are not-applicable."
+				"- **How the RFC applies**: RFC 7925 is an IoT profile of (D)TLS 1.2, and the library does not claim to conform to it; this report only records how far it meets the profile. Raw public keys are implemented, but max_fragment_length, cached_info, client_certificate_url, trusted_ca_keys, heartbeat and False Start are not supported. Requirements on certificate contents, device provisioning or SMS transport are not-applicable."
 			]
 		}
 	],
@@ -580,16 +580,10 @@
 			"quote": "Client implementations MUST support this extension.",
 			"level": "MUST",
 			"applies": "client",
-			"note": [
-				"`TlsClientOptionsBase.MaxFragmentLength` requests max_fragment_length, and both directions then fragment by it (6066-4-1 to 6066-4-9).",
-				"It is off by default because RFC 8449 deprecates it."
-			],
-			"tls": {
-				"note": [
-					"`TlsClientOptionsBase.MaxFragmentLength` requests max_fragment_length, and records sent and received then respect it (6066-4-8).",
-					"It is off by default because RFC 8449 deprecates it."
-				]
-			}
+			"status": "unimplemented",
+			"reason": "The client offers record_size_limit instead of max_fragment_length, which RFC 8449, Section 5 deprecates.",
+			"severity": "low",
+			"fix": "Implement max_fragment_length for (D)TLS 1.2 if a deployment requires this profile."
 		},
 		{
 			"id": "7925-16-1",

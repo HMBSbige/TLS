@@ -504,8 +504,8 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		gcm.Decrypt(ticket.AsSpan(18, 12), ticket.AsSpan(30, state.Length), ticket.AsSpan(30 + state.Length), state, associatedData);
 
 		await Assert.That(ticket.AsMemory(2, 16)).IsSequenceEqualTo(name);
-		// The state starts with its format, 7.
-		await Assert.That(state[0]).IsEqualTo((byte)7);
+		// The first byte identifies the ticket state format.
+		await Assert.That(state[0]).IsEqualTo((byte)8);
 	}
 
 	[Test]

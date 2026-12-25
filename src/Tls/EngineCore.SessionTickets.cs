@@ -142,7 +142,6 @@ internal sealed partial class EngineCore
 				Ticket = ticket,
 				SessionId = sessionId,
 				Secret = [.. _context.MasterSecret12 ?? throw new InvalidOperationException()],
-				MaxFragmentLength = _session._recordSizeLimits.MaxFragmentLength,
 				ReceivedAt = now,
 				AuthenticatedAt = DateTimeOffset.FromUnixTimeMilliseconds(_context.AuthenticatedAt),
 				ExpiresAt = expiresAt,
@@ -470,7 +469,6 @@ internal sealed partial class EngineCore
 				Secret = [],
 				ServerNameHash = SessionTicketState.HashServerName(_context.TargetHostName),
 				Peer = _context.Peer?.WithLeafAlone(),
-				MaxFragmentLength = _session._recordSizeLimits.MaxFragmentLength,
 				// Only a (D)TLS 1.2 PSK suite authenticates with the identity, which its sessions resume with; a 1.3 server issues no tickets after an external PSK handshake.
 				PskIdentity = _context.Suite.UsesPsk ? _context.PskIdentity : [],
 				ResumptionIdentity = Settings.ResumptionIdentity

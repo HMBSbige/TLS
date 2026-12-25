@@ -28,7 +28,6 @@ public closed class TlsConnectionInfoBase
 		IsResumed = core.IsResumed;
 		IsEncryptedClientHelloAccepted = core.IsEncryptedClientHelloAccepted;
 		UsesExtendedMainSecret = core.UsesExtendedMainSecret;
-		MaxFragmentLength = core.NegotiatedMaxFragmentLength;
 		RemoteRecordSizeLimit = core.RemoteRecordSizeLimit;
 		RemoteCertificates = core.GetRemoteCertificates();
 		RemoteRawPublicKey = core.GetRemoteRawPublicKey();
@@ -70,12 +69,6 @@ public closed class TlsConnectionInfoBase
 	/// <inheritdoc cref="TlsEngineBase.UsesExtendedMainSecret" />
 	//= 9846-E-6
 	public bool UsesExtendedMainSecret { get; }
-
-	/// <summary>
-	/// The max_fragment_length negotiated (RFC 6066, Section 4), which bounds the records of both sides; null when none was.
-	/// A client that asked for it learns here whether the server took it.
-	/// </summary>
-	public int? MaxFragmentLength { get; }
 
 	/// <inheritdoc cref="TlsEngineBase.RemoteRecordSizeLimit" />
 	public int? RemoteRecordSizeLimit { get; }

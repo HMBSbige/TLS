@@ -73,7 +73,49 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 		await Assert.That(Extension.Find(encryptedExtensions ? serverHello : encrypted, ExtensionType.RecordSizeLimit)).IsNull();
 		await Assert.That(peers.Client.RemoteRecordSizeLimit).IsEqualTo(maximum);
 		await Assert.That(peers.Server.RemoteRecordSizeLimit).IsEqualTo(encryptedExtensions ? 16385 : 16384);
-		await Assert.That(peers.Client.NegotiatedMaxFragmentLength).IsNull();
+	}
+
+	[Test]
+	[Covers("8449-5-1")]
+	[MatrixDataSource]
+	public async Task ServerIgnoresMaxFragmentLength_EvenWhenMalformed(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix] bool withLimit,
+		[Matrix] bool malformed)
+	{
+		DtlsClientOptions client = ClientOptions(protocol);
+		client.RecordSizeLimit = 2000;
+		using ProtocolPeers peers = new(protocol, client, ServerOptions());
+		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(extensions => WithMaxFragmentLength(extensions, withLimit, malformed ? [] : [1]), protocol.IsStream);
+		List<Extension> answered = CaptureServerExtensions(peers.Server);
+
+		peers.Handshake();
+
+		// RFC 8449, Section 5 requires ignoring max_fragment_length beside record_size_limit. The server ignores it on its own too.
+		await Assert.That(Extension.Find(answered, ExtensionType.MaxFragmentLength)).IsNull();
+		await Assert.That(peers.Server.RemoteRecordSizeLimit).IsEqualTo(withLimit ? 2000 : null);
+		await Assert.That(peers.Client.RemoteRecordSizeLimit is not null).IsEqualTo(withLimit);
+		await Assert.That(peers.Server.MaxApplicationDataSize).IsGreaterThan(512);
+	}
+
+	[Test]
+	[Covers("8449-5-2")]
+	[Covers("8449-5-3")]
+	[MatrixDataSource]
+	public async Task MaxFragmentLengthInTheAnswer_IsRefused(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix] bool withLimit)
+	{
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptions());
+		peers.Server.Core.OutgoingMessageFilter = EditAnswer(extensions => WithMaxFragmentLength(extensions, withLimit, [1]));
+
+		// RFC 8449, Section 5: both answers together are an illegal_parameter. On its own max_fragment_length is an unsolicited extension.
+		await Assert.That(Refusal(peers, peers.Client)).IsEqualTo(withLimit ? TlsAlertDescription.IllegalParameter : TlsAlertDescription.UnsupportedExtension);
+	}
+
+	private static List<Extension> WithMaxFragmentLength(List<Extension> extensions, bool withLimit, byte[] data)
+	{
+		return [new Extension(ExtensionType.MaxFragmentLength, data), .. withLimit ? extensions : Without(extensions, ExtensionType.RecordSizeLimit)];
 	}
 
 	[Test]
@@ -173,7 +215,6 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 	}
 
 	[Test]
-	[Covers("6066-4-9")]
 	[Covers("8449-4-7")]
 	[Arguments(DtlsProtocols.Dtls12)]
 	[Arguments(DtlsProtocols.Dtls13)]
@@ -190,7 +231,7 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 		// The client protects records past the server's limit as a faulty peer would.
 		TlsEngineStatus status = server.Read(client.Core.ProtectRecord(ContentType.ApplicationData, new byte[largest + 1]), buffer, out _, out int written);
 
-		// 8449-4-7: "a DTLS endpoint that receives a record larger than its advertised limit MAY either generate a fatal "record_overflow" alert or discard the record"; the record is dropped unopened, so it earns no record_overflow (6066-4-9).
+		// 8449-4-7: "a DTLS endpoint that receives a record larger than its advertised limit MAY either generate a fatal "record_overflow" alert or discard the record".
 		await Assert.That(status).IsEqualTo(TlsEngineStatus.NeedMoreData);
 		await Assert.That(written).IsEqualTo(0);
 		await Assert.That(server.Core.IsFaulted).IsFalse();
@@ -440,7 +481,7 @@ public class Rfc8449RecordSizeLimitTests : DtlsTestBase
 			{
 				// The flight goes out once all its messages are in it, under the limit of that moment.
 				clientLimit = epochs.Limit;
-				epochs.Limit = RecordSizeLimit.FromRecordSizeLimit(limit);
+				epochs.Limit = new RecordSizeLimit(limit);
 				return answer ? body : EncodeExtensions(Without(Extension.ParseList(body.AsSpan(2)), ExtensionType.RecordSizeLimit));
 			}
 

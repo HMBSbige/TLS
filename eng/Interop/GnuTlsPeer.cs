@@ -197,7 +197,6 @@ internal sealed partial class GnuTlsPeer : Peer
 		return base.Limitation(@case) ?? @case switch
 		{
 			{ Feature: Feature.PeerCloses or Feature.KeyUpdate, Side: LibrarySide.Client } => "gnutls-serv has no command that closes a connection or sends a KeyUpdate",
-			{ Feature: Feature.MaxFragmentLength, Side: LibrarySide.Server } => "gnutls-cli has no option that requests max_fragment_length",
 			{ Feature: Feature.LibraryCloses, Side: LibrarySide.Client, IsDatagram: true } => "gnutls-serv over UDP neither reports a close_notify nor answers one",
 			_ => null
 		};

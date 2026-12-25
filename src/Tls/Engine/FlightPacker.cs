@@ -7,7 +7,7 @@ namespace Tls.Engine;
 
 /// <summary>Packs the flights of one transmission into records, and the records into datagrams no larger than the MTU.</summary>
 /// <remarks>
-/// Consecutive fragments of one epoch share a record, up to the datagram, 2^14 bytes, or the peer's record_size_limit or max_fragment_length (RFC 9147, Section 5.5; RFC 6347, Section 4.2.3; RFC 8449, Section 4; RFC 6066, Section 4).
+/// Consecutive fragments of one epoch share a record, up to the datagram, 2^14 bytes, or the peer's record_size_limit (RFC 9147, Section 5.5; RFC 6347, Section 4.2.3; RFC 8449, Section 4).
 /// A ChangeCipherSpec, or a fragment of another epoch or flight, starts a new record.
 /// A new record stays in the current datagram if its overhead and first content (a fragment header and one body byte, or the ChangeCipherSpec) still fit.
 /// An empty handshake message needs only a fragment header.
@@ -273,7 +273,7 @@ internal sealed class FlightPacker(WriteEpochs epochs, int mtu, int maxRecords, 
 
 	/// <summary>Keeps the open record if it fits another fragment of <paramref name="minimumBody" /> bytes, or opens a new one.</summary>
 	/// <returns>The fragment body room in the open record; -1 when the budget allows no further record.</returns>
-	//= 5246-6.2.1-1 5246-6.2.1-2 6066-4-7 6347-4.1-C1 6347-4.1.1-1 6347-4.1.1-C2 6347-4.2.3-1 6347-4.2.3-2 8449-4-1 8449-4-11 9147-4.3-6 9147-4.4-4 9147-5.5-2
+	//= 5246-6.2.1-1 5246-6.2.1-2 6347-4.1-C1 6347-4.1.1-1 6347-4.1.1-C2 6347-4.2.3-1 6347-4.2.3-2 8449-4-1 8449-4-11 9147-4.3-6 9147-4.4-4 9147-5.5-2
 	//= 9846-5.1-5 9846-5.1-18 9846-5.4-7
 	private int OpenRecord(OutgoingFlight flight, bool trackRecords, ulong epoch, int minimumBody)
 	{

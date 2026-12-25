@@ -135,8 +135,8 @@ public class AuthenticationSchemeResumptionTests : RsaTestBase
 	{
 		SessionTicketState state = StateOf(DtlsProtocols.Dtls13, null);
 		byte[] encoded = state.Encode();
-		// The type and the scheme of no credential follow its 24-bit length; max_fragment_length, the empty PSK identity and the resumption identity end the state.
-		int type = encoded.Length - SessionTicketState.ResumptionIdentityLength - 2 - 2 - 2 - 1;
+		// The type and scheme follow the credential's 24-bit length and precede the empty PSK identity and the resumption identity.
+		int type = encoded.Length - SessionTicketState.ResumptionIdentityLength - 2 - 2 - 1;
 		switch (with)
 		{
 			case "a scheme":

@@ -384,7 +384,7 @@ public class ResumptionTests : DtlsTestBase
 		byte[] longName = Issue("a-name-of-many-more-letters.example").Encode();
 		SessionTicketState? decoded = SessionTicketState.Decode(longName);
 		SessionTicketState? decodedNone = SessionTicketState.Decode(none);
-		byte[] earlier = [6, .. shortName.AsSpan(1)];
+		byte[] earlier = [7, .. shortName.AsSpan(1)];
 
 		await Assert.That(shortName.Length).IsEqualTo(none.Length);
 		await Assert.That(longName.Length).IsEqualTo(none.Length);
@@ -411,7 +411,6 @@ public class ResumptionTests : DtlsTestBase
 			Secret = new byte[32],
 			ServerNameHash = SessionTicketState.HashServerName("localhost"),
 			Peer = new PeerAuthentication(new PeerIdentity([Certificate.Decode(clientCertificate.RawData)]), TlsSignatureScheme.EcdsaSecp256r1Sha256),
-			MaxFragmentLength = 512,
 			ResumptionIdentity = new byte[SessionTicketState.ResumptionIdentityLength]
 		};
 

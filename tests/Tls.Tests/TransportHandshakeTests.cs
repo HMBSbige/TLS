@@ -179,26 +179,15 @@ public class TransportHandshakeTests : DtlsTestBase
 	[Arguments(TestProtocol.TlsPipe13)]
 	public async Task RecordLimitsThatTheHandshakeNegotiated_ReachTheTransportsOfBothSides(TestProtocol protocol, CancellationToken cancellationToken)
 	{
-		DtlsClientOptions fragmentClient = ClientOptions(protocol);
-		fragmentClient.MaxFragmentLength = 1024;
-		DtlsClientOptions limitClient = ClientOptions(protocol);
-		limitClient.RecordSizeLimit = 4096;
-		DtlsServerOptions limitServer = ServerOptions();
-		limitServer.RecordSizeLimit = 2048;
-		await using ProtocolTransports fragments = new(protocol, fragmentClient, ServerOptions());
-		// As a server that does not know record_size_limit sees the ClientHello, which beside it would take record_size_limit alone (RFC 8449, Section 5).
-		fragments.Client.WithCore(core => core.OutgoingMessageFilter = Conformance.ConformanceHandshake.EditClientHelloExtensions(static extensions => HandshakeEdits.Without(extensions, ExtensionType.RecordSizeLimit), protocol.IsStream));
-		await fragments.HandshakeAsync(cancellationToken);
-		await using ProtocolTransports limits = await ProtocolTransports.ConnectAsync(protocol, limitClient, limitServer, cancellationToken);
+		DtlsClientOptions client = ClientOptions(protocol);
+		client.RecordSizeLimit = 4096;
+		DtlsServerOptions server = ServerOptions();
+		server.RecordSizeLimit = 2048;
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, client, server, cancellationToken);
 
-		// A client that asked for max_fragment_length learns that the server took it, which bounds the records both ways (RFC 6066, Section 4), and with record_size_limit each side learns the limit of its peer (RFC 8449, Section 4).
-		await Assert.That(fragments.Client.NegotiatedMaxFragmentLength).IsEqualTo(1024);
-		await Assert.That(fragments.Server.NegotiatedMaxFragmentLength).IsEqualTo(1024);
-		await Assert.That(fragments.Client.RemoteRecordSizeLimit).IsNull();
-		await Assert.That(limits.Client.RemoteRecordSizeLimit).IsEqualTo(2048);
-		await Assert.That(limits.Server.RemoteRecordSizeLimit).IsEqualTo(4096);
-		await Assert.That(limits.Client.NegotiatedMaxFragmentLength).IsNull();
-		await fragments.AssertRoundTripAsync(cancellationToken);
+		await Assert.That(transports.Client.RemoteRecordSizeLimit).IsEqualTo(2048);
+		await Assert.That(transports.Server.RemoteRecordSizeLimit).IsEqualTo(4096);
+		await transports.AssertRoundTripAsync(cancellationToken);
 	}
 
 	[Test]

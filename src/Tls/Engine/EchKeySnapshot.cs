@@ -20,17 +20,15 @@ internal sealed class EchKeySnapshot
 	public static readonly EchKeySnapshot Disposed = new([], [], disposed: true);
 
 	/// <summary>
-	/// The most that EncryptedExtensions carries besides encrypted_client_hello, each extension at its longest with its header: ALPN with one 255-byte name (RFC 7301, Section 3.1), supported_groups with every <see cref="TlsKeyExchangeGroup" />, both certificate type answers, record_size_limit, max_fragment_length, an empty server_name, and use_srtp with one profile and no MKI (RFC 5764, Section 4.1.3).
+	/// The most that EncryptedExtensions carries besides encrypted_client_hello, each extension at its longest with its header: ALPN with one 255-byte name (RFC 7301, Section 3.1), supported_groups with every <see cref="TlsKeyExchangeGroup" />, both certificate type answers, record_size_limit, an empty server_name, and use_srtp with one profile and no MKI (RFC 5764, Section 4.1.3).
 	/// </summary>
 	/// <remarks>
 	/// The server sends nothing else there, not even GREASE (RFC 8701, Section 3).
-	/// record_size_limit and max_fragment_length never go together (RFC 8449, Section 5), but both count, which costs 5 bytes.
 	/// </remarks>
 	public static readonly int OtherEncryptedExtensionsLength = Extension.HeaderSize + 2 + 1 + 255
 		+ Extension.HeaderSize + 2 + (2 * Enum.GetValues<TlsKeyExchangeGroup>().Length)
 		+ (2 * (Extension.HeaderSize + 1))
 		+ Extension.HeaderSize + 2
-		+ Extension.HeaderSize + 1
 		+ Extension.HeaderSize
 		+ Extension.HeaderSize + 2 + 2 + 1;
 

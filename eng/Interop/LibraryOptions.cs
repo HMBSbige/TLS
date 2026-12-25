@@ -51,9 +51,6 @@ internal static class LibraryOptions
 			case { Feature: Feature.RecordSizeLimit }:
 				options.RecordSizeLimit = 512;
 				break;
-			case { Feature: Feature.MaxFragmentLength }:
-				options.MaxFragmentLength = 1024;
-				break;
 			case { Compression: { } compression }:
 				options.CertificateDecompressionAlgorithms = [compression];
 				break;

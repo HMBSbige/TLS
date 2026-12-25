@@ -11,7 +11,7 @@ internal sealed record SessionTicketState
 {
 	/// <summary>Changes with the serialized layout.
 	/// State of another format does not open, so its client gets a full handshake.</summary>
-	private const byte Format = 7;
+	private const byte Format = 8;
 
 	private const int ServerNameHashLength = 32;
 
@@ -47,16 +47,13 @@ internal sealed record SessionTicketState
 	/// <summary>What the client authenticated with, of a chain the leaf alone; null for no credential.</summary>
 	public PeerAuthentication? Peer { get; init; }
 
-	/// <summary>The negotiated max_fragment_length, which a 1.2 resumption keeps (RFC 6066, Section 4).</summary>
-	public int? MaxFragmentLength { get; init; }
-
 	/// <summary>The external PSK identity of a 1.2 session, reported again by its resumptions; empty for none.</summary>
 	public byte[] PskIdentity { get; init; } = [];
 
 	/// <summary>The <see cref="ContextSettings.ResumptionIdentity" /> of the configuration that authenticated the session.</summary>
 	public required byte[] ResumptionIdentity { get; init; }
 
-	public int EncodedLength => 1 + 2 + 2 + 8 + 8 + 8 + 1 + Secret.Length + 1 + ServerNameHashLength + 3 + (Peer?.Encoded.Length ?? 0) + 1 + 2 + 2 + 2 + PskIdentity.Length + ResumptionIdentityLength;
+	public int EncodedLength => 1 + 2 + 2 + 8 + 8 + 8 + 1 + Secret.Length + 1 + ServerNameHashLength + 3 + (Peer?.Encoded.Length ?? 0) + 1 + 2 + 2 + PskIdentity.Length + ResumptionIdentityLength;
 
 	/// <remarks>Lower case, since server names compare case-insensitively (RFC 6066, Section 3).</remarks>
 	public static byte[]? HashServerName(string? name)
@@ -99,7 +96,6 @@ internal sealed record SessionTicketState
 		writer.WriteVector24((Peer?.Encoded ?? default).Span);
 		writer.WriteUInt8((byte)(Peer?.Type ?? default));
 		writer.WriteUInt16((ushort)(Peer?.Scheme ?? default));
-		writer.WriteUInt16((ushort)(MaxFragmentLength ?? 0));
 		writer.WriteVector16(PskIdentity);
 		writer.WriteBytes(ResumptionIdentity);
 		return writer.TakeBuffer();
@@ -128,7 +124,6 @@ internal sealed record SessionTicketState
 			ReadOnlySpan<byte> peerCredential = reader.ReadVector24();
 			TlsCertificateType peerCredentialType = (TlsCertificateType)reader.ReadUInt8();
 			TlsSignatureScheme peerScheme = (TlsSignatureScheme)reader.ReadUInt16();
-			int maxFragmentLength = reader.ReadUInt16();
 			byte[] pskIdentity = reader.ReadVector16().ToArray();
 			byte[] resumptionIdentity = reader.ReadBytes(ResumptionIdentityLength).ToArray();
 			reader.EnsureEmpty();
@@ -147,7 +142,6 @@ internal sealed record SessionTicketState
 				Secret = secret.ToArray(),
 				ServerNameHash = hasServerName is 1 ? serverNameHash : null,
 				Peer = peer,
-				MaxFragmentLength = maxFragmentLength is 0 ? null : maxFragmentLength,
 				PskIdentity = pskIdentity,
 				ResumptionIdentity = resumptionIdentity
 			};

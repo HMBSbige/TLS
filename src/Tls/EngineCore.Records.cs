@@ -110,7 +110,7 @@ internal sealed partial class EngineCore
 		return record.Length;
 	}
 
-	//= 5246-6.2.1-2 5246-6.2.3-1 5246-6.2.3.3-4 5487-2-2 6066-4-8 6066-4-9 6066-11.2-C1 6347-4.1-2 6347-4.1-4 6347-4.1-5 6347-4.1-C1 6347-4.1.2.1-1 6347-4.1.2.1-2
+	//= 5246-6.2.1-2 5246-6.2.3-1 5246-6.2.3.3-4 5487-2-2 6347-4.1-2 6347-4.1-4 6347-4.1-5 6347-4.1-C1 6347-4.1.2.1-1 6347-4.1.2.1-2
 	//= 6347-4.1.2.6-3 6347-4.1.2.6-4 6347-4.1.2.6-8 6347-4.1.2.7-1 6347-4.2.4-2 6347-4.2.4-3 6347-5-3 8449-4-7 9146-3-5 9146-3-6 9146-3-7
 	//= 9146-6-2 9147-4-3 9147-4.1-4 9147-4.5.1-3 9147-4.5.1-6 9147-4.5.2-1 9147-4.5.2-4 9147-5.10-4 9147-6.1-1 9147-11-7 9846-5.1-17
 	//= 9846-5.1-19 9846-6.1-1 9846-E-2
@@ -244,9 +244,9 @@ internal sealed partial class EngineCore
 			return RecordDiscardReason.Unprotected;
 		}
 
-		// At most 2^14 bytes (RFC 6347, Section 4.1) and the negotiated max_fragment_length (RFC 6066, Section 4).
+		// At most 2^14 bytes (RFC 6347, Section 4.1).
 		// No record_overflow: the record is unauthenticated.
-		if (payload.Length > _readEpochs.Limit.GetMaxContentLength(keys: null))
+		if (payload.Length > MaxPlaintextRecordSize)
 		{
 			return RecordDiscardReason.TooLong;
 		}
@@ -271,7 +271,7 @@ internal sealed partial class EngineCore
 	//= 6347-4.1.2.7-1 9147-4.5.2-1 9147-4.5.2-4 9147-5.5-7
 	private bool CountsUnprotectedContent => !IsHandshakeComplete && !_peerProtects;
 
-	//= 6066-4-8 6066-4-9 6347-4.1.2.6-3 6347-4.1.2.6-4 6347-4.1.2.6-8 8449-4-7 9146-3-7 9146-5-2 9146-6-2 9147-4-3 9147-4.5.1-3 9147-5.10-4
+	//= 6347-4.1.2.6-3 6347-4.1.2.6-4 6347-4.1.2.6-8 8449-4-7 9146-3-7 9146-5-2 9146-6-2 9147-4-3 9147-4.5.1-3 9147-5.10-4
 	//= 9846-6.1-1 9846-E-2
 	private void ProcessDtls12ConnectionIdRecord(RawRecord record, ReadEpoch epoch, Span<byte> applicationDestination, ref RecordOutcome outcome)
 	{
@@ -394,7 +394,7 @@ internal sealed partial class EngineCore
 		}
 	}
 
-	//= 6066-4-8 6066-4-9 8449-4-7 9147-4-4 9147-4-C3 9147-4.1-3 9147-4.2.1-3 9147-4.2.3-1 9147-4.5.1-3 9147-4.5.1-4 9147-4.5.2-1
+	//= 8449-4-7 9147-4-4 9147-4-C3 9147-4.1-3 9147-4.2.1-3 9147-4.2.3-1 9147-4.5.1-3 9147-4.5.1-4 9147-4.5.2-1
 	//= 9147-4.5.2-4 9147-5.8.1-3 9147-5.8.1-4 9147-5.10-4 9147-6.1-1 9147-7.1-12 9147-11-7 9846-4.3.10-6 9846-4.7.3-1 9846-5.2-2 9846-5.2-3
 	//= 9846-5.2-5 9846-5.4-7 9846-5.5-3 9846-6.1-1
 	private void ProcessUnifiedRecord(RawRecord record, Span<byte> applicationDestination, ref RecordOutcome outcome)

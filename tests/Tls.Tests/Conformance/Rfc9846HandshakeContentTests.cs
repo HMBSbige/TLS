@@ -638,7 +638,6 @@ public class Rfc9846HandshakeContentTests : DtlsTestBase
 			ExtensionType.EcPointFormats or ExtensionType.PskKeyExchangeModes or ExtensionType.RenegotiationInfo or ExtensionType.ConnectionId
 				or ExtensionType.CompressCertificate => Vector(data, 0, 1),
 			ExtensionType.ClientCertificateType or ExtensionType.ServerCertificateType => fromClient ? Vector(data, 0, 1) : 1,
-			ExtensionType.MaxFragmentLength => 1,
 			ExtensionType.RecordSizeLimit => 2,
 			// supported_versions: a list in the ClientHello, selected_version in the ServerHello (RFC 9846, Section 4.3.1).
 			ExtensionType.SupportedVersions => fromClient ? Vector(data, 0, 1) : 2,

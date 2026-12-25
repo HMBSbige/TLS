@@ -11,7 +11,7 @@ internal sealed class ReadEpochs(int? windowSize) : IDisposable
 	//= 6347-4.1.2.6-2 6347-4.1.2.6-6 6347-4.1.2.6-7 9147-4.5.1-5
 	public RecentRecordNumbers Plaintext { get; } = new(windowSize ?? ReplayWindow.Dtls12DefaultSize);
 
-	/// <summary>The bound that this side negotiated for the records it receives (RFC 8449, Section 4; RFC 6066, Section 4).</summary>
+	/// <summary>The bound that this side negotiated for the records it receives (RFC 8449, Section 4).</summary>
 	public RecordSizeLimit Limit { get; set; }
 
 	/// <summary>

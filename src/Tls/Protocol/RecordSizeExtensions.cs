@@ -1,6 +1,6 @@
 namespace Tls.Protocol;
 
-/// <summary>The payloads of record_size_limit (RFC 8449, Section 4) and the deprecated max_fragment_length (RFC 6066, Section 4).</summary>
+/// <summary>The record_size_limit extension (RFC 8449, Section 4).</summary>
 internal static class RecordSizeExtensions
 {
 	/// <summary>The smallest record_size_limit an endpoint may send (RFC 8449, Section 4).</summary>
@@ -32,25 +32,6 @@ internal static class RecordSizeExtensions
 		return limit >= MinRecordSizeLimit ? limit : throw AlertException.IllegalParameter($"record_size_limit {limit} is below {MinRecordSizeLimit}.");
 	}
 
-	/// <summary>Writes a MaxFragmentLength: 2^9(1), 2^10(2), 2^11(3) or 2^12(4) (RFC 6066, Section 4).</summary>
-	//= 6066-4-2
-	public static byte[] WriteMaxFragmentLength(int length)
-	{
-		return [(byte)(int.Log2(length) - 8)];
-	}
-
-	/// <summary>Reads a MaxFragmentLength as bytes; a code other than 1 to 4 is an illegal_parameter (RFC 6066, Section 4).</summary>
-	//= 6066-4-2 6066-4-5
-	public static int ParseMaxFragmentLength(ReadOnlySpan<byte> data)
-	{
-		if (data is not [var code])
-		{
-			throw AlertException.Decode("max_fragment_length is not one byte.");
-		}
-
-		return code is >= 1 and <= 4 ? 1 << (code + 8) : throw AlertException.IllegalParameter($"max_fragment_length {code} is none of 2^9, 2^10, 2^11 and 2^12.");
-	}
-
 	/// <summary>Checks a RecordSizeLimit option: null, or 64 to 2^14 + 1.</summary>
 	//= 8449-4-2 8449-4-9
 	public static int? ValidateRecordSizeLimit(int? limit, string name)
@@ -62,16 +43,5 @@ internal static class RecordSizeExtensions
 		}
 
 		return limit;
-	}
-
-	/// <summary>Checks a MaxFragmentLength option: null, 512, 1024, 2048 or 4096.</summary>
-	public static int? ValidateMaxFragmentLength(int? length, string name)
-	{
-		if (length is not (null or 512 or 1024 or 2048 or 4096))
-		{
-			throw new ArgumentOutOfRangeException(name, length, "max_fragment_length takes 512, 1024, 2048 or 4096 bytes (RFC 6066, Section 4).");
-		}
-
-		return length;
 	}
 }

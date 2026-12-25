@@ -132,7 +132,7 @@ public closed class TlsOptionsBase
 
 	/// <summary>
 	/// The most plaintext to receive in a protected record, from 64 to 16385 bytes, advertised in record_size_limit (RFC 8449).
-	/// Null advertises the protocol maximum, or the client's <see cref="TlsClientOptionsBase.MaxFragmentLength" /> when set.
+	/// Null advertises the protocol maximum.
 	/// </summary>
 	/// <remarks>RFC 8449 associates the limit with the endpoint, so it applies to every engine using the configuration.</remarks>
 	//= 8449-4-11

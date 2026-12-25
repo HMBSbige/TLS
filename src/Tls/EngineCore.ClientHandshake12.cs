@@ -72,11 +72,12 @@ internal sealed partial class EngineCore
 			bool extendedMasterSecret = false;
 			bool secureRenegotiation = false;
 			bool timestamps = false;
+			_session.AcceptRecordSizeLimit(hello.Extensions);
 			foreach (Extension extension in hello.Extensions)
 			{
 				ExtensionRules.CheckAnswer(extension, ExtensionContext.ServerHello12, Offer.Extensions);
 				// RFC 6066, Section 1.1: a server that resumes the session answers none of the extensions of RFC 6066.
-				if (resumed && (ExtensionType)extension.Type is ExtensionType.ServerName or ExtensionType.MaxFragmentLength or ExtensionType.StatusRequest)
+				if (resumed && (ExtensionType)extension.Type is ExtensionType.ServerName or ExtensionType.StatusRequest)
 				{
 					throw AlertException.IllegalParameter($"The server answered {(ExtensionType)extension.Type} in the ServerHello that resumes a session.");
 				}
@@ -163,7 +164,6 @@ internal sealed partial class EngineCore
 			}
 
 			RequireSrtp(hello.Extensions);
-			_session._recordSizeLimits.AcceptServerExtensions(hello.Extensions);
 			// RFC 6347, Section 4.2.4: the server's flight ends with its Finished on resumption and with ServerHelloDone otherwise; until then the ClientHello timer keeps running.
 			//= 6347-4.2.4-C1
 			_session.AwaitWholeFlight12(resumed ? HandshakeType.Finished : HandshakeType.ServerHelloDone);
@@ -380,7 +380,6 @@ internal sealed partial class EngineCore
 			_context.AuthenticatedAt = ticket.AuthenticatedAt.ToUnixTimeMilliseconds();
 			_context.ResumeMasterSecret12([.. ticket.Secret]);
 			_serverSessionId = ticket.SessionId;
-			_session._recordSizeLimits.Resume12(ticket.MaxFragmentLength);
 			_session.InstallKeys(_context.CreateKeys12());
 			_context.TakePeer(ticket.Peer);
 			_state = ClientState.Wait12ResumedFinished;

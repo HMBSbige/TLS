@@ -19,8 +19,8 @@ extensions
   CompressCertificate 0002 0001
   PskKeyExchangeModes 01
   EncryptedClientHello outer, enc 32 bytes, payload 368 bytes
-  PreSharedKey identities 183, binders 32
-length 2140
+  PreSharedKey identities 181, binders 32
+length 2138
 ja3 771,4865-4866-4867-4868-49199-49196-49195-52393-49324-49325-49200-52392,43-10-51-13-50-0-28-23-65281-11-35-27-45-65037-41,4588-4587-4589-29-23-30-24-25,0
 ja3_hash d2b545d34d9c3c1ed597c51b3c96165b
 ja4 t13d121500_6573f852a71e_55ea50cdab42

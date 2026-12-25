@@ -103,12 +103,6 @@ public closed class TlsEngineBase : IDisposable
 	/// </summary>
 	public int MaxApplicationDataSize => Core.MaxApplicationDataSize;
 
-	/// <summary>The negotiated max_fragment_length (RFC 6066, Section 4): 512, 1024, 2048 or 4096 bytes per record in both directions; null when none was.</summary>
-	/// <remarks>
-	/// A server that also receives record_size_limit ignores max_fragment_length (RFC 8449, Section 5), so at most one of this and <see cref="RemoteRecordSizeLimit" /> is set.
-	/// </remarks>
-	public int? NegotiatedMaxFragmentLength => Core.NegotiatedMaxFragmentLength;
-
 	/// <summary>The peer's record_size_limit (RFC 8449), once both sides advertised one; null otherwise.</summary>
 	/// <remarks>
 	/// In (D)TLS 1.3 and with a DTLS 1.2 connection ID the limit includes the content type byte.

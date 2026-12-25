@@ -142,9 +142,9 @@ internal sealed class StreamRecords : IDisposable
 	/// <remarks>
 	/// A dummy ChangeCipherSpec, and an alert that <see cref="AcceptPlaintextAlerts" /> allows, come back unprotected for the caller to judge.
 	/// Any other unprotected record under keys, and any record that fails to open, ends the connection (RFC 9846, Sections 5 and 5.2), except early data being skipped (<see cref="SkipEarlyData" />), which writes nothing.
-	/// A record longer than <paramref name="limit" /> allows gets record_overflow before decryption, except while early data is skipped, when the first record that opens is checked after (RFC 8449, Section 4; RFC 6066, Section 4).
+	/// A record longer than <paramref name="limit" /> allows gets record_overflow before decryption, except while early data is skipped, when the first record that opens is checked after (RFC 8449, Section 4).
 	/// </remarks>
-	//= 5246-6-2 5246-6.2.1-2 6066-4-8 8449-4-6 9325-4.4-2 9846-4.7.3-8 9846-5-1 9846-5-6 9846-5.1-19 9846-5.2-3 9846-5.4-7
+	//= 5246-6-2 5246-6.2.1-2 8449-4-6 9325-4.4-2 9846-4.7.3-8 9846-5-1 9846-5-6 9846-5.1-19 9846-5.2-3 9846-5.4-7
 	public ContentType Open(ReadOnlySpan<byte> record, Span<byte> plaintext, RecordSizeLimit limit, out int written)
 	{
 		ContentType type = (ContentType)record[0];
@@ -172,8 +172,7 @@ internal sealed class StreamRecords : IDisposable
 				throw AlertException.Unexpected($"Unexpected unprotected record of type {type}.");
 			}
 
-			// A max_fragment_length bounds unprotected records too, a record_size_limit only protected ones (RFC 6066, Section 4; RFC 8449, Section 4).
-			if (fragment.Length > MaxPlaintextLength || (limit.IsFragmentLength && fragment.Length > limit.Value))
+			if (fragment.Length > MaxPlaintextLength)
 			{
 				throw AlertException.RecordOverflow("Record too long.");
 			}

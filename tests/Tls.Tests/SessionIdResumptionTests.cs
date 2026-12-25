@@ -628,7 +628,6 @@ public class SessionIdResumptionTests : DtlsTestBase
 			SessionId = session.SessionId,
 			Secret = [.. session.Secret],
 			AgeAdd = session.AgeAdd,
-			MaxFragmentLength = session.MaxFragmentLength,
 			ReceivedAt = session.ReceivedAt,
 			AuthenticatedAt = session.AuthenticatedAt,
 			ExpiresAt = session.ExpiresAt,
