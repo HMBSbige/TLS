@@ -154,10 +154,10 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
 		[Matrix("ClientHelloOuter", "ClientHelloInner")] string which)
 	{
-		// 1.3 in legacy_version: in the ClientHelloOuter, which the server checks as it receives it, before it decrypts anything; or in the ClientHelloInner, resealed, which the server goes on with once it decrypts it (RFC 9849, Section 7.1).
+		// 1.3 in legacy_version of the ClientHelloOuter, or of the ClientHelloInner, which the server goes on with once it decrypts it (RFC 9849, Section 7.1); it is sealed anew, so that it decrypts.
 		ushort later = ProtocolVersion.Version13(protocol.IsStream);
 		TlsAlertDescription? alert = FirstClientHelloRefusal(protocol, sent => which is "ClientHelloOuter"
-			? ConformanceHandshake.EditClientHello(protocol, sent, hello => HandshakeEdits.With(hello, version: later))
+			? Reseal(protocol, sent, static encoded => encoded, outerVersion: later)
 			: Reseal(protocol, sent, encoded => EditEncodedHello(encoded, hello => HandshakeEdits.With(hello, version: later), protocol.IsStream)));
 
 		// RFC 9846, Section 4.2.2 and Appendix E.5: each ClientHello that says another version than 1.2 ends the handshake with protocol_version, the ClientHelloOuter and the ClientHelloInner alike.
@@ -236,7 +236,10 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	public async Task SecondClientHelloOuter_MustFollowTheFirst(TestProtocol protocol, string flaw, TlsAlertDescription expected)
 	{
 		// RFC 9849, Section 7.1.1: after accepting ECH, the second ClientHelloOuter carries the extension with the same config_id and cipher suite and no enc, and its payload opens with the HPKE context of the first; the server, which answered statelessly, keeps that context's enc in its cookie.
-		TlsAlertDescription? alert = SecondClientHelloRefusal(protocol, sent => ConformanceHandshake.EditClientHello(protocol, sent, hello =>
+		// The HelloRetryRequest asks for the cookie alone in DTLS, so that the second ClientHello stays in one datagram, and for a key share in TLS.
+		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), RetryingServerOptions(protocol));
+		(_, byte[] second) = FirstAndSecondClientHello(peers);
+		byte[] edited = ConformanceHandshake.EditClientHello(protocol, second, hello =>
 		{
 			EchClientHello ech = EchClientHello.Parse(hello.FindExtension(ExtensionType.EncryptedClientHello) ?? []);
 			byte[] payload = [.. ech.Payload];
@@ -248,9 +251,13 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 				"enc" => With(hello, extensions: Replace(hello.Extensions, new Extension(ExtensionType.EncryptedClientHello, EchClientHello.EncodeOuter(ech.CipherSuite, ech.ConfigId, new byte[32], ech.Payload)))),
 				_ => With(hello, extensions: Replace(hello.Extensions, new Extension(ExtensionType.EncryptedClientHello, EchClientHello.EncodeOuter(ech.CipherSuite, ech.ConfigId, ech.Enc, payload))))
 			};
-		}));
+		});
 
-		await Assert.That(alert).IsEqualTo(expected);
+		await Assert.That(ConformanceHandshake.Refusal(() => peers.DeliverTo(peers.Server, [edited]))).IsEqualTo(expected);
+		// The server has no ClientHelloInner of the refused ClientHelloOuter, and does not go by that of the first.
+		await Assert.That(peers.Server.IsEncryptedClientHelloAccepted).IsFalse();
+		await Assert.That(peers.Server.GetClientHelloOuterLength()).IsEqualTo(0);
+		await Assert.That(peers.Server.TargetHostName).IsNull();
 	}
 
 	[Test]
@@ -1269,18 +1276,6 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	{
 		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), ServerOptions(protocol));
 		byte[] edited = edit(peers.Start().Single());
-		return ConformanceHandshake.Refusal(() => peers.DeliverTo(peers.Server, [edited]));
-	}
-
-	/// <summary>
-	/// The alert the server of <paramref name="protocol" /> refuses the client's second ClientHello with, after a HelloRetryRequest that accepted ECH, as <paramref name="edit" /> rewrites it.
-	/// </summary>
-	private TlsAlertDescription? SecondClientHelloRefusal(TestProtocol protocol, Func<byte[], byte[]> edit)
-	{
-		// The HelloRetryRequest asks for the cookie alone in DTLS, so that the second ClientHello stays in one datagram, and for a key share in TLS.
-		using ProtocolPeers peers = Peers(protocol, ClientOptions(ConfigList, protocol), RetryingServerOptions(protocol));
-		(_, byte[] second) = FirstAndSecondClientHello(peers);
-		byte[] edited = edit(second);
 		return ConformanceHandshake.Refusal(() => peers.DeliverTo(peers.Server, [edited]));
 	}
 

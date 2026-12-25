@@ -36,23 +36,30 @@ internal static class ExtensionCodec
 	//= 9846-4.3-2
 	public static List<ushort> ParseUInt16List(ReadOnlySpan<byte> data, int lengthSize = 2)
 	{
-		return ReadUInt16Items(BufferReader.ParseVector(data, lengthSize), "Invalid list.");
+		return ReadUInt16Items<ushort>(BufferReader.ParseVector(data, lengthSize), "Invalid list.");
 	}
 
-	/// <summary>Reads a non-empty uint16 list whose length prefix was already read.</summary>
+	/// <summary><see cref="ParseUInt16List" /> as code points of <typeparamref name="T" />, values that it does not define included.</summary>
+	/// <remarks>The public API hands the list out, so nothing can change it.</remarks>
+	public static IReadOnlyList<T> ParseCodePoints<T>(ReadOnlySpan<byte> data) where T : unmanaged, Enum
+	{
+		return ReadUInt16Items<T>(BufferReader.ParseVector(data, sizeof(ushort)), "Invalid list.").AsReadOnly();
+	}
+
+	/// <summary>Reads a non-empty list, whose length prefix was already read, of uint16 values or of an enum of them.</summary>
 	//= 9846-6-9
-	public static List<ushort> ReadUInt16Items(ReadOnlySpan<byte> list, string error)
+	public static List<T> ReadUInt16Items<T>(ReadOnlySpan<byte> list, string error) where T : unmanaged
 	{
 		if (list.Length is 0 || list.Length % 2 is not 0)
 		{
 			throw AlertException.Decode(error);
 		}
 
-		List<ushort> values = [with(capacity: list.Length / 2)];
+		List<T> values = [with(capacity: list.Length / 2)];
 		BufferReader reader = new(list);
 		while (!reader.IsEmpty)
 		{
-			values.Add(reader.ReadUInt16());
+			values.Add(Unsafe.BitCast<ushort, T>(reader.ReadUInt16()));
 		}
 
 		return values;
@@ -418,7 +425,7 @@ internal static class ExtensionCodec
 		ReadOnlySpan<byte> list = reader.ReadVector16();
 		byte[] mki = reader.ReadVector8().ToArray();
 		reader.EnsureEmpty();
-		return (ReadUInt16Items(list, "Invalid SRTP profile list."), mki);
+		return (ReadUInt16Items<ushort>(list, "Invalid SRTP profile list."), mki);
 	}
 
 	public static byte[] WriteCertificateAuthorities(IEnumerable<byte[]> names)

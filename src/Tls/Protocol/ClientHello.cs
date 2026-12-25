@@ -24,6 +24,10 @@ internal sealed class ClientHello
 
 	public required List<Extension> Extensions { get; init; }
 
+	/// <summary>The algorithm lists of a received ClientHello, whose extensions nothing changes: read at the first use, and kept for every later one.</summary>
+	/// <exception cref="AlertException">decode_error: a list is malformed (<see cref="ClientHelloAlgorithms.Parse" />).</exception>
+	public ClientHelloAlgorithms Algorithms => field ??= ClientHelloAlgorithms.Parse(this);
+
 	//= 5246-7.4.1.2-11 5246-7.4.1.2-12 8701-3.2-1 8701-3.2-3 9846-4.2.2-18 9846-4.2.2-19 9846-4.5.1.1-2 9846-4.5.1.1-4 9846-9.3-5
 	public static ClientHello Parse(ReadOnlySpan<byte> body, bool stream = false)
 	{
@@ -54,7 +58,7 @@ internal sealed class ClientHello
 		}
 
 		byte[] cookie = stream ? [] : reader.ReadVector8().ToArray();
-		List<ushort> cipherSuites = ExtensionCodec.ReadUInt16Items(reader.ReadVector16(), "Invalid cipher suite list.");
+		List<ushort> cipherSuites = ExtensionCodec.ReadUInt16Items<ushort>(reader.ReadVector16(), "Invalid cipher suite list.");
 		byte[] compression = reader.ReadVector8().ToArray();
 		if (compression.Length is 0)
 		{

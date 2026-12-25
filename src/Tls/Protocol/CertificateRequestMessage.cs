@@ -54,7 +54,7 @@ internal sealed class CertificateRequestMessage
 		return new CertificateRequestMessage
 		{
 			CertificateTypes = certificateTypes,
-			SignatureSchemes = ExtensionCodec.ReadUInt16Items(schemes, "Invalid signature algorithm list."),
+			SignatureSchemes = ExtensionCodec.ReadUInt16Items<ushort>(schemes, "Invalid signature algorithm list."),
 			CertificateAuthorities = ExtensionCodec.ReadVector16Items(authorities)
 		};
 	}

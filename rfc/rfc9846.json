@@ -1948,7 +1948,7 @@
 			"level": "MAY",
 			"applies": "server",
 			"status": "optional-unimplemented",
-			"reason": "`ExtensionCodec.ParseUInt16List` does not check for duplicates."
+			"reason": "`ClientHelloAlgorithms.Parse` does not check for duplicates."
 		},
 		{
 			"id": "9846-4.3.7-3",

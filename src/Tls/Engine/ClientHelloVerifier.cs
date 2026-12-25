@@ -23,7 +23,7 @@ internal static class ClientHelloVerifier
 	/// <paramref name="PskKe" /> and <paramref name="PskDheKe" /> tell whether psk_key_exchange_modes lists psk_ke (RFC 9846, Section 4.3.9) and psk_dhe_ke, the only mode in which tickets resume.
 	/// It describes one ClientHello as ECH left it: never the ClientHelloOuter of an accepted ECH, and after a HelloRetryRequest only the second ClientHello.
 	/// </remarks>
-	public readonly record struct KeyExchangeOffer13(List<ushort> Groups, List<KeyShareEntry> Shares, bool PreSharedKey, bool PskKe, bool PskDheKe);
+	public readonly record struct KeyExchangeOffer13(IReadOnlyList<TlsKeyExchangeGroup> Groups, List<KeyShareEntry> Shares, bool PreSharedKey, bool PskKe, bool PskDheKe);
 
 	/// <summary>
 	/// Checks a ClientHello and writes any answer, as <see cref="DtlsConfiguration.VerifyClientHello(ReadOnlySpan{byte}, System.Net.SocketAddress, Span{byte}, out int)" /> describes.
@@ -272,9 +272,9 @@ internal static class ClientHelloVerifier
 	//= 8998-3.3.1.1-1 8998-3.3.1.1-2 8998-3.3.1.1-3
 	public static bool OffersShangMiProfile(ClientHello hello)
 	{
-		return hello.FindExtension(ExtensionType.SupportedGroups) is { } groups && ExtensionCodec.ParseUInt16List(groups).Contains((ushort)TlsKeyExchangeGroup.CurveSM2)
-			&& hello.FindExtension(ExtensionType.SignatureAlgorithms) is { } schemes && ExtensionCodec.ParseUInt16List(schemes).Contains((ushort)TlsSignatureScheme.Sm2SigSm3)
-			&& (hello.FindExtension(ExtensionType.SignatureAlgorithmsCert) is not { } certificateSchemes || ExtensionCodec.ParseUInt16List(certificateSchemes).Contains((ushort)TlsSignatureScheme.Sm2SigSm3));
+		return hello.Algorithms.SupportedGroups?.Contains(TlsKeyExchangeGroup.CurveSM2) is true
+			&& hello.Algorithms.SignatureAlgorithms?.Contains(TlsSignatureScheme.Sm2SigSm3) is true
+			&& hello.Algorithms.ForCertificates.Contains(TlsSignatureScheme.Sm2SigSm3);
 	}
 
 	/// <summary>Whether <paramref name="suite" /> allows <paramref name="group" />: RFC 8998 suites take curveSM2 only (RFC 8998, Section 3.3.1.2).</summary>
@@ -320,9 +320,8 @@ internal static class ClientHelloVerifier
 	public static KeyExchangeOffer13 CheckExtensions13(ClientHello hello)
 	{
 		byte[]? keyShare = hello.FindExtension(ExtensionType.KeyShare);
-		byte[]? supportedGroups = hello.FindExtension(ExtensionType.SupportedGroups);
 		bool psk = hello.FindExtension(ExtensionType.PreSharedKey) is not null;
-		if ((keyShare is null) != (supportedGroups is null) || (!psk && (supportedGroups is null || hello.FindExtension(ExtensionType.SignatureAlgorithms) is null)))
+		if ((keyShare is null) != (hello.Algorithms.SupportedGroups is null) || (!psk && (hello.Algorithms.SupportedGroups is null || hello.Algorithms.SignatureAlgorithms is null)))
 		{
 			throw AlertException.MissingExtension("The ClientHello lacks key_share, supported_groups or signature_algorithms.");
 		}
@@ -343,12 +342,11 @@ internal static class ClientHelloVerifier
 		byte[] pskModes = modes is null ? [] : ExtensionCodec.ParseByteList(modes);
 		bool pskKe = pskModes.Contains(ExtensionCodec.PskKeyExchange);
 		bool pskDheKe = pskModes.Contains(ExtensionCodec.PskDheKeyExchange);
-		if (keyShare is null || supportedGroups is null)
+		if (keyShare is null || hello.Algorithms.SupportedGroups is not { } groups)
 		{
 			return new KeyExchangeOffer13([], [], psk, pskKe, pskDheKe);
 		}
 
-		List<ushort> groups = ExtensionCodec.ParseUInt16List(supportedGroups);
 		List<KeyShareEntry> shares = ExtensionCodec.ParseClientKeyShares(keyShare);
 		if (!ListsEach(groups, shares))
 		{
@@ -360,12 +358,12 @@ internal static class ClientHelloVerifier
 
 	/// <remarks>Both lists can hold thousands of entries before any cookie is checked (<see cref="UInt16Set" />).</remarks>
 	[SkipLocalsInit]
-	private static bool ListsEach(List<ushort> groups, List<KeyShareEntry> shares)
+	private static bool ListsEach(IReadOnlyList<TlsKeyExchangeGroup> groups, List<KeyShareEntry> shares)
 	{
 		UInt16Set listed = new(stackalloc ulong[UInt16Set.Words]);
-		foreach (ushort group in CollectionsMarshal.AsSpan(groups))
+		foreach (TlsKeyExchangeGroup group in groups)
 		{
-			_ = listed.Add(group);
+			_ = listed.Add((ushort)group);
 		}
 
 		foreach (KeyShareEntry share in CollectionsMarshal.AsSpan(shares))
@@ -401,7 +399,7 @@ internal static class ClientHelloVerifier
 				}
 			}
 
-			if (offer.Groups.Contains((ushort)group))
+			if (offer.Groups.Contains(group))
 			{
 				return (null, group);
 			}

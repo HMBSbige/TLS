@@ -127,6 +127,9 @@ internal sealed partial class EngineCore
 		/// <summary>The ClientHello's certificate_authorities (RFC 9846, Section 4.3.4), as slices of <see cref="ClientHelloBody" />; null without it, never empty.</summary>
 		public IReadOnlyList<ReadOnlyMemory<byte>>? ClientCertificateAuthorities { get; private set; }
 
+		/// <summary><see cref="ClientHello.Algorithms" /> of the ClientHello the handshake goes on with, which the public API gives after the handshake too; null until it is read.</summary>
+		public ClientHelloAlgorithms? Algorithms { get; private set; }
+
 		public bool HoldsPreSharedKey => _pskKey is not null;
 
 		public ReadOnlyMemory<byte> OfferedPskIdentity => _offeredPskIdentity;
@@ -351,6 +354,7 @@ internal sealed partial class EngineCore
 		//= 5246-E.1-3 7925-18-4 8996-4-5 8996-5-5 8996-6-3 9325-3.1.2-1 9846-2.1-1 9846-4.2.4-12 9846-4.3.10-6 9846-E.2-3 9846-E.4-1 9849-7.2-2
 		private void HandleClientHello(HandshakeMessage message)
 		{
+			KeepClientHello(message.Body);
 			ClientHello received = ClientHello.Parse(message.Body, Settings.IsStream);
 			// A TLS 1.3 server sends a compatibility ChangeCipherSpec after its first handshake message even for an empty session ID, as every client drops such records (RFC 9846, Section 5 and Appendix E.4).
 			if (_session._streamWriter is { } writer && message.Sequence is 0)
@@ -358,17 +362,12 @@ internal sealed partial class EngineCore
 				writer.ChangeCipherSpecAfterFirstMessage = true;
 			}
 
-			ClientHelloBody = message.Body;
-			ClientHelloOuterBody = [];
 			_receivedRandom = received.Random;
 			(EchOpening ech, (byte[] Cookie, ClientHelloVerifier.CookiePayload13 Payload)? retry) = OpenClientHello(received, message);
-			_echOutcome = ech.Outcome;
-			if (ech.Outcome is EchOutcome.Accepted)
-			{
-				ClientHelloOuterBody = message.Body;
-			}
-
+			TakeClientHello(ech, message.Body);
 			ClientHello hello = ech.Hello;
+			// A ClientHelloOuter whose legacy_version is not 1.2 fails too (RFC 9846, Section 4.2.2).
+			_ = ClientHelloVerifier.SelectProtocol(Settings, received);
 			Versions protocol = ClientHelloVerifier.SelectProtocol(Settings, ech);
 			// A TLS 1.3 server rejects 0-RTT and skips the client's early data, which it cannot decrypt (RFC 9846, Section 4.3.10).
 			if (_session._stream is { } records && message.Sequence is 0 && protocol is Versions.V13 && hello.FindExtension(StreamRecords.EarlyDataExtension) is not null)
@@ -376,7 +375,6 @@ internal sealed partial class EngineCore
 				records.SkipEarlyData();
 			}
 
-			TakeClientHello(hello, ech.Body);
 			if (protocol is Versions.V13)
 			{
 				HandleClientHello13(received, ech, retry, message);
@@ -404,7 +402,7 @@ internal sealed partial class EngineCore
 		{
 			// The context the session was created with holds the ECH keys, whatever context the server name selects later.
 			ContextSettings routing = _session.RoutingSettings;
-			if (ClientHelloVerifier.CountsCookieExtension(routing, received, ClientHelloVerifier.SelectProtocol(routing, received)) && received.FindExtension(ExtensionType.Cookie) is { } extension)
+			if (received.FindExtension(ExtensionType.Cookie) is { } extension && ClientHelloVerifier.CountsCookieExtension(routing, received, ClientHelloVerifier.SelectProtocol(routing, received)))
 			{
 				(byte[] Cookie, ClientHelloVerifier.CookiePayload13 Payload) retry = VerifyRetryCookie(extension, received.Random);
 				return (EncryptedClientHelloServer.OpenSecond(routing, received, message.Body, retry.Payload.Ech), retry);
@@ -435,15 +433,32 @@ internal sealed partial class EngineCore
 			return (cookie, ClientHelloVerifier.ParseCookiePayload13(payload));
 		}
 
-		/// <summary>Takes the fields of the ClientHello the handshake goes on with: the ClientHelloInner when ECH is accepted.</summary>
-		//= 7925-14-1 9325-3.7-1 9846-4.3.4-1 9846-4.5.1.2-5 9846-4.7.1-10 9846-9.2-7
-		private void TakeClientHello(ClientHello hello, byte[] body)
+		/// <summary>Keeps the bytes of a ClientHello received, and nothing that an earlier one said, as this one may be refused before its contents are read (<see cref="TakeClientHello" />).</summary>
+		private void KeepClientHello(byte[] body)
 		{
 			ClientHelloBody = body;
+			ClientHelloOuterBody = [];
+			_echOutcome = EchOutcome.None;
+			_context.TargetHostName = null;
+			ClientCertificateAuthorities = null;
+			Algorithms = null;
+		}
+
+		/// <summary>Takes the fields of the ClientHello the handshake goes on with: the ClientHelloInner when ECH is accepted.</summary>
+		/// <remarks>It comes ahead of every choice, so that a malformed list fails a PSK handshake and a resumption too, and the application can tell from the ClientHello why a later choice failed.</remarks>
+		//= 7925-14-1 9325-3.7-1 9846-4.3.4-1 9846-4.5.1.2-5 9846-4.7.1-10 9846-9.2-7
+		private void TakeClientHello(EchOpening ech, byte[] received)
+		{
+			(ClientHello hello, byte[] body) = (ech.Hello, ech.Body);
+			_echOutcome = ech.Outcome;
+			ClientHelloBody = body;
+			ClientHelloOuterBody = ech.Outcome is EchOutcome.Accepted ? received : [];
 			_context.ClientRandom = hello.Random;
 			_context.TargetHostName = hello.FindExtension(ExtensionType.ServerName) is { } serverName ? ExtensionCodec.ParseServerName(serverName) : null;
 			(int offset, int length) = ClientHello.LocateExtension(body, ExtensionType.CertificateAuthorities, hello.IsStream);
 			ClientCertificateAuthorities = offset < 0 ? null : new ReadOnlyCollection<ReadOnlyMemory<byte>>(ExtensionCodec.SliceCertificateAuthorities(body.AsMemory(offset, length)));
+			// Last, as it tells that the ClientHello is read (GetClientHelloInfo).
+			Algorithms = hello.Algorithms;
 		}
 
 		/// <summary>Cookies are bound to the client address when the session knows it, and to the session otherwise (RFC 9147, Section 11).</summary>

@@ -304,8 +304,9 @@ public abstract class EncryptedClientHelloTestBase : IDisposable
 	/// <remarks>
 	/// <paramref name="sent" /> is a datagram in DTLS, bytes in TLS, whose first record holds the ClientHello whole.
 	/// <paramref name="editOuter" /> rewrites the extensions of the ClientHelloOuter before it is sealed; encrypted_client_hello must stay among them.
+	/// <paramref name="outerVersion" /> replaces its legacy_version.
 	/// </remarks>
-	internal byte[] Reseal(TestProtocol protocol, byte[] sent, Func<byte[], byte[]> editEncoded, Func<List<Extension>, List<Extension>>? editOuter = null)
+	internal byte[] Reseal(TestProtocol protocol, byte[] sent, Func<byte[], byte[]> editEncoded, Func<List<Extension>, List<Extension>>? editOuter = null, ushort? outerVersion = null)
 	{
 		return ConformanceHandshake.EditClientHelloBody(protocol, sent, outerBody =>
 		{
@@ -317,7 +318,7 @@ public abstract class EncryptedClientHelloTestBase : IDisposable
 			EchConfig config = EchConfig.Parse(Key.Config.Span);
 			using HpkeSenderContext sender = (config.Kem ?? throw new InvalidOperationException()).SetupBaseSender(config.PublicKey, original.CipherSuite.Kdf, original.CipherSuite.Aead, config.HpkeInfo, out byte[] enc) ?? throw new InvalidOperationException();
 			Extension placeholder = new(ExtensionType.EncryptedClientHello, EchClientHello.EncodeOuter(original.CipherSuite, original.ConfigId, enc, new byte[edited.Length + Hpke.TagLength]));
-			byte[] body = With(outer, extensions: Replace(editOuter?.Invoke(outer.Extensions) ?? outer.Extensions, placeholder)).Encode();
+			byte[] body = With(outer, extensions: Replace(editOuter?.Invoke(outer.Extensions) ?? outer.Extensions, placeholder), version: outerVersion).Encode();
 			EncryptedClientHello.WritePayload(body, Hpke.Seal(sender, body, edited), protocol.IsStream);
 			return body;
 		});

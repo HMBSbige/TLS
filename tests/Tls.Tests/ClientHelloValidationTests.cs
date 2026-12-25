@@ -108,6 +108,53 @@ public class ClientHelloValidationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("9846-4.3-2")]
+	[Covers("9846-6-9")]
+	[MatrixDataSource]
+	public async Task MalformedAlgorithmList_IsRefusedWithDecodeError_BeforeAnythingElse(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("resumption", "external PSK")] string authentication,
+		[Matrix("empty signature_algorithms", "odd signature_algorithms_cert", "trailing data in supported_groups")] string list)
+	{
+		// The server signs in neither handshake, and agrees on a group in neither of 1.2, so one that read a list only where it chooses by it would miss the malformed ones here.
+		bool psk = authentication is "external PSK";
+		TlsCipherSuite? suite = psk && protocol.Versions is DtlsProtocols.Dtls12 ? TlsCipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256 : null;
+		DtlsServerOptions serverOptions = psk ? PskServerOptions(suite) : ServerOptions();
+		int asked = 0;
+		if (psk)
+		{
+			serverOptions.PskKeyResolver = (_, _) =>
+			{
+				++asked;
+				return ValueTask.FromResult<ReadOnlyMemory<byte>?>(PskKey);
+			};
+		}
+
+		using ProtocolEndpoints endpoints = new(protocol, psk ? PskClientOptions(protocol, suite) : ClientOptions(protocol), serverOptions);
+		endpoints.Connect().Dispose();
+		using (ProtocolPeers intact = endpoints.Connect())
+		{
+			// With intact lists the server does resume, or ask for the key.
+			await Assert.That((intact.Server.IsResumed, asked is not 0)).IsEqualTo((!psk, psk));
+		}
+
+		asked = 0;
+		(ExtensionType type, byte[] data) = list switch
+		{
+			"empty signature_algorithms" => (ExtensionType.SignatureAlgorithms, (byte[])[0, 0]),
+			"odd signature_algorithms_cert" => (ExtensionType.SignatureAlgorithmsCert, [0, 3, 4, 3, 8]),
+			_ => (ExtensionType.SupportedGroups, [0, 2, 0, 23, 0])
+		};
+		using ProtocolPeers peers = endpoints.CreatePeers();
+		peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(extensions => HandshakeEdits.Insert(HandshakeEdits.Without(extensions, type), new Extension(type, data)), protocol.IsStream);
+
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(peers, peers.Server);
+
+		await Assert.That(alert).IsEqualTo(TlsAlertDescription.DecodeError);
+		await Assert.That(asked).IsEqualTo(0);
+	}
+
+	[Test]
 	[Covers("9846-6-9")]
 	[MatrixDataSource]
 	public async Task PreSharedKeyWithAnEmptyList_IsRefusedWithDecodeError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("identities", "binders")] string list)
