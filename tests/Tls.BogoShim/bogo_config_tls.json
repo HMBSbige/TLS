@@ -102,13 +102,21 @@
         "CertificateSelection-Client-RawPublicKey-SignatureAlgorithm-MatchNone-TLS-TLS12",
         "CertificateSelection-Client-RawPublicKey-SignatureAlgorithm-MatchNone-TLS-TLS13",
         "CertificateSelection-Client-RawPublicKey-SignatureAlgorithmECDSACurve-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-RawPublicKey-SignatureAlgorithmKeyPrefs-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-RawPublicKey-SignatureAlgorithmKeyPrefs-MatchNone-TLS-TLS13",
         "CertificateSelection-Client-SignatureAlgorithm-MatchNone-TLS-TLS12",
         "CertificateSelection-Client-SignatureAlgorithm-MatchNone-TLS-TLS13",
         "CertificateSelection-Client-SignatureAlgorithmECDSACurve-MatchNone-TLS-TLS13",
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchNone-TLS-TLS12",
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchNone-TLS-TLS13",
         "CheckClientCertificateTypes",
         "Client-Sign-ML-DSA-44-TLS12",
         "Client-Sign-ML-DSA-65-TLS12",
         "Client-Sign-ML-DSA-87-TLS12",
+        "Client-Sign-RSA_PKCS1_SHA256-TLS13",
+        "Client-Sign-RSA_PKCS1_SHA256_LEGACY-TLS12",
+        "Client-Sign-RSA_PKCS1_SHA384-TLS13",
+        "Client-Sign-RSA_PKCS1_SHA512-TLS13",
         "Client-SignDefault-ECDSA_SHA1-TLS13",
         "Client-SignDefault-ML-DSA-44-TLS12",
         "Client-SignDefault-ML-DSA-65-TLS12",
@@ -120,7 +128,9 @@
         "Client-SignDefault-RSA_PKCS1_SHA384-TLS13",
         "Client-SignDefault-RSA_PKCS1_SHA512-TLS13",
         "ClientCertificateType-Client-OffersRPKOnly-ServerOmitsExtension-TLS12",
-        "ClientCertificateType-Client-OffersRPKOnly-ServerOmitsExtension-TLS13"
+        "ClientCertificateType-Client-OffersRPKOnly-ServerOmitsExtension-TLS13",
+        "NoCommonAlgorithms",
+        "NoCommonAlgorithms-TLS13"
       ]
     },
     "client-certificate-issuer-not-listed": {
@@ -377,8 +387,22 @@
         "9846-4.5.1.2-11",
         "9846-4.5.1.2-13"
       ],
-      "Reason": "In TLS 1.2 each certificate of the chain that is not self-signed must be signed with an algorithm that the peer lists in signature_algorithms (RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6), which the library enforces (`LocalIdentity.IsChainSignedWith`): a server without such a chain refuses with handshake_failure, and a client sends an empty Certificate, which the runner, as it requires a certificate, answers with bad_certificate. The shim's chain is a leaf issued by a self-signed root of the same key, which it does not send, and the runner signs it with SHA-256 whatever the key, with rsa_pkcs1_sha256 or ecdsa_secp256r1_sha256. In these tests the runner lists an algorithm for the leaf's key, besides unknown values or algorithms for other keys, but not the one that signs the leaf: one with SHA-384 or SHA-512, or RSASSA-PSS for an RSA leaf signed with RSASSA-PKCS1-v1_5. In CertificateSelection-Server-OCSP-SCT-TLS-TLS12 the runner lists rsa_pss_rsae_sha256 alone and expects the shim to select its RSA chain, whose intermediate and leaf it signs with rsa_pkcs1_sha256 (`chooseDefaultX509SignatureAlgorithm`). BoringSSL matches the list against the leaf's key alone (`tls1_choose_signature_algorithm`) and does not look at how the chain is signed. In TLS 1.3 the library only prefers a chain signed with the listed algorithms, and sends another where it has none (RFC 9846, Section 4.5.1.2), so the TLS 1.3 variants do not fail on this.",
+      "Reason": "In TLS 1.2 the library checks the signatures on non-self-signed certificates against signature_algorithms (RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6). BoringSSL matches the leaf key alone (`tls1_choose_signature_algorithm`). The runner lists a scheme for the key but omits the chain's rsa_pkcs1_sha256 or ecdsa_secp256r1_sha256 signature. In particular, RSA-PSS does not cover the PKCS#1 v1.5 signatures that `chooseDefaultX509SignatureAlgorithm` selects. With no matching chain, the server sends handshake_failure and the client sends an empty Certificate, which the runner rejects or finds missing. TLS 1.3 permits a fallback chain (RFC 9846, Section 4.5.1.2). `*-PeerVerifyPrefs-TLS12` end before the shim compares the list; `CertificateSelectionTests.AcceptedCertificateSignatureAlgorithms_RefuseAPathOutsideThem` checks that both roles still expose it in wire order on failure.",
       "Tests": [
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchDefault-TLS-TLS12",
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchFirst-TLS-TLS12",
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchSecond-TLS-TLS12",
+        "CertificateSelection-Server-OCSP-SCT-TLS-TLS12",
+        "CertificateSelection-Server-SignatureAlgorithmKeyPrefs-MatchDefault-TLS-TLS12",
+        "CertificateSelection-Server-SignatureAlgorithmKeyPrefs-MatchFirst-TLS-TLS12",
+        "CertificateSelection-Server-SignatureAlgorithmKeyPrefs-MatchSecond-TLS-TLS12",
+        "Client-Sign-ECDSA_P384_SHA384-TLS12",
+        "Client-Sign-ECDSA_P521_SHA512-TLS12",
+        "Client-Sign-RSA_PKCS1_SHA384-TLS12",
+        "Client-Sign-RSA_PKCS1_SHA512-TLS12",
+        "Client-Sign-RSA_PSS_SHA256-TLS12",
+        "Client-Sign-RSA_PSS_SHA384-TLS12",
+        "Client-Sign-RSA_PSS_SHA512-TLS12",
         "Client-SignDefault-ECDSA_P384_SHA384-TLS12",
         "Client-SignDefault-ECDSA_P521_SHA512-TLS12",
         "Client-SignDefault-RSA_PKCS1_SHA384-TLS12",
@@ -386,10 +410,17 @@
         "Client-SignDefault-RSA_PSS_SHA256-TLS12",
         "Client-SignDefault-RSA_PSS_SHA384-TLS12",
         "Client-SignDefault-RSA_PSS_SHA512-TLS12",
-        "CertificateSelection-Server-OCSP-SCT-TLS-TLS12",
+        "ClientAuth-PeerVerifyPrefs-TLS12",
         "ClientAuth-SignatureType",
         "CredentialSessionIDContext-MultipleCredentials-ResumeDifferent-SamePartition-TLS12",
         "RSA-PSS-Default-Sign",
+        "Server-Sign-ECDSA_P384_SHA384-TLS12",
+        "Server-Sign-ECDSA_P521_SHA512-TLS12",
+        "Server-Sign-RSA_PKCS1_SHA384-TLS12",
+        "Server-Sign-RSA_PKCS1_SHA512-TLS12",
+        "Server-Sign-RSA_PSS_SHA256-TLS12",
+        "Server-Sign-RSA_PSS_SHA384-TLS12",
+        "Server-Sign-RSA_PSS_SHA512-TLS12",
         "Server-SignDefault-ECDSA_P384_SHA384-TLS12",
         "Server-SignDefault-ECDSA_P521_SHA512-TLS12",
         "Server-SignDefault-RSA_PKCS1_SHA384-TLS12",
@@ -397,7 +428,9 @@
         "Server-SignDefault-RSA_PSS_SHA256-TLS12",
         "Server-SignDefault-RSA_PSS_SHA384-TLS12",
         "Server-SignDefault-RSA_PSS_SHA512-TLS12",
-        "ServerAuth-SignatureType"
+        "ServerAuth-PeerVerifyPrefs-TLS12",
+        "ServerAuth-SignatureType",
+        "TLS-HintMismatch-SignatureAlgorithm-TLS12"
       ]
     },
     "tls12-sha1-signing-refused": {
@@ -418,61 +451,15 @@
         "ServerAuth-SHA1-Fallback-RSA"
       ]
     },
-    "certificate-type-preference": {
-      "Kind": "bogo-specific",
-      "Requirements": [
-        "7250-C3",
-        "7250-4.2-2"
-      ],
-      "Reason": "The library takes the first of the peer's certificate types that it can use, as the peer lists them in its order of preference (RFC 7250, Section 4.1), for the server's credential and for the type it asks the client for; RFC 7250, Section 4.2 has the server select from the client's list without saying whose preference decides. BoringSSL takes, for the server's credential, the first of its own credentials, in their configured order, that the client accepts, and asks the client for the first of the types that it accepts, in their configured order (-accepted-peer-cert-types), that the client lists. Likewise the library's client offers a raw public key ahead of a certificate, while BoringSSL offers the types that the application configured (-available-client-cert-types) in their order, and without them those of its credentials in theirs.",
-      "Tests": [
-        "ClientCertificateType-Client-Explicit-OffersX509RPK-*",
-        "ClientCertificateType-Client-OffersX509RPK-SendsDefaultX509-TLS12",
-        "ClientCertificateType-Client-OffersX509RPK-SendsDefaultX509-TLS13",
-        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedRPK-TLS12",
-        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedRPK-TLS13",
-        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedX509-TLS12",
-        "ClientCertificateType-Client-OffersX509RPK-SendsRequestedX509-TLS13",
-        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-FailIfNoClientCert-TLS12",
-        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-FailIfNoClientCert-TLS13",
-        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-VerifyPeer-TLS12",
-        "ClientCertificateType-Server-RPKX509Received-X509RPKAccepted-VerifyPeer-TLS13",
-        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-FailIfNoClientCert-TLS12",
-        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-FailIfNoClientCert-TLS13",
-        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-VerifyPeer-TLS12",
-        "ClientCertificateType-Server-X509RPKReceived-RPKX509Accepted-VerifyPeer-TLS13",
-        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS12",
-        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS12-CertCallback",
-        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS12-EarlyCallback",
-        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS13",
-        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS13-CertCallback",
-        "ServerCertificateType-Server-RPKX509Requested-X509RPKAvailable-TLS13-EarlyCallback",
-        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS12",
-        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS12-CertCallback",
-        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS12-EarlyCallback",
-        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS13",
-        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS13-CertCallback",
-        "ServerCertificateType-Server-X509RPKRequested-RPKX509Available-TLS13-EarlyCallback"
-      ]
-    },
     "no-shared-client-certificate-type": {
       "Kind": "bogo-specific",
       "Requirements": [
-        "7250-4.2-4",
+        "7250-4.1-2",
+        "7250-4.2-1",
         "7250-C5"
       ],
-      "Reason": "The server takes none of the client's certificate types: the runner's client_certificate_type lists an unknown type alone, or X.509 and an unknown type to a server that takes raw public keys alone, or the runner sends no client_certificate_type, and so takes X.509 alone, to a server that takes raw public keys alone. The runner has no client credential. RFC 7250, Section 4.2 has a server that supports the extension but has no type in common with the client end the handshake with unsupported_certificate, its second outcome, and later has a server omit client_certificate_type when none of the types that the client lists match its own; the library takes the second outcome for server_certificate_type and the later sentence for client_certificate_type. Its server answers no client_certificate_type, which leaves the CertificateRequest asking for X.509, and the runner sends no certificate, which the server refuses with -require-any-client-certificate (handshake_failure in TLS 1.2, certificate_required in TLS 1.3) and takes with -verify-peer, where the handshake completes. BoringSSL takes the second outcome for client_certificate_type too, counting a missing extension as a list of X.509 alone, and refuses the ClientHello with unsupported_certificate.",
+      "Reason": "The runner sends no client_certificate_type, and so takes X.509 alone, to a server that takes raw public keys alone and requests one without requiring it (-verify-peer). BoringSSL counts the missing extension as a list of X.509 alone, finds no type in common, and refuses the ClientHello with unsupported_certificate. The outcomes of RFC 7250, Section 4.2 are those of a ClientHello with the extension, which a client that has no credential must leave out (Section 4.1), so the library's server, for which client authentication is optional, sends no CertificateRequest and completes the handshake without one. With -require-any-client-certificate it refuses the ClientHello with unsupported_certificate too, as it does a list without a type in common whether or not it requires a certificate.",
       "Tests": [
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-FailIfNoClientCert-TLS12",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-FailIfNoClientCert-TLS13",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-VerifyPeer-TLS12",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoOtherType-VerifyPeer-TLS13",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-FailIfNoClientCert-TLS12",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-FailIfNoClientCert-TLS13",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-VerifyPeer-TLS12",
-        "ClientCertificateType-Server-IgnoresUnknownValue-NoSharedType-VerifyPeer-TLS13",
-        "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-FailIfNoClientCert-TLS12",
-        "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-FailIfNoClientCert-TLS13",
         "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-VerifyPeer-TLS12",
         "ClientCertificateType-Server-NoClientHelloCertTypes-NoSharedType-VerifyPeer-TLS13"
       ]
@@ -684,7 +671,7 @@
       "Requirements": [
         "9846-11-C1"
       ],
-      "Reason": "By default the library accepts signatures of ed25519 and ecdsa_secp521r1_sha512 in both versions (`SignatureSchemes.Codes`): its client lists them in signature_algorithms and signature_algorithms_cert, and its server in CertificateRequest. RFC 9846, Section 4.3.3 defines both, and Section 11 marks ed25519, though not ecdsa_secp521r1_sha512, as Recommended in the SignatureScheme registry; Section 9.1 makes rsa_pkcs1_sha256, rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 mandatory, and no section has the other schemes off by default. An application leaves the schemes out of a client's list through `SignatureAlgorithms`. BoringSSL accepts neither unless asked (`kVerifySignatureAlgorithms`), which the tests check: `Ed25519DefaultDisable-NoAdvertise` expects the client not to offer ed25519, and the others expect the shim to refuse a peer that signs with the scheme all the same, where the library completes the handshake.",
+      "Reason": "By default the library accepts signatures of ed25519 and ecdsa_secp521r1_sha512 in both versions (`SignatureSchemes.Codes`): its client lists them in signature_algorithms and signature_algorithms_cert, and its server in CertificateRequest. RFC 9846, Section 4.3.3 defines both, and Section 11 marks ed25519, though not ecdsa_secp521r1_sha512, as Recommended in the SignatureScheme registry; Section 9.1 makes rsa_pkcs1_sha256, rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 mandatory, and no section has the other schemes off by default. An application leaves the schemes out of either side's list through `AcceptedSignatureAlgorithms`. BoringSSL accepts neither unless asked (`kVerifySignatureAlgorithms`), which the tests check: `Ed25519DefaultDisable-NoAdvertise` expects the client not to offer ed25519, and the others expect the shim to refuse a peer that signs with the scheme all the same, where the library completes the handshake.",
       "Tests": [
         "Client-VerifyDefault-ECDSA_P521_SHA512-TLS12",
         "Client-VerifyDefault-ECDSA_P521_SHA512-TLS13",
@@ -696,18 +683,6 @@
         "Server-VerifyDefault-ECDSA_P521_SHA512-TLS13",
         "Server-VerifyDefault-Ed25519-TLS12",
         "Server-VerifyDefault-Ed25519-TLS13"
-      ]
-    },
-    "tls12-client-without-sha256-scheme": {
-      "Kind": "bogo-specific",
-      "Requirements": [
-        "9325-4.5-6"
-      ],
-      "Reason": "The client enables TLS 1.2 and TLS 1.3 with one scheme of ML-DSA alone (-verify-prefs), and the runner's TLS 1.2 server signs with it. BoringSSL offers both versions with that list and refuses the server's certificate with illegal_parameter. RFC 9325, Section 4.5 requires a TLS 1.2 client to request SHA-256 in signature_algorithms, so the library refuses to configure a client with TLS 1.2 and no SHA-256 scheme (`SignaturePolicy.CheckAccepted`). The TLS 1.3 tests give the shim the same flags, and for them it leaves out TLS 1.2 (`ShimConfig.EnabledProtocols`), so here the client offers TLS 1.3 alone, and the runner ends the handshake with protocol_version. `Client-VerifyDefault-ML-DSA-*-TLS12`, where the client offers its default schemes in both versions, pass: the library refuses the ML-DSA certificate of a TLS 1.2 server with illegal_parameter too.",
-      "Tests": [
-        "Client-Verify-ML-DSA-44-TLS12",
-        "Client-Verify-ML-DSA-65-TLS12",
-        "Client-Verify-ML-DSA-87-TLS12"
       ]
     },
     "key-update-per-request": {
@@ -827,7 +802,8 @@
       "Enable TLS 1.2, TLS 1.3 or both"
     ],
     ":NO_COMMON_SIGNATURE_ALGORITHMS:": [
-      "local alert handshake_failure: The client does not accept the certificate's signature scheme",
+      "local alert handshake_failure: The client accepts no signature scheme that a",
+      "local alert handshake_failure: No certificate of the server for this client makes a (D)TLS 1.3 handshake signature that LocalSignatureAlgorithms allows; an RSA key needs RSASSA-PSS.",
       "local alert missing_extension: The ClientHello lacks key_share, supported_groups or signature_algorithms."
     ],
     ":NO_MATCHING_ISSUER:": [
@@ -926,7 +902,7 @@
       "local alert illegal_parameter: The ClientHello does not follow the HelloRetryRequest.",
       "local alert illegal_parameter: The server chose an unoffered group.",
       "local alert illegal_parameter: The server key share uses another group.",
-      "local alert handshake_failure: The client lists the curve of none of the certificates (RFC 8422, Section 5.3)."
+      "local alert handshake_failure: The client lists the curve of no certificate"
     ],
     ":DUPLICATE_EXTENSION:": [
       "local alert illegal_parameter: Duplicate extension"

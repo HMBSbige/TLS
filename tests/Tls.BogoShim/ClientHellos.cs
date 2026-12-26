@@ -1,54 +1,30 @@
 using System.Buffers.Binary;
+using Tls.Protocol;
 
 namespace Tls.BogoShim;
 
-/// <summary>Reads extensions from the ClientHello body returned by <see cref="TlsEngineBase.TryGetClientHelloBytes" />.</summary>
+/// <summary>Reads the ClientHello the server has parsed, including when it rejected the offered versions.</summary>
 internal static class ClientHellos
 {
-	public const ushort ApplicationLayerProtocolNegotiation = 16;
-
-	/// <summary>Finds the data of an extension in a ClientHello body, where in DTLS legacy_cookie follows legacy_session_id.</summary>
-	public static bool TryFindExtension(ReadOnlySpan<byte> body, bool dtls, ushort type, out ReadOnlySpan<byte> data)
+	public static bool OffersVersion(TlsEngineBase server, DtlsProtocols version)
 	{
-		data = default;
-		int offset = 2 + 32;
-		if (!TrySkip(body, ref offset, 1) || (dtls && !TrySkip(body, ref offset, 1)) || !TrySkip(body, ref offset, 2) || !TrySkip(body, ref offset, 1) || body.Length < offset + 2)
+		bool stream = server is TlsEngine;
+		ReadOnlySpan<byte> body = server.GetClientHelloInfo().ClientHelloBytes.Span;
+		ushort version12 = ProtocolVersion.Version12(stream);
+		if (BinaryPrimitives.ReadUInt16BigEndian(body) != version12)
 		{
 			return false;
 		}
 
-		ReadOnlySpan<byte> extensions = body.Slice(offset + 2);
-		while (extensions.Length >= 4)
-		{
-			ushort extensionType = BinaryPrimitives.ReadUInt16BigEndian(extensions);
-			int length = BinaryPrimitives.ReadUInt16BigEndian(extensions.Slice(2));
-			if (extensions.Length < 4 + length)
-			{
-				return false;
-			}
-
-			if (extensionType == type)
-			{
-				data = extensions.Slice(4, length);
-				return true;
-			}
-
-			extensions = extensions.Slice(4 + length);
-		}
-
-		return false;
+		return TryFindExtension(body, stream, ExtensionType.SupportedVersions, out ReadOnlySpan<byte> versions)
+			? ExtensionCodec.ParseUInt16List(versions, lengthSize: 1).Contains(version is DtlsProtocols.Dtls13 ? ProtocolVersion.Version13(stream) : version12)
+			: version is DtlsProtocols.Dtls12;
 	}
 
-	/// <summary>Skips a vector with a length prefix of <paramref name="lengthSize" /> bytes.</summary>
-	private static bool TrySkip(ReadOnlySpan<byte> body, ref int offset, int lengthSize)
+	public static bool TryFindExtension(ReadOnlySpan<byte> body, bool stream, ExtensionType type, out ReadOnlySpan<byte> data)
 	{
-		if (body.Length < offset + lengthSize)
-		{
-			return false;
-		}
-
-		int length = lengthSize is 1 ? body[offset] : BinaryPrimitives.ReadUInt16BigEndian(body.Slice(offset));
-		offset += lengthSize + length;
-		return body.Length >= offset;
+		(int offset, int length) = ClientHello.LocateExtension(body, type, stream);
+		data = offset < 0 ? default : body.Slice(offset, length);
+		return offset >= 0;
 	}
 }

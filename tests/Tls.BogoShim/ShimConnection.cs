@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Tls.Protocol;
 
 namespace Tls.BogoShim;
 
@@ -109,6 +110,7 @@ internal sealed class ShimConnection : IDisposable
 		try
 		{
 			Handshake();
+			CheckPeerPreferences();
 			_sessionsOfHandshake = _session.NewSessionNotifications;
 			if (!_config.ImplicitHandshake)
 			{
@@ -175,12 +177,18 @@ internal sealed class ShimConnection : IDisposable
 
 	private void Handshake()
 	{
+		DtlsProtocols excluded = _config.ExcludedByVerifyPrefs;
 		TlsEngineStatus status = _session.Handshake([], out _);
 		while (true)
 		{
 			Flush();
 			if (status is TlsEngineStatus.Complete)
 			{
+				if (excluded is DtlsProtocols.Dtls13 && PeerSupports13)
+				{
+					throw new UnimplementedException(Capabilities.SignatureAlgorithmVersion, "The runner supports 1.3 but -verify-prefs permits only 1.2; a downgraded handshake would not test its signature.");
+				}
+
 				return;
 			}
 
@@ -194,11 +202,36 @@ internal sealed class ShimConnection : IDisposable
 				throw new ShimException("The runner closed the connection during the handshake.");
 			}
 
-			// After a suspension the rest of the input goes on to the handshake; once it completes, what is left belongs to Read.
-			status = _session.Handshake(Input, out int consumed);
-			_inputOffset += consumed;
+			try
+			{
+				// After a suspension the rest of the input goes on to the handshake; once it completes, what is left belongs to Read.
+				status = _session.Handshake(Input, out int consumed);
+				_inputOffset += consumed;
+			}
+			catch (TlsException exception) when (RejectedForVersion(exception, excluded))
+			{
+				throw new UnimplementedException(Capabilities.SignatureAlgorithmVersion, "The server rejected the offered versions after -verify-prefs excluded one of them.");
+			}
 		}
 	}
+
+	/// <summary>Only a server's rejection of the offered versions can be due to the version excluded by -verify-prefs.</summary>
+	private bool RejectedForVersion(TlsException exception, DtlsProtocols excluded)
+	{
+		if (excluded is DtlsProtocols.None || exception.Alert is not TlsAlertDescription.ProtocolVersion)
+		{
+			return false;
+		}
+
+		return _config.IsServer
+			? exception.Error is TlsError.ProtocolError && ClientHellos.OffersVersion(_session, excluded)
+			: exception.Error is TlsError.AlertReceived && _session.Core is { UsedHelloRetryRequest: false, ServerRandom.IsEmpty: true };
+	}
+
+	/// <summary>In a 1.2 handshake a 1.3 client offered supported_versions, and a 1.3 server set the downgrade sentinel.</summary>
+	private bool PeerSupports13 => _config.IsServer
+		? ClientHellos.OffersVersion(_session, DtlsProtocols.Dtls13)
+		: _session.Core.ServerRandom.EndsWith(ServerHello.DowngradeSentinel12);
 
 	/// <summary>Checks the negotiated properties exposed to the shim for bssl_shim's CheckHandshakeProperties.</summary>
 	private void CheckHandshake()
@@ -282,8 +315,8 @@ internal sealed class ShimConnection : IDisposable
 		}
 
 		// bssl_shim checks this list in an ALPN callback that runs only when the client offers ALPN.
-		if (_config.ExpectAdvertisedAlpn is { } advertised && GetClientHello() is { } clientHello
-			&& ClientHellos.TryFindExtension(clientHello, _config.IsDtls, ClientHellos.ApplicationLayerProtocolNegotiation, out ReadOnlySpan<byte> alpnExtension)
+		if (_config.ExpectAdvertisedAlpn is { } advertised && _config.IsServer
+			&& ClientHellos.TryFindExtension(_session.GetClientHelloInfo().ClientHelloBytes.Span, !_config.IsDtls, ExtensionType.ApplicationLayerProtocolNegotiation, out ReadOnlySpan<byte> alpnExtension)
 			&& (alpnExtension.Length < 2 || !alpnExtension.Slice(2).SequenceEqual(Encoding.Latin1.GetBytes(advertised))))
 		{
 			throw new ShimException("The client offered other ALPN protocols than expected.");
@@ -322,6 +355,31 @@ internal sealed class ShimConnection : IDisposable
 		if (_config.ExpectPeerCertificateType is { } expectedType && peerCertificateType != expectedType)
 		{
 			throw new ShimException($"Negotiated peer cert type {peerCertificateType}, but wanted {expectedType}.");
+		}
+	}
+
+	/// <summary>Checks what the peer says it accepts, and what a CertificateRequest names, as CheckPeerVerifyPrefs and CheckCertificateRequest in test_config.cc do.</summary>
+	/// <remarks>bssl_shim does so in a callback, with -implicit-handshake too: a server's runs in every handshake, a client's on a CertificateRequest, which a resumption has none of.</remarks>
+	private void CheckPeerPreferences()
+	{
+		if (!_config.IsServer && _session.IsResumed)
+		{
+			return;
+		}
+
+		if (_config.ExpectPeerVerifyPrefs.Count is not 0 && !(_session.PeerAdvertisedSignatureAlgorithms ?? []).Select(static scheme => (ushort)scheme).SequenceEqual(_config.ExpectPeerVerifyPrefs))
+		{
+			throw new ShimException($"Peer verify preferences mismatch: got {string.Join(',', _session.PeerAdvertisedSignatureAlgorithms ?? [])}.");
+		}
+
+		if (_config.ExpectClientCaList is { } names && !(_session.GetAcceptableIssuers() ?? []).Select(static name => Convert.ToHexString(name.Span)).SequenceEqual(names.Select(static name => Convert.ToHexString(name.Span))))
+		{
+			throw new ShimException("The names of the CertificateRequest differ from those expected.");
+		}
+
+		if (_config.ExpectCertificateTypes is { } types && !_session.Core.RequestedCertificateTypes.AsSpan().SequenceEqual(types))
+		{
+			throw new ShimException("Certificate types mismatch.");
 		}
 	}
 
@@ -829,13 +887,6 @@ internal sealed class ShimConnection : IDisposable
 			adapter.WritePacket(datagram.Slice(0, length));
 			datagram = datagram.Slice(length);
 		}
-	}
-
-	/// <summary>Server: the last ClientHello body.</summary>
-	private byte[]? GetClientHello()
-	{
-		byte[] body = new byte[_session.GetClientHelloLength()];
-		return body.Length is not 0 && _session.TryGetClientHelloBytes(body, out _) ? body : null;
 	}
 }
 

@@ -37,7 +37,7 @@ internal sealed class CredentialConfig
 	/// <summary>Applies -must-match-issuer to an explicitly added X.509 credential.</summary>
 	public bool MustMatchIssuer { get; set; }
 
-	/// <summary>-signing-prefs: the signature schemes, in preference order, that the credential signs with; see <see cref="ShimConfig.CheckSigningPreferences" />.</summary>
+	/// <summary>-signing-prefs: the signature schemes of this credential in preference order.</summary>
 	public List<ushort> SigningPrefs { get; } = [];
 
 	/// <summary>External keying material (epsk in RFC 9258).</summary>
@@ -61,6 +61,9 @@ internal sealed class CredentialConfig
 	/// <summary>Base64 SignedCertificateTimestampList supplied by -signed-cert-timestamps for this credential (SSL_CREDENTIAL_set1_signed_cert_timestamp_list).</summary>
 	public string? SignedCertificateTimestamps { get; set; }
 }
+
+/// <summary>An X.509 credential with its files, signing preferences and index among the credentials of the test.</summary>
+internal sealed record ShimCertificate(string CertFile, string KeyFile, string SigningPrefs, bool MustMatchIssuer, string? OcspResponse, string? SignedCertificateTimestamps, int Index);
 
 /// <summary>Per-connection options parsed by <see cref="ShimFlags" /> from the bssl_shim command line.</summary>
 internal sealed class ShimConfig
@@ -177,11 +180,23 @@ internal sealed class ShimConfig
 
 	public List<ushort> Curves { get; } = [];
 
-	/// <summary>-verify-prefs: the signature schemes, in preference order, that a client offers and accepts the server's signature in.</summary>
+	/// <summary>-verify-prefs: the signature schemes, in preference order, that the shim accepts in the peer's handshake signature.</summary>
 	public List<ushort> VerifyPrefs { get; } = [];
 
-	/// <summary>-signing-prefs of the default credential; see <see cref="CheckSigningPreferences" />.</summary>
+	/// <summary>-signing-prefs of the default credential; see <see cref="LocalSignatureAlgorithms" />.</summary>
 	public List<ushort> SigningPrefs { get; } = [];
+
+	/// <summary>The signature schemes that the peer says it accepts, in its order (SSL_get0_peer_verify_algorithms).</summary>
+	public List<ushort> ExpectPeerVerifyPrefs { get; } = [];
+
+	/// <summary>The DER names of a server's CertificateRequest (SSL_CTX_set_client_CA_list); null without the flag.</summary>
+	public List<ReadOnlyMemory<byte>>? ClientCaList { get; set; }
+
+	/// <summary>The DER names that the client expects in the CertificateRequest (SSL_get_client_CA_list).</summary>
+	public List<ReadOnlyMemory<byte>>? ExpectClientCaList { get; set; }
+
+	/// <summary>The certificate_types that the client expects in a 1.2 CertificateRequest (SSL_get0_certificate_types).</summary>
+	public byte[]? ExpectCertificateTypes { get; set; }
 
 	public string? HostName { get; set; }
 
@@ -348,25 +363,25 @@ internal sealed class ShimConfig
 	/// </summary>
 	/// <remarks>
 	/// The context takes them in this order, and the handshake picks among them and the raw public keys.
-	/// Entries with identical files, issuer requirements, OCSP responses and timestamp lists are one credential, with the first index.
+	/// Entries with identical files, signing limits, issuer requirements, OCSP responses and timestamp lists are one credential, with the first index.
 	/// The OCSP response, in base64, is the one that a server staples (<see cref="StapledOcspResponse" />), and the SignedCertificateTimestampList, in base64, the one that it sends.
 	/// </remarks>
-	public List<(string CertFile, string KeyFile, bool MustMatchIssuer, string? OcspResponse, string? SignedCertificateTimestamps, int Index)> Certificates
+	public List<ShimCertificate> Certificates
 	{
 		get
 		{
-			List<(string CertFile, string KeyFile, bool MustMatchIssuer, string? OcspResponse, string? SignedCertificateTimestamps, int Index)> certificates = [];
+			List<ShimCertificate> certificates = [];
 			foreach ((CredentialConfig credential, int index) in CredentialsOf(CredentialKind.X509))
 			{
-				certificates.Add((credential.CertFile ?? throw new ShimException("-new-x509-credential without -cert-file."), credential.KeyFile ?? throw new ShimException("-new-x509-credential without -key-file."), credential.MustMatchIssuer, StapledOcspResponse(credential.OcspResponse, defaultCredential: false), credential.SignedCertificateTimestamps, index));
+				certificates.Add(new ShimCertificate(credential.CertFile ?? throw new ShimException("-new-x509-credential without -cert-file."), credential.KeyFile ?? throw new ShimException("-new-x509-credential without -key-file."), string.Join(',', credential.SigningPrefs), credential.MustMatchIssuer, StapledOcspResponse(credential.OcspResponse, defaultCredential: false), credential.SignedCertificateTimestamps, index));
 			}
 
 			if (CertFile is not null || KeyFile is not null)
 			{
-				certificates.Add((CertFile ?? throw new ShimException("-key-file without -cert-file."), KeyFile ?? throw new ShimException("-cert-file without -key-file."), false, StapledOcspResponse(OcspResponse, defaultCredential: true), SignedCertificateTimestamps, -1));
+				certificates.Add(new ShimCertificate(CertFile ?? throw new ShimException("-key-file without -cert-file."), KeyFile ?? throw new ShimException("-cert-file without -key-file."), string.Join(',', SigningPrefs), false, StapledOcspResponse(OcspResponse, defaultCredential: true), SignedCertificateTimestamps, -1));
 			}
 
-			return Distinct(certificates, static certificate => (certificate.CertFile, certificate.KeyFile, certificate.MustMatchIssuer, certificate.OcspResponse, certificate.SignedCertificateTimestamps));
+			return Distinct(certificates, static certificate => certificate with { Index = 0 });
 		}
 	}
 
@@ -383,26 +398,17 @@ internal sealed class ShimConfig
 	}
 
 	/// <summary>
-	/// Checks that the -signing-prefs of each credential list the only scheme that its key signs with, as an ML-DSA or an Ed25519 key has one, so that the library, which goes by the key and the peer's list, signs with that scheme or not at all.
-	/// The runner checks the scheme of each signature.
+	/// The default credential's -signing-prefs when they apply to the configuration as a whole.
 	/// </summary>
-	/// <exception cref="UnimplementedException">The preferences order or restrict the schemes of a key, which the library has no option for.</exception>
-	public void CheckSigningPreferences()
-	{
-		foreach ((string? keyFile, List<ushort> prefs) in Credentials.Select(static credential => (credential.KeyFile, credential.SigningPrefs)).Append((KeyFile, SigningPrefs)))
-		{
-			if (keyFile is null || prefs.Count is 0)
-			{
-				continue;
-			}
+	/// <remarks>
+	/// A server's RSASSA-PKCS1-v1_5 preferences go on the key: they can leave it with nothing to sign in 1.3, which bssl_shim discovers at handshake time.
+	/// </remarks>
+	private List<TlsSignatureScheme>? LocalSignatureAlgorithms => Credentials.Count is 0 && !(IsServer && SigningPrefs.Exists(static id => ((TlsSignatureScheme)id).IsRsaPkcs1)) ? SignatureSchemesOf(SigningPrefs) : null;
 
-			using ISignatureKey key = PemCredentials.LoadKey(keyFile);
-			TlsSignatureScheme[] schemes = Array.FindAll(Enum.GetValues<TlsSignatureScheme>(), scheme => key.Supports(SignatureSchemes.GetAlgorithm(scheme)));
-			if (prefs is not [var preferred] || schemes is not [var only] || preferred != (ushort)only)
-			{
-				throw new UnimplementedException(Capabilities.SignatureAlgorithmPreferences, "The library signs with any scheme of its key that the peer lists; it has no option for -signing-prefs, which order or restrict them.");
-			}
-		}
+	/// <summary>Decodes names as DecodeHexX509Names does: hexadecimal DER, separated by commas, and none for &lt;NULL&gt; and &lt;EMPTY&gt;.</summary>
+	public static List<ReadOnlyMemory<byte>> ParseNames(string value)
+	{
+		return value is "<NULL>" or "<EMPTY>" ? [] : [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(static name => new ReadOnlyMemory<byte>(Convert.FromHexString(name)))];
 	}
 
 	/// <summary>
@@ -415,7 +421,7 @@ internal sealed class ShimConfig
 		return (callback && DeclineOcspCallback) || (defaultCredential && SetOcspInCallback && !callback) ? null : response;
 	}
 
-	public List<(string KeyFile, int Index)> RawPublicKeys => Distinct(CredentialsOf(CredentialKind.RawPublicKey).ConvertAll(static entry => (KeyFile: entry.Credential.KeyFile ?? throw new ShimException("-new-rpk-credential without -key-file."), entry.Index)), static key => key.KeyFile);
+	public List<(string KeyFile, string SigningPrefs, int Index)> RawPublicKeys => Distinct(CredentialsOf(CredentialKind.RawPublicKey).ConvertAll(static entry => (KeyFile: entry.Credential.KeyFile ?? throw new ShimException("-new-rpk-credential without -key-file."), SigningPrefs: string.Join(',', entry.Credential.SigningPrefs), entry.Index)), static key => (key.KeyFile, key.SigningPrefs));
 
 	/// <summary>
 	/// The PSK credential, if any, with its index.
@@ -492,7 +498,7 @@ internal sealed class ShimConfig
 	/// What the context options depend on; a resumption reuses the contexts, which hold the tickets, only when it matches.
 	/// Flags that only a client acts on, such as -enable-ocsp-stapling, count for a client alone, so that a server keeps its session cache when they change.
 	/// </summary>
-	public string ContextKey => string.Join('\n', IsServer, EnabledProtocols, Cipher, string.Join(',', Curves), string.Join(';', Certificates), string.Join(';', RawPublicKeys), string.Join(',', AcceptedPeerCertificateTypes), UseOldClientCertCallback, VerifyPeer, RequireAnyClientCertificate, ClientTargetHost,
+	public string ContextKey => string.Join('\n', IsServer, EnabledProtocols, Cipher, string.Join(',', Curves), string.Join(';', Certificates), string.Join(';', RawPublicKeys), string.Join(',', AcceptedPeerCertificateTypes), string.Join(',', AvailableClientCertificateTypes), string.Join(',', SigningPrefs), string.Join(',', ClientCaList?.Select(static name => Convert.ToHexString(name.Span)) ?? []), UseOldClientCertCallback, VerifyPeer, RequireAnyClientCertificate, ClientTargetHost,
 		RoutesByServerName, AdvertiseAlpn, SelectAlpn, DeclineAlpn, RejectAlpn, SrtpProfiles, Psk, PskIdentity, PskCredentialKey, NoTicket, EnableGrease, PermuteExtensions, string.Join(',', VerifyPrefs), !IsServer && EnableOcspStapling, !IsServer && EnableSignedCertificateTimestamps,
 		ScopeKey, KeyShares is null ? "default" : string.Join(',', KeyShares),
 		Convert.ToBase64String(EchConfigList), EnableEchGrease, RejectUnusableEchConfig, string.Join(',', EchServerConfigs.Select(Convert.ToBase64String)),
@@ -502,10 +508,37 @@ internal sealed class ShimConfig
 		? $"{index}:{Convert.ToBase64String(key)}:{Convert.ToBase64String(identity)}:{Convert.ToBase64String(psk.PskContext)}"
 		: null;
 
+	/// <summary>The versions the shim can configure together with the exact signature preferences.</summary>
+	public DtlsProtocols EnabledProtocols => AvailableProtocols & ~ExcludedByVerifyPrefs;
+
 	/// <summary>
-	/// Maps the runner's inclusive version range and -no-* exclusions to the library's supported 1.2 and 1.3 protocol flags.
+	/// If -verify-prefs works in just one of two available versions, use that one and skip if the runner needs the other.
+	/// The runner sets its own maximum version without telling the shim. Never add a scheme or switch a single-version test.
 	/// </summary>
-	public DtlsProtocols EnabledProtocols
+	public DtlsProtocols ExcludedByVerifyPrefs
+	{
+		get
+		{
+			if (VerifyPrefs.Count is 0 || AvailableProtocols is not (DtlsProtocols.Dtls12 | DtlsProtocols.Dtls13))
+			{
+				return DtlsProtocols.None;
+			}
+
+			bool accepts12 = IsServer
+				? !RequestsClientCertificate || VerifyPrefs.Exists(static id => SignatureSchemes.SignsHandshakes((TlsSignatureScheme)id, Versions.V12))
+				: VerifyPrefs.Exists(static id => SignatureSchemes.RequestsSha256In12((TlsSignatureScheme)id));
+			bool accepts13 = VerifyPrefs.Exists(static id => SignatureSchemes.SignsHandshakes((TlsSignatureScheme)id, Versions.V13));
+			return (accepts12, accepts13) switch
+			{
+				(false, true) => DtlsProtocols.Dtls12,
+				(true, false) => DtlsProtocols.Dtls13,
+				_ => DtlsProtocols.None
+			};
+		}
+	}
+
+	/// <summary>The runner's version range and -no-* exclusions, subject to the library's version and curve support.</summary>
+	private DtlsProtocols AvailableProtocols
 	{
 		get
 		{
@@ -532,24 +565,36 @@ internal sealed class ShimConfig
 				throw new UnimplementedException(Capabilities.Tls10And11, "TLS 1.0 and 1.1 are not supported.");
 			}
 
-			// (D)TLS 1.2 ECDHE needs a classic curve, and a (D)TLS 1.2 client a SHA-256 scheme (RFC 9325, Section 4.5), which a list of ML-DSA alone, for (D)TLS 1.3 only, lacks.
-			// bssl_shim reaches handshake failure for these combinations, while the library rejects the configuration.
+			// (D)TLS 1.2 ECDHE needs a classic curve. Without one bssl_shim reaches handshake failure, while the library rejects the configuration.
 			bool lacksCurve = Curves.Count is not 0 && !Curves.Exists(static group => group is 23 or 24 or 25 or 29) && Psk is null;
-			bool lacksScheme = VerifyPrefs.Count is not 0 && VerifyPrefs.TrueForAll(static scheme => (TlsSignatureScheme)scheme is TlsSignatureScheme.MLDsa44 or TlsSignatureScheme.MLDsa65 or TlsSignatureScheme.MLDsa87);
-			if ((lacksCurve || lacksScheme) && protocols.HasFlag(DtlsProtocols.Dtls13))
-			{
-				protocols &= ~DtlsProtocols.Dtls12;
-			}
-
-			return protocols;
+			return lacksCurve && protocols.HasFlag(DtlsProtocols.Dtls13) ? DtlsProtocols.Dtls13 : protocols;
 		}
+	}
+
+	private bool RequestsClientCertificate => VerifyPeer || RequireAnyClientCertificate;
+
+	/// <summary>Applies the signing preferences to the key instances loaded for the credentials, preserving the exact TLS code points and their order.</summary>
+	public TlsOptionsBase CreateOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys, List<(ISignatureKey Key, int Index)> privateKeys)
+	{
+		TlsOptionsBase options = IsServer ? CreateServerOptions(certificates, rawPublicKeys) : CreateClientOptions(certificates, rawPublicKeys);
+		if (options.LocalSignatureAlgorithms is null)
+		{
+			foreach ((ISignatureKey key, int index) in privateKeys)
+			{
+				if (SignatureSchemesOf(index < 0 ? SigningPrefs : Credentials[index].SigningPrefs) is { } schemes)
+				{
+					(options.LocalSignatureAlgorithmsByKey ??= new(ReferenceEqualityComparer.Instance)).Add(key, schemes);
+				}
+			}
+		}
+
+		return options;
 	}
 
 	/// <summary>The client options of the test's protocol.</summary>
 	/// <exception cref="UnimplementedException">The flags ask for DTLS-SRTP over TLS.</exception>
-	public TlsClientOptionsBase CreateClientOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys)
+	private TlsClientOptionsBase CreateClientOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys)
 	{
-		CheckAvailableClientCertificateTypes(certificates.Count is not 0, rawPublicKeys.Count is not 0);
 		List<DtlsSrtpProfile>? srtpProfiles = DatagramSrtpProfiles();
 		TlsClientOptionsBase options = IsDtls
 			? new DtlsClientOptions { EnabledProtocols = EnabledProtocols, SrtpProfiles = srtpProfiles }
@@ -557,6 +602,8 @@ internal sealed class ShimConfig
 		options.TargetHost = ClientTargetHost;
 		options.ClientCertificateContexts = UseOldClientCertCallback ? null : certificates;
 		options.ClientRawPublicKeys = rawPublicKeys;
+		options.LocalCertificateTypes = AvailableClientCertificateTypes.Count is 0 ? CredentialTypes : [.. AvailableClientCertificateTypes.Select(ToCertificateType)];
+		options.LocalSignatureAlgorithms = LocalSignatureAlgorithms;
 		options.AcceptedCertificateTypes = PeerCertificateTypes;
 		options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
 		// The context's validator controls status_request, while each connection validates using its own flags.
@@ -565,7 +612,7 @@ internal sealed class ShimConfig
 		options.SignedCertificateTimestampValidationCallback = EnableSignedCertificateTimestamps ? static _ => true : null;
 		options.CipherSuites = CipherSuites;
 		options.KeyExchangeGroups = KeyExchangeGroups;
-		options.AcceptedSignatureAlgorithms = SignatureAlgorithms;
+		options.AcceptedSignatureAlgorithms = SignatureSchemesOf(VerifyPrefs);
 		options.ApplicationProtocols = ParseAlpnList(AdvertiseAlpn);
 		options.AllowResumption = !NoTicket;
 		// BoringSSL clients take a TLS 1.2 server without extended_master_secret.
@@ -600,17 +647,9 @@ internal sealed class ShimConfig
 	/// <summary>
 	/// The server options of the test's protocol, with <paramref name="certificates" /> as the server certificates; none for a context that routes certificate handshakes through NeedsConfiguration.
 	/// </summary>
-	/// <exception cref="UnimplementedException">
-	/// The server is asked for signature algorithm preferences, which the library has no server option for, or the flags ask for DTLS-SRTP over TLS.
-	/// </exception>
-	public TlsServerOptionsBase CreateServerOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys)
+	/// <exception cref="UnimplementedException">The flags ask for DTLS-SRTP over TLS.</exception>
+	private TlsServerOptionsBase CreateServerOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys)
 	{
-		// Server -verify-prefs controls CertificateRequest signature schemes, which the library selects internally.
-		if (VerifyPrefs.Count is not 0)
-		{
-			throw new UnimplementedException(Capabilities.SignatureAlgorithmPreferences, "A server's CertificateRequest lists the library's signature schemes; it has no option for -verify-prefs.");
-		}
-
 		List<DtlsSrtpProfile>? srtpProfiles = DatagramSrtpProfiles();
 		// BoringSSL servers never send HelloVerifyRequest or a cookie, and the runner's TCP connection has no spoofed sources.
 		TlsServerOptionsBase options = IsDtls
@@ -621,10 +660,14 @@ internal sealed class ShimConfig
 		// A server without credentials takes these from the configuration that it selects by server name.
 		if (certificates.Count + rawPublicKeys.Count is not 0)
 		{
+			options.LocalCertificateTypes = CredentialTypes;
 			options.AcceptedCertificateTypes = PeerCertificateTypes;
+			options.LocalSignatureAlgorithms = LocalSignatureAlgorithms;
+			options.AcceptedSignatureAlgorithms = SignatureSchemesOf(VerifyPrefs);
+			options.ClientCertificateIssuers = ClientCaList;
 			options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
 			// Both flags request a client certificate, but bssl_shim applies -verify-peer last, clearing SSL_VERIFY_FAIL_IF_NO_PEER_CERT.
-			options.ClientCertificateRequested = VerifyPeer || RequireAnyClientCertificate;
+			options.ClientCertificateRequested = RequestsClientCertificate;
 			options.ClientCertificateRequired = RequireAnyClientCertificate && !VerifyPeer;
 		}
 
@@ -727,31 +770,21 @@ internal sealed class ShimConfig
 	}
 
 	/// <summary>
-	/// The library offers the client certificate types of its credentials, a raw public key ahead of a certificate, so -available-client-cert-types must name the same types.
-	/// Their order matters only to a server that follows it, which the runner checks only in the tests of the certificate-type-preference expected failures of TLS.
+	/// The types of the X.509 and raw public key credentials as BoringSSL prefers them, in the order in which the test adds them and the default one last; null unless there are both, which leaves nothing to order.
 	/// </summary>
-	private void CheckAvailableClientCertificateTypes(bool certificate, bool rawPublicKey)
+	/// <remarks>With -use-old-client-cert-callback, a client has its default credential only once the server asks for a certificate.</remarks>
+	private List<TlsCertificateType>? CredentialTypes
 	{
-		if (AvailableClientCertificateTypes.Count is 0)
+		get
 		{
-			return;
-		}
+			IEnumerable<CredentialKind> kinds = Credentials.Select(static credential => credential.Kind);
+			if (CertFile is not null && !UseOldClientCertCallback)
+			{
+				kinds = kinds.Append(CredentialKind.X509);
+			}
 
-		HashSet<int> offered = [.. AvailableClientCertificateTypes];
-		HashSet<int> credentials = [];
-		if (certificate || !rawPublicKey)
-		{
-			credentials.Add((int)TlsCertificateType.X509);
-		}
-
-		if (rawPublicKey)
-		{
-			credentials.Add((int)TlsCertificateType.RawPublicKey);
-		}
-
-		if (!offered.SetEquals(credentials))
-		{
-			throw new UnimplementedException(Capabilities.ClientCertificateTypes, "The library offers the client certificate types of its credentials, which differ from -available-client-cert-types.");
+			List<TlsCertificateType> types = [.. kinds.Where(static kind => kind is not CredentialKind.PreSharedKey).Select(static kind => kind is CredentialKind.X509 ? TlsCertificateType.X509 : TlsCertificateType.RawPublicKey).Distinct()];
+			return types.Count is 2 ? types : null;
 		}
 	}
 
@@ -785,9 +818,12 @@ internal sealed class ShimConfig
 			: throw new UnimplementedException(Capabilities.CipherSuite, $"Unsupported cipher rule '{name}'."))
 	];
 
-	/// <summary>Client signature schemes from -verify-prefs, or null for the default.</summary>
+	/// <summary>The signature schemes of -verify-prefs or -signing-prefs, or null for the default.</summary>
 	/// <exception cref="UnimplementedException">A scheme that <see cref="TlsSignatureScheme" /> does not define, such as one with SHA-1 (RFC 9155).</exception>
-	private List<TlsSignatureScheme>? SignatureAlgorithms => Defined(VerifyPrefs, static id => (TlsSignatureScheme)id, Capabilities.SignatureScheme, static id => $"Unsupported signature scheme 0x{id:X4}.");
+	private static List<TlsSignatureScheme>? SignatureSchemesOf(List<ushort> prefs)
+	{
+		return Defined(prefs, static id => (TlsSignatureScheme)id, Capabilities.SignatureScheme, static id => $"Unsupported signature scheme 0x{id:X4}.");
+	}
 
 	private List<TlsKeyExchangeGroup>? KeyExchangeGroups => Defined(Curves, static id => (TlsKeyExchangeGroup)id, Capabilities.KeyExchangeGroup, static id => $"Unsupported group {id}.");
 

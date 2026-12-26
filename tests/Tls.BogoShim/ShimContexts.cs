@@ -8,11 +8,10 @@ namespace Tls.BogoShim;
 /// </summary>
 /// <param name="key">The <see cref="ShimConfig.ContextKey" /> that these contexts were created for.</param>
 /// <param name="context">TLS or DTLS configuration used to create sessions.</param>
-/// <param name="certificateContext">Certificate-bearing server context selected at NeedsConfiguration when routing by name.</param>
-/// <param name="certificates">Certificates in preference order, with bssl_shim's credential indices.</param>
-/// <param name="rawPublicKeys">Raw public keys in preference order, with bssl_shim's credential indices.</param>
-/// <param name="privateKeys">Credential keys retained by reference until all contexts are disposed.</param>
-internal sealed class ShimContexts(string key, TlsConfigurationBase context, TlsConfigurationBase? certificateContext, List<(TlsCertificateContext Context, int Index)> certificates, List<(ISignatureKey Key, int Index)> rawPublicKeys, ISignatureKey[] privateKeys) : IDisposable
+/// <param name="certificateContext">Server context with certificates or raw public keys selected at NeedsConfiguration when routing by name.</param>
+/// <param name="credential">The first certificate for the old client certificate callback.</param>
+/// <param name="privateKeys">One key instance per signing credential, with bssl_shim's index, retained until all contexts are disposed.</param>
+internal sealed class ShimContexts(string key, TlsConfigurationBase context, TlsConfigurationBase? certificateContext, TlsCertificateContext? credential, List<(ISignatureKey Key, int Index)> privateKeys) : IDisposable
 {
 	public string Key => key;
 
@@ -21,25 +20,17 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	public TlsConfigurationBase? CertificateContext => certificateContext;
 
 	/// <summary>The certificate that a client without certificates in its context supplies at CertificateRequested: the first, as the old client certificate callback has one.</summary>
-	public TlsCertificateContext? Credential => certificates is [var (first, _), ..] ? first : null;
+	public TlsCertificateContext? Credential => credential;
 
-	/// <summary>Returns the runner's index for the matching local certificate or raw public key, or null if neither matches.</summary>
+	/// <summary>Returns the runner's index of the credential that signed, or null if none did.</summary>
 	public int? SelectedIndex(TlsEngineBase session)
 	{
-		if (session.LocalCertificate is { } certificate)
+		// Credentials with different signing limits or issuer requirements can share the same certificate or raw public key.
+		foreach ((ISignatureKey key, int index) in privateKeys)
 		{
-			return certificates.Find(entry => entry.Context.TargetCertificate.Encoded.Span.SequenceEqual(certificate.Encoded.Span)) is { Context: not null } found ? found.Index : null;
-		}
-
-		if (session.LocalRawPublicKey is { } publicKey)
-		{
-			foreach ((ISignatureKey key, int index) in rawPublicKeys)
+			if (session.Core.SignedWith(key))
 			{
-				byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
-				if (key.ExportSubjectPublicKeyInfo(encoded) == encoded.Length && publicKey.Encoded.Span.SequenceEqual(encoded))
-				{
-					return index;
-				}
+				return index;
 			}
 		}
 
@@ -54,8 +45,6 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		{
 			throw new UnimplementedException(Capabilities.ResumptionContext, "The resumption needs other context options, and a new context would not hold the session's tickets.");
 		}
-
-		config.CheckSigningPreferences();
 	}
 
 	/// <exception cref="UnimplementedException">The library refuses the credential or the configuration.</exception>
@@ -63,17 +52,16 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	{
 		// A configuration without versions fails rather than skips, as BoringSSL fails it with NO_SUPPORTED_VERSIONS_ENABLED.
 		bool versionsEnabled = config.EnabledProtocols is not DtlsProtocols.None;
-		List<ISignatureKey> privateKeys = [];
+		List<(ISignatureKey Key, int Index)> privateKeys = [];
 		TlsConfigurationBase? certificateContext = null;
 		try
 		{
 			config.CheckOcspCallback();
-			config.CheckSigningPreferences();
-			List<(TlsCertificateContext Context, int Index)> certificates = [];
-			foreach ((string certFile, string keyFile, bool mustMatchIssuer, string? ocspResponse, string? signedCertificateTimestamps, int index) in config.Certificates)
+			List<TlsCertificateContext> certificates = [];
+			foreach ((string certFile, string keyFile, _, bool mustMatchIssuer, string? ocspResponse, string? signedCertificateTimestamps, int index) in config.Certificates)
 			{
 				(TlsCertificateContext credential, ISignatureKey credentialKey) = PemCredentials.Load(certFile, keyFile, mustMatchIssuer);
-				privateKeys.Add(credentialKey);
+				privateKeys.Add((credentialKey, index));
 				if (ocspResponse is not null)
 				{
 					credential.UpdateOcspResponseUnchecked(Convert.FromBase64String(ocspResponse));
@@ -84,44 +72,32 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 					credential.UpdateSignedCertificateTimestampList(Convert.FromBase64String(signedCertificateTimestamps));
 				}
 
-				certificates.Add((credential, index));
+				certificates.Add(credential);
 			}
 
-			// The contexts keep the raw public keys by reference, so the keys go with them.
-			List<(ISignatureKey Key, int Index)> rawPublicKeys = [];
-			foreach ((string keyFile, int index) in config.RawPublicKeys)
+			List<ISignatureKey> rawPublicKeys = [];
+			foreach ((string keyFile, _, int index) in config.RawPublicKeys)
 			{
 				ISignatureKey rawPublicKey = PemCredentials.LoadKey(keyFile);
-				privateKeys.Add(rawPublicKey);
-				rawPublicKeys.Add((rawPublicKey, index));
+				privateKeys.Add((rawPublicKey, index));
+				rawPublicKeys.Add(rawPublicKey);
 			}
 
-			List<TlsCertificateContext> certificateContexts = certificates.ConvertAll(static entry => entry.Context);
-			List<ISignatureKey> rawPublicKeyList = rawPublicKeys.ConvertAll(static entry => entry.Key);
-			if (!config.IsServer)
+			string key = config.ContextKey;
+			TlsConfigurationBase context = CreateContext(config.CreateOptions(certificates, rawPublicKeys, privateKeys));
+			if (config.RoutesByServerName && privateKeys.Count is not 0)
 			{
-				return new ShimContexts(config.ContextKey, CreateClient(config.CreateClientOptions(certificateContexts, rawPublicKeyList)), null, certificates, rawPublicKeys, [.. privateKeys]);
+				// The shim selects the signing credentials only once the ClientHello names the server.
+				certificateContext = context;
+				context = CreateContext(config.CreateOptions([], [], []));
 			}
 
-			if (!config.RoutesByServerName)
-			{
-				return new ShimContexts(config.ContextKey, CreateServer(config.CreateServerOptions(certificateContexts, rawPublicKeyList)), null, certificates, rawPublicKeys, [.. privateKeys]);
-			}
-
-			// A server with raw public keys negotiates certificate types without stopping at NeedsConfiguration.
-			if (rawPublicKeys.Count is not 0)
-			{
-				throw new UnimplementedException(Capabilities.RawPublicKeyByServerName, "A server context with a raw public key does not select a context by server name.");
-			}
-
-			// The session starts without the certificates, and the shim selects the context that has them once the ClientHello names the server.
-			certificateContext = certificates.Count is 0 ? null : CreateServer(config.CreateServerOptions(certificateContexts, []));
-			return new ShimContexts(config.ContextKey, CreateServer(config.CreateServerOptions([], [])), certificateContext, certificates, rawPublicKeys, [.. privateKeys]);
+			return new ShimContexts(key, context, certificateContext, certificates.FirstOrDefault(), privateKeys);
 		}
 		catch (Exception exception)
 		{
 			certificateContext?.Dispose();
-			privateKeys.ForEach(static key => key.Dispose());
+			privateKeys.ForEach(static entry => entry.Key.Dispose());
 			if ((exception is ArgumentException or NotSupportedException or UnimplementedException) && versionsEnabled && !IsRefusedEchConfigList(exception) && !IsRefusedTimestampList(exception))
 			{
 				throw exception as UnimplementedException ?? new UnimplementedException(RefusalCapability(exception), $"The library refuses the configuration: {exception.Message}");
@@ -142,6 +118,11 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 			return Capabilities.SignatureAlgorithmList;
 		}
 
+		if (exception is ArgumentException { ParamName: nameof(DtlsClientOptions.LocalCertificateTypes) })
+		{
+			return Capabilities.ClientCertificateTypes;
+		}
+
 		string message = exception.Message;
 		if (message.StartsWith("Cipher suite ", StringComparison.Ordinal) && message.EndsWith(" is not supported.", StringComparison.Ordinal))
 		{
@@ -151,19 +132,12 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		return message.Contains(" RSA key has ", StringComparison.Ordinal) ? Capabilities.CertificateKey : Capabilities.LibraryRefusal;
 	}
 
-	private static TlsConfigurationBase CreateClient(TlsClientOptionsBase options)
+	private static TlsConfigurationBase CreateContext(TlsOptionsBase options)
 	{
 		return options switch
 		{
 			TlsClientOptions tls => TlsConfiguration.CreateClient(tls),
-			DtlsClientOptions dtls => DtlsConfiguration.CreateClient(dtls)
-		};
-	}
-
-	private static TlsConfigurationBase CreateServer(TlsServerOptionsBase options)
-	{
-		return options switch
-		{
+			DtlsClientOptions dtls => DtlsConfiguration.CreateClient(dtls),
 			TlsServerOptions tls => TlsConfiguration.CreateServer(tls),
 			DtlsServerOptions dtls => DtlsConfiguration.CreateServer(dtls)
 		};
@@ -190,9 +164,6 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	{
 		Context.Dispose();
 		CertificateContext?.Dispose();
-		foreach (ISignatureKey key in privateKeys)
-		{
-			key.Dispose();
-		}
+		privateKeys.ForEach(static entry => entry.Key.Dispose());
 	}
 }

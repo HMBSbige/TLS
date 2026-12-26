@@ -70,10 +70,15 @@ internal static class ShimFlags
 
 		["-cipher"] = Text(static (config, value) => config.Cipher = value),
 		["-curves"] = Int(static (config, value) => config.Curves.Add(checked((ushort)value))),
-		// The client maps SSL_CTX_set_verify_algorithm_prefs to SignatureAlgorithms, while server preferences require an unsupported option.
+		// SSL_CTX_set_verify_algorithm_prefs is AcceptedSignatureAlgorithms on either side.
 		["-verify-prefs"] = Int(static (config, value) => config.VerifyPrefs.Add(checked((ushort)value))),
-		// SSL_set_signing_algorithm_prefs, or SSL_CREDENTIAL_set1_signing_algorithm_prefs for a credential; see ShimConfig.CheckSigningPreferences.
+		// SSL_set_signing_algorithm_prefs, or SSL_CREDENTIAL_set1_signing_algorithm_prefs for a credential; see ShimConfig.LocalSignatureAlgorithms.
 		["-signing-prefs"] = CredentialText(static (credential, value) => credential.SigningPrefs.Add(ushort.Parse(value, CultureInfo.InvariantCulture)), static (config, value) => config.SigningPrefs.Add(ushort.Parse(value, CultureInfo.InvariantCulture))),
+		["-expect-peer-verify-pref"] = Int(static (config, value) => config.ExpectPeerVerifyPrefs.Add(checked((ushort)value))),
+		// The runner checks none of the names that a server's CertificateRequest lists; ClientAuthenticationTests.ClientCertificateIssuers_AreTheAuthoritiesThatGuideTheClient does.
+		["-use-client-ca-list"] = Text(static (config, value) => config.ClientCaList = ShimConfig.ParseNames(value)),
+		["-expect-client-ca-list"] = Text(static (config, value) => config.ExpectClientCaList = ShimConfig.ParseNames(value)),
+		["-expect-certificate-types"] = Text(static (config, value) => config.ExpectCertificateTypes = Convert.FromBase64String(value)),
 		["-host-name"] = Text(static (config, value) => config.HostName = value),
 		["-expect-server-name"] = Text(static (config, value) => config.ExpectServerName = value),
 		["-expect-no-server-name"] = Bool(static config => config.ExpectNoServerName = true),
@@ -192,7 +197,6 @@ internal static class ShimFlags
 		["-select-next-proto"] = Unsupported(Capabilities.Npn, hasValue: true),
 		["-false-start"] = Unsupported(Capabilities.FalseStart),
 		["-reverify-on-resume"] = Unsupported(Capabilities.ReverifyOnResume),
-		["-expect-peer-verify-pref"] = Unsupported(Capabilities.SignatureAlgorithmPreferences, hasValue: true),
 		["-use-ticket-callback"] = Unsupported(Capabilities.TicketCallbacks),
 		["-use-ticket-aead-callback"] = Unsupported(Capabilities.TicketCallbacks),
 		["-renew-ticket"] = Unsupported(Capabilities.TicketCallbacks),
@@ -268,9 +272,6 @@ internal static class ShimFlags
 		["-request-server-padding"] = Unsupported(Capabilities.ServerPadding, hasValue: true),
 		["-server-supports-padding"] = Unsupported(Capabilities.ServerPadding),
 		["-expect-server-sent-requested-padding"] = Unsupported(Capabilities.ServerPadding),
-		["-use-client-ca-list"] = Unsupported(Capabilities.ClientCaList, hasValue: true),
-		["-expect-client-ca-list"] = Unsupported(Capabilities.ClientCaList, hasValue: true),
-		["-expect-certificate-types"] = Unsupported(Capabilities.ClientCaList, hasValue: true),
 		["-fallback-scsv"] = Unsupported(Capabilities.FallbackScsv),
 		["-available-trust-anchors"] = Unsupported(Capabilities.TrustAnchorIds, hasValue: true),
 		["-expect-peer-available-trust-anchors"] = Unsupported(Capabilities.TrustAnchorIds, hasValue: true),

@@ -483,12 +483,21 @@
       "Kind": "bogo-specific",
       "Requirements": [
         "5246-7.4.2-13",
+        "5246-7.4.4-2",
+        "5246-7.4.6-10",
         "9846-4.5.1.2-9",
-        "9846-4.5.1.2-11"
+        "9846-4.5.1.2-11",
+        "9846-4.5.1.2-13"
       ],
-      "Reason": "In DTLS 1.2, which takes the rule from TLS 1.2, each certificate of the server's chain that is not self-signed must be signed with an algorithm that the client lists in signature_algorithms (RFC 5246, Section 7.4.2), which the library enforces (`LocalIdentity.IsChainSignedWith`): a server without such a chain refuses with handshake_failure. In CertificateSelection-Server-OCSP-SCT-DTLS-TLS12 the runner lists rsa_pss_rsae_sha256 alone and expects the shim to select its RSA chain, whose intermediate and leaf it signs with rsa_pkcs1_sha256 (`chooseDefaultX509SignatureAlgorithm`). BoringSSL matches the list against the leaf's key alone (`tls1_choose_signature_algorithm`) and does not look at how the chain is signed. In DTLS 1.3 the library only prefers a chain signed with the listed algorithms, and sends another where it has none (RFC 9846, Section 4.5.1.2), so the DTLS 1.3 variant passes.",
+      "Reason": "In DTLS 1.2, which takes the rule from TLS 1.2, each certificate of the chain that is not self-signed must be signed with an algorithm that the peer lists in signature_algorithms (RFC 5246, Sections 7.4.2, 7.4.4 and 7.4.6), which the library enforces (`LocalIdentity.IsChainSignedWith`): a server without such a chain refuses with handshake_failure, and a client sends an empty Certificate, which the runner, as it only requests a certificate, finds missing once the handshake completes. In these tests the runner lists rsa_pss_rsae_sha256 alone and expects the shim to select its RSA chain, whose intermediate and leaf it signs with rsa_pkcs1_sha256 (`chooseDefaultX509SignatureAlgorithm`). BoringSSL matches the list against the leaf's key alone (`tls1_choose_signature_algorithm`) and does not look at how the chain is signed. In DTLS 1.3 the library only prefers a chain signed with the listed algorithms, and sends another where it has none (RFC 9846, Section 4.5.1.2), so the DTLS 1.3 variants pass.",
       "Tests": [
-        "CertificateSelection-Server-OCSP-SCT-DTLS-TLS12"
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchDefault-DTLS-TLS12",
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchFirst-DTLS-TLS12",
+        "CertificateSelection-Client-SignatureAlgorithmKeyPrefs-MatchSecond-DTLS-TLS12",
+        "CertificateSelection-Server-OCSP-SCT-DTLS-TLS12",
+        "CertificateSelection-Server-SignatureAlgorithmKeyPrefs-MatchDefault-DTLS-TLS12",
+        "CertificateSelection-Server-SignatureAlgorithmKeyPrefs-MatchFirst-DTLS-TLS12",
+        "CertificateSelection-Server-SignatureAlgorithmKeyPrefs-MatchSecond-DTLS-TLS12"
       ]
     }
   },
@@ -584,13 +593,13 @@
       "Enable DTLS 1.2, DTLS 1.3 or both"
     ],
     ":NO_COMMON_SIGNATURE_ALGORITHMS:": [
-      "local alert handshake_failure: The client does not accept the certificate's signature scheme"
+      "local alert handshake_failure: The client accepts no signature scheme that a"
     ],
     ":NO_MATCHING_ISSUER:": [
       "local alert handshake_failure: The client names no CA that issued a certificate that requires an acceptable issuer."
     ],
     ":WRONG_CURVE:": [
-      "local alert handshake_failure: The client lists the curve of none of the certificates (RFC 8422, Section 5.3)."
+      "local alert handshake_failure: The client lists the curve of no certificate"
     ],
     ":NO_SUPPORTED_PSK_MODE:": [
       "local alert handshake_failure: The client needs certificate authentication, and the server has no certificate."

@@ -263,6 +263,8 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>Whether a HelloRetryRequest fixed the suite for this handshake.</summary>
 	internal bool UsedHelloRetryRequest { get; private set; }
 
+	internal ReadOnlySpan<byte> ServerRandom => _context.ServerRandom;
+
 	/// <summary>Tests: whether the session still holds a PSK, which goes once nothing more derives from it.</summary>
 	internal bool HoldsPreSharedKey => _server is { HoldsPreSharedKey: true };
 
@@ -909,6 +911,9 @@ internal sealed partial class EngineCore : IDisposable
 
 	/// <summary>Tests: the SignedCertificateTimestampList that the server sent with its certificate, for the BoGo shim to compare; empty for none.</summary>
 	internal byte[] ReceivedTimestampList => _client?.ExtensionTimestampList ?? [];
+
+	/// <summary>Tests: the certificate_types of the server's 1.2 CertificateRequest, for the BoGo shim to compare; empty for none.</summary>
+	internal byte[] RequestedCertificateTypes => _client?.LatestCertificateRequest?.CertificateTypes ?? [];
 
 	/// <summary>Prepares the validation, so that a transport runs it outside its lock while NeedsCertificateValidation is pending.</summary>
 	//= 5246-7.4.6-3 9846-4.5.1.2-14
