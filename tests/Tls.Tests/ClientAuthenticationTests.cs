@@ -257,6 +257,25 @@ public class ClientAuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task AcceptableIssuersOfAClient_StayAfterAFailure_UntilItIsDisposed(TestProtocol protocol)
+	{
+		X500DistinguishedName named = new("CN=Example Root, O=Example");
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: true);
+		serverOptions.ClientCertificateIssuers = [named.RawData];
+		// The client refuses the server's certificate, which comes with the CertificateRequest.
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions) { ValidationResult = CertificateValidationResult.Invalid(CertificateValidationError.UntrustedRoot, "refused") };
+
+		await Assert.That(ConformanceHandshake.Refusal(peers, peers.Client)).IsNotNull();
+		await AssertIssuerNamesAsync(peers.Client.GetAcceptableIssuers(), named.RawData);
+		peers.Client.Dispose();
+		await Assert.That(peers.Client.GetAcceptableIssuers).Throws<ObjectDisposedException>();
+	}
+
+	[Test]
 	[Covers("9846-4.3.4-1")]
 	[MatrixDataSource]
 	public async Task AcceptableIssuersOfAClient_AreThoseOfTheLatestCertificateRequest_OneAfterTheHandshakeIncluded([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool requestedInTheHandshake)
@@ -543,6 +562,51 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// RFC 9846, Section 4.3.3: the client's certificate may be signed with more kinds of signature than its CertificateVerify.
 		await Assert.That(Extension.Find(ReadExtensions(requests.Single()), ExtensionType.SignatureAlgorithmsCert)).IsNotNull();
+	}
+
+	[Test]
+	[Covers("8701-4.2-3")]
+	[Arguments(TestProtocol.Tls12)]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls12)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task PeerAdvertisedAlgorithms_OfAClient_AreThoseOfTheLatestRequest(TestProtocol protocol)
+	{
+		// GREASE (RFC 8701) ahead of a list, and a value that nothing defines within it.
+		TlsSignatureScheme[] signatures = [(TlsSignatureScheme)0x0A0A, TlsSignatureScheme.EcdsaSecp384r1Sha384, (TlsSignatureScheme)0xFE01, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		TlsSignatureScheme[] inCertificates = [(TlsSignatureScheme)0x1A1A, TlsSignatureScheme.EcdsaSecp256r1Sha256, (TlsSignatureScheme)0xFE02];
+		bool is13 = protocol.Versions is DtlsProtocols.Dtls13;
+		// The server's own lists, which its request after the handshake has: no signature_algorithms_cert for an empty one.
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: true);
+		serverOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.RsaPssRsaeSha256, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		serverOptions.AcceptedCertificateSignatureAlgorithms = [];
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions);
+		CertificateRequestMessage request = new() { SignatureSchemes = signatures, CertificateSignatureSchemes = is13 ? inCertificates : null };
+		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is not HandshakeType.CertificateRequest || peers.Server.IsHandshakeComplete ? body : is13 ? request.Encode13() : request.Encode12();
+		TlsEngineBase client = peers.Client;
+		await Assert.That(client.PeerAdvertisedSignatureAlgorithms ?? client.PeerAdvertisedCertificateSignatureAlgorithms).IsNull();
+
+		peers.Handshake();
+		IReadOnlyList<TlsSignatureScheme>? ofTheHandshake = client.PeerAdvertisedSignatureAlgorithms;
+
+		await Assert.That(ofTheHandshake ?? []).IsSequenceEqualTo(signatures);
+		await Assert.That(client.PeerAdvertisedSignatureAlgorithms).IsSameReferenceAs(ofTheHandshake);
+		// A 1.2 CertificateRequest has no list for certificates, and the client makes none up from the other.
+		await Assert.That(client.PeerAdvertisedCertificateSignatureAlgorithms is null).IsEqualTo(!is13);
+		await Assert.That(client.PeerAdvertisedCertificateSignatureAlgorithms ?? []).IsSequenceEqualTo(is13 ? inCertificates : []);
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
+		if (!is13)
+		{
+			return;
+		}
+
+		peers.Server.RequestClientCertificate();
+		peers.DeliverPending();
+
+		// The later request replaces both lists, the one that it lacks included, and leaves the list that a caller has kept as it was.
+		await Assert.That(client.PeerAdvertisedSignatureAlgorithms ?? []).IsSequenceEqualTo(serverOptions.AcceptedSignatureAlgorithms);
+		await Assert.That(client.PeerAdvertisedCertificateSignatureAlgorithms).IsNull();
+		await Assert.That(ofTheHandshake ?? []).IsSequenceEqualTo(signatures);
 	}
 
 	/// <summary>The extensions of a 1.3 CertificateRequest, after its certificate_request_context.</summary>

@@ -61,7 +61,7 @@ draft-ietf-tls-rfc9147bis adopts the errata of RFC 9147, and the library follows
 - **Async wrappers are named by shape**: `TlsStream`, `TlsPipe`, `DtlsTransport`, like `SslStream` and `QuicConnection`. TLS has no listener because the application accepts TCP connections.
 - **Not `TlsContext` and `TlsSession`**: .NET 11 adds those names to System.Net.Security, which callers already import.
 - **Connection info, not session info**: in this library a session is the resumable state of tickets and the session store.
-- **`Local`, `Accepted` and `Remote`**: what this side authenticates itself with, what it takes from the peer, and what the peer used. An option then means the same on a client and a server, where a plain `SignatureAlgorithms` would read as what the server signs with.
+- **`Local`, `Accepted`, `PeerAdvertised` and `Remote`**: what this side authenticates itself with, what it takes from the peer, what the peer advertised, and what the peer used. An option then means the same on a client and a server, where a plain `SignatureAlgorithms` would read as what the server signs with.
 
 ## What is left out
 

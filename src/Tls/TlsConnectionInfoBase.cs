@@ -36,6 +36,8 @@ public closed class TlsConnectionInfoBase
 		LocalRawPublicKey = core.LocalRawPublicKey;
 		LocalSignatureScheme = core.LocalSignatureScheme;
 		PskIdentity = core.PskIdentity;
+		PeerAdvertisedSignatureAlgorithms = core.PeerAdvertisedSignatureAlgorithms;
+		PeerAdvertisedCertificateSignatureAlgorithms = core.PeerAdvertisedCertificateSignatureAlgorithms;
 		ClientHello = core.ClientHelloBody;
 		ClientHelloOuter = core.ClientHelloOuterBody;
 		AcceptableIssuers = core.GetAcceptableIssuers();
@@ -93,6 +95,12 @@ public closed class TlsConnectionInfoBase
 
 	/// <inheritdoc cref="TlsEngineBase.LocalSignatureScheme" />
 	public TlsSignatureScheme? LocalSignatureScheme { get; }
+
+	/// <inheritdoc cref="TlsEngineBase.PeerAdvertisedSignatureAlgorithms" />
+	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedSignatureAlgorithms { get; }
+
+	/// <inheritdoc cref="TlsEngineBase.PeerAdvertisedCertificateSignatureAlgorithms" />
+	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedCertificateSignatureAlgorithms { get; }
 
 	/// <inheritdoc cref="TlsEngineBase.PskIdentity" />
 	public ReadOnlyMemory<byte>? PskIdentity { get; }

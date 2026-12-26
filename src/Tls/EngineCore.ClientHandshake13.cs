@@ -149,13 +149,14 @@ internal sealed partial class EngineCore
 					_state = _context.PskAccepted ? ClientState.Wait13Finished : ClientState.Wait13CertificateOrRequest;
 					break;
 				case (ClientState.Wait13CertificateOrRequest, HandshakeType.CertificateRequest):
-					CertificateRequest = CertificateRequestMessage.Parse13(message.Body);
+					CertificateRequestMessage request = CertificateRequestMessage.Parse13(message.Body);
 					// RFC 9846, Section 4.4.2: certificate_request_context is empty outside post-handshake authentication.
-					if (CertificateRequest.Context.Length is not 0)
+					if (request.Context.Length is not 0)
 					{
 						throw AlertException.IllegalParameter("The CertificateRequest of the handshake has a certificate_request_context.");
 					}
 
+					CertificateRequest = request;
 					_state = ClientState.Wait13Certificate;
 					break;
 				// RFC 9846, Section 4.5.1.1: the entries may carry status_request and signed_certificate_timestamp only as the ClientHello did, the ClientHelloInner once ECH is accepted.

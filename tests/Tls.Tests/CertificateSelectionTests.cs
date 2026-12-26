@@ -638,6 +638,12 @@ public class CertificateSelectionTests : RsaTestBase
 			TlsAlertDescription? refusal = ConformanceHandshake.Refusal(peers, refusing);
 
 			await Assert.That((name, refusal)).IsEqualTo((name, expected));
+			if (expected is TlsAlertDescription.HandshakeFailure && inHandshakes is not null)
+			{
+				// Even when no chain fits, the side selecting its credential sees the peer's preferences in wire order.
+				TlsEngineBase selecting = ofAServer ? peers.Client : peers.Server;
+				await Assert.That(selecting.PeerAdvertisedSignatureAlgorithms ?? []).IsSequenceEqualTo(inHandshakes);
+			}
 
 			if (expected is TlsAlertDescription.UnsupportedCertificate)
 			{

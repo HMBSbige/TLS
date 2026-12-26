@@ -132,6 +132,27 @@ public closed class TlsEngineBase : IDisposable
 	/// </remarks>
 	public TlsSignatureScheme? RemoteSignatureScheme => Core.RemoteSignatureScheme;
 
+	/// <summary>The signature schemes the peer advertised for this side's handshake signature (signature_algorithms), in wire order; null when the extension was absent.</summary>
+	/// <remarks>
+	/// Server: those of the ClientHello that the handshake uses, the ClientHelloInner when Encrypted Client Hello is accepted.
+	/// Client: those of the server's latest CertificateRequest, one after the handshake included; null until one arrives.
+	/// Unknown values and GREASE (RFC 8701) stay in place, so a value may be none that <see cref="TlsSignatureScheme" /> defines.
+	/// <see cref="LocalSignatureScheme" /> is the scheme that was used.
+	/// </remarks>
+	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedSignatureAlgorithms => Core.PeerAdvertisedSignatureAlgorithms;
+
+	/// <summary>The signature schemes the peer advertised for this side's certificates (signature_algorithms_cert), preserving wire order and unknown values as in <see cref="PeerAdvertisedSignatureAlgorithms" />.</summary>
+	/// <remarks>Null when the peer sent no such list, as in every (D)TLS 1.2 CertificateRequest; it then applies the other list to certificates too (RFC 9846, Section 4.3.3).</remarks>
+	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedCertificateSignatureAlgorithms => Core.PeerAdvertisedCertificateSignatureAlgorithms;
+
+	/// <summary>Server: what the last ClientHello offers a server to select its configuration by, as a ServerConfigurationSelector gets it.</summary>
+	/// <remarks>Available until the engine is disposed, after a failure too.</remarks>
+	/// <exception cref="InvalidOperationException">No ClientHello has arrived, the last one was refused before its contents were read, or the engine is a client's.</exception>
+	public TlsClientHelloInfo GetClientHelloInfo()
+	{
+		return Core.GetClientHelloInfo();
+	}
+
 	/// <summary>The identity of the external PSK that authenticated the session, on both sides; null until the handshake completes, and when a certificate or raw public key authenticated it instead.</summary>
 	/// <remarks>
 	/// With UsePskImporter it is the external identity, not the ImportedIdentity that carries it (RFC 9258, Section 5.1).
@@ -254,6 +275,7 @@ public closed class TlsEngineBase : IDisposable
 	/// <remarks>
 	/// Names contain the peer's unvalidated bytes, normally a DER-encoded Name.
 	/// Treat the returned list as read-only because the engine shares it.
+	/// It is available until the engine is disposed, after a failure too.
 	/// For a post-handshake request, the client does not suspend: it rechecks the application-selected identity or its configured credentials and sends an empty Certificate if none suits.
 	/// </remarks>
 	/// <returns>Null when the peer listed none.</returns>

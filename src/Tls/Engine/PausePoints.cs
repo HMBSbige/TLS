@@ -102,7 +102,7 @@ internal static class PausePoints
 	private static Pause? StartConfigurationSelection<TSource, TConfiguration>(TSource source) where TSource : IPauseSource<TConfiguration> where TConfiguration : TlsConfigurationBase
 	{
 		TlsEngineBase engine = source.Engine;
-		if (source.SelectConfiguration(new TlsClientHelloInfo(engine.TargetHostName, engine.GetAcceptableIssuers(), engine.Core.ClientHelloBody, engine.Core.ClientHelloOuterBody)) is not { } select)
+		if (source.SelectConfiguration(engine.GetClientHelloInfo()) is not { } select)
 		{
 			// Certificate authentication is needed, but the configuration has neither a certificate nor a selector (e.g. external PSKs only).
 			// The server fails with handshake_failure (RFC 9846, Section 4.2.1) rather than leave the client waiting.

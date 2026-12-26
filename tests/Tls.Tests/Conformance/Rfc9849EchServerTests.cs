@@ -258,6 +258,7 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		await Assert.That(peers.Server.IsEncryptedClientHelloAccepted).IsFalse();
 		await Assert.That(peers.Server.GetClientHelloOuterLength()).IsEqualTo(0);
 		await Assert.That(peers.Server.TargetHostName).IsNull();
+		await Assert.That(peers.Server.GetClientHelloInfo).Throws<InvalidOperationException>();
 	}
 
 	[Test]
@@ -667,38 +668,39 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 	[Covers("9846-4.3.4-1")]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
-	public async Task Accepted_TakesTheCertificateAuthoritiesOfTheClientHelloInner(TestProtocol protocol)
+	public async Task Accepted_TakesTheListsOfTheClientHelloInner(TestProtocol protocol)
 	{
 		X500DistinguishedName inner = new("CN=Inner Root, O=Example");
 		X500DistinguishedName outer = new("CN=Outer Root, O=Example");
-		string? atSelection = null;
-		string? serverName = null;
+		TlsClientHelloInfo selected = default;
+		DtlsClientOptions options = ClientOptions(ConfigList, protocol);
+		// Neither ClientHello has signature_algorithms_cert yet.
+		options.AcceptedCertificateSignatureAlgorithms = [];
 		// A server that takes the client's X25519 key share and asks for no cookie, so that the first ClientHello gets to the selection.
-		using ProtocolPeers peers = new(protocol, ClientOptions(ConfigList, protocol), ServerOptions(protocol, cookieRequired: false, groups: [TlsKeyExchangeGroup.X25519]))
+		using ProtocolPeers peers = new(protocol, options, ServerOptions(protocol, cookieRequired: false, groups: [TlsKeyExchangeGroup.X25519]))
 		{
 			SelectConfiguration = server =>
 			{
-				atSelection = string.Join(",", server.GetAcceptableIssuers()?.Select(static name => Convert.ToHexString(name.Span)) ?? []);
-				serverName = server.TargetHostName;
+				selected = server.GetClientHelloInfo();
 				return Select(server);
 			}
 		};
-		// Each ClientHello names a CA of its own, as a client may give the public name other CAs than the server it hides.
-		byte[] sent = Reseal(protocol, peers.Start().Single(), encoded => EditEncodedHello(encoded, hello => With(hello, extensions: [.. hello.Extensions, Authorities(inner)]), protocol.IsStream), extensions => [.. extensions, Authorities(outer)]);
+		// Each ClientHello has lists of its own, as a client may give the public name other ones than the server it hides.
+		byte[] sent = Reseal(protocol, peers.Start().Single(), encoded => EditEncodedHello(encoded, hello => With(hello, extensions: [.. hello.Extensions, .. Lists(inner, TlsSignatureScheme.Ed25519)]), protocol.IsStream), extensions => [.. extensions, .. Lists(outer, TlsSignatureScheme.Ed448)]);
 
 		_ = peers.DeliverTo(peers.Server, [sent]);
-		byte[] received = new byte[peers.Server.GetClientHelloLength()];
-		_ = peers.Server.TryGetClientHelloBytes(received, out _);
-		byte[]? kept = ClientHello.Parse(received, protocol.IsStream).FindExtension(ExtensionType.CertificateAuthorities);
+		byte[]? kept = ClientHello.Parse(selected.ClientHelloBytes.Span, protocol.IsStream).FindExtension(ExtensionType.CertificateAuthorities);
 
-		// The CAs of the ClientHelloInner that the handshake goes on with, whose server name selects the configuration, as the ClientHello that the server keeps lists them, rather than those of the ClientHelloOuter.
-		await Assert.That(serverName).IsEqualTo(SecretName);
-		await Assert.That(atSelection).IsEqualTo(Convert.ToHexString(inner.RawData));
-		await Assert.That(kept is null ? null : string.Join(",", ExtensionCodec.ParseCertificateAuthorities(kept).Select(Convert.ToHexString))).IsEqualTo(atSelection);
+		// The lists of the ClientHelloInner that the handshake goes on with, whose server name selects the configuration, rather than those of the ClientHelloOuter.
+		await Assert.That(selected.ServerName).IsEqualTo(SecretName);
+		await Assert.That(selected.AcceptableIssuers?.Single().ToArray() ?? []).IsSequenceEqualTo(inner.RawData);
+		await Assert.That(ExtensionCodec.ParseCertificateAuthorities(kept ?? []).Single()).IsSequenceEqualTo(inner.RawData);
+		await Assert.That(selected.CertificateSignatureAlgorithms ?? []).IsSequenceEqualTo([TlsSignatureScheme.Ed25519]);
+		await Assert.That(peers.Server.PeerAdvertisedCertificateSignatureAlgorithms ?? []).IsSequenceEqualTo([TlsSignatureScheme.Ed25519]);
 
-		static Extension Authorities(X500DistinguishedName name)
+		static Extension[] Lists(X500DistinguishedName authority, TlsSignatureScheme scheme)
 		{
-			return new Extension(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities([name.RawData]));
+			return [new Extension(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities([authority.RawData])), new Extension(ExtensionType.SignatureAlgorithmsCert, ExtensionCodec.WriteUInt16List([(ushort)scheme]))];
 		}
 	}
 

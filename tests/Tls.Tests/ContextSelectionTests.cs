@@ -44,34 +44,164 @@ public class ContextSelectionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("8701-3.2-3")]
 	[Covers("9846-4.3.4-1")]
 	[Covers("9846-4.5.1.2-5")]
-	[Arguments(TestProtocol.Tls12)]
+	[MatrixDataSource]
+	public async Task Selector_GetsTheListsOfTheClientHello(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13, TestProtocol.TlsPipe12, TestProtocol.TlsPipe13)] TestProtocol protocol,
+		[Matrix] bool all,
+		CancellationToken cancellationToken)
+	{
+		X500DistinguishedName authority = new("CN=Example Root, O=Example");
+		// GREASE (RFC 8701) ahead of a list, and a value that nothing defines within it.
+		TlsSignatureScheme[] signatureAlgorithms = [(TlsSignatureScheme)0x0A0A, TlsSignatureScheme.RsaPssRsaeSha256, (TlsSignatureScheme)0xFE01, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		TlsSignatureScheme[] certificateSignatureAlgorithms = [(TlsSignatureScheme)0x1A1A, TlsSignatureScheme.EcdsaSecp256r1Sha256, (TlsSignatureScheme)0xFE02, TlsSignatureScheme.RsaPkcs1Sha256];
+		TlsKeyExchangeGroup[] groups = [(TlsKeyExchangeGroup)0x2A2A, TlsKeyExchangeGroup.Secp384r1, (TlsKeyExchangeGroup)0xFE03, TlsKeyExchangeGroup.Secp256r1];
+		using TlsConfigurationBase certificateContext = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions());
+		TlsClientHelloInfo selected = default;
+		using TlsConfigurationBase routingContext = ProtocolTransports.CreateRoutingServer(protocol, new DtlsServerOptions(), (clientHello, _) =>
+		{
+			selected = clientHello;
+			return ValueTask.FromResult<TlsConfigurationBase?>(certificateContext);
+		});
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp384r1, TlsKeyExchangeGroup.Secp256r1];
+		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+		await using ProtocolTransports transports = new(protocol, clientContext, routingContext);
+		List<Extension> lists =
+		[
+			new(ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List(signatureAlgorithms.Select(static scheme => (ushort)scheme))),
+			new(ExtensionType.SupportedGroups, ExtensionCodec.WriteUInt16List(groups.Select(static group => (ushort)group)))
+		];
+		if (all)
+		{
+			// The two that a client may leave out; this library's client never sends the CAs that it trusts.
+			lists.Add(new Extension(ExtensionType.SignatureAlgorithmsCert, ExtensionCodec.WriteUInt16List(certificateSignatureAlgorithms.Select(static scheme => (ushort)scheme))));
+			lists.Add(new Extension(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities([authority.RawData])));
+		}
+
+		transports.Client.WithCore(core => core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(extensions => [.. extensions.Where(static extension => extension.Type is not ((ushort)ExtensionType.SignatureAlgorithms or (ushort)ExtensionType.SignatureAlgorithmsCert or (ushort)ExtensionType.SupportedGroups)), .. lists], protocol.IsStream));
+
+		await transports.HandshakeAsync(cancellationToken);
+		TlsClientHelloInfo afterwards = default;
+		transports.Server.WithCore(core => afterwards = core.GetClientHelloInfo());
+
+		// Each list as the client sent it, for a server that selects among configurations by what the client takes, such as one with a chain issued by a listed CA (RFC 9846, Section 4.5.1.2).
+		await Assert.That(selected.SignatureAlgorithms ?? []).IsSequenceEqualTo(signatureAlgorithms);
+		await Assert.That(selected.CertificateSignatureAlgorithms ?? []).IsSequenceEqualTo(all ? certificateSignatureAlgorithms : []);
+		await Assert.That(selected.SupportedGroups ?? []).IsSequenceEqualTo(groups);
+		await Assert.That(selected.AcceptableIssuers is [var issuer] ? Convert.ToHexString(issuer.Span) : null).IsEqualTo(all ? Convert.ToHexString(authority.RawData) : null);
+		// An absent list is null rather than empty.
+		await Assert.That((selected.CertificateSignatureAlgorithms is null, selected.AcceptableIssuers is null)).IsEqualTo((!all, !all));
+		// The engine gives the same lists later on.
+		await Assert.That(afterwards.SignatureAlgorithms).IsSameReferenceAs(selected.SignatureAlgorithms);
+		await Assert.That(afterwards.CertificateSignatureAlgorithms).IsSameReferenceAs(selected.CertificateSignatureAlgorithms);
+		await Assert.That(afterwards.SupportedGroups).IsSameReferenceAs(selected.SupportedGroups);
+		await transports.AssertRoundTripAsync(cancellationToken);
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls12)]
 	[Arguments(TestProtocol.Dtls13)]
-	[Arguments(TestProtocol.TlsPipe12)]
-	[Arguments(TestProtocol.TlsPipe13)]
-	public async Task Selector_GetsTheCertificateAuthoritiesTheClientAccepts(TestProtocol protocol, CancellationToken cancellationToken)
+	public async Task GetClientHelloInfo_AfterARetry_DescribesTheLastClientHello(TestProtocol protocol)
 	{
-		X500DistinguishedName authority = new("CN=Example Root, O=Example");
-		using TlsConfigurationBase certificateContext = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions());
-		IReadOnlyList<ReadOnlyMemory<byte>>? issuers = null;
-		using TlsConfigurationBase routingContext = ProtocolTransports.CreateRoutingServer(protocol, new DtlsServerOptions(), (clientHello, _) =>
+		// A HelloRetryRequest in 1.3, for a group that the client sends no key share of, and a HelloVerifyRequest in DTLS 1.2.
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp521r1];
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
+		// Each ClientHello ends its signature_algorithms with a value of its own, 0xFE01 and then 0xFE02, which tells them apart.
+		int hellos = 0;
+		peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(extensions =>
 		{
-			issuers = clientHello.AcceptableIssuers;
-			return ValueTask.FromResult<TlsConfigurationBase?>(certificateContext);
-		});
-		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(protocol));
-		await using ProtocolTransports transports = new(protocol, clientContext, routingContext);
-		// The client lists the CA it trusts in certificate_authorities, which this library's client does not send itself.
-		Extension authorities = new(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities([authority.RawData]));
-		transports.Client.WithCore(core => core.OutgoingMessageFilter = ConformanceHandshake.EditClientHelloExtensions(extensions => [.. extensions, authorities], protocol.IsStream));
+			++hellos;
+			List<ushort> schemes = ExtensionCodec.ParseUInt16List(Extension.Find(extensions, ExtensionType.SignatureAlgorithms));
+			return HandshakeEdits.Replace(extensions, new Extension(ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List([.. schemes, (ushort)(0xFE00 + hellos)])));
+		}, protocol.IsStream);
 
-		await transports.HandshakeAsync(cancellationToken);
+		await Assert.That(peers.Server.GetClientHelloInfo).Throws<InvalidOperationException>();
+		await Assert.That(peers.Server.PeerAdvertisedSignatureAlgorithms).IsNull();
+		peers.Handshake();
 
-		// RFC 9846, Section 4.5.1.2: "at least one of the certificates in the certificate chain SHOULD be issued by one of the listed CAs", which a server that selects among contexts by the selector can only do when the selector sees the list.
-		await Assert.That(issuers is [var issuer] ? Convert.ToHexString(issuer.Span) : null).IsEqualTo(Convert.ToHexString(authority.RawData));
+		TlsClientHelloInfo info = peers.Server.GetClientHelloInfo();
+		await Assert.That(hellos).IsEqualTo(2);
+		await Assert.That(info.SignatureAlgorithms?[^1]).IsEqualTo((TlsSignatureScheme)0xFE02);
+		await Assert.That(peers.Server.PeerAdvertisedSignatureAlgorithms).IsSameReferenceAs(info.SignatureAlgorithms);
+		// A client receives no ClientHello.
+		await Assert.That(peers.Client.GetClientHelloInfo).Throws<InvalidOperationException>();
+		await AssertRoundTripAsync(peers);
+
+		// The lists stay readable once the engine is disposed, whose methods throw.
+		peers.Server.Dispose();
+		await Assert.That(peers.Server.PeerAdvertisedSignatureAlgorithms).IsSameReferenceAs(info.SignatureAlgorithms);
+		await Assert.That(peers.Server.GetClientHelloInfo).Throws<ObjectDisposedException>();
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task GetClientHelloInfo_AfterAFailedHandshake_TellsWhatTheClientOffered(
+		[Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol,
+		[Matrix("groups", "versions", "legacy_version")] string refused)
+	{
+		// The server takes none of the client's groups or versions, or the client's legacy_version is 1.0.
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp256r1];
+		DtlsServerOptions serverOptions = ServerOptions(refused is "versions" ? AllProtocols & ~protocol.Versions : AllProtocols);
+		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp521r1];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		if (refused is "legacy_version")
+		{
+			peers.Client.Core.OutgoingMessageFilter = ConformanceHandshake.EditClientHello(hello => HandshakeEdits.With(hello, version: protocol.IsStream ? ProtocolVersion.Tls10 : ProtocolVersion.Dtls10), protocol.IsStream);
+		}
+
+		await Assert.That(ConformanceHandshake.Refusal(peers, peers.Server)).IsEqualTo(refused is "groups" ? TlsAlertDescription.HandshakeFailure : TlsAlertDescription.ProtocolVersion);
+		TlsClientHelloInfo info = peers.Server.GetClientHelloInfo();
+
+		await Assert.That(info.ServerName).IsEqualTo("localhost");
+		await Assert.That(info.SupportedGroups ?? []).IsSequenceEqualTo(clientOptions.KeyExchangeGroups);
+		await Assert.That(info.ClientHelloBytes.Length).IsEqualTo(peers.Server.GetClientHelloLength());
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task GetClientHelloInfo_WhenTheLastClientHelloIsMalformed_DescribesNoEarlierOne([Matrix(TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool inAList)
+	{
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.KeyExchangeGroups = [TlsKeyExchangeGroup.Secp521r1];
+		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), serverOptions);
+		List<byte[]> hellos = [];
+		peers.Client.Core.OutgoingMessageFilter = (type, body) =>
+		{
+			if (type is HandshakeType.ClientHello)
+			{
+				// The first ClientHello names a CA; the second has a signature_algorithms of odd length, or a byte left over at its end.
+				body = (hellos.Count, inAList) switch
+				{
+					(0, _) => Edit([new Extension(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities([Cert.SubjectName.RawData]))], body),
+					(_, true) => Edit([new Extension(ExtensionType.SignatureAlgorithms, [0, 1, 4])], body),
+					_ => [.. body, 0]
+				};
+				hellos.Add(body);
+			}
+
+			return body;
+		};
+
+		await Assert.That(ConformanceHandshake.Refusal(peers, peers.Server)).IsEqualTo(TlsAlertDescription.DecodeError);
+		byte[] received = new byte[peers.Server.GetClientHelloLength()];
+		peers.Server.TryGetClientHelloBytes(received, out _);
+
+		// The bytes are those of the second, so nothing that the first one said goes with them.
+		await Assert.That(received).IsSequenceEqualTo(hellos[1]);
+		await Assert.That(peers.Server.GetClientHelloInfo).Throws<InvalidOperationException>();
+		await Assert.That(peers.Server.PeerAdvertisedSignatureAlgorithms).IsNull();
+		await Assert.That(peers.Server.GetAcceptableIssuers()).IsNull();
+
+		byte[] Edit(List<Extension> replacements, byte[] body)
+		{
+			return ConformanceHandshake.EditClientHelloExtensions(extensions => [.. extensions.Where(extension => extension.Type != replacements[0].Type), .. replacements], protocol.IsStream)(HandshakeType.ClientHello, body);
+		}
 	}
 
 	[Test]

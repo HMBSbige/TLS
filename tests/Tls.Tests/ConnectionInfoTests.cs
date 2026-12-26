@@ -52,6 +52,11 @@ public class ConnectionInfoTests : ProtocolTestBase
 		// The last ClientHello that the client sent, which only a server receives.
 		await Assert.That(server.ClientHello).IsSequenceEqualTo(sent);
 		await Assert.That(client.ClientHello.Length + client.ClientHelloOuter.Length + server.ClientHelloOuter.Length).IsEqualTo(0);
+		// Its lists reach the server as they went out; the server asked for no certificate, so it told the client none.
+		ClientHello hello = ClientHello.Parse(sent, protocol.IsStream);
+		await Assert.That((server.PeerAdvertisedSignatureAlgorithms ?? []).Select(static scheme => (ushort)scheme)).IsSequenceEqualTo(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithms)));
+		await Assert.That((server.PeerAdvertisedCertificateSignatureAlgorithms ?? []).Select(static scheme => (ushort)scheme)).IsSequenceEqualTo(ExtensionCodec.ParseUInt16List(hello.FindExtension(ExtensionType.SignatureAlgorithmsCert)));
+		await Assert.That(client.PeerAdvertisedSignatureAlgorithms ?? client.PeerAdvertisedCertificateSignatureAlgorithms).IsNull();
 		await Assert.That(client.PskIdentity ?? server.PskIdentity).IsNull();
 		// Nothing changed since, so a read gives the same instance.
 		await Assert.That(transports.Client.ConnectionInfo).IsSameReferenceAs(client);
@@ -66,6 +71,8 @@ public class ConnectionInfoTests : ProtocolTestBase
 		using CancellationTokenSource timeout = Within(TimeSpan.FromSeconds(10), cancellationToken);
 		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
 		serverOptions.ClientCertificateIssuers = [_clientCertificate.IssuerName.RawData];
+		serverOptions.AcceptedSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp384r1Sha384, TlsSignatureScheme.EcdsaSecp256r1Sha256];
+		serverOptions.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp256r1Sha256];
 		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions, timeout.Token);
 		TlsConnectionInfoBase clientBefore = transports.Client.ConnectionInfo ?? throw new InvalidOperationException("The client published nothing.");
 		TlsConnectionInfoBase serverBefore = transports.Server.ConnectionInfo ?? throw new InvalidOperationException("The server published nothing.");
@@ -77,7 +84,7 @@ public class ConnectionInfoTests : ProtocolTestBase
 		TlsConnectionInfoBase client = transports.Client.ConnectionInfo ?? throw new InvalidOperationException("The client published nothing.");
 
 		// The server publishes the validated certificate at completion.
-		// The client publishes the requested issuer names and its selected certificate.
+		// The client publishes the issuer names and algorithms of the request and its selected certificate.
 		// Earlier snapshots retain their original values.
 		await Assert.That(server).IsNotSameReferenceAs(serverBefore);
 		await Assert.That(server.RemoteCertificate?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
@@ -86,8 +93,13 @@ public class ConnectionInfoTests : ProtocolTestBase
 		await Assert.That(client).IsNotSameReferenceAs(clientBefore);
 		await Assert.That(client.LocalCertificate?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 		await Assert.That(client.AcceptableIssuers?.Count).IsEqualTo(1);
+		await Assert.That(client.PeerAdvertisedSignatureAlgorithms ?? []).IsSequenceEqualTo(serverOptions.AcceptedSignatureAlgorithms);
+		await Assert.That(client.PeerAdvertisedCertificateSignatureAlgorithms ?? []).IsSequenceEqualTo(serverOptions.AcceptedCertificateSignatureAlgorithms);
 		await Assert.That(clientBefore.LocalCertificate).IsNull();
 		await Assert.That(clientBefore.AcceptableIssuers).IsNull();
+		await Assert.That(clientBefore.PeerAdvertisedSignatureAlgorithms ?? clientBefore.PeerAdvertisedCertificateSignatureAlgorithms).IsNull();
+		// The engine chooses its credentials by the same lists, so nobody can write to them through the snapshot.
+		await Assert.That(() => ((IList<TlsSignatureScheme>?)client.PeerAdvertisedSignatureAlgorithms)?[0] = default).Throws<NotSupportedException>();
 	}
 
 	[Test]

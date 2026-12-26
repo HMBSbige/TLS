@@ -159,6 +159,7 @@ A configuration is immutable and thread-safe. Create one and share it across con
 - `ServerCertificateContexts` and `ClientCertificateContexts` list credentials in preference order. Each handshake takes the first one the peer accepts.
 - `ClientCertificateRequired` and `ClientCertificateRequested` control client certificates. In TLS 1.3 and DTLS 1.3, a server can also request one after the handshake with `NegotiateClientCertificateAsync`.
 - `LocalSignatureScheme` and `RemoteSignatureScheme`, on the engines and `ConnectionInfo`, give the scheme with which each side proved its certificate or raw public key. After a resumption the remote one is that of the original handshake, and the local one is null. At `NeedsCertificateValidation` an engine already gives the remote one, which does not mean that the peer is trusted.
+- `LocalSignatureAlgorithms` limits and orders the schemes that this side signs with. `PeerAdvertisedSignatureAlgorithms` and `PeerAdvertisedCertificateSignatureAlgorithms`, on the engines and `ConnectionInfo`, give the lists that the peer sent, in its order and with unknown values: a server has them from the ClientHello, a client from the latest CertificateRequest. Null means that the peer sent none.
 
 ### Server name selection
 
@@ -171,7 +172,7 @@ using DtlsConfiguration router = DtlsConfiguration.CreateServer(new DtlsServerOp
 });
 ```
 
-Server names arrive in lowercase. Returning null refuses the handshake.
+Server names arrive in lowercase. Returning null refuses the handshake. The selector also sees the signature schemes and groups that the client lists, to choose a configuration that the client can verify.
 
 The configurations that it selects hold the lists of signature algorithms and certificate types and the options of client authentication, `CertificateValidator` included; the router refuses them. The router itself negotiates the version, and in the 1.3 versions the cipher suite and the group too, so those configurations must enable what it does.
 

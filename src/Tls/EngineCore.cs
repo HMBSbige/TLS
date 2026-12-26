@@ -827,8 +827,19 @@ internal sealed partial class EngineCore : IDisposable
 	//= 9846-4.3.4-1 9846-4.5.1.2-5
 	public IReadOnlyList<ReadOnlyMemory<byte>>? GetAcceptableIssuers()
 	{
-		ThrowIfUnavailable();
+		ObjectDisposedException.ThrowIf(_disposed, Owner);
 		return _settings.IsServer ? Server.ClientCertificateAuthorities : Client.AcceptableIssuers;
+	}
+
+	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedSignatureAlgorithms => _settings.IsServer ? Server.Algorithms?.SignatureAlgorithms : Client.LatestCertificateRequest?.SignatureSchemes;
+
+	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedCertificateSignatureAlgorithms => _settings.IsServer ? Server.Algorithms?.CertificateSignatureAlgorithms : Client.LatestCertificateRequest?.CertificateSignatureSchemes;
+
+	//= 6066-3-9 9846-4.3.4-1 9846-9.2-18 9846-9.2-19
+	public TlsClientHelloInfo GetClientHelloInfo()
+	{
+		ObjectDisposedException.ThrowIf(_disposed, Owner);
+		return _server?.Algorithms is { } algorithms ? new TlsClientHelloInfo(this, algorithms) : throw new InvalidOperationException("The engine is a client's, no ClientHello has arrived, or the last one was refused before its contents were read.");
 	}
 
 	//= 5246-7.4.6-3 5246-D.2-C2 5246-F.1.1-C1 5246-F.1.1-C2 9325-7.5-1 9846-4.5.1.2-14 9846-C.5-1
