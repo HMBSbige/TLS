@@ -56,8 +56,7 @@ public class ShangMiPrimitiveTests
 	public async Task Sm3_MatchesTheExamplesOfItsStandard(string message, string expected)
 	{
 		// The two SM3 examples from GB/T 32905-2016, Annex A appear in draft-sca-cfrg-sm3-02, Appendices A.1 and A.2.
-		byte[] digest = new byte[HashFunctions.GetLength(HashKind.Sm3)];
-		HashFunctions.Hash(HashKind.Sm3, Encoding.ASCII.GetBytes(message), digest);
+		byte[] digest = HashFunctions.Hash(HashKind.Sm3, Encoding.ASCII.GetBytes(message));
 
 		await Assert.That(digest.Length).IsEqualTo(32);
 		await Assert.That(Convert.ToHexStringLower(digest)).IsEqualTo(expected);

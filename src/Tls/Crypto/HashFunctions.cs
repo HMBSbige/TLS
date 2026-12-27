@@ -1,4 +1,5 @@
 using CryptoBase.Abstractions.Hashes;
+using CryptoBase.Hashes;
 using CryptoBase.Hashes.Sha2;
 using CryptoBase.Hashes.SM3;
 using CryptoBase.Kdf;
@@ -14,10 +15,18 @@ internal static class HashFunctions
 	{
 		return kind switch
 		{
-			HashKind.Sha256 or HashKind.Sm3 => 32,
-			HashKind.Sha384 => 48,
+			HashKind.Sha256 => Sha256Core.HashLength,
+			HashKind.Sha384 => Sha384Core.HashLength,
+			HashKind.Sm3 => SM3Core.HashLength,
 			_ => throw new ArgumentOutOfRangeException(nameof(kind))
 		};
+	}
+
+	public static byte[] Hash(HashKind kind, ReadOnlySpan<byte> source)
+	{
+		byte[] digest = new byte[GetLength(kind)];
+		Hash(kind, source, digest);
+		return digest;
 	}
 
 	public static void Hash(HashKind kind, ReadOnlySpan<byte> source, Span<byte> destination)
@@ -25,14 +34,14 @@ internal static class HashFunctions
 		switch (kind)
 		{
 			case HashKind.Sha256:
-				Sha256Core.HashData(source, destination);
+				PreferredHash.HashData<Sha256Core>(source, destination);
 				break;
 			case HashKind.Sha384:
-				Sha384Core.HashData(source, destination);
+				PreferredHash.HashData<Sha384Core>(source, destination);
 				break;
 			//= 8998-3.5-C1
 			case HashKind.Sm3:
-				SM3Core.HashData(source, destination);
+				PreferredHash.HashData<SM3Core>(source, destination);
 				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(kind));

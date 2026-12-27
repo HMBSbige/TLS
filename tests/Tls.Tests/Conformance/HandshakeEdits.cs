@@ -319,7 +319,7 @@ internal static class HandshakeEdits
 		// The binder covers the ClientHello up to the binders list, with a TLS handshake header (RFC 9147, Section 5.2).
 		byte[] partial = [(byte)HandshakeType.ClientHello, (byte)(edited.Length >> 16), (byte)(edited.Length >> 8), (byte)edited.Length, .. edited.AsSpan(0, edited.Length - bindersSize)];
 		KeySchedule schedule = new(hash, stream);
-		byte[] binder = schedule.FinishedMac(schedule.BinderKey(schedule.EarlySecret(key), kind), schedule.HashOf(partial));
+		byte[] binder = schedule.FinishedMac(schedule.BinderKey(schedule.EarlySecret(key), kind), HashFunctions.Hash(hash, partial));
 		// The list length, the binders before it, each after its length byte, then its own length byte.
 		binder.CopyTo(edited, edited.Length - bindersSize + 2 + (bound * (1 + binderLength)) + 1);
 		return edited;
@@ -342,7 +342,7 @@ internal static class HandshakeEdits
 			byte[] identity = identities[index].Identity;
 			ClientTicket ticket = tickets.FirstOrDefault(candidate => candidate.Ticket.AsSpan().SequenceEqual(identity)) ?? throw new ArgumentException("The ClientHello offers a ticket that none of the tickets is.", nameof(tickets));
 			KeySchedule schedule = new(ticket.Suite.Hash, stream);
-			byte[] binder = schedule.FinishedMac(schedule.BinderKey(schedule.EarlySecret(ticket.Secret), PskKind.Resumption), schedule.HashOf(partial));
+			byte[] binder = schedule.FinishedMac(schedule.BinderKey(schedule.EarlySecret(ticket.Secret), PskKind.Resumption), HashFunctions.Hash(schedule.Hash, partial));
 			binder.CopyTo(edited, offset + 1);
 			offset += 1 + binders[index].Length;
 		}

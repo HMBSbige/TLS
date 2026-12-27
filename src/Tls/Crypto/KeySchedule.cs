@@ -72,13 +72,6 @@ internal readonly struct KeySchedule(HashKind hash, bool stream = false)
 		return secret;
 	}
 
-	public byte[] HashOf(ReadOnlySpan<byte> data)
-	{
-		byte[] hash = new byte[HashLength];
-		HashFunctions.Hash(Hash, data, hash);
-		return hash;
-	}
-
 	/// <summary>The early secret from a PSK, external or resumption, or from zeros without one.</summary>
 	public byte[] EarlySecret(ReadOnlySpan<byte> psk)
 	{

@@ -82,9 +82,7 @@ internal sealed class Transcript
 
 	public byte[] Hash(HashKind hash, Versions protocol)
 	{
-		byte[] digest = new byte[HashFunctions.GetLength(hash)];
-		HashFunctions.Hash(hash, GetBytes(protocol), digest);
-		return digest;
+		return HashFunctions.Hash(hash, GetBytes(protocol));
 	}
 
 	/// <summary>The 1.3 transcript hash with a partial message appended, as for PSK binders.</summary>

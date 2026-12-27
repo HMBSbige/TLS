@@ -82,8 +82,10 @@ internal static class PskImporter
 		byte[] epskx = schedule.Extract(externalPsk, default);
 		try
 		{
+			Span<byte> identityHash = stackalloc byte[schedule.HashLength];
+			HashFunctions.Hash(schedule.Hash, importedIdentity, identityHash);
 			byte[] key = GC.AllocateArray<byte>(HashFunctions.GetLength(targetHash), pinned: true);
-			schedule.ExpandLabel(epskx, "derived psk"u8, schedule.HashOf(importedIdentity), key);
+			schedule.ExpandLabel(epskx, "derived psk"u8, identityHash, key);
 			return key;
 		}
 		finally
