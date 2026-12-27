@@ -747,7 +747,7 @@ internal sealed partial class EngineCore
 		//= 9846-4.3.11-9 9846-4.3.11-10
 		private void VerifyBinder(byte[] body, int bindersSize, byte[] binder, byte[] psk, HashKind hash, PskKind kind)
 		{
-			byte[] expected = _context.ComputeBinder(psk, hash, kind, HandshakeContext.TruncateClientHello(body, bindersSize));
+			byte[] expected = _context.ComputeBinder(psk, hash, kind, body, bindersSize);
 			if (!CryptographicOperations.FixedTimeEquals(expected, binder))
 			{
 				throw AlertException.DecryptError("PSK binder verification failed.");

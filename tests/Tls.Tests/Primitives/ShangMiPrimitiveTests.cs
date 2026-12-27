@@ -262,9 +262,9 @@ public class ShangMiPrimitiveTests
 		}
 
 		Span<byte> inner = stackalloc byte[32];
-		HashFunctions.Hash(HashKind.Sm3, innerPad, message, inner);
+		HashFunctions.Hash(HashKind.Sm3, [], innerPad, message, inner);
 		byte[] outer = new byte[32];
-		HashFunctions.Hash(HashKind.Sm3, outerPad, inner, outer);
+		HashFunctions.Hash(HashKind.Sm3, [], outerPad, inner, outer);
 		return outer;
 	}
 

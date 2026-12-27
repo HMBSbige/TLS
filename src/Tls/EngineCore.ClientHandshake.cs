@@ -1277,11 +1277,10 @@ internal sealed partial class EngineCore
 		private void WriteBinders(byte[] body, Transcript transcript)
 		{
 			int bindersSize = ExtensionCodec.GetBindersSize(GetBinderLengths());
-			byte[] partial = HandshakeContext.TruncateClientHello(body, bindersSize);
 			int offset = body.Length - bindersSize + 2;
 			foreach (OfferedPsk psk in _offeredPsks)
 			{
-				byte[] binder = _context.ComputeBinder(psk.Key, psk.Hash, psk.Kind, partial, transcript);
+				byte[] binder = _context.ComputeBinder(psk.Key, psk.Hash, psk.Kind, body, bindersSize, transcript);
 				binder.CopyTo(body, offset + 1);
 				offset += 1 + binder.Length;
 			}

@@ -159,7 +159,9 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		}
 		else
 		{
-			HashFunctions.Prf(suite.Hash, preMasterSecret, "extended master secret"u8, Transcript.Hash(suite.Hash, Versions.V12), [], _masterSecret);
+			Span<byte> sessionHash = stackalloc byte[HashFunctions.GetLength(suite.Hash)];
+			Transcript.Hash(suite.Hash, Versions.V12, sessionHash);
+			HashFunctions.Prf(suite.Hash, preMasterSecret, "extended master secret"u8, sessionHash, [], _masterSecret);
 		}
 
 		CryptographicOperations.ZeroMemory(preMasterSecret);
@@ -199,7 +201,9 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	{
 		CipherSuiteInfo suite = Suite;
 		byte[] verifyData = new byte[12];
-		HashFunctions.Prf(suite.Hash, _masterSecret ?? throw new InvalidOperationException(), client ? "client finished"u8 : "server finished"u8, Transcript.Hash(suite.Hash, Versions.V12), [], verifyData);
+		Span<byte> hash = stackalloc byte[HashFunctions.GetLength(suite.Hash)];
+		Transcript.Hash(suite.Hash, Versions.V12, hash);
+		HashFunctions.Prf(suite.Hash, _masterSecret ?? throw new InvalidOperationException(), client ? "client finished"u8 : "server finished"u8, hash, [], verifyData);
 		return verifyData;
 	}
 
@@ -257,7 +261,8 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		_handshakeSecret = schedule.HandshakeSecret(early, sharedSecret);
 		CryptographicOperations.ZeroMemory(early);
 		CryptographicOperations.ZeroMemory(sharedSecret);
-		byte[] helloHash = Transcript.Hash(schedule.Hash, Versions.V13);
+		Span<byte> helloHash = stackalloc byte[schedule.HashLength];
+		Transcript.Hash(schedule.Hash, Versions.V13, helloHash);
 		_clientHandshakeSecret = schedule.DeriveSecret(_handshakeSecret, "c hs traffic", helloHash);
 		_serverHandshakeSecret = schedule.DeriveSecret(_handshakeSecret, "s hs traffic", helloHash);
 		return IsServer ? (CreateKeys13(2, _serverHandshakeSecret), CreateKeys13(2, _clientHandshakeSecret)) : (CreateKeys13(2, _clientHandshakeSecret), CreateKeys13(2, _serverHandshakeSecret));
@@ -271,7 +276,8 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		byte[] master = schedule.MasterSecret(_handshakeSecret ?? throw new InvalidOperationException());
 		// RFC 9846, Section 7.1: a secret is erased once everything has been derived from it.
 		Zero(ref _handshakeSecret);
-		byte[] hash = Transcript.Hash(schedule.Hash, Versions.V13);
+		Span<byte> hash = stackalloc byte[schedule.HashLength];
+		Transcript.Hash(schedule.Hash, Versions.V13, hash);
 		_clientApplicationSecret = schedule.DeriveSecret(master, "c ap traffic", hash);
 		_serverApplicationSecret = schedule.DeriveSecret(master, "s ap traffic", hash);
 		_exporterSecret = schedule.DeriveSecret(master, "exp master", hash);
@@ -286,7 +292,9 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		if (wanted && _masterSecret13 is { } master)
 		{
 			KeySchedule schedule = Schedule;
-			_resumptionMasterSecret = schedule.DeriveSecret(master, "res master", Transcript.Hash(schedule.Hash, Versions.V13));
+			Span<byte> hash = stackalloc byte[schedule.HashLength];
+			Transcript.Hash(schedule.Hash, Versions.V13, hash);
+			_resumptionMasterSecret = schedule.DeriveSecret(master, "res master", hash);
 		}
 
 		Zero(ref _masterSecret13);
@@ -345,7 +353,10 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 	//= 9846-4.5.3-1
 	public byte[] Finished13(byte[]? baseKey, Transcript? transcript = null)
 	{
-		return Schedule.FinishedMac(baseKey ?? throw new InvalidOperationException(), (transcript ?? Transcript).Hash(Schedule.Hash, Versions.V13));
+		KeySchedule schedule = Schedule;
+		Span<byte> hash = stackalloc byte[schedule.HashLength];
+		(transcript ?? Transcript).Hash(schedule.Hash, Versions.V13, hash);
+		return schedule.FinishedMac(baseKey ?? throw new InvalidOperationException(), hash);
 	}
 
 	/// <summary>
@@ -360,7 +371,7 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		byte[] content = new byte[64 + context.Length + 1 + schedule.HashLength];
 		content.AsSpan(0, 64).Fill(0x20);
 		context.CopyTo(content.AsSpan(64));
-		HashFunctions.Hash(schedule.Hash, (transcript ?? Transcript).GetBytes(Versions.V13), content.AsSpan(64 + context.Length + 1));
+		(transcript ?? Transcript).Hash(schedule.Hash, Versions.V13, content.AsSpan(64 + context.Length + 1));
 		return content;
 	}
 
@@ -371,25 +382,21 @@ internal sealed class HandshakeContext(bool isServer) : IDisposable
 		Schedule.Export(_exporterSecret ?? throw new InvalidOperationException(), label, context ?? [], destination);
 	}
 
-	/// <summary>The ClientHello as hashed for binders: its header and body up to the binders list.</summary>
-	public static byte[] TruncateClientHello(byte[] body, int bindersSize)
-	{
-		return [(byte)HandshakeType.ClientHello, (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length, .. body.AsSpan(0, body.Length - bindersSize)];
-	}
-
 	/// <summary>
-	/// A PSK binder over the transcript and <paramref name="partialHello" />, the truncated ClientHello (RFC 9846, Section 4.3.11.2).
+	/// A PSK binder over the transcript and <paramref name="clientHello" /> up to the binders list (RFC 9846, Section 4.3.11.2).
 	/// <paramref name="transcript" /> is the handshake before the ClientHello, when it is not <see cref="Transcript" />, as for a ClientHelloInner (RFC 9849, Section 6.1).
 	/// </summary>
 	//= 9846-7.1-1
-	public byte[] ComputeBinder(ReadOnlySpan<byte> psk, HashKind hash, PskKind kind, ReadOnlySpan<byte> partialHello, Transcript? transcript = null)
+	public byte[] ComputeBinder(ReadOnlySpan<byte> psk, HashKind hash, PskKind kind, ReadOnlySpan<byte> clientHello, int bindersSize, Transcript? transcript = null)
 	{
 		KeySchedule schedule = new(hash, IsStream);
+		Span<byte> digest = stackalloc byte[schedule.HashLength];
+		(transcript ?? Transcript).HashWith(hash, HandshakeType.ClientHello, clientHello, digest, bindersSize);
 		byte[] early = schedule.EarlySecret(psk);
 		byte[] binderKey = schedule.BinderKey(early, kind);
 		try
 		{
-			return schedule.FinishedMac(binderKey, (transcript ?? Transcript).HashWith(hash, partialHello));
+			return schedule.FinishedMac(binderKey, digest);
 		}
 		finally
 		{

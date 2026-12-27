@@ -70,6 +70,11 @@ internal sealed class Transcript
 
 	public ReadOnlySpan<byte> GetBytes(Versions protocol)
 	{
+		if (IsEmpty)
+		{
+			return [];
+		}
+
 		bool dtls12 = protocol is Versions.V12 && !IsStream;
 		Encoded encoded = dtls12 ? (_dtls12 ??= new Encoded()) : (_dtls13 ??= new Encoded());
 		for (; encoded.Count < _entries.Count; ++encoded.Count)
@@ -85,21 +90,30 @@ internal sealed class Transcript
 		return HashFunctions.Hash(hash, GetBytes(protocol));
 	}
 
-	/// <summary>The 1.3 transcript hash with a partial message appended, as for PSK binders.</summary>
-	public byte[] HashWith(HashKind hash, ReadOnlySpan<byte> partialMessage)
+	public void Hash(HashKind hash, Versions protocol, Span<byte> destination)
 	{
-		byte[] digest = new byte[HashFunctions.GetLength(hash)];
-		HashFunctions.Hash(hash, GetBytes(Versions.V13), partialMessage, digest);
-		return digest;
+		HashFunctions.Hash(hash, GetBytes(protocol), destination);
 	}
 
 	/// <summary>The 1.3 transcript hash of a single message, as of a first ClientHello.</summary>
-	public static byte[] HashMessage(HashKind hash, HandshakeType type, byte[] body)
+	public static byte[] HashMessage(HashKind hash, HandshakeType type, ReadOnlySpan<byte> body)
 	{
-		ReadOnlySpan<byte> header = [(byte)type, (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length];
 		byte[] digest = new byte[HashFunctions.GetLength(hash)];
-		HashFunctions.Hash(hash, header, body, digest);
+		WriteMessageHash(hash, [], type, body, 0, digest);
 		return digest;
+	}
+
+	/// <summary>Hashes one more 1.3 message without changing the transcript. PSK binders omit the tail but count it in the header (RFC 9846, Section 4.3.11.2).</summary>
+	public void HashWith(HashKind hash, HandshakeType type, ReadOnlySpan<byte> body, Span<byte> destination, int omitTail = 0)
+	{
+		WriteMessageHash(hash, GetBytes(Versions.V13), type, body, omitTail, destination);
+	}
+
+	private static void WriteMessageHash(HashKind hash, ReadOnlySpan<byte> prefix, HandshakeType type, ReadOnlySpan<byte> body, int omitTail, Span<byte> destination)
+	{
+		Span<byte> header = stackalloc byte[HandshakeMessage.TlsHeaderSize];
+		HandshakeMessage.WriteHeader(header, type, body.Length);
+		HashFunctions.Hash(hash, prefix, header, body.Slice(0, body.Length - omitTail), destination);
 	}
 
 	//= 6347-4.2.6-1 9147-5.2-C2

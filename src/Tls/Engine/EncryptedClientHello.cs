@@ -187,10 +187,8 @@ internal static class EncryptedClientHello
 	private static byte[] Confirmation(HashKind hash, ReadOnlySpan<byte> innerRandom, Transcript transcript, ReadOnlySpan<byte> body, string label)
 	{
 		KeySchedule schedule = new(hash, transcript.IsStream);
-		// Hash with the TLS 1.3 header, as the DTLS 1.3 transcript does (RFC 9147, Section 5.2).
-		byte type = (byte)HandshakeType.ServerHello;
-		byte[] message = [type, (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length, .. body];
-		byte[] transcriptHash = transcript.HashWith(hash, message);
+		Span<byte> transcriptHash = stackalloc byte[schedule.HashLength];
+		transcript.HashWith(hash, HandshakeType.ServerHello, body, transcriptHash);
 		byte[] secret = schedule.Extract(innerRandom, default);
 		try
 		{

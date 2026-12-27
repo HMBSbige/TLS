@@ -48,30 +48,31 @@ internal static class HashFunctions
 		}
 	}
 
-	/// <summary>The hash of <c>first || second</c>, without joining them.</summary>
-	public static void Hash(HashKind kind, ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, Span<byte> destination)
+	/// <summary>The hash of <c>first || second || third</c>, without joining them.</summary>
+	public static void Hash(HashKind kind, ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, ReadOnlySpan<byte> third, Span<byte> destination)
 	{
 		switch (kind)
 		{
 			case HashKind.Sha256:
-				Hash<Sha256Core>(first, second, destination);
+				Hash<Sha256Core>(first, second, third, destination);
 				break;
 			case HashKind.Sha384:
-				Hash<Sha384Core>(first, second, destination);
+				Hash<Sha384Core>(first, second, third, destination);
 				break;
 			case HashKind.Sm3:
-				Hash<SM3Core>(first, second, destination);
+				Hash<SM3Core>(first, second, third, destination);
 				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(kind));
 		}
 	}
 
-	private static void Hash<TCore>(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, Span<byte> destination) where TCore : unmanaged, IHashCore<TCore>
+	private static void Hash<TCore>(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, ReadOnlySpan<byte> third, Span<byte> destination) where TCore : unmanaged, IHashCore<TCore>
 	{
 		TCore.Initialize(out TCore core);
 		core.Append(first);
 		core.Append(second);
+		core.Append(third);
 		core.Finalize(destination);
 	}
 
