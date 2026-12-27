@@ -249,6 +249,26 @@ public sealed class TlsCertificateContext
 	}
 
 	/// <summary>
+	/// Creates a context for each certification path of a PEM text, in its order: of a PEM credential list, whose paths each start with a CERTIFICATE PROPERTIES block that gives their trust anchor ID and groups (draft-ietf-tls-trust-anchor-ids-08, Sections 7.3 and 7.5), or of a plain certificate chain, which is one path.
+	/// </summary>
+	/// <remarks>
+	/// An ACME server delivers either, application/pem-certificate-chain-with-properties or application/pem-certificate-chain.
+	/// Properties that the library does not know, PEM blocks of other labels and text outside the blocks are ignored.
+	/// </remarks>
+	/// <param name="pem">The text.</param>
+	/// <param name="privateKey">The private key of the leaf of every path, which the caller keeps and disposes.</param>
+	/// <param name="requireAcceptableIssuer">As for <see cref="Create" />, of every path.</param>
+	/// <exception cref="ArgumentNullException"><paramref name="privateKey" /> is null.</exception>
+	/// <exception cref="ArgumentException"><paramref name="pem" /> holds no certificate, a path without one, a certificate ahead of the first CERTIFICATE PROPERTIES block, or a block that is cut off or does not decode; or <see cref="Create" /> refuses a path.</exception>
+	/// <exception cref="NotSupportedException">As for <see cref="Create" />.</exception>
+	/// <exception cref="ObjectDisposedException">As for <see cref="Create" />.</exception>
+	public static TlsCertificateContext[] CreateAllFromPem(ReadOnlySpan<char> pem, ISignatureKey privateKey, bool requireAcceptableIssuer = false)
+	{
+		ArgumentNullException.ThrowIfNull(privateKey);
+		return [.. PemCredentialList.Read(pem).Select(path => Create(path.Chain, privateKey, requireAcceptableIssuer, path.Properties?.TrustAnchorId, path.Properties?.TrustAnchorGroups))];
+	}
+
+	/// <summary>
 	/// Whether a peer that asks for certificates of <paramref name="requested" /> in trust_anchors asks for the chain: one of the IDs is its <see cref="TrustAnchorId" />, or that of a group that holds it (draft-ietf-tls-trust-anchor-ids-08, Section 5.3).
 	/// </summary>
 	/// <remarks>
