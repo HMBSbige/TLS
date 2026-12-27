@@ -6,6 +6,9 @@ namespace Tls.Engine;
 /// <summary>A reassembled handshake message and the epoch it arrived in.</summary>
 internal sealed record HandshakeMessage(HandshakeType Type, ushort Sequence, byte[] Body, ulong Epoch)
 {
+	/// <summary>Size of the TLS handshake header, also used in DTLS 1.3 transcripts (RFC 9147, Section 5.2).</summary>
+	public const int TlsHeaderSize = 4;
+
 	/// <summary>Size of the DTLS handshake header (RFC 9147, Section 5.2).</summary>
 	public const int HeaderSize = 12;
 
@@ -15,10 +18,15 @@ internal sealed record HandshakeMessage(HandshakeType Type, ushort Sequence, byt
 	/// </summary>
 	public bool Provisional { get; init; }
 
-	public static void WriteHeader(Span<byte> destination, HandshakeType type, int length, ushort sequence, int fragmentOffset, int fragmentLength)
+	public static void WriteHeader(Span<byte> destination, HandshakeType type, int length)
 	{
 		destination[0] = (byte)type;
 		BufferWriter.WriteUInt24(destination.Slice(1), (uint)length);
+	}
+
+	public static void WriteHeader(Span<byte> destination, HandshakeType type, int length, ushort sequence, int fragmentOffset, int fragmentLength)
+	{
+		WriteHeader(destination, type, length);
 		BinaryPrimitives.WriteUInt16BigEndian(destination.Slice(4), sequence);
 		BufferWriter.WriteUInt24(destination.Slice(6), (uint)fragmentOffset);
 		BufferWriter.WriteUInt24(destination.Slice(9), (uint)fragmentLength);

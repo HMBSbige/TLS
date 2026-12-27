@@ -31,20 +31,20 @@ internal sealed class BufferWriter(int capacity = 256)
 
 	public void WriteUInt8(byte value)
 	{
-		GetSpan(1)[0] = value;
+		Reserve(1)[0] = value;
 	}
 
 	//= 9147-2-C1
 	public void WriteUInt16(ushort value)
 	{
-		BinaryPrimitives.WriteUInt16BigEndian(GetSpan(2), value);
+		BinaryPrimitives.WriteUInt16BigEndian(Reserve(2), value);
 	}
 
 	/// <exception cref="EncodingLimitException"><paramref name="value" /> exceeds 24 bits.</exception>
 	public void WriteUInt24(uint value)
 	{
 		ThrowIfLonger(value, MaxUInt24);
-		WriteUInt24(GetSpan(3), value);
+		WriteUInt24(Reserve(3), value);
 	}
 
 	/// <exception cref="EncodingLimitException"><paramref name="value" /> exceeds 24 bits.</exception>
@@ -59,18 +59,18 @@ internal sealed class BufferWriter(int capacity = 256)
 	//= 9147-2-C1
 	public void WriteUInt32(uint value)
 	{
-		BinaryPrimitives.WriteUInt32BigEndian(GetSpan(4), value);
+		BinaryPrimitives.WriteUInt32BigEndian(Reserve(4), value);
 	}
 
 	//= 9147-2-C1
 	public void WriteUInt64(ulong value)
 	{
-		BinaryPrimitives.WriteUInt64BigEndian(GetSpan(8), value);
+		BinaryPrimitives.WriteUInt64BigEndian(Reserve(8), value);
 	}
 
 	public void WriteBytes(ReadOnlySpan<byte> value)
 	{
-		value.CopyTo(GetSpan(value.Length));
+		value.CopyTo(Reserve(value.Length));
 	}
 
 	public void WriteVector8(ReadOnlySpan<byte> value)
@@ -97,7 +97,7 @@ internal sealed class BufferWriter(int capacity = 256)
 	/// <summary>Reserves a length prefix of <paramref name="lengthSize" /> bytes; pass the result to <see cref="EndVector" />.</summary>
 	public int BeginVector(int lengthSize)
 	{
-		GetSpan(lengthSize).Clear();
+		Reserve(lengthSize).Clear();
 		return Length;
 	}
 
@@ -144,7 +144,8 @@ internal sealed class BufferWriter(int capacity = 256)
 		}
 	}
 
-	private Span<byte> GetSpan(int count)
+	/// <summary>Advances by <paramref name="count" /> bytes. Fill them before the next write, which may grow the buffer.</summary>
+	public Span<byte> Reserve(int count)
 	{
 		if (Length + count > _buffer.Length)
 		{

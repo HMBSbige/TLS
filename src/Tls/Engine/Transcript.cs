@@ -105,13 +105,13 @@ internal sealed class Transcript
 	//= 6347-4.2.6-1 9147-5.2-C2
 	private static void Write(BufferWriter writer, Entry entry, bool dtls12)
 	{
-		writer.WriteUInt8((byte)entry.Type);
-		writer.WriteUInt24((uint)entry.Body.Length);
 		if (dtls12)
 		{
-			writer.WriteUInt16(entry.Sequence);
-			writer.WriteUInt24(0);
-			writer.WriteUInt24((uint)entry.Body.Length);
+			HandshakeMessage.WriteHeader(writer.Reserve(HandshakeMessage.HeaderSize), entry.Type, entry.Body.Length, entry.Sequence, 0, entry.Body.Length);
+		}
+		else
+		{
+			HandshakeMessage.WriteHeader(writer.Reserve(HandshakeMessage.TlsHeaderSize), entry.Type, entry.Body.Length);
 		}
 
 		writer.WriteBytes(entry.Body);

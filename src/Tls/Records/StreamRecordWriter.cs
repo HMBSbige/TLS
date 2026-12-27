@@ -102,7 +102,7 @@ internal sealed class StreamRecordWriter(WriteEpochs epochs, bool isServer, Arra
 			int length = 0;
 			while (end < flight.Messages.Count && flight.Messages[end] is { ContentType: ContentType.Handshake } message && message.Epoch == epoch)
 			{
-				length += 4 + message.Body.Length;
+				length += HandshakeMessage.TlsHeaderSize + message.Body.Length;
 				++end;
 			}
 
@@ -293,8 +293,6 @@ internal sealed class StreamRecordWriter(WriteEpochs epochs, bool isServer, Arra
 	/// <summary>Reads the handshake messages of a flight, each after its header, as one byte sequence without copying them all first.</summary>
 	private struct MessageBytes(List<FlightMessage> messages, int index)
 	{
-		private const int HeaderLength = 4;
-
 		private int _index = index;
 
 		/// <summary>The offset into the message at <see cref="_index" />, its header included.</summary>
@@ -302,27 +300,26 @@ internal sealed class StreamRecordWriter(WriteEpochs epochs, bool isServer, Arra
 
 		public void Read(Span<byte> destination)
 		{
-			Span<byte> header = stackalloc byte[HeaderLength];
+			Span<byte> header = stackalloc byte[HandshakeMessage.TlsHeaderSize];
 			while (!destination.IsEmpty)
 			{
 				FlightMessage message = messages[_index];
 				int length;
-				if (_offset < HeaderLength)
+				if (_offset < header.Length)
 				{
-					header[0] = (byte)message.Type;
-					BufferWriter.WriteUInt24(header.Slice(1), (uint)message.Body.Length);
-					length = Math.Min(HeaderLength - _offset, destination.Length);
+					HandshakeMessage.WriteHeader(header, message.Type, message.Body.Length);
+					length = Math.Min(header.Length - _offset, destination.Length);
 					header.Slice(_offset, length).CopyTo(destination);
 				}
 				else
 				{
-					length = Math.Min(HeaderLength + message.Body.Length - _offset, destination.Length);
-					message.Body.AsSpan(_offset - HeaderLength, length).CopyTo(destination);
+					length = Math.Min(header.Length + message.Body.Length - _offset, destination.Length);
+					message.Body.AsSpan(_offset - header.Length, length).CopyTo(destination);
 				}
 
 				destination = destination.Slice(length);
 				_offset += length;
-				if (_offset == HeaderLength + message.Body.Length)
+				if (_offset == header.Length + message.Body.Length)
 				{
 					++_index;
 					_offset = 0;

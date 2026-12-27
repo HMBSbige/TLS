@@ -628,7 +628,7 @@ internal sealed partial class EngineCore
 		private void Pad(ClientHello hello, int index, int paddedLength)
 		{
 			// RFC 7685, Section 4 counts the 4-byte TLS handshake header; DTLS has 12 (RFC 9147, Section 5.2).
-			int missing = paddedLength - (Settings.IsStream ? 4 : HandshakeMessage.HeaderSize) - hello.EncodedLength;
+			int missing = paddedLength - (Settings.IsStream ? HandshakeMessage.TlsHeaderSize : HandshakeMessage.HeaderSize) - hello.EncodedLength;
 			if (missing > 0)
 			{
 				// The padding extension needs at least its 4-byte header, so a ClientHello short by 1 to 3 bytes overshoots.
