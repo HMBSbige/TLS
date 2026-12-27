@@ -4,8 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="BenchmarkDotNet" Version="0.16.0-preview.2" />
-    <PackageVersion Include="CryptoBase" Version="11.0.0" />
-    <PackageVersion Include="CryptoBase.X509" Version="11.0.0" />
+    <PackageVersion Include="CryptoBase" Version="12.0.0" />
+    <PackageVersion Include="CryptoBase.X509" Version="12.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.756701" />
     <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
