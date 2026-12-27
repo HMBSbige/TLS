@@ -105,6 +105,7 @@ internal static class ShimFlags
 		["-reject-unusable-ech-config"] = Bool(static config => config.RejectUnusableEchConfig = true),
 		["-ech-server-config"] = Text(static (config, value) => config.EchServerConfigs.Add(Convert.FromBase64String(value))),
 		["-ech-server-key"] = Text(static (config, value) => config.EchServerKeys.Add(Convert.FromBase64String(value))),
+		["-ech-server-kem"] = Int(static (config, value) => config.EchServerKems.Add(checked((ushort)value))),
 		["-ech-is-retry-config"] = Int(static (config, value) => config.EchIsRetryConfig.Add(value)),
 		["-expect-ech-accept"] = Bool(static config => config.ExpectEchAccept = true),
 		["-expect-ech-retry-configs"] = Text(static (config, value) => config.ExpectEchRetryConfigs = Convert.FromBase64String(value)),

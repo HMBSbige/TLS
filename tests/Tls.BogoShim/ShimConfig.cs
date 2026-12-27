@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Text;
 using Tls.Crypto;
+using Tls.Protocol;
 
 namespace Tls.BogoShim;
 
@@ -284,6 +285,8 @@ internal sealed class ShimConfig
 
 	public List<byte[]> EchServerKeys { get; } = [];
 
+	public List<ushort> EchServerKems { get; } = [];
+
 	public List<int> EchIsRetryConfig { get; } = [];
 
 	public bool ExpectEchAccept { get; set; }
@@ -502,7 +505,7 @@ internal sealed class ShimConfig
 		RoutesByServerName, AdvertiseAlpn, SelectAlpn, DeclineAlpn, RejectAlpn, SrtpProfiles, Psk, PskIdentity, PskCredentialKey, NoTicket, EnableGrease, PermuteExtensions, string.Join(',', VerifyPrefs), !IsServer && EnableOcspStapling, !IsServer && EnableSignedCertificateTimestamps,
 		ScopeKey, KeyShares is null ? "default" : string.Join(',', KeyShares),
 		Convert.ToBase64String(EchConfigList), EnableEchGrease, RejectUnusableEchConfig, string.Join(',', EchServerConfigs.Select(Convert.ToBase64String)),
-		string.Join(',', EchServerKeys.Select(Convert.ToBase64String)), string.Join(',', EchIsRetryConfig));
+		string.Join(',', EchServerKeys.Select(Convert.ToBase64String)), string.Join(',', EchServerKems), string.Join(',', EchIsRetryConfig));
 
 	private string? PskCredentialKey => PreSharedKeyCredential is ({ PskKey: { } key, PskIdentity: { } identity } psk, var index)
 		? $"{index}:{Convert.ToBase64String(key)}:{Convert.ToBase64String(identity)}:{Convert.ToBase64String(psk.PskContext)}"
@@ -574,9 +577,9 @@ internal sealed class ShimConfig
 	private bool RequestsClientCertificate => VerifyPeer || RequireAnyClientCertificate;
 
 	/// <summary>Applies the signing preferences to the key instances loaded for the credentials, preserving the exact TLS code points and their order.</summary>
-	public TlsOptionsBase CreateOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys, List<(ISignatureKey Key, int Index)> privateKeys)
+	public TlsOptionsBase CreateOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys, List<(ISignatureKey Key, int Index)> privateKeys, TlsEncryptedClientHelloKeyRing? echKeys)
 	{
-		TlsOptionsBase options = IsServer ? CreateServerOptions(certificates, rawPublicKeys) : CreateClientOptions(certificates, rawPublicKeys);
+		TlsOptionsBase options = IsServer ? CreateServerOptions(certificates, rawPublicKeys, echKeys) : CreateClientOptions(certificates, rawPublicKeys);
 		if (options.LocalSignatureAlgorithms is null)
 		{
 			foreach ((ISignatureKey key, int index) in privateKeys)
@@ -648,7 +651,7 @@ internal sealed class ShimConfig
 	/// The server options of the test's protocol, with <paramref name="certificates" /> as the server certificates; none for a context that routes certificate handshakes through NeedsConfiguration.
 	/// </summary>
 	/// <exception cref="UnimplementedException">The flags ask for DTLS-SRTP over TLS.</exception>
-	private TlsServerOptionsBase CreateServerOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys)
+	private TlsServerOptionsBase CreateServerOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys, TlsEncryptedClientHelloKeyRing? echKeys)
 	{
 		List<DtlsSrtpProfile>? srtpProfiles = DatagramSrtpProfiles();
 		// BoringSSL servers never send HelloVerifyRequest or a cookie, and the runner's TCP connection has no spoofed sources.
@@ -683,7 +686,7 @@ internal sealed class ShimConfig
 		// The scope holds the session ID context, so that only servers with the same context resume each other's sessions.
 		options.ResumptionScope = (byte[])[.. "bogo-shim:"u8, .. ResumptionScope];
 		options.ResumptionKeys = ServerResumptionKeys;
-		options.EncryptedClientHelloKeys = EncryptedClientHelloKeys is { } keys ? new TlsEncryptedClientHelloKeyRing(keys) : null;
+		options.EncryptedClientHelloKeys = echKeys;
 		if (Psk is not null)
 		{
 			options.PskKeyResolver = EnablePsk;
@@ -730,19 +733,35 @@ internal sealed class ShimConfig
 	/// <summary>Accepted peer certificate types, or null for BoringSSL's X.509 default.</summary>
 	private List<TlsCertificateType>? PeerCertificateTypes => AcceptedPeerCertificateTypes.Count is 0 ? null : [.. AcceptedPeerCertificateTypes.Select(ToCertificateType)];
 
-	/// <summary>Pairs each server ECH config with its private key and retry flag, as in bssl_shim's SSL_ECH_KEYS.</summary>
-	/// <exception cref="ShimException">The numbers of ECH configs, private keys and retry flags differ.</exception>
-	private List<TlsEncryptedClientHelloKey>? EncryptedClientHelloKeys
+	/// <summary>Pairs the flags by position, not config_id: several ECH configs can have the same identifier.</summary>
+	/// <exception cref="ShimException">The counts differ or a key's KEM disagrees with its config.</exception>
+	public TlsEncryptedClientHelloKeyRing? CreateEchKeyRing()
 	{
-		get
+		int count = EchServerConfigs.Count;
+		if (count != EchServerKeys.Count || count != EchIsRetryConfig.Count || EchServerKems.Count is not 0 && count != EchServerKems.Count)
 		{
-			if (EchServerConfigs.Count != EchServerKeys.Count || EchServerConfigs.Count != EchIsRetryConfig.Count)
+			throw new ShimException("-ech-server-config, -ech-server-key, -ech-is-retry-config, and (if set) -ech-server-kem flags must match.");
+		}
+
+		if (count is 0)
+		{
+			return null;
+		}
+
+		TlsEncryptedClientHelloKey[] keys = new TlsEncryptedClientHelloKey[count];
+		for (int i = 0; i < count; ++i)
+		{
+			// bssl_shim imports the private key with the specified KEM; the library takes it from the config.
+			ushort kem = EchServerKems.Count is 0 ? (ushort)TlsHpkeKem.DhKemX25519 : EchServerKems[i];
+			if (EchConfig.Parse(EchServerConfigs[i]).KemId != kem)
 			{
-				throw new ShimException("-ech-server-config, -ech-server-key, and -ech-is-retry-config flags must match.");
+				throw new ShimException($"ECH server key {i} uses KEM {kem}, which does not match its config.");
 			}
 
-			return EchServerConfigs.Count is 0 ? null : [.. EchServerConfigs.Select((config, i) => new TlsEncryptedClientHelloKey(config, EchServerKeys[i], EchIsRetryConfig[i] is not 0))];
+			keys[i] = new TlsEncryptedClientHelloKey(EchServerConfigs[i], EchServerKeys[i], EchIsRetryConfig[i] is not 0);
 		}
+
+		return new TlsEncryptedClientHelloKeyRing(keys);
 	}
 
 	/// <summary>

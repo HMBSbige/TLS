@@ -11,7 +11,8 @@ namespace Tls.BogoShim;
 /// <param name="certificateContext">Server context with certificates or raw public keys selected at NeedsConfiguration when routing by name.</param>
 /// <param name="credential">The first certificate for the old client certificate callback.</param>
 /// <param name="privateKeys">One key instance per signing credential, with bssl_shim's index, retained until all contexts are disposed.</param>
-internal sealed class ShimContexts(string key, TlsConfigurationBase context, TlsConfigurationBase? certificateContext, TlsCertificateContext? credential, List<(ISignatureKey Key, int Index)> privateKeys) : IDisposable
+/// <param name="echKeys">The ECH keys shared by the server contexts, which do not own them.</param>
+internal sealed class ShimContexts(string key, TlsConfigurationBase context, TlsConfigurationBase? certificateContext, TlsCertificateContext? credential, List<(ISignatureKey Key, int Index)> privateKeys, TlsEncryptedClientHelloKeyRing? echKeys) : IDisposable
 {
 	public string Key => key;
 
@@ -54,6 +55,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		bool versionsEnabled = config.EnabledProtocols is not DtlsProtocols.None;
 		List<(ISignatureKey Key, int Index)> privateKeys = [];
 		TlsConfigurationBase? certificateContext = null;
+		TlsEncryptedClientHelloKeyRing? echKeys = null;
 		try
 		{
 			config.CheckOcspCallback();
@@ -84,19 +86,21 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 			}
 
 			string key = config.ContextKey;
-			TlsConfigurationBase context = CreateContext(config.CreateOptions(certificates, rawPublicKeys, privateKeys));
+			echKeys = config.IsServer ? config.CreateEchKeyRing() : null;
+			TlsConfigurationBase context = CreateContext(config.CreateOptions(certificates, rawPublicKeys, privateKeys, echKeys));
 			if (config.RoutesByServerName && privateKeys.Count is not 0)
 			{
 				// The shim selects the signing credentials only once the ClientHello names the server.
 				certificateContext = context;
-				context = CreateContext(config.CreateOptions([], [], []));
+				context = CreateContext(config.CreateOptions([], [], [], echKeys));
 			}
 
-			return new ShimContexts(key, context, certificateContext, certificates.FirstOrDefault(), privateKeys);
+			return new ShimContexts(key, context, certificateContext, certificates.FirstOrDefault(), privateKeys, echKeys);
 		}
 		catch (Exception exception)
 		{
 			certificateContext?.Dispose();
+			echKeys?.Dispose();
 			privateKeys.ForEach(static entry => entry.Key.Dispose());
 			if ((exception is ArgumentException or NotSupportedException or UnimplementedException) && versionsEnabled && !IsRefusedEchConfigList(exception) && !IsRefusedTimestampList(exception))
 			{
@@ -164,6 +168,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	{
 		Context.Dispose();
 		CertificateContext?.Dispose();
+		echKeys?.Dispose();
 		privateKeys.ForEach(static entry => entry.Key.Dispose());
 	}
 }
