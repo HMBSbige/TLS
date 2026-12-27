@@ -63,6 +63,9 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	/// Without that key, a SingleResponse of the certificate's serial number and issuer name may be that of another certificate, and its timestamps that do not decode refuse nothing.
 	/// A server's list that does not decode fails the handshake with decode_error before.
 	/// </para>
+	/// <para>
+	/// A Merkle Tree certificate has no timestamps, as its proof shows that it is logged (draft-ietf-plants-merkle-tree-certs-09): the callback knows one by <see cref="TrustAnchor.MerkleTreeAuthority" /> of the trust anchor of <see cref="TlsSignedCertificateTimestampContext.ValidationResult" />.
+	/// </para>
 	/// </remarks>
 	//= 6962-3.3-4 6962-3.3.1-1
 	public TlsSignedCertificateTimestampValidationCallback? SignedCertificateTimestampValidationCallback { get; set; }

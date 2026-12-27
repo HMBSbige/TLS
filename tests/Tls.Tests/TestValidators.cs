@@ -21,6 +21,13 @@ internal static class TestValidators
 		return new TrustAnchorCertificateValidator(certificates, static subjectPublicKeyInfo => SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo));
 	}
 
+	/// <summary>Trusts Merkle Tree CAs, and no landmark of theirs until <see cref="TrustAnchorCertificateValidator.TryUpdateLandmarks" />.</summary>
+	/// <remarks>Once it knows the landmark that holds a certificate, it accepts the standalone one too without a look at its signatures.</remarks>
+	public static TrustAnchorCertificateValidator TrustAnchor(params MerkleTreeAuthority[] authorities)
+	{
+		return new TrustAnchorCertificateValidator(authorities.Select(static authority => new TrustAnchor(authority)), static subjectPublicKeyInfo => SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo));
+	}
+
 	/// <summary>A chain policy with <paramref name="roots" /> as the only trust anchors, without revocation checks or certificate downloads.</summary>
 	public static X509ChainPolicy Policy(params X509Certificate2[] roots)
 	{

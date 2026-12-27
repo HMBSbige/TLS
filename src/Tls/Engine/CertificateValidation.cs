@@ -187,16 +187,29 @@ internal static class CertificateValidation
 	}
 
 	/// <summary>Refuses an accepted path that relies on a signature whose scheme <paramref name="required" /> leaves out, with the default alert of RFC 9846, Section 4.5.1.2.</summary>
-	/// <remarks>The last signature of the path is relied on only when a trust anchor of a name and a key made it, as in <see cref="CheckPath" />.</remarks>
+	/// <remarks>
+	/// <para>
+	/// The last signature of the path is relied on only when a trust anchor of a name and a key made it, as in <see cref="CheckPath" />.
+	/// </para>
+	/// <para>
+	/// A Merkle Tree certificate has a proof in place of a signature, which no scheme names, so the signature of its CA counts, which makes the proof authentic (draft-ietf-plants-merkle-tree-certs-09, Section 7.3), also for a landmark-relative certificate, which does not hold it.
+	/// Its algorithm is that of the trust anchor, as the certificate tells none, so no list covers a proof under an anchor without a <see cref="TrustAnchor.MerkleTreeAuthority" />, nor one that another CA of the path made.
+	/// The signatures of other cosigners are left to <see cref="MerkleTreeCosignerPolicy" />.
+	/// </para>
+	/// </remarks>
 	//= 9846-4.5.1.2-10 9846-4.5.1.2-14
 	private static Verdict RefuseUnlistedSignature(Verdict verdict, (TlsSignatureScheme[] Schemes, string Option) required, Versions protocol)
 	{
 		CertificateValidationResult result = verdict.Result;
-		SubjectPublicKeyInfo? anchorKey = result.TrustAnchor is { Certificate: null } anchor ? anchor.PublicKeyInfo : null;
-		for (int i = 0; i < result.Path.Count; ++i)
+		int relied = result.TrustAnchor is { Certificate: null } ? result.Path.Count : result.Path.Count - 1;
+		for (int i = 0; i < relied; ++i)
 		{
-			SubjectPublicKeyInfo? issuerKey = i + 1 < result.Path.Count ? result.Path[i + 1].PublicKeyInfo : anchorKey;
-			if (issuerKey is not null && !required.Schemes.ContainsAny(CertificateSignatures.GetSchemes(result.Path[i], issuerKey, protocol)))
+			// The trust anchor, if there is one, issued only the last of them.
+			TrustAnchor? anchor = i + 1 == relied ? result.TrustAnchor : null;
+			TlsSignatureScheme[] schemes = anchor?.MerkleTreeAuthority is { } authority && MerkleTreeCertificates.HasProof(result.Path[i])
+				? SignatureSchemes.OfCertificateSignature(authority.SignatureAlgorithm, authority.PublicKeyInfo.KeyAlgorithm, protocol)
+				: CertificateSignatures.GetSchemes(result.Path[i], anchor?.PublicKeyInfo ?? result.Path[i + 1].PublicKeyInfo, protocol);
+			if (!required.Schemes.ContainsAny(schemes))
 			{
 				string reason = $"The path relies on a signature that {required.Option} does not cover in (D)TLS {(protocol is Versions.V12 ? "1.2" : "1.3")}.";
 				CertificateValidationResult refused = CertificateValidationResult.Create([CertificateValidationError.UnsupportedAlgorithm], result.Path, result.PathEnd, WithReason(result.Message, reason), result.TrustAnchor);

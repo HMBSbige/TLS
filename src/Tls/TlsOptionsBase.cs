@@ -126,6 +126,7 @@ public closed class TlsOptionsBase
 	/// </para>
 	/// <para>
 	/// In (D)TLS 1.3 an ECDSA scheme names the issuer's curve as well, so a list refuses what a P-384 CA signed with SHA-256; in (D)TLS 1.2 no scheme names an ML-DSA signature, so any list refuses one.
+	/// A Merkle Tree certificate (draft-ietf-plants-merkle-tree-certs-09) counts as signed with the algorithm of its CA, which a list therefore needs when this side asks for the trust anchor ID of the CA.
 	/// A (D)TLS 1.2 CertificateRequest cannot carry the list, which the client then learns from the refusal alone.
 	/// Resumption does not check it again, so change <see cref="TlsServerOptionsBase.ResumptionScope" /> with it.
 	/// </para>
