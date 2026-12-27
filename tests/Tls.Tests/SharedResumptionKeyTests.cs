@@ -21,8 +21,13 @@ public class SharedResumptionKeyTests : DtlsTestBase
 		DtlsEngineOptions options = new() { TimeProvider = time };
 		using TlsResumptionKeyRing ring = new([KeyFrom(time, TimeSpan.Zero)], time);
 		using DtlsConfiguration clientContext = ClientContext(protocol);
-		using (DtlsConfiguration first = DtlsConfiguration.CreateServer(Sharing(ring)))
+		DtlsServerOptions firstOptions = Sharing(ring);
+		byte[] scope = Scope.ToArray();
+		firstOptions.ResumptionScope = scope;
+		using (DtlsConfiguration first = DtlsConfiguration.CreateServer(firstOptions))
 		{
+			// The configuration must have taken its own copy before the caller reuses the buffer.
+			scope.AsSpan().Clear();
 			Handshake(clientContext, first, options);
 		}
 

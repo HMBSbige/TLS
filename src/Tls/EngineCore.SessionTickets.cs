@@ -219,7 +219,7 @@ internal sealed partial class EngineCore
 		/// <summary>Session store key: the length-prefixed resumption scope, then the session ID.</summary>
 		public byte[] StoreKey(ReadOnlySpan<byte> sessionId)
 		{
-			byte[] scope = _session.RoutingSettings.ResumptionScope;
+			ReadOnlySpan<byte> scope = _session.RoutingSettings.ResumptionScope.Span;
 			return [(byte)scope.Length, .. scope, .. sessionId];
 		}
 

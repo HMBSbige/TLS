@@ -224,7 +224,7 @@ internal sealed class ContextSettings
 	public TicketProtector? StoredSessions { get; init; }
 
 	/// <summary>Server: the prefix of the <see cref="SessionStore" /> keys.</summary>
-	public byte[] ResumptionScope { get; init; } = [];
+	public ReadOnlyMemory<byte> ResumptionScope { get; init; }
 
 	/// <summary>
 	/// Server: what each session records of the configuration that authenticated it: the SHA-256 of the <see cref="ResumptionScope" />, or random bytes of this configuration when it names none.
@@ -497,8 +497,9 @@ internal sealed class ContextSettings
 		ArgumentOutOfRangeException.ThrowIfNegative(options.TicketsPerHandshake, nameof(options.TicketsPerHandshake));
 		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.TicketsPerHandshake, MaxTicketsPerHandshake, nameof(options.TicketsPerHandshake));
 		ArgumentOutOfRangeException.ThrowIfNegative(options.SessionCacheSize, nameof(options.SessionCacheSize));
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(options.ResumptionScope.Length, TicketProtector.MaxScopeLength, nameof(options.ResumptionScope));
-		if (options.ResumptionKeys is not null && options.ResumptionScope.IsEmpty)
+		ReadOnlyMemory<byte> scope = options.ResumptionScope;
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(scope.Length, TicketProtector.MaxScopeLength, nameof(options.ResumptionScope));
+		if (options.ResumptionKeys is not null && scope.IsEmpty)
 		{
 			throw new ArgumentException("ResumptionKeys needs a ResumptionScope, which names the servers that may resume each other's sessions.", nameof(options.ResumptionScope));
 		}
@@ -541,8 +542,9 @@ internal sealed class ContextSettings
 			throw new ArgumentException("TLS_SM4_GCM_SM3 and TLS_SM4_CCM_SM3 need an SM2 certificate that its CA signed with SM2 and SM3 (RFC 8998, Section 3.3.3), and the server has none.", nameof(options.ServerCertificateContexts));
 		}
 
-		// One protector seals both tickets and store records.
-		TicketProtector? sealer = options.AllowResumption && (options.TicketsPerHandshake is not 0 || store is not null) ? new TicketProtector(options.TicketLifetime, options.ResumptionKeys, options.ResumptionScope.Span) : null;
+		// The protector, the store key and the resumption identity use the same snapshot of the caller's scope.
+		scope = scope.ToArray();
+		TicketProtector? sealer = options.AllowResumption && (options.TicketsPerHandshake is not 0 || store is not null) ? new TicketProtector(options.TicketLifetime, options.ResumptionKeys, scope) : null;
 		// The cookie keys belong to the settings and are erased if a later check fails.
 		CookieProtector? cookies = null;
 		try
@@ -582,8 +584,8 @@ internal sealed class ContextSettings
 				SessionStore = store,
 				SessionStoreTimeout = options.SessionStoreTimeout,
 				StoredSessions = store is not null ? sealer : null,
-				ResumptionScope = options.ResumptionScope.ToArray(),
-				ResumptionIdentity = options.ResumptionScope.IsEmpty ? RandomNumberGenerator.GetBytes(SessionTicketState.ResumptionIdentityLength) : SHA256.HashData(options.ResumptionScope.Span),
+				ResumptionScope = scope,
+				ResumptionIdentity = scope.IsEmpty ? RandomNumberGenerator.GetBytes(SessionTicketState.ResumptionIdentityLength) : HashFunctions.Hash(HashKind.Sha256, scope.Span),
 				ReturnRoutabilityCheck = datagram is { AllowReturnRoutabilityCheck: true },
 				EchKeys = options.EncryptedClientHelloKeys,
 				EchBackend = options.IsEncryptedClientHelloBackend,

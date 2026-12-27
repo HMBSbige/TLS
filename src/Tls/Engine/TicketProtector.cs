@@ -35,16 +35,16 @@ internal sealed class TicketProtector : IDisposable
 	/// <summary>Null when the keys come from a shared ring, which the application owns and disposes.</summary>
 	private readonly ContextResumptionKeys? _ownKeys;
 
-	private readonly byte[] _scope;
+	private readonly ReadOnlyMemory<byte> _scope;
 
 	/// <param name="lifetime">The maximum ticket lifetime, and the rotation interval of the context's own key.</param>
 	/// <param name="sharedKeys">Null for the context's own keys.</param>
-	/// <param name="scope">Up to <see cref="MaxScopeLength" /> bytes binding sealed state to protectors with the same scope (<see cref="TlsServerOptionsBase.ResumptionScope" />).</param>
-	public TicketProtector(TimeSpan lifetime, TlsResumptionKeyRing? sharedKeys = null, ReadOnlySpan<byte> scope = default)
+	/// <param name="scope">The configuration's immutable copy of <see cref="TlsServerOptionsBase.ResumptionScope" />, up to <see cref="MaxScopeLength" /> bytes.</param>
+	public TicketProtector(TimeSpan lifetime, TlsResumptionKeyRing? sharedKeys = null, ReadOnlyMemory<byte> scope = default)
 	{
 		ArgumentOutOfRangeException.ThrowIfGreaterThan(scope.Length, MaxScopeLength, nameof(scope));
 		Lifetime = lifetime;
-		_scope = scope.ToArray();
+		_scope = scope;
 		if (sharedKeys is null)
 		{
 			_ownKeys = new ContextResumptionKeys(lifetime);
@@ -182,7 +182,7 @@ internal sealed class TicketProtector : IDisposable
 		header.CopyTo(destination);
 		int offset = header.Length;
 		destination[offset++] = (byte)_scope.Length;
-		_scope.CopyTo(destination.Slice(offset));
+		_scope.Span.CopyTo(destination.Slice(offset));
 		offset += _scope.Length;
 		destination[offset++] = (byte)sessionId.Length;
 		sessionId.CopyTo(destination.Slice(offset));
