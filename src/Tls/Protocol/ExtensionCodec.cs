@@ -11,6 +11,8 @@ internal static class ExtensionCodec
 
 	public const byte PskDheKeyExchange = 1;
 
+	public const int MaxServerNameLength = 255;
+
 	private const string EmptyItem = "Empty item in a list of opaque<1..2^16-1>.";
 
 	private const string EmptyCertificateAuthorities = "Empty certificate_authorities list.";
@@ -362,7 +364,7 @@ internal static class ExtensionCodec
 				throw AlertException.Decode("Empty host_name.");
 			}
 
-			if (name.Length > 255)
+			if (name.Length > MaxServerNameLength)
 			{
 				throw AlertException.IllegalParameter("Invalid server_name.");
 			}

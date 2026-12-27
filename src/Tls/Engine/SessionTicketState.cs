@@ -1,4 +1,5 @@
 using CryptoBase.X509;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using Tls.Crypto;
@@ -13,9 +14,9 @@ internal sealed record SessionTicketState
 	/// State of another format does not open, so its client gets a full handshake.</summary>
 	private const byte Format = 8;
 
-	private const int ServerNameHashLength = 32;
+	private const int ServerNameHashLength = SHA256.HashSizeInBytes;
 
-	public const int ResumptionIdentityLength = 32;
+	public const int ResumptionIdentityLength = SHA256.HashSizeInBytes;
 
 	public required Versions Protocol { get; init; }
 
@@ -55,20 +56,40 @@ internal sealed record SessionTicketState
 
 	public int EncodedLength => 1 + 2 + 2 + 8 + 8 + 8 + 1 + Secret.Length + 1 + ServerNameHashLength + 3 + (Peer?.Encoded.Length ?? 0) + 1 + 2 + 2 + PskIdentity.Length + ResumptionIdentityLength;
 
-	/// <remarks>Lower case, since server names compare case-insensitively (RFC 6066, Section 3).</remarks>
 	public static byte[]? HashServerName(string? name)
 	{
-		return name is null ? null : SHA256.HashData(Encoding.UTF8.GetBytes(name.ToLowerInvariant()));
+		if (name is null)
+		{
+			return null;
+		}
+
+		byte[] digest = new byte[ServerNameHashLength];
+		WriteServerNameHash(name, digest);
+		return digest;
 	}
 
 	public bool IsForServerName(string? name)
 	{
-		return (ServerNameHash, HashServerName(name)) switch
+		if (ServerNameHash is null || name is null)
 		{
-			(null, null) => true,
-			({ } issued, { } offered) => CryptographicOperations.FixedTimeEquals(issued, offered),
-			_ => false
-		};
+			return ServerNameHash is null && name is null;
+		}
+
+		Span<byte> digest = stackalloc byte[ServerNameHashLength];
+		WriteServerNameHash(name, digest);
+		return CryptographicOperations.FixedTimeEquals(ServerNameHash, digest);
+	}
+
+	/// <remarks>Names from <see cref="ExtensionCodec.ParseServerName" /> are ASCII and compare without case (RFC 6066, Section 3).</remarks>
+	private static void WriteServerNameHash(string name, Span<byte> digest)
+	{
+		Span<byte> lower = stackalloc byte[ExtensionCodec.MaxServerNameLength];
+		if (Ascii.ToLower(name, lower, out int length) is not OperationStatus.Done)
+		{
+			throw new ArgumentException("Expected an ASCII server name within the length limit.", nameof(name));
+		}
+
+		HashFunctions.Hash(HashKind.Sha256, lower.Slice(0, length), digest);
 	}
 
 	/// <summary>A copy with its own secret, so each holder can clear its secret independently.</summary>
@@ -91,8 +112,16 @@ internal sealed record SessionTicketState
 		writer.WriteUInt64((ulong)ExpiresAt);
 		writer.WriteUInt64((ulong)ResumableUntil);
 		writer.WriteVector8(Secret);
-		writer.WriteUInt8(ServerNameHash is null ? (byte)0 : (byte)1);
-		writer.WriteBytes(ServerNameHash ?? new byte[ServerNameHashLength]);
+		if (ServerNameHash is null)
+		{
+			writer.Reserve(1 + ServerNameHashLength).Clear();
+		}
+		else
+		{
+			writer.WriteUInt8(1);
+			writer.WriteBytes(ServerNameHash);
+		}
+
 		writer.WriteVector24((Peer?.Encoded ?? default).Span);
 		writer.WriteUInt8((byte)(Peer?.Type ?? default));
 		writer.WriteUInt16((ushort)(Peer?.Scheme ?? default));
@@ -120,12 +149,12 @@ internal sealed record SessionTicketState
 			// The secret is copied only once the whole state is valid, so invalid state leaves no copy behind.
 			ReadOnlySpan<byte> secret = reader.ReadVector8();
 			byte hasServerName = reader.ReadUInt8();
-			byte[] serverNameHash = reader.ReadBytes(ServerNameHashLength).ToArray();
+			ReadOnlySpan<byte> serverNameHash = reader.ReadBytes(ServerNameHashLength);
 			ReadOnlySpan<byte> peerCredential = reader.ReadVector24();
 			TlsCertificateType peerCredentialType = (TlsCertificateType)reader.ReadUInt8();
 			TlsSignatureScheme peerScheme = (TlsSignatureScheme)reader.ReadUInt16();
-			byte[] pskIdentity = reader.ReadVector16().ToArray();
-			byte[] resumptionIdentity = reader.ReadBytes(ResumptionIdentityLength).ToArray();
+			ReadOnlySpan<byte> pskIdentity = reader.ReadVector16();
+			ReadOnlySpan<byte> resumptionIdentity = reader.ReadBytes(ResumptionIdentityLength);
 			reader.EnsureEmpty();
 			if (suite is null || suite.Protocol != protocol || hasServerName > 1 || !TryReadPeer(peerCredential, peerCredentialType, peerScheme, protocol, out PeerAuthentication? peer))
 			{
@@ -140,10 +169,10 @@ internal sealed record SessionTicketState
 				ExpiresAt = expiresAt,
 				ResumableUntil = resumableUntil,
 				Secret = secret.ToArray(),
-				ServerNameHash = hasServerName is 1 ? serverNameHash : null,
+				ServerNameHash = hasServerName is 1 ? serverNameHash.ToArray() : null,
 				Peer = peer,
-				PskIdentity = pskIdentity,
-				ResumptionIdentity = resumptionIdentity
+				PskIdentity = pskIdentity.ToArray(),
+				ResumptionIdentity = resumptionIdentity.ToArray()
 			};
 		}
 		catch (AlertException)

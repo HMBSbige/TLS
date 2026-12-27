@@ -381,13 +381,14 @@ public class ResumptionTests : DtlsTestBase
 
 		byte[] none = Issue(null).Encode();
 		byte[] shortName = Issue("a.example").Encode();
-		byte[] longName = Issue("a-name-of-many-more-letters.example").Encode();
+		byte[] longName = Issue("A-Name-Of-Many-More-Letters.Example").Encode();
 		SessionTicketState? decoded = SessionTicketState.Decode(longName);
 		SessionTicketState? decodedNone = SessionTicketState.Decode(none);
 		byte[] earlier = [7, .. shortName.AsSpan(1)];
 
 		await Assert.That(shortName.Length).IsEqualTo(none.Length);
 		await Assert.That(longName.Length).IsEqualTo(none.Length);
+		await Assert.That(decoded?.ServerNameHash).IsSequenceEqualTo(SHA256.HashData("a-name-of-many-more-letters.example"u8));
 		await Assert.That(decoded?.IsForServerName("A-Name-Of-Many-More-Letters.Example")).IsTrue();
 		await Assert.That(decoded?.IsForServerName("a.example")).IsFalse();
 		await Assert.That(decoded?.IsForServerName(null)).IsFalse();
