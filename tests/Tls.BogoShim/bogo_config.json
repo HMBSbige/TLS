@@ -206,6 +206,17 @@
         "MinimumVersion-Client2-TLS13-TLS12-DTLS"
       ]
     },
+    "ech-client-supports-hkdf-sha384": {
+      "Kind": "bogo-specific",
+      "Requirements": [
+        "9849-6.1-1",
+        "9180-9.3-1"
+      ],
+      "Reason": "The runner expects the client to skip a P-384 config offering HKDF-SHA384 with AES-256-GCM, since BoringSSL does not support HKDF-SHA384 as the HPKE suite KDF. The library does support it and selects that first usable config in the server's preference order (RFC 9849, Sections 4 and 6.1). The runner has the key only for the later P-384 config with HKDF-SHA256, so it rejects ECH.",
+      "Tests": [
+        "DTLS-ECH-Client-SelectECHConfig-P384"
+      ]
+    },
     "ech-extension-in-dtls12-server-hello": {
       "Kind": "bogo-specific",
       "Requirements": [
