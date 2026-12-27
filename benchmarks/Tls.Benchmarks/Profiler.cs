@@ -20,21 +20,44 @@ internal static class Profiler
 	/// <summary>Frames of the thread pool, its I/O completion poller, timers and console reads that wait for work; the report leaves out samples with any of them.</summary>
 	private static readonly string[] IdleFrames = ["LowLevelLifoSemaphore", "WaitForSocketEvents", "PortableThreadPool+IOCompletionPoller.Poll", "WaitHandle.WaitOne", "Monitor.Wait", "TimerQueue.TimerThread", "Console", "GateThread"];
 
-	public static string? Directory => Environment.GetEnvironmentVariable("TLS_BENCHMARK_TRACE") is { Length: > 0 } directory ? directory : null;
-
-	/// <summary>Records the process trace until the returned session is disposed.</summary>
-	public static async Task<IAsyncDisposable> StartAsync(int processId, string path)
+	/// <summary>Records only the measurement, draining the trace before the next server command.</summary>
+	public static async Task<T> RecordAsync<T>(int processId, string subject, Func<Task<T>> measure)
 	{
+		if (Environment.GetEnvironmentVariable("TLS_BENCHMARK_TRACE") is not { Length: > 0 } directory)
+		{
+			return await measure();
+		}
+
+		string path = Path.Combine(directory, string.Create(CultureInfo.InvariantCulture, $"{subject}-{DateTime.Now:HHmmss}.nettrace"));
+		await using FileStream file = File.Create(path);
 		DiagnosticsClient client = new(processId);
 		EventPipeProvider[] providers =
 		[
 			new("Microsoft-DotNETCore-SampleProfiler", EventLevel.Informational),
 			new("Microsoft-Windows-DotNETRuntime", EventLevel.Informational, (long)(ClrTraceEventParser.Keywords.Jit | ClrTraceEventParser.Keywords.Loader | ClrTraceEventParser.Keywords.JittedMethodILToNativeMap))
 		];
-		EventPipeSession session = await client.StartEventPipeSessionAsync(providers, requestRundown: true, circularBufferMB: 512, CancellationToken.None);
-		FileStream file = File.Create(path);
+		using EventPipeSession session = await client.StartEventPipeSessionAsync(providers, requestRundown: true, circularBufferMB: 512, CancellationToken.None);
 		Task copy = session.EventStream.CopyToAsync(file);
-		return new Session(session, file, copy);
+		try
+		{
+			return await measure();
+		}
+		finally
+		{
+			try
+			{
+				await session.StopAsync(CancellationToken.None);
+			}
+			catch
+			{
+				// Without a stop acknowledgment the event stream may never reach EOF.
+				session.Dispose();
+				await copy.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+				throw;
+			}
+
+			await copy;
+		}
 	}
 
 	public static void Report(string path, int top)
@@ -113,16 +136,5 @@ internal static class Profiler
 		}
 
 		return false;
-	}
-
-	private sealed class Session(EventPipeSession session, FileStream file, Task copy) : IAsyncDisposable
-	{
-		public async ValueTask DisposeAsync()
-		{
-			await session.StopAsync(CancellationToken.None);
-			await copy;
-			await file.DisposeAsync();
-			session.Dispose();
-		}
 	}
 }

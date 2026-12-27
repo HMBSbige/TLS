@@ -136,6 +136,8 @@ public static class KestrelLoopback
 		}
 	}
 
+	private readonly record struct CpuSample(Environment.ProcessCpuUsage Client, double Switches, double MachineBusy, Dictionary<string, string> Server);
+
 	private static async Task<Measurement> MeasureAsync(Variant variant, int connections, TimeSpan duration, int messageLength, int rate, string pfx, Credentials credentials)
 	{
 		using Process child = Child.Start("kestrel-server", variant.ToString(), pfx);
@@ -161,29 +163,21 @@ public static class KestrelLoopback
 			Dictionary<string, string> countersBefore = Child.Fields(await CommandAsync(child, "COUNTERS"));
 			long clientReadsBefore = CountingStream.Reads;
 			long clientWritesBefore = CountingStream.Writes;
-			IAsyncDisposable? trace = Profiler.Directory is { } directory ? await Profiler.StartAsync(child.Id, Path.Combine(directory, string.Create(CultureInfo.InvariantCulture, $"{variant}-{connections}-{DateTime.Now:HHmmss}.nettrace"))) : null;
 			// Preallocate a histogram per connection to avoid allocations and contention during the run.
 			LatencyHistogram[] histograms = [.. clients.Select(static _ => new LatencyHistogram())];
-			Dictionary<string, string> cpuBefore = Child.Fields(await CommandAsync(child, "CPU"));
-			Environment.ProcessCpuUsage clientCpu = Environment.CpuUsage;
-			double clientSwitches = KernelCounters.ContextSwitches();
-			double machineBusy = KernelCounters.MachineBusyNanoseconds();
-			Stopwatch watch = Stopwatch.StartNew();
-			// Stagger client start times to distribute requests across the target interval.
-			double interval = rate is 0 ? 0 : connections / (double)rate;
-			long[] results = await EchoAllAsync(clients, duration, (stream, index, stop, deadline) => EchoLoopAsync(stream, messageLength, interval, histograms[index], stop, deadline, interval * index / connections));
-			double seconds = watch.Elapsed.TotalSeconds;
-			Environment.ProcessCpuUsage clientCpuAfter = Environment.CpuUsage;
-			double clientNanoseconds = (clientCpuAfter.TotalTime - clientCpu.TotalTime).TotalNanoseconds;
-			double clientKernelNanoseconds = (clientCpuAfter.PrivilegedTime - clientCpu.PrivilegedTime).TotalNanoseconds;
-			clientSwitches = KernelCounters.ContextSwitches() - clientSwitches;
-			// Express CPU time used outside the client and server processes as an average number of busy cores.
-			double otherCores = (KernelCounters.MachineBusyNanoseconds() - machineBusy - clientNanoseconds) / 1e9 / seconds;
-			Dictionary<string, string> cpuAfter = Child.Fields(await CommandAsync(child, "CPU"));
-			if (trace is not null)
+			string subject = string.Create(CultureInfo.InvariantCulture, $"{variant}-{connections}");
+			(CpuSample before, CpuSample after, long[] results, double seconds) = await Profiler.RecordAsync(child.Id, subject, async () =>
 			{
-				await trace.DisposeAsync();
-			}
+				Dictionary<string, string> server = Child.Fields(await CommandAsync(child, "CPU"));
+				CpuSample start = new(Environment.CpuUsage, KernelCounters.ContextSwitches(), KernelCounters.MachineBusyNanoseconds(), server);
+				Stopwatch watch = Stopwatch.StartNew();
+				// Stagger client start times to distribute requests across the target interval.
+				double interval = rate is 0 ? 0 : connections / (double)rate;
+				long[] echoed = await EchoAllAsync(clients, duration, (stream, index, stop, deadline) => EchoLoopAsync(stream, messageLength, interval, histograms[index], stop, deadline, interval * index / connections));
+				double elapsed = watch.Elapsed.TotalSeconds;
+				CpuSample end = new(Environment.CpuUsage, KernelCounters.ContextSwitches(), KernelCounters.MachineBusyNanoseconds(), Child.Fields(await CommandAsync(child, "CPU")));
+				return (start, end, echoed, elapsed);
+			});
 
 			long clientReads = CountingStream.Reads - clientReadsBefore;
 			long clientWrites = CountingStream.Writes - clientWritesBefore;
@@ -197,17 +191,29 @@ public static class KestrelLoopback
 				latency.Add(histogram);
 			}
 
-			double serverNanoseconds = Child.Number(cpuAfter, "ns") - Child.Number(cpuBefore, "ns");
-			otherCores -= serverNanoseconds / 1e9 / seconds;
+			double serverNanoseconds = ServerDelta("ns");
+			double clientNanoseconds = (after.Client.TotalTime - before.Client.TotalTime).TotalNanoseconds;
+			double clientKernelNanoseconds = (after.Client.PrivilegedTime - before.Client.PrivilegedTime).TotalNanoseconds;
+			double clientSwitches = after.Switches - before.Switches;
+			// Express CPU time used outside the client and server processes as an average number of busy cores.
+			double otherCores = (after.MachineBusy - before.MachineBusy - clientNanoseconds - serverNanoseconds) / 1e9 / seconds;
 			double roundTrips = bytes / (double)messageLength;
-			string collections = $"{Child.Number(cpuAfter, "gen0") - Child.Number(cpuBefore, "gen0")} / {Child.Number(cpuAfter, "gen1") - Child.Number(cpuBefore, "gen1")} / {Child.Number(cpuAfter, "gen2") - Child.Number(cpuBefore, "gen2")}";
+			string collections = $"{ServerDelta("gen0")} / {ServerDelta("gen1")} / {ServerDelta("gen2")}";
 			measured = true;
 			// Throughput counts the payload once per completed echo.
-			return new Measurement(bytes / seconds / 1e6, roundTrips / seconds, serverNanoseconds / bytes, clientNanoseconds / bytes, serverNanoseconds / 1e9 / seconds, latency.Percentile(0.5), latency.Percentile(0.99), roundTrips, latency.Count, Child.Number(idle, "managed") / connections, Child.Number(idle, "private") / connections, Child.Number(idle, "native") / connections, Child.Number(busy, "private") / connections, (Child.Number(cpuAfter, "allocated") - Child.Number(cpuBefore, "allocated")) / roundTrips, collections, (Child.Number(cpuAfter, "contentions") - Child.Number(cpuBefore, "contentions")) / roundTrips, (Child.Number(cpuAfter, "workitems") - Child.Number(cpuBefore, "workitems")) / roundTrips, suite, [.. TransportCounters.Names.Select(name => (Child.Number(countersAfter, name) - Child.Number(countersBefore, name)) / roundTrips), clientReads / roundTrips, clientWrites / roundTrips, (Child.Number(cpuAfter, "kernel") - Child.Number(cpuBefore, "kernel")) / bytes, clientKernelNanoseconds / bytes, Child.Number(cpuAfter, "threads"), D("ioReads") / roundTrips, D("ioWrites") / roundTrips, D("ioOther") / roundTrips, D("switches") / roundTrips, clientSwitches / roundTrips, otherCores]);
+			return new Measurement(bytes / seconds / 1e6, roundTrips / seconds, serverNanoseconds / bytes, clientNanoseconds / bytes, serverNanoseconds / 1e9 / seconds,
+				latency.Percentile(0.5), latency.Percentile(0.99), roundTrips, latency.Count,
+				Child.Number(idle, "managed") / connections, Child.Number(idle, "private") / connections, Child.Number(idle, "native") / connections, Child.Number(busy, "private") / connections,
+				ServerDelta("allocated") / roundTrips, collections, ServerDelta("contentions") / roundTrips, ServerDelta("workitems") / roundTrips, suite,
+				[
+					.. TransportCounters.Names.Select(name => (Child.Number(countersAfter, name) - Child.Number(countersBefore, name)) / roundTrips),
+					clientReads / roundTrips, clientWrites / roundTrips, ServerDelta("kernel") / bytes, clientKernelNanoseconds / bytes, Child.Number(after.Server, "threads"),
+					ServerDelta("ioReads") / roundTrips, ServerDelta("ioWrites") / roundTrips, ServerDelta("ioOther") / roundTrips, ServerDelta("switches") / roundTrips, clientSwitches / roundTrips, otherCores
+				]);
 
-			double D(string name)
+			double ServerDelta(string name)
 			{
-				return Child.Number(cpuAfter, name) - Child.Number(cpuBefore, name);
+				return Child.Number(after.Server, name) - Child.Number(before.Server, name);
 			}
 		}
 		finally
