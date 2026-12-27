@@ -313,7 +313,7 @@ internal static class HandshakeEdits
 		ClientHello hello = ClientHello.Parse(body, stream);
 		int binderLength = HashFunctions.GetLength(hash);
 		int[] binderLengths = [.. identities.Select(_ => binderLength)];
-		Extension preSharedKey = new(ExtensionType.PreSharedKey, ExtensionCodec.WriteClientPreSharedKey(identities, binderLengths));
+		Extension preSharedKey = ExtensionCodec.CreateClientPreSharedKey(identities, binderLengths) ?? throw new ArgumentException("The identities and binders do not fit.", nameof(identities));
 		byte[] edited = With(hello, extensions: Replace(hello.Extensions, preSharedKey)).Encode();
 		int bindersSize = ExtensionCodec.GetBindersSize(binderLengths);
 		// The binder covers the ClientHello up to the binders list, with a TLS handshake header (RFC 9147, Section 5.2).

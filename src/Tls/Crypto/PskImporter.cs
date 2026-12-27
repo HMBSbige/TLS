@@ -41,7 +41,7 @@ internal static class PskImporter
 		writer.WriteVector16(context);
 		writer.WriteUInt16(ProtocolVersion.Version13(stream));
 		writer.WriteUInt16(TargetKdf(targetHash));
-		return writer.ToArray();
+		return writer.TakeBuffer();
 	}
 
 	/// <summary>

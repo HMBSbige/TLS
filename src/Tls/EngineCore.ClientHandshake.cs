@@ -550,8 +550,12 @@ internal sealed partial class EngineCore
 
 			DateTimeOffset now = _session.TimeProvider.GetUtcNow();
 			List<PskIdentity> identities = [.. _offeredPsks.Select(psk => new PskIdentity(psk.Identity, psk.Ticket?.GetObfuscatedAge(now) ?? 0))];
-			int[] binderLengths = [.. _offeredPsks.Select(static psk => HashFunctions.GetLength(psk.Hash))];
-			return 4 + ExtensionCodec.GetClientPreSharedKeySize(identities, binderLengths) <= ushort.MaxValue ? new Extension(ExtensionType.PreSharedKey, ExtensionCodec.WriteClientPreSharedKey(identities, binderLengths)) : null;
+			return ExtensionCodec.CreateClientPreSharedKey(identities, GetBinderLengths());
+		}
+
+		private int[] GetBinderLengths()
+		{
+			return [.. _offeredPsks.Select(static psk => HashFunctions.GetLength(psk.Hash))];
 		}
 
 		/// <summary>Appends pre_shared_key (RFC 9846, Section 4.3.11) and makes the ClientHello, or returns null when the extensions do not fit or a ticket leaves a DTLS cookie exchange no room.</summary>
@@ -1272,7 +1276,7 @@ internal sealed partial class EngineCore
 		//= 9147-5.1-4 9846-4.2.2-2
 		private void WriteBinders(byte[] body, Transcript transcript)
 		{
-			int bindersSize = ExtensionCodec.GetBindersSize([.. _offeredPsks.Select(static psk => HashFunctions.GetLength(psk.Hash))]);
+			int bindersSize = ExtensionCodec.GetBindersSize(GetBinderLengths());
 			byte[] partial = HandshakeContext.TruncateClientHello(body, bindersSize);
 			int offset = body.Length - bindersSize + 2;
 			foreach (OfferedPsk psk in _offeredPsks)

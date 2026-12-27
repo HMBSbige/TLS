@@ -212,10 +212,16 @@ internal static class ExtensionCodec
 		return BufferWriter.EncodeVector(list, 1);
 	}
 
-	/// <summary>Writes the pre_shared_key extension with zeroed binders of the given lengths.</summary>
-	public static byte[] WriteClientPreSharedKey(IReadOnlyList<PskIdentity> identities, IReadOnlyList<int> binderLengths)
+	/// <summary>The pre_shared_key extension with zeroed binders, or null if it alone would exceed the extensions vector.</summary>
+	public static Extension? CreateClientPreSharedKey(IReadOnlyList<PskIdentity> identities, ReadOnlySpan<int> binderLengths)
 	{
-		BufferWriter writer = new(64);
+		int size = GetClientPreSharedKeySize(identities, binderLengths);
+		if (size > ushort.MaxValue - Extension.HeaderSize)
+		{
+			return null;
+		}
+
+		BufferWriter writer = new(size);
 		int identityList = writer.BeginVector(2);
 		foreach (PskIdentity identity in identities)
 		{
@@ -227,27 +233,29 @@ internal static class ExtensionCodec
 		int binderList = writer.BeginVector(2);
 		foreach (int length in binderLengths)
 		{
-			writer.WriteVector8(new byte[length]);
+			int binder = writer.BeginVector(1);
+			writer.Reserve(length).Clear();
+			writer.EndVector(binder, 1);
 		}
 
 		writer.EndVector(binderList, 2);
-		return writer.ToArray();
+		return new Extension(ExtensionType.PreSharedKey, writer.TakeBuffer());
 	}
 
-	/// <summary>The size of the pre_shared_key extension data that <see cref="WriteClientPreSharedKey" /> writes.</summary>
-	public static int GetClientPreSharedKeySize(IReadOnlyList<PskIdentity> identities, IReadOnlyList<int> binderLengths)
+	/// <summary>The size of the pre_shared_key extension data that <see cref="CreateClientPreSharedKey" /> writes.</summary>
+	public static int GetClientPreSharedKeySize(IReadOnlyList<PskIdentity> identities, ReadOnlySpan<int> binderLengths)
 	{
 		int size = 2;
-		foreach (PskIdentity identity in identities)
+		for (int i = 0; i < identities.Count; i++)
 		{
-			size += 2 + identity.Identity.Length + 4;
+			size += 2 + identities[i].Identity.Length + 4;
 		}
 
 		return size + GetBindersSize(binderLengths);
 	}
 
 	/// <summary>The size of the binders vector, including its length prefix.</summary>
-	public static int GetBindersSize(IReadOnlyList<int> binderLengths)
+	public static int GetBindersSize(ReadOnlySpan<int> binderLengths)
 	{
 		int size = 2;
 		foreach (int length in binderLengths)

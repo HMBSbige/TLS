@@ -384,7 +384,7 @@ public class Rfc9846ClientHelloTests : DtlsTestBase
 	public async Task PskIdentityWithoutABinder_IsRefused(TestProtocol protocol)
 	{
 		PskIdentity[] identities = [new("device-1"u8.ToArray(), 0), new("device-2"u8.ToArray(), 0)];
-		Extension preSharedKey = new(ExtensionType.PreSharedKey, ExtensionCodec.WriteClientPreSharedKey(identities, [32]));
+		Extension preSharedKey = ExtensionCodec.CreateClientPreSharedKey(identities, [32]) ?? throw new InvalidOperationException();
 		byte[] sent = ConformanceHandshake.EditClientHello(protocol, FirstClientHello(protocol, psk: true), hello => With(hello, extensions: Replace(hello.Extensions, preSharedKey)));
 
 		// 9846-4.3.11-10: "If this value is not present or does not validate, the server MUST abort the handshake."
