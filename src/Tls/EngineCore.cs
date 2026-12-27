@@ -1054,6 +1054,7 @@ internal sealed partial class EngineCore : IDisposable
 			using EngineCall.Scope call = EngineCall.Begin();
 			if (verdict.Alert is { } description)
 			{
+				_client?.Refusal = verdict.Result;
 				Fail(new AlertException(description, $"Remote certificate rejected: {CertificateValidation.Describe(verdict.Result, verdict.Reason)}") { IsAuthentication = true });
 			}
 			else
@@ -1757,6 +1758,12 @@ internal sealed partial class EngineCore : IDisposable
 		if (_failure is not null)
 		{
 			return _failure.SourceException;
+		}
+
+		// Before ReleaseKeys drops what the server sent, and only for the session's own failure: a TlsException that the application or the transport threw is that of another connection.
+		if (_client is { } client && ending is Ending.Failure or Ending.FatalAlertReceived && (error as TlsException ?? error.InnerException as TlsException) is { } failure)
+		{
+			failure.RetryTrustAnchors = client.GetRetryTrustAnchors();
 		}
 
 		bool closure = description is TlsAlertDescription.CloseNotify;

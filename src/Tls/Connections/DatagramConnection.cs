@@ -588,7 +588,7 @@ internal sealed partial class DatagramConnection : Connection
 	private Exception WithNetworkError(Exception exception)
 	{
 		return _engine.Core.HandshakeTimeoutFailure is { } timeout && ReferenceEquals(exception, timeout) && Volatile.Read(ref _lastNetworkError) is { } network
-			? new TlsException(TlsError.HandshakeTimeout, message: $"{timeout.Message} The network reported {network.SocketErrorCode}.", innerException: network)
+			? new TlsException(TlsError.HandshakeTimeout, message: $"{timeout.Message} The network reported {network.SocketErrorCode}.", innerException: network) { RetryTrustAnchors = timeout.RetryTrustAnchors }
 			: exception;
 	}
 

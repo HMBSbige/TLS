@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Net;
 using System.Net.Sockets;
 using Tls.Protocol;
@@ -24,6 +25,20 @@ public class EngineOptionsSnapshotTests : DtlsTestBase
 
 		await Assert.That(() => client.HandleTimeout()).ThrowsNothing();
 		await Assert.That(client.GetNextTimeout()).IsNotNull();
+	}
+
+	[Test]
+	public async Task Engine_AsksForTheRetryTrustAnchorIdItWasCreatedWith()
+	{
+		TrustAnchorId id = TrustAnchorId.Parse("32473.1");
+		DtlsEngineOptions options = new() { RetryTrustAnchorId = id };
+		using DtlsEngine client = ClientEngine(DtlsProtocols.Dtls13, options);
+
+		// The connections to come retry nothing.
+		options.RetryTrustAnchorId = null;
+		byte[]? extension = Conformance.ConformanceHandshake.FirstClientHello(client).FindExtension(ExtensionType.TrustAnchors);
+
+		await Assert.That(extension).IsSequenceEqualTo(ExtensionCodec.WriteTrustAnchorIds([id]));
 	}
 
 	[Test]

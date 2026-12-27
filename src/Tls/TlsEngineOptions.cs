@@ -1,3 +1,5 @@
+using CryptoBase.X509;
+
 namespace Tls;
 
 /// <summary>Options of one TLS engine.</summary>
@@ -31,10 +33,21 @@ public sealed class TlsEngineOptions
 	/// </remarks>
 	public string? TargetHostName { get; set; }
 
+	/// <summary>
+	/// Client: the one trust anchor ID to ask for on this connection, in place of what the configuration asks for: what <see cref="TlsException.SelectRetryTrustAnchorId" /> gives for the failed connection that this one retries (draft-ietf-tls-trust-anchor-ids-08, Section 5.6).
+	/// Null, the default, leaves it to the configuration.
+	/// A server ignores it.
+	/// </summary>
+	/// <remarks>
+	/// The failure of such a connection gives no other ID, so that a client retries once.
+	/// Set it on options of that connection alone: others would ask for this one CA too, which links them to this one (Section 10.1), and could not recover.
+	/// </remarks>
+	public TrustAnchorId? RetryTrustAnchorId { get; set; }
+
 	internal DtlsEngineOptions ToEngineOptions()
 	{
 		ArgumentNullException.ThrowIfNull(TimeProvider);
-		DtlsEngineOptions options = new() { TimeProvider = TimeProvider, MaxHandshakeMessageSize = MaxHandshakeMessageSize, TargetHostName = TargetHostName };
+		DtlsEngineOptions options = new() { TimeProvider = TimeProvider, MaxHandshakeMessageSize = MaxHandshakeMessageSize, TargetHostName = TargetHostName, RetryTrustAnchorId = RetryTrustAnchorId };
 		EngineCore.ValidateOptions(options);
 		return options;
 	}

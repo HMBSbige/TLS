@@ -144,6 +144,7 @@ public closed class TlsOptionsBase
 	/// <para>
 	/// The network reads the list of a ClientHello, except with Encrypted Client Hello, whose ClientHelloInner alone has it, and any client that completes a key exchange reads that of a CertificateRequest.
 	/// So list no CA that only few trust (Section 10.1).
+	/// An empty list names none and still learns what the server has: when the handshake fails, <see cref="TlsException.SelectRetryTrustAnchorId" /> may give the ID to retry with.
 	/// </para>
 	/// <para>
 	/// A client may list less or more than it trusts, but a server should list every CA whose certificates it takes, as a client cannot recover from a wrong choice (Section 5.2).

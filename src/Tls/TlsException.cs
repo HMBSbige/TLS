@@ -1,3 +1,7 @@
+using CryptoBase.X509;
+using Tls.Crypto;
+using Tls.Protocol;
+
 namespace Tls;
 
 /// <summary>A TLS or DTLS protocol failure.
@@ -35,9 +39,57 @@ public sealed class TlsException(TlsError error, TlsAlertDescription? alert = nu
 	//= 9849-6.1.6-7 9849-6.1.6-8 9849-6.1.6-9
 	public ReadOnlyMemory<byte> EncryptedClientHelloRetryConfigList { get; init; }
 
+	/// <summary>Client: the trust anchors that a retry may ask for, by the server's preference, as the content of trust_anchors; null for none.</summary>
+	/// <remarks>Bytes, as an application may keep the exception, and a server chooses the list, whose IDs take many times the memory.</remarks>
+	internal byte[]? RetryTrustAnchors { get; set; }
+
+	/// <summary>
+	/// Client: chooses the trust anchor to ask for on one new connection to the same server, as RetryTrustAnchorId of the engine options (draft-ietf-tls-trust-anchor-ids-08, Section 5.6): the first, by the server's preference, that the server has a certificate of and <paramref name="trusted" /> names.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Only a client that sends trust_anchors, if only an empty one, learns what the server has.
+	/// A refused certificate, such as one that does not decode or that the validator does not trust, throws an AuthenticationException, whose InnerException is the TlsException.
+	/// A transport that ends without an alert throws another IOException, which has nothing to choose from.
+	/// </para>
+	/// <para>
+	/// The trust anchor that the refused certificate chains to is left out, and for a landmark-relative Merkle Tree certificate every landmark of its CA, so that the retry gets another certificate.
+	/// Only the ID of <see cref="CertificateValidationResult.TrustAnchor" /> in the validator's result tells which trust anchor that is.
+	/// That of a <see cref="PlatformCertificateValidator" /> has none for most CAs, so the retry may then ask for the same trust anchor and fail in the same way.
+	/// </para>
+	/// <para>
+	/// The retry tells the server, and without Encrypted Client Hello the network, that this client trusts the CA, and with the ID of a landmark how recent its landmarks are.
+	/// The server is not authenticated and chooses its list, so it can probe for both: leave out of <paramref name="trusted" /> the CAs that must stay unknown (Section 10.1).
+	/// The ID of a Merkle Tree CA, in place of those of its landmark groups, keeps the landmarks unknown.
+	/// The certificate of the new connection goes through the same validation.
+	/// </para>
+	/// </remarks>
+	/// <param name="trusted">The IDs of the CAs, and of the landmark groups of Merkle Tree CAs, that this client trusts and lets the server know of, such as those of <see cref="ICertificateValidator.GetTrustAnchorIds" />.</param>
+	/// <returns>
+	/// Null when the server has no certificate of any of them but one like that which this client just refused, as the remarks describe, or the only one that the connection asked for; for a failure after the server's certificate came other than its refusal; for a connection that was itself such a retry; and on a server.
+	/// </returns>
+	/// <exception cref="ArgumentNullException"><paramref name="trusted" /> is null.</exception>
+	/// <exception cref="ArgumentException"><paramref name="trusted" /> holds null.</exception>
+	public TrustAnchorId? SelectRetryTrustAnchorId(IReadOnlyList<TrustAnchorId> trusted)
+	{
+		ArgumentNullException.ThrowIfNull(trusted);
+		if (trusted.Any(static id => id is null))
+		{
+			throw new ArgumentException("The trust anchor IDs hold null.", nameof(trusted));
+		}
+
+		if (RetryTrustAnchors is not { } offered || trusted is [])
+		{
+			return null;
+		}
+
+		TrustAnchorIdPattern[] patterns = [.. trusted.SelectMany(MerkleTreeCertificates.TrustAnchorsNamedBy)];
+		return ExtensionCodec.ParseTrustAnchorIds(offered, allowEmpty: true).FirstOrDefault(id => Array.Exists(patterns, pattern => pattern.Contains(id)));
+	}
+
 	/// <summary>The same failure without <see cref="Alert" />, for a session whose alert did not go out.</summary>
 	internal TlsException WithoutAlert()
 	{
-		return new TlsException(Error, message: Message, innerException: InnerException) { EncryptedClientHelloRetryConfigList = EncryptedClientHelloRetryConfigList };
+		return new TlsException(Error, message: Message, innerException: InnerException) { EncryptedClientHelloRetryConfigList = EncryptedClientHelloRetryConfigList, RetryTrustAnchors = RetryTrustAnchors };
 	}
 }

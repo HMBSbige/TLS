@@ -138,6 +138,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.EchRequired);
 		await Assert.That(failure?.EncryptedClientHelloRetryConfigList.IsEmpty).IsFalse();
+		await Assert.That(failure?.SelectRetryTrustAnchorId([FirstId, SecondId, PublicId])).IsNull();
 		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_public.Thumbprint);
 		await Assert.That(HoldersOfTrustAnchors(protocol, sent)).IsEmpty();
 	}
@@ -160,6 +161,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 
 		// The server answers the ClientHelloOuter, which asks for nothing, so its list is no offer to retry with either.
 		await Assert.That(failure?.Alert).IsEqualTo(TlsAlertDescription.UnsupportedExtension);
+		await Assert.That(failure?.SelectRetryTrustAnchorId([PublicId])).IsNull();
 	}
 
 	[Test]

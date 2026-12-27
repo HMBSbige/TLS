@@ -1072,6 +1072,7 @@ public class LoggingTests : DtlsTestBase
 		await Assert.That(client is null).IsEqualTo(outcome is TrustAnchorOutcome.Completion);
 		await Assert.That(AlertOf(client)).IsEqualTo(alert);
 		await Assert.That(AlertOf(server)).IsEqualTo(alert);
+		await Assert.That((client?.InnerException as TlsException)?.SelectRetryTrustAnchorId([serverId])).IsEqualTo(outcome is TrustAnchorOutcome.UntrustedServerCertificate ? serverId : null);
 		// The IDs tell which CAs a peer trusts, and those of a client may tell which server Encrypted Client Hello hides (RFC 9849, Section 10.5).
 		string[] texts = [prefix, Convert.ToHexString(TrustAnchorId.Parse(prefix).Encoded.Span)];
 		await AssertNoEventCarriesAsync(log.Entries, texts);

@@ -194,6 +194,7 @@ internal sealed partial class EngineCore
 			_requestsTimestamps = Settings.RequestsSignedCertificateTimestamps && (Offered13 || (_offered12 && !Settings.HasPsk));
 			// Only a certificate has a trust anchor, and trust_anchors is for 1.3 (draft-ietf-tls-trust-anchor-ids-08, Section 12.1).
 			_requestedTrustAnchorIds = !Offered13 || !Settings.AcceptsPeerCertificate ? null
+				: _session._options.RetryTrustAnchorId is { } retry ? [retry]
 				: Settings.GetRequestedTrustAnchorIds(_session.TimeProvider);
 			// Before the ticket: a ClientHelloInner offers no 1.2 session (RFC 9849, Section 6.1).
 			StartEncryptedClientHello();
@@ -1185,7 +1186,7 @@ internal sealed partial class EngineCore
 		}
 
 		public bool HoldsHelloState => _clientHello is not null || _offeredPsks.Count is not 0 || _ticket is not null || _greaseEch is not null || _ech is { HoldsHelloState: true }
-			|| StapledOcspResponse.Length is not 0 || ExtensionTimestampList.Length is not 0 || TimestampCheck is not null || _requestedTrustAnchorIds is not null || _availableTrustAnchors is not null;
+			|| StapledOcspResponse.Length is not 0 || ExtensionTimestampList.Length is not 0 || TimestampCheck is not null || _requestedTrustAnchorIds is not null || _availableTrustAnchors is not null || Refusal is not null;
 
 		/// <summary>Drops what only the ClientHellos and the server's answer need, once the handshake completes, fails or is disposed.</summary>
 		/// <remarks>
@@ -1204,6 +1205,7 @@ internal sealed partial class EngineCore
 			TimestampCheck = null;
 			_requestedTrustAnchorIds = null;
 			_availableTrustAnchors = null;
+			Refusal = null;
 			ReleaseTicket();
 			_ech?.ReleaseHelloState();
 		}

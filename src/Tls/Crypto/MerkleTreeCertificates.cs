@@ -51,4 +51,21 @@ internal static class MerkleTreeCertificates
 			return null;
 		}
 	}
+
+	/// <summary>
+	/// The patterns of the single trust anchors that <paramref name="id" /> names: of itself, and of a landmark group, {caID landmarkGroups(2) N L}, of the CA and the landmarks {caID landmarks(1) N M} of the log up to L (Section 8.2.1).
+	/// </summary>
+	/// <remarks>Nothing marks the ID of a landmark group as one, so an ID of its form that is another's names trust anchors that it does not hold; and what another group holds, only its definition tells.</remarks>
+	public static IEnumerable<TrustAnchorIdPattern> TrustAnchorsNamedBy(TrustAnchorId id)
+	{
+		string text = id.ToString();
+		yield return TrustAnchorIdPattern.Parse(text);
+		if (text.Split('.') is [.. { Length: > 0 } arcs, "2", string log, string landmark])
+		{
+			string authority = string.Join('.', arcs);
+			yield return TrustAnchorIdPattern.Parse(authority);
+			// The text of a range has two different bounds (draft-ietf-tls-trust-anchor-ids-08, Section 5.3.1).
+			yield return TrustAnchorIdPattern.Parse($"{authority}.1.{log}.{(landmark is "0" ? "0" : $"{{0-{landmark}}}")}");
+		}
+	}
 }

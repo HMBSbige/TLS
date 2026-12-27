@@ -88,6 +88,53 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Arguments(TestProtocol.Tls12, new[] { TlsCertificateType.X509 }, false)]
+	[Arguments(TestProtocol.Tls13, new[] { TlsCertificateType.RawPublicKey }, false)]
+	[Arguments(TestProtocol.Tls13, new[] { TlsCertificateType.RawPublicKey, TlsCertificateType.X509 }, true)]
+	[Arguments(TestProtocol.Dtls12, new[] { TlsCertificateType.X509 }, false)]
+	[Arguments(TestProtocol.Dtls13, new[] { TlsCertificateType.RawPublicKey }, false)]
+	[Arguments(TestProtocol.Dtls13, new[] { TlsCertificateType.RawPublicKey, TlsCertificateType.X509 }, true)]
+	public async Task TrustAnchors_GoOutOnlyWhereACertificateOf13MayCome(TestProtocol protocol, TlsCertificateType[] types, bool expected)
+	{
+		TestValidators.Naming validator = new(FixtureTrust, static _ => TrustAnchorIds("32473.1"));
+		DtlsClientOptions options = ClientOptions(protocol);
+		options.CertificateValidator = validator;
+		options.RequestValidatorTrustAnchorIds = true;
+		options.AcceptedCertificateTypes = [.. types];
+		options.RawPublicKeyValidationCallback = static (_, _) => true;
+		using ProtocolPeers first = new(protocol, options, ServerOptions());
+		using ProtocolPeers retry = new(protocol, options, ServerOptions(), new DtlsEngineOptions { RetryTrustAnchorId = TrustAnchorId.Parse("32473.1") });
+
+		ClientHello[] hellos = [ClientHelloIn(protocol, first.Start()), ClientHelloIn(protocol, retry.Start())];
+
+		// Section 12.1: trust_anchors is for TLS 1.3 or later, and a raw public key has no trust anchor.
+		await Assert.That(hellos).All(hello => hello.FindExtension(ExtensionType.TrustAnchors) is not null == expected);
+		await Assert.That(validator.Times).Count().IsEqualTo(expected ? 1 : 0);
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task RetryTrustAnchorId_IsAllThatItsConnectionAsksFor([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool fromValidator)
+	{
+		const string configured = "32473.1 32473.2";
+		TestValidators.Naming validator = new(FixtureTrust, static _ => TrustAnchorIds(configured));
+		DtlsClientOptions options = ClientOptions(protocol);
+		options.CertificateValidator = validator;
+		options.RequestedTrustAnchorIds = fromValidator ? null : TrustAnchorIds(configured);
+		options.RequestValidatorTrustAnchorIds = fromValidator;
+		using ProtocolEndpoints endpoints = new(protocol, options, ServerOptions());
+
+		using ProtocolPeers retry = endpoints.Connect(new DtlsEngineOptions { RetryTrustAnchorId = TrustAnchorId.Parse("32473.3") });
+		int asked = validator.Times.Count;
+		using ProtocolPeers next = endpoints.Connect();
+
+		// Section 5.6: the retry requests "only the selected trust anchor ID"; Section 10.1: a connection that has nothing to do with it does not show it.
+		await Assert.That(Text(retry.Server.GetPeerAdvertisedTrustAnchorIds())).IsEqualTo("32473.3");
+		await Assert.That(asked).IsEqualTo(0);
+		await Assert.That(Text(next.Server.GetPeerAdvertisedTrustAnchorIds())).IsEqualTo(configured);
+	}
+
+	[Test]
 	[Arguments(TestProtocol.Tls)]
 	[Arguments(TestProtocol.Dtls)]
 	public async Task RequestThatCouldNotBeSent_IsRefused(TestProtocol protocol)
