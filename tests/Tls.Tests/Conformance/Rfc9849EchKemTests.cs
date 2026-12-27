@@ -65,23 +65,39 @@ public class Rfc9849EchKemTests : EncryptedClientHelloTestBase
 		await Assert.That(lengths[0] - HelloRetryRequestLength(protocol, acceptedX25519, x25519Only)).IsEqualTo(HpkeKem.P521.PublicKeyLength - HpkeKem.X25519.PublicKeyLength);
 	}
 
+	public enum P384Kdfs
+	{
+		Sha256,
+		Sha384,
+		Sha256ThenSha384
+	}
+
 	[Test]
+	[Covers("9849-6.1-1")]
 	[Covers("9180-9.3-1")]
 	[Covers("9180-9.3-2")]
 	[MatrixDataSource]
-	public async Task Client_TakesTheFirstCipherSuiteWhoseKdfIsAsStrongAsTheKem([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool listsOne)
+	public async Task Client_PrefersAMatchingKdfWithinTheFirstUsableConfig([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] P384Kdfs kdfs)
 	{
-		// RFC 9180, Section 9.3: a P-384 config that lists HKDF-SHA256 first and HKDF-SHA384 next gets the second, whose KDF is as strong as the KEM; one that lists HKDF-SHA256 alone still gets it, as the client cannot mend the server's config and the suite still serves.
 		HpkeKem kem = HpkeKem.P384;
 		byte[] publicKey = new byte[kem.PublicKeyLength];
 		kem.GenerateKeyPair(publicKey, new byte[kem.PrivateKeyLength]);
 		EchCipherSuite weak = new(Hpke.HkdfSha256, Hpke.Aes128Gcm);
 		EchCipherSuite fitting = new(Hpke.HkdfSha384, Hpke.Aes256Gcm);
-		byte[] config = EchConfig.Encode(4, kem.Id, publicKey, listsOne ? [weak, fitting] : [weak], 32, PublicName);
-		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(EchConfig.EncodeList([config]), protocol));
+		EchCipherSuite[] suites = kdfs switch
+		{
+			P384Kdfs.Sha256 => [weak],
+			P384Kdfs.Sha384 => [fitting],
+			_ => [weak, fitting]
+		};
+		// KDF strength guides the choice within a config, not across the server's ordered list.
+		byte[] config = EchConfig.Encode(4, kem.Id, publicKey, suites, 32, PublicName);
+		byte[] later = EchConfig.Encode(5, kem.Id, publicKey, [kdfs is P384Kdfs.Sha256 ? fitting : weak], 32, PublicName);
+		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(EchConfig.EncodeList([config, later]), protocol));
 		EchClientHello offer = Offer(protocol, FirstHello(clientConfiguration));
 
-		await Assert.That(offer.CipherSuite).IsEqualTo(listsOne ? fitting : weak);
+		await Assert.That(offer.ConfigId).IsEqualTo((byte)4);
+		await Assert.That(offer.CipherSuite).IsEqualTo(kdfs is P384Kdfs.Sha256 ? weak : fitting);
 		await Assert.That(offer.Enc.Length).IsEqualTo(kem.PublicKeyLength);
 	}
 
