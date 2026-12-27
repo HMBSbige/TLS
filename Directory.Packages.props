@@ -13,6 +13,6 @@
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <PackageVersion Include="SharpFuzz" Version="2.3.0" />
     <PackageVersion Include="System.Threading.RateLimiting" Version="11.0.1" />
-    <PackageVersion Include="TUnit" Version="1.95.1" />
+    <PackageVersion Include="TUnit" Version="1.95.10" />
   </ItemGroup>
 </Project>
