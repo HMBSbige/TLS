@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Tls.Crypto;
 using Tls.Protocol;
 using HpkeKem = Tls.Crypto.HpkeKem;
 
@@ -23,9 +24,9 @@ internal sealed class EchServerKey : IDisposable
 	{
 		Config = config;
 		Kem = kem;
+		Id = IdOf(config.Raw);
 		_privateKey = GC.AllocateArray<byte>(privateKey.Length, pinned: true);
 		privateKey.CopyTo(_privateKey);
-		Id = IdOf(config.Raw);
 	}
 
 	public EchConfig Config { get; }
@@ -43,7 +44,9 @@ internal sealed class EchServerKey : IDisposable
 
 	public static byte[] IdOf(ReadOnlySpan<byte> config)
 	{
-		return SHA256.HashData(config).AsSpan(0, IdLength).ToArray();
+		Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+		HashFunctions.Hash(HashKind.Sha256, config, digest);
+		return digest.Slice(0, IdLength).ToArray();
 	}
 
 	/// <summary>Copies the private key for one decryption; the caller clears the copy after the HPKE setup.</summary>

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
+using Tls.Crypto;
 using Tls.Engine;
 
 namespace Tls;
@@ -120,8 +121,7 @@ public sealed class TlsResumptionKeyRing : IResumptionKeys, IDisposable
 					throw new ArgumentException($"Two keys are named {Convert.ToHexString(key.Name.Span)}.", nameof(keys));
 				}
 
-				if (Find(key.Name.Span) is { } held && (!CryptographicOperations.FixedTimeEquals(held.Fingerprint, Fingerprint(key.Key.Span))
-					|| key.EncryptFrom < held.Cipher.EncryptFrom || key.EncryptUntil > held.Cipher.EncryptUntil || key.DecryptUntil > held.Cipher.DecryptUntil))
+				if (Find(key.Name.Span) is { } held && !held.AllowsUpdate(key))
 				{
 					throw new ArgumentException($"The key named {Convert.ToHexString(key.Name.Span)} has other material or longer times than the ring holds for it.", nameof(keys));
 				}
@@ -134,7 +134,7 @@ public sealed class TlsResumptionKeyRing : IResumptionKeys, IDisposable
 				{
 					if (key.DecryptUntil > now)
 					{
-						kept.Add((Find(key.Name.Span) ?? new Entry(ResumptionCipher.Create(key.Name.Span, key.Key.Span), Fingerprint(key.Key.Span)), key));
+						kept.Add((Find(key.Name.Span) ?? new Entry(key), key));
 					}
 				}
 
@@ -233,12 +233,6 @@ public sealed class TlsResumptionKeyRing : IResumptionKeys, IDisposable
 		}
 	}
 
-	/// <summary>Detects changed key material under an existing name without retaining a second copy of the secret.</summary>
-	private static byte[] Fingerprint(ReadOnlySpan<byte> material)
-	{
-		return SHA256.HashData(material);
-	}
-
 	/// <summary>Reads the ring's clock; the caller feeds the result to <see cref="Advance" /> under the lock.
 	/// Call outside the lock.</summary>
 	/// <remarks>
@@ -309,10 +303,19 @@ public sealed class TlsResumptionKeyRing : IResumptionKeys, IDisposable
 		_expiry.Schedule(_time, next is { } due ? due - now : null);
 	}
 
-	private sealed class Entry(ResumptionCipher cipher, byte[] fingerprint)
+	private sealed class Entry(TlsResumptionKey key)
 	{
-		public ResumptionCipher Cipher { get; } = cipher;
+		// Detect changed material under the same name without retaining a second copy of the secret.
+		private readonly byte[] _fingerprint = HashFunctions.Hash(HashKind.Sha256, key.Key.Span);
 
-		public byte[] Fingerprint { get; } = fingerprint;
+		public ResumptionCipher Cipher { get; } = ResumptionCipher.Create(key.Name.Span, key.Key.Span);
+
+		public bool AllowsUpdate(TlsResumptionKey replacement)
+		{
+			Span<byte> fingerprint = stackalloc byte[_fingerprint.Length];
+			HashFunctions.Hash(HashKind.Sha256, replacement.Key.Span, fingerprint);
+			return CryptographicOperations.FixedTimeEquals(_fingerprint, fingerprint)
+				&& replacement.EncryptFrom >= Cipher.EncryptFrom && replacement.EncryptUntil <= Cipher.EncryptUntil && replacement.DecryptUntil <= Cipher.DecryptUntil;
+		}
 	}
 }
