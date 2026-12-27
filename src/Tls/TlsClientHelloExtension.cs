@@ -81,6 +81,9 @@ public enum TlsClientHelloExtension : ushort
 	/// <summary>rrc (RFC 9853, Section 3), DTLS alone.</summary>
 	ReturnRoutabilityCheck = 61,
 
+	/// <summary>trust_anchors (draft-ietf-tls-trust-anchor-ids-08), with <see cref="TlsOptionsBase.RequestedTrustAnchorIds" /> or <see cref="TlsOptionsBase.RequestValidatorTrustAnchorIds" />.</summary>
+	TrustAnchors = 0xCA34,
+
 	/// <summary>encrypted_client_hello (RFC 9849), real or GREASE ECH.</summary>
 	EncryptedClientHello = 0xFE0D,
 

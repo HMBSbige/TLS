@@ -16,7 +16,7 @@ namespace Tls;
 /// Warning marks what calls for attention on this side.
 /// </para>
 /// <para>
-/// No event carries a secret, or anything that identifies the peer beyond its address: no PSK identity, certificate or server name (which ECH hides).
+/// No event carries a secret, or anything that identifies the peer beyond its address: no PSK identity, certificate, trust anchor ID or server name (which ECH hides).
 /// The messages of the library's own exceptions name none of them either.
 /// What the application's callbacks throw is logged as is.
 /// </para>

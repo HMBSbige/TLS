@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Diagnostics;
 using Tls.Crypto;
 using Tls.Engine;
@@ -139,6 +140,11 @@ internal sealed partial class EngineCore
 								// RFC 9846, Section 4.3.7: the server's preference counts only once the handshake completes.
 								_serverPreferredGroup = PreferredGroup(ExtensionCodec.ParseUInt16List(extension.Data));
 								break;
+							case ExtensionType.TrustAnchors:
+								// A malformed list fails with the message that holds it, not where the IDs are needed.
+								_ = ExtensionCodec.ParseTrustAnchorIds(extension.Data, allowEmpty: false);
+								_availableTrustAnchors = extension.Data;
+								break;
 							case ExtensionType.EncryptedClientHello:
 								AcceptEncryptedExtensionsEch(extension.Data);
 								break;
@@ -159,9 +165,9 @@ internal sealed partial class EngineCore
 					CertificateRequest = request;
 					_state = ClientState.Wait13Certificate;
 					break;
-				// RFC 9846, Section 4.5.1.1: the entries may carry status_request and signed_certificate_timestamp only as the ClientHello did, the ClientHelloInner once ECH is accepted.
+				// RFC 9846, Section 4.5.1: the entries carry only answers to the extensions of the ClientHello, the ClientHelloInner once ECH is accepted.
 				case (ClientState.Wait13CertificateOrRequest or ClientState.Wait13Certificate, HandshakeType.Certificate or HandshakeType.CompressedCertificate):
-					(byte[] context, List<byte[]> chain, byte[] ocspResponse, byte[]? timestampList) = CertificateMessage.Parse13(_session.ReadCertificate13(message), Offer.Extensions);
+					(byte[] context, List<byte[]> chain, LeafExtensions leaf) = CertificateMessage.Parse13(_session.ReadCertificate13(message), Offer.Extensions);
 					if (context.Length is not 0)
 					{
 						throw AlertException.IllegalParameter("The server's Certificate has a certificate_request_context.");
@@ -174,19 +180,25 @@ internal sealed partial class EngineCore
 					}
 
 					CheckServerCertificateType();
-					if (ocspResponse.Length is not 0)
+					if (leaf.OcspResponse is not null)
 					{
 						CheckStapledCredential();
 					}
 
-					if (timestampList is not null)
+					if (leaf.TimestampList is not null)
 					{
-						CheckTimestampedCredential();
+						RequireCertificate("signed_certificate_timestamp");
+					}
+
+					if (leaf.MatchesTrustAnchors)
+					{
+						RequireCertificate("trust_anchors");
 					}
 
 					_context.HoldPeerCredential(_context.ReadPeerCredential(chain));
-					StapledOcspResponse = ocspResponse;
-					ExtensionTimestampList = timestampList ?? [];
+					StapledOcspResponse = leaf.OcspResponse ?? [];
+					ExtensionTimestampList = leaf.TimestampList ?? [];
+					MatchesTrustAnchors = leaf.MatchesTrustAnchors;
 					_state = ClientState.Wait13CertificateVerify;
 					break;
 				case (ClientState.Wait13CertificateVerify, HandshakeType.CertificateVerify):
@@ -251,11 +263,14 @@ internal sealed partial class EngineCore
 		/// Adds to <paramref name="flight" /> the answer to <paramref name="request" />, a 1.3 CertificateRequest: a Certificate, plus a CertificateVerify when a local credential fits.
 		/// <paramref name="transcript" /> is the transcript of a post-handshake authentication, which the answer extends; null during the handshake.
 		/// </summary>
-		//= 8879-4-1 9846-4.5.1-2 9846-4.5.1-3 9846-4.5.2-2 9846-4.5.2-3 9846-4.7.2-3 9846-4.7.2-4 9849-6.1.7-3 9963-3-5
+		//= 8879-4-1 9846-4.3-3 9846-4.5.1-2 9846-4.5.1-3 9846-4.5.2-2 9846-4.5.2-3 9846-4.7.2-3 9846-4.7.2-4 9849-6.1.7-3 9963-3-5
 		public void AddCertificateAnswer13(OutgoingFlight flight, CertificateRequestMessage request, ulong epoch, Transcript? transcript = null)
 		{
-			SigningCredential? signing = SelectClientCredential(request);
-			byte[] certificate = CertificateMessage.Encode13(request.Context, signing?.Credential.Entries ?? []);
+			IReadOnlyList<TrustAnchorId>? trustAnchorIds = request.GetTrustAnchorIds();
+			SigningCredential? signing = SelectClientCredential(request, trustAnchorIds);
+			// A chain that matches the request says so, whatever it was chosen for (draft-ietf-tls-trust-anchor-ids-08, Section 5.5).
+			LeafExtensions leaf = new(MatchesTrustAnchors: (signing?.Credential as LocalIdentity)?.TrustAnchor?.Matches(trustAnchorIds) is true);
+			byte[] certificate = CertificateMessage.Encode13(request.Context, signing?.Credential.Entries ?? [], leaf);
 			(HandshakeType type, byte[] body) = _session.AddCertificate13(flight, certificate, request.CompressionAlgorithms, epoch);
 			transcript?.Add(type, 0, body);
 			if (signing is { } chosen)

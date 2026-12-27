@@ -14,9 +14,9 @@ namespace Tls.Tests;
 internal static class TestCredentials
 {
 	/// <summary>A context for <paramref name="leaf" /> and its private key, with <paramref name="intermediates" /> after it.</summary>
-	public static TlsCertificateContext Context(X509Certificate2 leaf, IEnumerable<X509Certificate2>? intermediates = null)
+	public static TlsCertificateContext Context(X509Certificate2 leaf, IEnumerable<X509Certificate2>? intermediates = null, TrustAnchorId? trustAnchorId = null, IReadOnlyList<TrustAnchorIdPattern>? trustAnchorGroups = null)
 	{
-		return TlsCertificateContext.Create(Chain(leaf, intermediates), PrivateKey(leaf));
+		return TlsCertificateContext.Create(Chain(leaf, intermediates), PrivateKey(leaf), trustAnchorId: trustAnchorId, trustAnchorGroups: trustAnchorGroups);
 	}
 
 	public static Certificate[] Chain(X509Certificate2 leaf, IEnumerable<X509Certificate2>? intermediates = null)

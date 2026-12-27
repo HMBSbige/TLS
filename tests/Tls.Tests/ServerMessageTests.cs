@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Engine;
 using Tls.Protocol;
@@ -197,12 +198,14 @@ public class ServerMessageTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-6-10")]
-	[Arguments(TestProtocol.Tls)]
-	[Arguments(TestProtocol.Dtls)]
-	public async Task ServerHelloSelecting12WithKeyShare_IsRefusedWithIllegalParameter(TestProtocol protocol)
+	[Arguments(TestProtocol.Tls, (ushort)ExtensionType.KeyShare, new byte[] { 0x00, 0x17, 0x00, 0x01, 0x04 })]
+	[Arguments(TestProtocol.Tls, (ushort)ExtensionType.TrustAnchors, new byte[] { })]
+	[Arguments(TestProtocol.Dtls, (ushort)ExtensionType.KeyShare, new byte[] { 0x00, 0x17, 0x00, 0x01, 0x04 })]
+	[Arguments(TestProtocol.Dtls, (ushort)ExtensionType.TrustAnchors, new byte[] { })]
+	public async Task ServerHelloSelecting12WithAnExtensionOf13_ThatWasRequested_IsRefusedWithIllegalParameter(TestProtocol protocol, ushort type, byte[] data)
 	{
-		// The client offered key_share, but for 1.3 only.
-		TlsAlertDescription? alert = ClientRefusal(protocol, static hello => With(hello, extensions: [.. hello.Extensions, new Extension(ExtensionType.KeyShare, [0x00, 0x17, 0x00, 0x01, 0x04])]), negotiated: DtlsProtocols.Dtls12);
+		// The client sent the extension, but for 1.3 only.
+		TlsAlertDescription? alert = ClientRefusal(protocol, hello => With(hello, extensions: [.. hello.Extensions, new Extension(type, data)]), negotiated: DtlsProtocols.Dtls12, trustAnchorIds: []);
 
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.IllegalParameter);
 	}
@@ -330,10 +333,12 @@ public class ServerMessageTests : DtlsTestBase
 	[Covers("9846-9.3-6")]
 	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.KeyShare, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.Padding, true)]
+	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.TrustAnchors, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.EchOuterExtensions, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)0x1234, false)]
 	[Arguments(TestProtocol.Dtls13, (ushort)ExtensionType.KeyShare, true)]
 	[Arguments(TestProtocol.Dtls13, (ushort)ExtensionType.Padding, true)]
+	[Arguments(TestProtocol.Dtls13, (ushort)ExtensionType.TrustAnchors, true)]
 	[Arguments(TestProtocol.Dtls13, (ushort)ExtensionType.EchOuterExtensions, true)]
 	[Arguments(TestProtocol.Dtls13, (ushort)0x1234, false)]
 	public async Task NewSessionTicketExtension_IsRefusedWhenKnownAndIgnoredOtherwise(TestProtocol protocol, ushort type, bool refused)
@@ -486,7 +491,7 @@ public class ServerMessageTests : DtlsTestBase
 		// TLS and DTLS 1.3 share the Certificate message body parsed here.
 		byte[] body = [0, 0, 0, 12, 0, 0, 3, 1, 2, 3, 0, 4, (byte)(type >> 8), (byte)type, 0, 0];
 
-		AlertException? failure = await Assert.That(() => CertificateMessage.Parse13(body)).Throws<AlertException>();
+		AlertException? failure = await Assert.That(() => CertificateMessage.Parse13(body, [])).Throws<AlertException>();
 
 		await Assert.That(failure?.Alert).IsEqualTo(expected);
 	}
@@ -502,11 +507,13 @@ public class ServerMessageTests : DtlsTestBase
 	/// <paramref name="edit" /> returns the rewritten message, or null to pass the message on unchanged.
 	/// <paramref name="negotiated" /> are the versions the server enables, by default those of <paramref name="protocol" />.
 	/// <paramref name="retry" /> tells whether the server asks for another key share with a HelloRetryRequest, which a TLS server sends for no cookie.
+	/// <paramref name="trustAnchorIds" /> are those of the client's trust_anchors, null for none.
 	/// </remarks>
-	private TlsAlertDescription? ClientRefusal(TestProtocol protocol, Func<ServerHello, ServerHello?> edit, DtlsProtocols? negotiated = null, string targetHost = "localhost", bool retry = false)
+	private TlsAlertDescription? ClientRefusal(TestProtocol protocol, Func<ServerHello, ServerHello?> edit, DtlsProtocols? negotiated = null, string targetHost = "localhost", bool retry = false, List<TrustAnchorId>? trustAnchorIds = null)
 	{
 		DtlsClientOptions options = ClientOptions(protocol);
 		options.TargetHost = targetHost;
+		options.RequestedTrustAnchorIds = trustAnchorIds;
 		// A P-256 share keeps the ServerHello in one record; a server that supports P-384 alone asks for that share, which keeps it in one too.
 		options.KeyExchangeGroups = retry ? [TlsKeyExchangeGroup.Secp256r1, TlsKeyExchangeGroup.Secp384r1] : [TlsKeyExchangeGroup.Secp256r1];
 		DtlsServerOptions serverOptions = ServerOptions();

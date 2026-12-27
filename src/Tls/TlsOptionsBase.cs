@@ -134,6 +134,43 @@ public closed class TlsOptionsBase
 	public List<TlsSignatureScheme>? AcceptedCertificateSignatureAlgorithms { get; set; }
 
 	/// <summary>
+	/// (D)TLS 1.3: the trust anchor IDs, of CAs or of groups of them, that this side asks the peer for certificates of in trust_anchors (draft-ietf-tls-trust-anchor-ids-08): a client in its ClientHello, a server in each CertificateRequest.
+	/// Null, the default, sends no trust_anchors, and an empty list an empty one.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The IDs only guide the peer's choice: <see cref="CertificateValidator" /> alone decides what this side trusts, and the peer may send a certificate of another CA.
+	/// </para>
+	/// <para>
+	/// The network reads the list of a ClientHello, except with Encrypted Client Hello, whose ClientHelloInner alone has it, and any client that completes a key exchange reads that of a CertificateRequest.
+	/// So list no CA that only few trust (Section 10.1).
+	/// </para>
+	/// <para>
+	/// A client may list less or more than it trusts, but a server should list every CA whose certificates it takes, as a client cannot recover from a wrong choice (Section 5.2).
+	/// The library sends each ID once and in an order of its own, which tells nothing.
+	/// Over DTLS keep the list short: a server that asks for a cookie may take a first ClientHello only if it fits one record.
+	/// </para>
+	/// </remarks>
+	public List<TrustAnchorId>? RequestedTrustAnchorIds { get; set; }
+
+	/// <summary>
+	/// (D)TLS 1.3: asks for certificates of the trust anchors that <see cref="ICertificateValidator.GetTrustAnchorIds" /> of <see cref="CertificateValidator" /> names, once for each connection of a client and for each CertificateRequest of a server; off by default.
+	/// <see cref="RequestedTrustAnchorIds" /> must then be null.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This suits a validator whose answer changes, such as a TrustAnchorCertificateValidator that learns the landmarks of a Merkle Tree CA (draft-ietf-plants-merkle-tree-certs-09, Section 8.2.1).
+	/// Whoever reads the list, as <see cref="RequestedTrustAnchorIds" /> describes, then sees what the validator trusts and how recent its landmarks are.
+	/// </para>
+	/// <para>
+	/// A trust anchor without an ID stays unnamed, so a server names it in <see cref="TlsServerOptionsBase.ClientCertificateIssuers" /> instead.
+	/// A validator that names no ID, such as the default <see cref="PlatformCertificateValidator" /> or one that wraps another without forwarding GetTrustAnchorIds, sends an empty list.
+	/// The engine asks on the thread that sends the message, so the validator answers without waiting; what it throws ends the connection with internal_error and reaches the caller as it is.
+	/// </para>
+	/// </remarks>
+	public bool RequestValidatorTrustAnchorIds { get; set; }
+
+	/// <summary>
 	/// The certificate types this side may authenticate with, in preference order.
 	/// Null takes those of its credentials: a client offers its raw public keys ahead of its certificates, and a server follows the client's order.
 	/// </summary>

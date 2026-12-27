@@ -54,6 +54,12 @@ internal sealed class ContextSettings
 	/// <summary>Local certificates in preference order; a handshake takes the first the peer accepts.</summary>
 	public required LocalIdentity[] Identities { get; init; }
 
+	/// <summary>
+	/// Server: the certificates among which trust_anchors chooses for a client without a server name, or with one that no certificate names: the default certificate, those that share a DNS name with it, and those without a DNS name.
+	/// The others belong to services that such a client does not ask for, of which it may learn nothing (draft-ietf-tls-trust-anchor-ids-08, Section 10.2).
+	/// </summary>
+	public HashSet<LocalIdentity> DefaultService { get; init; } = [];
+
 	/// <summary>Local raw public keys (RFC 7250) in preference order.</summary>
 	public required LocalRawPublicKey[] RawPublicKeys { get; init; }
 
@@ -76,6 +82,12 @@ internal sealed class ContextSettings
 	/// </summary>
 	public bool RequestsStapledOcspResponse { get; }
 
+	/// <summary>The trust anchor IDs that this side asks for, each once, in the order of their bytes; null to send no trust_anchors.</summary>
+	private TrustAnchorId[]? RequestedTrustAnchorIds { get; }
+
+	/// <summary>Whether each request asks for what the validator names at the time instead.</summary>
+	private bool RequestsValidatorTrustAnchorIds { get; }
+
 	/// <summary>Client: checks the signed certificate timestamps of the server's certificate (RFC 6962); null when the client checks none.</summary>
 	public TlsSignedCertificateTimestampValidationCallback? SignedCertificateTimestampValidationCallback { get; }
 
@@ -90,8 +102,8 @@ internal sealed class ContextSettings
 	/// <summary>Whether certificate handshakes send a CertificateRequest; true also when the certificate is required.</summary>
 	public bool ClientCertificateRequested { get; init; }
 
-	/// <summary>Server: the DER names listed in certificate_authorities; empty lists none.</summary>
-	public byte[][] ClientCertificateIssuers { get; init; } = [];
+	/// <summary>Server: the DER names that CertificateRequests list in certificate_authorities; null for none.</summary>
+	public ReadOnlyMemory<byte>[]? ClientCertificateIssuers { get; init; }
 
 	/// <summary>Client: full 1.2 handshakes with a server that lacks extended_master_secret (RFC 7627, Section 5.2).</summary>
 	public bool AllowLegacyMainSecret { get; init; }
@@ -300,6 +312,8 @@ internal sealed class ContextSettings
 		// Ask the validator once, not on every handshake (RFC 6066, Section 8).
 		//= 6066-8-1
 		RequestsStapledOcspResponse = !IsServer && CertificateValidator.UsesStapledOcspResponse && AcceptsPeerCertificate;
+		RequestedTrustAnchorIds = ValidateTrustAnchorIds(options);
+		RequestsValidatorTrustAnchorIds = options.RequestValidatorTrustAnchorIds;
 		SignedCertificateTimestampValidationCallback = client?.SignedCertificateTimestampValidationCallback;
 		RequestsSignedCertificateTimestamps = SignedCertificateTimestampValidationCallback is not null && AcceptsPeerCertificate;
 		RawPublicKeyValidationCallback = options.RawPublicKeyValidationCallback;
@@ -559,6 +573,7 @@ internal sealed class ContextSettings
 				Signatures = new SignaturePolicy(options, protocols, suites, [.. identities, .. rawPublicKeys]),
 				LocalCertificateTypes = localTypes,
 				Identities = identities,
+				DefaultService = FindDefaultService(identities),
 				RawPublicKeys = rawPublicKeys,
 				ClientCertificateRequired = options.ClientCertificateRequired,
 				ClientCertificateRequested = options.ClientCertificateRequested || options.ClientCertificateRequired,
@@ -592,7 +607,7 @@ internal sealed class ContextSettings
 				EchPaddedDatagrams = ValidateEchPaddedDatagrams(datagram),
 				EchPaddedFlightLength = ValidateEchPaddedFlightLength(tls)
 			};
-			settings.CheckCertificateAuthoritiesFit13();
+			settings.CheckCertificateRequestFits13();
 			return settings;
 		}
 		catch
@@ -603,13 +618,29 @@ internal sealed class ContextSettings
 		}
 	}
 
+	/// <summary>The trust anchor IDs to ask for now; null to send no trust_anchors.</summary>
+	public TrustAnchorId[]? GetRequestedTrustAnchorIds(TimeProvider time)
+	{
+		if (!RequestsValidatorTrustAnchorIds)
+		{
+			return RequestedTrustAnchorIds;
+		}
+
+		return EngineCall.CallApplication((CertificateValidator, Now: time.GetUtcNow()), static call =>
+		{
+			// Reading the list may run code of the application too.
+			IReadOnlyList<TrustAnchorId> ids = call.CertificateValidator.GetTrustAnchorIds(call.Now);
+			return Canonicalize(ids.Select(static id => id ?? throw new InvalidOperationException("The trust anchor IDs that CertificateValidator names hold null.")));
+		});
+	}
+
 	/// <summary>Server: a 1.3 CertificateRequest, in the handshake (empty <paramref name="context" />) or after it.</summary>
 	/// <remarks>
 	/// With an RFC 8998 suite it lists sm2sig_sm3 alone and no signature_algorithms_cert, so the list also covers the client's certificates (RFC 8998, Section 3.3.2; RFC 9846, Section 4.3.3).
 	/// Otherwise the lists are those of <see cref="Signatures" />.
 	/// </remarks>
 	//= 8998-3.3.2-2 8998-3.3.2-3 8998-3.3.4-1
-	public CertificateRequestMessage CertificateRequest13(byte[] context, bool shangMiSuite, Grease? grease)
+	public CertificateRequestMessage CertificateRequest13(byte[] context, bool shangMiSuite, Grease? grease, IReadOnlyList<TrustAnchorId>? trustAnchorIds)
 	{
 		(TlsSignatureScheme[] schemes, TlsSignatureScheme[]? certificateSchemes) = shangMiSuite
 			? (SignatureSchemes.ShangMiCodes, null)
@@ -619,43 +650,45 @@ internal sealed class ContextSettings
 			Context = context,
 			SignatureSchemes = schemes,
 			CertificateSignatureSchemes = certificateSchemes,
-			CertificateAuthorities = [.. ClientCertificateIssuers],
+			CertificateAuthorities = ClientCertificateIssuers,
+			TrustAnchors = trustAnchorIds is null ? null : ExtensionCodec.WriteTrustAnchorIds(trustAnchorIds),
 			CompressionAlgorithms = CertificateCompression.Offer(CertificateDecompressionAlgorithms),
 			Grease = grease
 		};
 	}
 
-	/// <summary>Server: checks that <see cref="ClientCertificateIssuers" /> fits every 1.3 CertificateRequest this configuration can send.</summary>
+	/// <summary>Server: checks that the extensions of every 1.3 CertificateRequest this configuration can send fit their 2^16-1 bytes (RFC 9846, Section 4.4.2), except with the trust anchor IDs of a validator, which only the request tells.</summary>
 	/// <remarks>
-	/// A 1.3 CertificateRequest's extensions share 2^16-1 bytes (RFC 9846, Section 4.4.2).
-	/// The other extensions' lengths are fixed by the configuration, and RFC 8998 and other suites list different schemes, so both requests count.
-	/// A 1.2 request carries the names outside any extension (<see cref="ValidateCertificateAuthorities" />).
+	/// RFC 8998 and other suites list different schemes, so both requests count.
+	/// A 1.2 request carries <see cref="ClientCertificateIssuers" /> outside any extension (<see cref="ValidateCertificateAuthorities" />).
 	/// </remarks>
 	//= 9846-4.3.4-3
-	private void CheckCertificateAuthoritiesFit13()
+	private void CheckCertificateRequestFits13()
 	{
-		if ((EnabledProtocols & Versions.V13) is 0 || ClientCertificateIssuers.Length is 0)
+		if (ClientCertificateIssuers is null && RequestedTrustAnchorIds is null)
 		{
 			return;
 		}
 
-		int length = 0;
-		foreach (byte[] name in ClientCertificateIssuers)
+		foreach (bool shangMiSuite in CipherSuites.Where(static suite => suite.Protocol is Versions.V13).Select(static suite => suite.IsShangMi).Distinct())
 		{
-			length += 2 + name.Length;
-		}
-
-		foreach (bool shangMiSuite in (ReadOnlySpan<bool>)[false, true])
-		{
-			if (!Array.Exists(CipherSuites, suite => suite.Protocol is Versions.V13 && suite.IsShangMi == shangMiSuite))
+			if (ClientCertificateIssuers is not null)
 			{
-				continue;
+				Check(null, nameof(TlsServerOptionsBase.ClientCertificateIssuers));
 			}
 
-			int room = CertificateRequest13([], shangMiSuite, UseGrease ? new Grease() : null).RoomForCertificateAuthorities13();
-			if (length > room)
+			if (RequestedTrustAnchorIds is not null)
 			{
-				throw new ArgumentException($"The names take {length} bytes of certificate_authorities, more than the {room} that a 1.3 CertificateRequest of this configuration leaves them beside its other extensions, which take {ushort.MaxValue} bytes together (RFC 9846, Sections 4.3.4 and 4.4.2).", nameof(TlsServerOptionsBase.ClientCertificateIssuers));
+				Check(RequestedTrustAnchorIds, nameof(TlsOptionsBase.RequestedTrustAnchorIds));
+			}
+
+			void Check(TrustAnchorId[]? ids, string option)
+			{
+				int length = Extension.GetListSize(CertificateRequest13([], shangMiSuite, UseGrease ? new Grease() : null, ids).Extensions13());
+				if (length > ushort.MaxValue)
+				{
+					throw new ArgumentException($"With {option}, the extensions of a 1.3 CertificateRequest of this configuration take {length} bytes, more than the {ushort.MaxValue} that they may take together (RFC 9846, Section 4.4.2).", option);
+				}
 			}
 		}
 	}
@@ -1149,6 +1182,14 @@ internal sealed class ContextSettings
 		return identities;
 	}
 
+	private static HashSet<LocalIdentity> FindDefaultService(LocalIdentity[] identities)
+	{
+		// The default certificate is the one that a client without trust_anchors gets, to which a Merkle Tree certificate goes only when no other can.
+		LocalIdentity? defaultIdentity = identities.MinBy(static identity => (identity.RequiresAcceptableIssuer, identity.HasProof));
+		HashSet<string> names = new(defaultIdentity?.DnsNames ?? [], StringComparer.OrdinalIgnoreCase);
+		return [.. identities.Where(identity => identity.DnsNames is { Count: 0 } || names.Overlaps(identity.DnsNames))];
+	}
+
 	/// <summary>An SM2 key signs only with sm2sig_sm3, which RFC 8998 defines for TLS 1.3 only.</summary>
 	//= 8998-3.2.1-C1
 	private static void RefuseSm2InDtls(CertificateKey key, string name, int index, bool stream)
@@ -1219,6 +1260,8 @@ internal sealed class ContextSettings
 			{ ClientCertificateRequested: true } => nameof(options.ClientCertificateRequested),
 			{ ClientCertificateIssuers.Count: not 0 } => nameof(options.ClientCertificateIssuers),
 			{ CertificateValidator: not null } => nameof(options.CertificateValidator),
+			{ RequestedTrustAnchorIds: not null } => nameof(options.RequestedTrustAnchorIds),
+			{ RequestValidatorTrustAnchorIds: true } => nameof(options.RequestValidatorTrustAnchorIds),
 			{ RawPublicKeyValidationCallback: not null } => nameof(options.RawPublicKeyValidationCallback),
 			{ AllowLegacyRsaPkcs1ClientSignatures: true } => nameof(options.AllowLegacyRsaPkcs1ClientSignatures),
 			{ LocalSignatureAlgorithms: not null } => nameof(options.LocalSignatureAlgorithms),
@@ -1229,19 +1272,48 @@ internal sealed class ContextSettings
 		};
 	}
 
+	/// <summary>The trust anchor IDs that the options list, which must fit trust_anchors; null for no list.</summary>
+	private static TrustAnchorId[]? ValidateTrustAnchorIds(TlsOptionsBase options)
+	{
+		if (options.RequestedTrustAnchorIds is not { } requested)
+		{
+			return null;
+		}
+
+		if (options.RequestValidatorTrustAnchorIds)
+		{
+			throw new ArgumentException("RequestedTrustAnchorIds must be null with RequestValidatorTrustAnchorIds, which asks for what CertificateValidator names.", nameof(options.RequestValidatorTrustAnchorIds));
+		}
+
+		const string name = nameof(options.RequestedTrustAnchorIds);
+		TrustAnchorId[] ids = Canonicalize(requested.Select(static (id, index) => id ?? throw new ArgumentException($"{name} holds null at index {index}.", name)));
+		// The extension's data, of at most 2^16-1 bytes, is the list after its 2-byte length, each ID after its 1-byte length.
+		const int room = ushort.MaxValue - 2;
+		int length = ids.Sum(static id => 1 + id.Encoded.Length);
+		return length <= room ? ids : throw new ArgumentException($"The trust anchor IDs take {length} bytes, more than the {room} that trust_anchors holds (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).", name);
+	}
+
+	private static readonly Comparer<TrustAnchorId> ByBytes = Comparer<TrustAnchorId>.Create(static (left, right) => left.Encoded.Span.SequenceCompareTo(right.Encoded.Span));
+
+	/// <summary>The IDs each once, in the order of their bytes, so that the list tells nothing but which they are (draft-ietf-tls-trust-anchor-ids-08, Section 10.1).</summary>
+	private static TrustAnchorId[] Canonicalize(IEnumerable<TrustAnchorId> ids)
+	{
+		return [.. ids.Distinct().Order(ByBytes)];
+	}
+
 	/// <summary>Copies the DER CA names that CertificateRequests list; together they must fit certificate_authorities.</summary>
 	/// <remarks>
 	/// authorities&lt;3..2^16-1&gt; in 1.3 (RFC 9846, Section 4.3.4) and certificate_authorities&lt;0..2^16-1&gt; in 1.2 (RFC 5246, Section 7.4.4), each a DistinguishedName&lt;1..2^16-1&gt;.
 	/// </remarks>
 	//= 9846-4.3.4-3
-	private static byte[][] ValidateCertificateAuthorities(List<ReadOnlyMemory<byte>>? names)
+	private static ReadOnlyMemory<byte>[]? ValidateCertificateAuthorities(List<ReadOnlyMemory<byte>>? names)
 	{
-		if (names is null)
+		if (names is not { Count: > 0 })
 		{
-			return [];
+			return null;
 		}
 
-		byte[][] authorities = new byte[names.Count][];
+		ReadOnlyMemory<byte>[] authorities = new ReadOnlyMemory<byte>[names.Count];
 		int length = 0;
 		for (int i = 0; i < authorities.Length; ++i)
 		{

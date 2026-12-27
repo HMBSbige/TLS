@@ -18,11 +18,11 @@ namespace Tls;
 /// </remarks>
 public sealed class TlsCertificateContext
 {
-	/// <summary>The longest OCSP response accepted, 65,527 bytes: the most a TLS 1.3 CertificateEntry status_request carries (RFC 9846, Section 4.5.1).</summary>
-	public const int MaxOcspResponseLength = CertificateStatus.MaxResponseLength13;
+	/// <summary>The longest OCSP response accepted, 65,523 bytes: the most that status_request of a TLS 1.3 CertificateEntry carries beside an empty trust_anchors (RFC 9846, Section 4.5.1; draft-ietf-tls-trust-anchor-ids-08, Section 5.5).</summary>
+	public const int MaxOcspResponseLength = CertificateStatus.MaxResponseLength13 - Extension.HeaderSize;
 
-	/// <summary>The longest SignedCertificateTimestampList accepted, 65,531 bytes: the most that the signed_certificate_timestamp extension of a TLS 1.3 CertificateEntry carries (RFC 9846, Section 4.5.1).</summary>
-	public const int MaxSignedCertificateTimestampListLength = Protocol.SignedCertificateTimestampList.MaxLength;
+	/// <summary>The longest SignedCertificateTimestampList accepted, 65,527 bytes: the most that signed_certificate_timestamp of a TLS 1.3 CertificateEntry carries beside an empty trust_anchors (RFC 9846, Section 4.5.1; draft-ietf-tls-trust-anchor-ids-08, Section 5.5).</summary>
+	public const int MaxSignedCertificateTimestampListLength = Protocol.SignedCertificateTimestampList.MaxLength - Extension.HeaderSize;
 
 	private TlsCertificateContext(LocalIdentity identity)
 	{
@@ -36,8 +36,12 @@ public sealed class TlsCertificateContext
 	/// <summary>The certificates sent after the leaf, in chain order; empty when the leaf goes alone.</summary>
 	public IReadOnlyList<Certificate> IntermediateCertificates { get; }
 
-	/// <summary>Whether the context goes only to a peer that names an issuer of the chain among its acceptable CAs, as <see cref="Create" /> describes.</summary>
+	/// <summary>Whether the context goes only to a peer that accepts an issuer of the chain, as <see cref="Create" /> describes; always true for a landmark-relative Merkle Tree certificate.</summary>
 	public bool RequiresAcceptableIssuer => Identity.RequiresAcceptableIssuer;
+
+	/// <summary>The trust anchor ID by which a peer can ask for the chain in trust_anchors (draft-ietf-tls-trust-anchor-ids-08); null for a chain that takes no part.</summary>
+	/// <remarks>A server names it to every (D)TLS 1.3 client that sends trust_anchors and asks for a service that the certificate is for, as <see cref="TlsServerOptionsBase.ServerCertificateContexts" /> describes.</remarks>
+	public TrustAnchorId? TrustAnchorId => Identity.TrustAnchor?.Id;
 
 	/// <summary>The OCSP response that a server staples to <see cref="TargetCertificate" />; empty for none.
 	/// An expired validated response remains available here after stapling stops.</summary>
@@ -86,6 +90,7 @@ public sealed class TlsCertificateContext
 	/// </exception>
 	/// <exception cref="NotSupportedException">
 	/// The signature of the response or of <see cref="TargetCertificate" />, or the key of the issuer, is of an algorithm that the library does not verify.
+	/// A Merkle Tree certificate holds a proof, which no key of its issuer verifies, in place of a signature (draft-ietf-plants-merkle-tree-certs-09, Section 6.2), so set its response with <see cref="UpdateOcspResponseUnchecked" />.
 	/// </exception>
 	public void UpdateOcspResponse(ReadOnlySpan<byte> ocspResponse, Certificate? issuer = null, TimeProvider? timeProvider = null)
 	{
@@ -141,7 +146,7 @@ public sealed class TlsCertificateContext
 	/// <para>
 	/// The list is checked as a client decodes it: it holds a timestamp at least, each SerializedSCT holds a byte at least, and each timestamp of version 1 holds its fields and nothing else.
 	/// The signatures, which only the keys of the logs verify, are not checked.
-	/// Together with <see cref="OcspResponse" />, the list must fit the 2^16-1 bytes of extensions of the leaf's TLS 1.3 CertificateEntry (RFC 9846, Section 4.5.1).
+	/// Together with <see cref="OcspResponse" /> and an empty trust_anchors, the list must fit the 2^16-1 bytes of extensions of the leaf's TLS 1.3 CertificateEntry (RFC 9846, Section 4.5.1).
 	/// A (D)TLS 1.2 ServerHello leaves out a list near <see cref="MaxSignedCertificateTimestampListLength" /> bytes that its other extensions leave no room for.
 	/// A list near that length makes a TLS 1.3 Certificate, with the chain, or a 1.2 ServerHello, with its other fields, longer than the 64 KiB of MaxHandshakeMessageSize that a client of this library takes by default.
 	/// A refused list leaves the previous one in place.
@@ -163,7 +168,7 @@ public sealed class TlsCertificateContext
 		{
 			if (signedCertificateTimestampList.Length > MaxSignedCertificateTimestampListLength)
 			{
-				throw new ArgumentException($"A SignedCertificateTimestampList of {signedCertificateTimestampList.Length} bytes is longer than the {MaxSignedCertificateTimestampListLength} bytes that the signed_certificate_timestamp of a TLS 1.3 CertificateEntry carries (RFC 9846, Section 4.5.1).", nameof(signedCertificateTimestampList));
+				throw new ArgumentException($"A SignedCertificateTimestampList of {signedCertificateTimestampList.Length} bytes is longer than the {MaxSignedCertificateTimestampListLength} bytes that the signed_certificate_timestamp of a TLS 1.3 CertificateEntry carries beside an empty trust_anchors (RFC 9846, Section 4.5.1).", nameof(signedCertificateTimestampList));
 			}
 
 			try
@@ -205,25 +210,56 @@ public sealed class TlsCertificateContext
 	/// An ML-DSA key signs in TLS 1.3 and DTLS 1.3 only, and its key usage extension, if present, must not allow key establishment or encryption (RFC 9881, Section 5).
 	/// </para>
 	/// <para>
-	/// With <paramref name="requireAcceptableIssuer" />, the context goes only to a peer that names an issuer of a certificate of the chain among the CAs it accepts: a client in certificate_authorities (RFC 9846, Section 4.3.4), a server in its CertificateRequest (RFC 5246, Section 7.4.4).
+	/// With <paramref name="requireAcceptableIssuer" />, the context goes only to a peer that accepts an issuer of the chain: one that asks for its trust anchor in trust_anchors, or that names the issuer of one of its certificates among the CAs it accepts, a client in certificate_authorities (RFC 9846, Section 4.3.4), a server in its CertificateRequest (RFC 5246, Section 7.4.4).
 	/// Names match byte for byte.
-	/// Without it, a server prefers a certificate from a named CA and falls back to the others, and a client sends a certificate only when the server names no CA or an issuer of the chain.
-	/// It suits a private CA chain listed before a public one, and belongs to the context rather than the options as it is a property of the chain.
-	/// A context that the application chooses at CertificateRequested goes regardless.
+	/// Without it, a server prefers a chain whose issuer the client accepts and falls back to the others, and a client sends a certificate unless what the server names leaves its issuer out.
+	/// It suits a chain that not every peer trusts, such as that of a private CA, listed before one that they all do, and belongs to the context rather than the options as it is a property of the chain.
+	/// A context that the application chooses at CertificateRequested goes regardless, to the later requests of the connection too.
+	/// </para>
+	/// <para>
+	/// A chain with a trust anchor ID goes out as a complete path (draft-ietf-tls-trust-anchor-ids-08, Section 5.5), so it leaves out the certificate of the trust anchor, and the key of each certificate must verify the one before it, unless the library does not support the signature algorithm.
+	/// That the trust anchor issued the last one is for the caller to ensure.
+	/// A client does not send the chain to a server that asks for certificates of other trust anchors alone, but the ID does not keep a server from sending it to a client that asks for others or for none: <paramref name="requireAcceptableIssuer" /> does.
+	/// A server names the ID to clients that send trust_anchors, that of a standalone Merkle Tree certificate included, so a CA whose use is a secret belongs in a configuration of its own, selected by server name (Section 10.2).
+	/// </para>
+	/// <para>
+	/// A certificate that a Merkle Tree CA issued (draft-ietf-plants-merkle-tree-certs-09) ends the chain, without that of the CA, and goes to (D)TLS 1.3 peers alone.
+	/// A standalone one also goes, as the last choice, to a peer that asks for no trust anchor, but a landmark-relative one only to a peer that asks for its landmark (Section 8.2).
 	/// </para>
 	/// </remarks>
 	/// <param name="chain">The chain, leaf first; the context copies the list.</param>
 	/// <param name="privateKey">The private key of the leaf, which the caller keeps and disposes.</param>
-	/// <param name="requireAcceptableIssuer">Whether the context goes only to a peer that names an issuer of the chain among the CAs it accepts, as the remarks describe.</param>
+	/// <param name="requireAcceptableIssuer">Whether the context goes only to a peer that accepts an issuer of the chain, as the remarks describe.</param>
+	/// <param name="trustAnchorId">
+	/// The ID of the trust anchor that issued the last certificate of the chain, for peers that send trust_anchors (draft-ietf-tls-trust-anchor-ids-08, Section 5.3).
+	/// Null for none, or for the ID that the issuer name of a standalone Merkle Tree certificate holds.
+	/// A landmark-relative Merkle Tree certificate needs the ID of its landmark (draft-ietf-plants-merkle-tree-certs-09, Section 8.2).
+	/// A standalone one with <paramref name="requireAcceptableIssuer" /> needs that of its CA, as the server then names a CA to clients that do not get its certificate.
+	/// </param>
+	/// <param name="trustAnchorGroups">The patterns of the groups that hold the trust anchor (draft-ietf-tls-trust-anchor-ids-08, Section 5.3.1), beside the landmark groups that a Merkle Tree CA has by definition; null for none.</param>
 	/// <exception cref="ArgumentNullException"><paramref name="chain" /> or <paramref name="privateKey" /> is null.</exception>
 	/// <exception cref="ArgumentException">
-	/// <paramref name="chain" /> is empty, holds null, is out of order or exceeds the 2^24-1 bytes of a Certificate message, or <paramref name="privateKey" /> holds no private key, fails to sign, or does not belong to the leaf.
+	/// <paramref name="chain" /> is empty, holds null, is out of order or exceeds the 2^24-1 bytes of a Certificate message, or the trust anchor ID or groups do not fit the chain, as the remarks describe, or <paramref name="privateKey" /> holds no private key, fails to sign, or does not belong to the leaf.
 	/// </exception>
 	/// <exception cref="NotSupportedException">The leaf, its key or a signature of the chain is not one the remarks allow.</exception>
 	/// <exception cref="ObjectDisposedException"><paramref name="privateKey" /> has been disposed.</exception>
-	public static TlsCertificateContext Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer = false)
+	public static TlsCertificateContext Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer = false, TrustAnchorId? trustAnchorId = null, IReadOnlyList<TrustAnchorIdPattern>? trustAnchorGroups = null)
 	{
-		return new TlsCertificateContext(LocalIdentity.Create(chain, privateKey, requireAcceptableIssuer));
+		return new TlsCertificateContext(LocalIdentity.Create(chain, privateKey, requireAcceptableIssuer, trustAnchorId, trustAnchorGroups));
+	}
+
+	/// <summary>
+	/// Whether a peer that asks for certificates of <paramref name="requested" /> in trust_anchors asks for the chain: one of the IDs is its <see cref="TrustAnchorId" />, or that of a group that holds it (draft-ietf-tls-trust-anchor-ids-08, Section 5.3).
+	/// </summary>
+	/// <remarks>
+	/// For an application that chooses itself: a certificate at CertificateRequested, by <see cref="TlsEngineBase.GetPeerAdvertisedTrustAnchorIds" />, or a configuration by <see cref="TlsClientHelloInfo.GetTrustAnchorIds" />.
+	/// A configuration does it for the contexts that it holds.
+	/// </remarks>
+	/// <param name="requested">The IDs that the peer asks for; null for a peer that sent no trust_anchors.</param>
+	/// <returns>False for null, and for a chain without an ID.</returns>
+	public bool MatchesTrustAnchorIds(IReadOnlyList<TrustAnchorId>? requested)
+	{
+		return Identity.TrustAnchor?.Matches(requested) is true;
 	}
 
 	/// <summary>Replaces the attachments of the identity with what <paramref name="change" /> makes of them, if the OCSP response and the list still fit the leaf's TLS 1.3 CertificateEntry.</summary>
@@ -235,7 +271,7 @@ public sealed class TlsCertificateContext
 			IdentityAttachments changed = change(Identity.Attachments);
 			Identity.Attachments = changed.FitOneEntry
 				? changed
-				: throw new ArgumentException($"The OCSP response, of {changed.OcspResponse?.Encoded.Length} bytes, and the SignedCertificateTimestampList, of {changed.TimestampList?.Length} bytes, do not fit together in the 2^16-1 bytes of extensions of the TLS 1.3 CertificateEntry that carries them (RFC 9846, Section 4.5.1).", paramName);
+				: throw new ArgumentException($"The OCSP response, of {changed.OcspResponse?.Encoded.Length} bytes, and the SignedCertificateTimestampList, of {changed.TimestampList?.Length} bytes, do not fit together, beside an empty trust_anchors, in the 2^16-1 bytes of extensions of the TLS 1.3 CertificateEntry that carries them (RFC 9846, Section 4.5.1).", paramName);
 		}
 	}
 
@@ -243,7 +279,7 @@ public sealed class TlsCertificateContext
 	{
 		if (ocspResponse.Length > MaxOcspResponseLength)
 		{
-			throw new ArgumentException($"An OCSP response of {ocspResponse.Length} bytes is longer than the {MaxOcspResponseLength} bytes that the status_request of a TLS 1.3 CertificateEntry carries (RFC 9846, Section 4.5.1).", nameof(ocspResponse));
+			throw new ArgumentException($"An OCSP response of {ocspResponse.Length} bytes is longer than the {MaxOcspResponseLength} bytes that the status_request of a TLS 1.3 CertificateEntry carries beside an empty trust_anchors (RFC 9846, Section 4.5.1).", nameof(ocspResponse));
 		}
 	}
 }

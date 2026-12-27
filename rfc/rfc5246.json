@@ -947,7 +947,10 @@
 			"quote": "it MUST abort the handshake with an unsupported_extension fatal alert",
 			"level": "MUST",
 			"applies": "client",
-			"note": "Only extension types that the ClientHello had are accepted."
+			"note": [
+				"An extension that the ClientHello did not have gets this alert, whichever messages it belongs in, such as key_share or trust_anchors to a client of 1.2 alone.",
+				"One that the ClientHello had, but that no 1.2 ServerHello carries, gets illegal_parameter (9846-4.3-7)."
+			]
 		},
 		{
 			"id": "5246-7.4.1.4-3",
@@ -1488,7 +1491,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"The server records the schemes it listed in CertificateRequest (`EngineCore.ServerHandshake._requestedSignatureSchemes`), and verification answers any other scheme with illegal_parameter.",
+				"The server records the schemes it listed in CertificateRequest (`EngineCore.ServerHandshake._certificateRequest`), and verification answers any other scheme with illegal_parameter.",
 				"A client RSA key that cannot sign RSASSA-PSS falls back to a listed `rsa_pkcs1_*` scheme, as in 5246-7.4.3-2."
 			]
 		},

@@ -37,7 +37,7 @@ namespace Tls;
 /// <list type="bullet">
 /// <item><description>a <see cref="TlsException" /> or <see cref="System.Security.Authentication.AuthenticationException" /> of the protocol;</description></item>
 /// <item><description>an <see cref="IOException" /> once the inner transport failed, with its exception inside, or ended before the peer's close_notify;</description></item>
-/// <item><description>the exception from an application callback but the session store, whose failures are logged, with a CryptographicException of the certificate validator, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback wrapped in a <see cref="TlsException" />.</description></item>
+/// <item><description>the exception from an application callback but the session store, whose failures are logged, with a CryptographicException of certificate validation, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback wrapped in a <see cref="TlsException" />.</description></item>
 /// </list>
 /// <para>
 /// The engine's fatal alert goes out as best effort and surfaces as <see cref="TlsException.Alert" />.

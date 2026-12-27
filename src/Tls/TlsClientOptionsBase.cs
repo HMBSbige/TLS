@@ -8,7 +8,7 @@ namespace Tls;
 /// <remarks>
 /// "(D)TLS 1.3" means TLS 1.3 in TLS options and DTLS 1.3 in DTLS options; "(D)TLS 1.2" likewise.
 /// An engine is the <see cref="TlsEngine" /> or <see cref="DtlsEngine" /> of one connection.
-/// The drivers, <see cref="TlsStream" />, <see cref="TlsPipe" /> and <see cref="DtlsTransport" />, invoke the callbacks of these options, the validators on the thread pool; an engine used directly returns a status instead.
+/// The drivers, <see cref="TlsStream" />, <see cref="TlsPipe" /> and <see cref="DtlsTransport" />, invoke the callbacks of these options, and validate on the thread pool; an engine used directly returns a status instead.
 /// Creating a configuration validates the options, throws <see cref="ArgumentException" /> for invalid ones, and copies them.
 /// Certificate contexts, raw public keys, the validator and the loggers that the logger factory creates are kept by reference, used concurrently by all engines, and never disposed; the caller keeps them alive while the configuration and its engines may use them.
 /// </remarks>
@@ -27,7 +27,9 @@ public closed class TlsClientOptionsBase : TlsOptionsBase
 	/// <summary>The certificates the client answers a CertificateRequest with, in preference order.</summary>
 	/// <remarks>
 	/// The client selects a compatible certificate in list order, subject to <see cref="TlsOptionsBase.LocalSignatureAlgorithms" />, the requested certificate types in (D)TLS 1.2 and any acceptable issuers the server names (RFC 5246, Section 7.4.6).
-	/// In (D)TLS 1.3 it prefers a chain signed with the requested algorithms and can use another compatible chain as a fallback (RFC 9846, Section 4.5.1.2).
+	/// In (D)TLS 1.3 it prefers a chain signed with the requested algorithms and can use another compatible chain as a fallback (RFC 9846, Section 4.5.1.2), and among them one whose trust anchor the server asks for in trust_anchors (draft-ietf-tls-trust-anchor-ids-08).
+	/// One with a trust anchor ID does not go to a server that asks for certificates of other trust anchors alone.
+	/// A server that asks for the landmarks of a Merkle Tree CA takes both of its certificates, so list the landmark-relative one ahead of the standalone one.
 	/// If none suits, the client sends an empty Certificate.
 	/// When null or empty, the handshake returns CertificateRequested so the caller can choose a certificate per server, unless <see cref="TlsOptionsBase.LocalCertificateTypes" /> is set.
 	/// </remarks>

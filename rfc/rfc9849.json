@@ -239,7 +239,7 @@
 			"quote": "To reduce the size impact, the client MAY substitute extensions which it knows will be duplicated in ClientHelloOuter.",
 			"level": "MAY",
 			"applies": "client",
-			"note": "The client compresses every extension identical to one in the ClientHelloOuter, except server_name, encrypted_client_hello and pre_shared_key (9849-10.5-8)."
+			"note": "The client compresses every extension identical to one in the ClientHelloOuter, except server_name, encrypted_client_hello and pre_shared_key (9849-10.5-8); trust_anchors has no counterpart there (9849-10.5-5)."
 		},
 		{
 			"id": "9849-5.1-3",
@@ -1410,7 +1410,9 @@
 			"applies": "client",
 			"note": [
 				"A client that treats ALPN as sensitive sets `EncryptedClientHelloOuterApplicationProtocols` to send another list, or none, in the ClientHelloOuter, while the ClientHelloInner offers `ApplicationProtocols`.",
-				"By default both carry the same list."
+				"By default both carry the same list.",
+				"trust_anchors goes in the ClientHelloInner alone, as the trust anchors that a client asks for can tell which server it means, such as one that it learned of from a failed connection to that server.",
+				"So a server that rejects ECH chooses the certificate for the public name without them."
 			]
 		},
 		{
@@ -1421,7 +1423,7 @@
 			"quote": "Values which are independent of the true server name, or other information the client wishes to protect, MAY be included in ClientHelloOuter.",
 			"level": "MAY",
 			"applies": "client",
-			"note": "The ClientHelloOuter carries every value not tied to the server name, such as groups, signature algorithms, versions and ALPN."
+			"note": "The ClientHelloOuter carries every value not tied to the server name, such as groups, signature algorithms, versions and ALPN, but not trust_anchors (9849-10.5-5)."
 		},
 		{
 			"id": "9849-10.5-7",
@@ -1441,7 +1443,7 @@
 			"quote": "However, note that the payload length reveals information about which extensions are compressed, so inner extensions which only sometimes match the corresponding outer extension SHOULD NOT be compressed.",
 			"level": "SHOULD NOT",
 			"applies": "client",
-			"note": "Compression depends only on the configuration: server_name and pre_shared_key are never compressed, and signature_algorithms always is."
+			"note": "Compression depends only on the configuration: server_name, trust_anchors and pre_shared_key are never compressed, and signature_algorithms always is."
 		},
 		{
 			"id": "9849-10.5-9",
@@ -1451,7 +1453,7 @@
 			"quote": "Clients MAY include additional extensions in ClientHelloOuter to avoid signaling unusual behavior to passive observers, provided the choice of value and value itself are not sensitive.",
 			"level": "MAY",
 			"applies": "client",
-			"note": "The ClientHelloOuter carries every extension of a ClientHello without ECH, plus encrypted_client_hello."
+			"note": "The ClientHelloOuter carries every extension of a ClientHello without ECH, except trust_anchors (9849-10.5-5), plus encrypted_client_hello."
 		},
 		{
 			"id": "9849-10.7-1",

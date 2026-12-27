@@ -49,7 +49,8 @@ internal static class Codecs
 			ExtensionType.SupportedVersions when client => Try(() => ExtensionCodec.ParseUInt16List(data, lengthSize: 1)),
 			ExtensionType.PreSharedKey or ExtensionType.SupportedVersions => Try(() => ExtensionCodec.ParseUInt16(data)),
 			ExtensionType.Cookie => Try(() => ExtensionCodec.ParseCookie(data)),
-			ExtensionType.CertificateAuthorities => Try(() => CertificateAuthorities(data)),
+			ExtensionType.CertificateAuthorities => Try(() => ExtensionCodec.ParseCertificateAuthorities(data)),
+			ExtensionType.TrustAnchors => Try(() => TrustAnchors(data, allowEmpty: client)),
 			ExtensionType.KeyShare when client => Try(() => ExtensionCodec.ParseClientKeyShares(data)),
 			ExtensionType.KeyShare => Try(() => ExtensionCodec.ParseServerKeyShare(data)) is { } share ? $"{share}|{Try(() => ExtensionCodec.ParseUInt16(data))}" : null,
 			ExtensionType.ConnectionId or ExtensionType.RenegotiationInfo => Try(() => BufferReader.ParseVector(data, lengthSize: 1)),
@@ -71,14 +72,12 @@ internal static class Codecs
 		}
 	}
 
-	/// <summary>Parses certificate_authorities both copied and in place, as the engine does, and checks that both agree.</summary>
-	private static void CertificateAuthorities(byte[] data)
+	/// <summary>Checks that the IDs encode back to the list, as an ID has one binary representation alone.</summary>
+	private static void TrustAnchors(byte[] data, bool allowEmpty)
 	{
-		List<byte[]> names = ExtensionCodec.ParseCertificateAuthorities(data);
-		ReadOnlyMemory<byte>[] slices = ExtensionCodec.SliceCertificateAuthorities(data);
-		if (names.Count != slices.Length || names.Where((name, index) => !name.AsSpan().SequenceEqual(slices[index].Span)).Any())
+		if (!ExtensionCodec.WriteTrustAnchorIds(ExtensionCodec.ParseTrustAnchorIds(data, allowEmpty)).AsSpan().SequenceEqual(data))
 		{
-			throw new InvariantException("ParseCertificateAuthorities and SliceCertificateAuthorities disagree.");
+			throw new InvariantException("A parsed trust_anchors does not encode back to its bytes.");
 		}
 	}
 }
@@ -272,8 +271,8 @@ internal sealed class CertificateTarget : FuzzTarget
 
 	private static readonly TlsCertificateCompressionAlgorithm[] Offered = Enum.GetValues<TlsCertificateCompressionAlgorithm>();
 
-	/// <summary>The status_request of a client that asks for a stapled OCSP response, and its signed_certificate_timestamp, which permit a response and a SignedCertificateTimestampList in a CertificateEntry.</summary>
-	private static readonly Extension[] RequestedStatus = [new(ExtensionType.StatusRequest, CertificateStatus.EncodeOcspRequest()), new(ExtensionType.SignedCertificateTimestamp, [])];
+	/// <summary>The status_request, signed_certificate_timestamp and trust_anchors of a ClientHello, which permit all that a CertificateEntry can hold.</summary>
+	private static readonly Extension[] Requested = [new(ExtensionType.StatusRequest, CertificateStatus.EncodeOcspRequest()), new(ExtensionType.SignedCertificateTimestamp, []), new(ExtensionType.TrustAnchors, ExtensionCodec.WriteTrustAnchorIds([]))];
 
 	public override string Name => "codec/certificate";
 
@@ -312,13 +311,14 @@ internal sealed class CertificateTarget : FuzzTarget
 					outcome = ParsePeer13(body);
 					break;
 				case 2:
-					CertificateMessage.Parse13(CertificateCompression.Decompress(body.ToArray(), Offered, MessageLimit));
+					CertificateMessage.Parse13(CertificateCompression.Decompress(body.ToArray(), Offered, MessageLimit), []);
 					break;
 				case 3:
 					CertificateTypeExtension.ParseRawPublicKey12(body);
 					break;
 				case 4:
-					outcome = CertificateMessage.Parse13(body, RequestedStatus).OcspResponse.Length is 0 ? "ok" : "stapled";
+					LeafExtensions leaf = CertificateMessage.Parse13(body, Requested).Leaf;
+					outcome = $"{(leaf.OcspResponse is null ? "ok" : "stapled")}{(leaf.MatchesTrustAnchors ? ":matched" : "")}";
 					break;
 				default:
 					CertificateStatus.ReadOcspResponse(body);
@@ -335,7 +335,7 @@ internal sealed class CertificateTarget : FuzzTarget
 
 	private static string ParsePeer13(ReadOnlySpan<byte> body)
 	{
-		if (CertificateMessage.Parse13(body).Chain is not [byte[] der] || der.Length < MLDsa44.PublicKeyLength)
+		if (CertificateMessage.Parse13(body, []).Chain is not [byte[] der] || der.Length < MLDsa44.PublicKeyLength)
 		{
 			return "ok";
 		}

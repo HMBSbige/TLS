@@ -45,6 +45,12 @@ public abstract class ProtocolTestBase : IDisposable
 		return TestValidators.Trusting(certificate);
 	}
 
+	/// <summary>The trust anchor IDs in <paramref name="text" />, separated by spaces.</summary>
+	protected static List<TrustAnchorId> TrustAnchorIds(string text)
+	{
+		return [.. text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(static id => TrustAnchorId.Parse(id))];
+	}
+
 	private protected static IEnumerable<TlsAlertDescription> SentAlerts(TlsEngineBase session)
 	{
 		return (session.DequeueAlerts() ?? []).Where(static alert => !alert.IsReceived).Select(static alert => alert.Description);

@@ -1,6 +1,8 @@
+using CryptoBase.Signatures;
 using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tls.Crypto;
 using Tls.Protocol;
@@ -198,7 +200,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 	public async Task CertificateChosenAtCertificateRequested_GoesWhateverCasTheServerNames(TestProtocol protocol)
 	{
 		using ProtocolPeers peers = new(protocol, ClientOptions(protocol), ServerOptionsTrusting(_clientCertificate, required: true)) { ClientCertificate = TestCredentials.Context(_clientCertificate) };
-		List<byte[]> authorities = [new X500DistinguishedName("CN=Another CA").RawData];
+		ReadOnlyMemory<byte>[] authorities = [new X500DistinguishedName("CN=Another CA").RawData];
 		peers.Server.Core.OutgoingMessageFilter = (type, body) => type is HandshakeType.CertificateRequest ? WithAuthorities(protocol.Versions, body, authorities) : body;
 
 		// The application saw the CAs through GetAcceptableIssuers and chose the certificate anyway, which the SHOULD of RFC 9846, Section 4.5.1.2 leaves to it.
@@ -469,13 +471,18 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		// The request of the handshake and the one after it each carry every name, and the client answers both with its certificate, which a CA that they name issued.
 		await Assert.That(requests.Count).IsEqualTo(2);
-		await Assert.That(requests).All(request => CertificateRequestMessage.Parse13(request).CertificateAuthorities.Count == filling.Count);
+		await Assert.That(requests).All(request => CertificateRequestMessage.Parse13(request).CertificateAuthorities?.Count == filling.Count);
 		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(_clientCertificate.Thumbprint);
 		await Assert.That(peers.Server.Core.IsFaulted).IsFalse();
 
-		// A byte more would leave a request that no encoding holds, so the configuration refuses it, whose 1.2 counterpart takes it (RFC 5246, Section 7.4.4).
+		// Beside the names that fill it a request has no room for an empty trust_anchors either, and the option to change is then the one that asks for trust anchors.
+		serverOptions.RequestedTrustAnchorIds = [];
+		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, serverOptions)).Throws<ArgumentException>().WithParameterName(nameof(DtlsServerOptions.RequestedTrustAnchorIds));
+
+		// With a byte more the names alone would leave a request that no encoding holds, so the configuration refuses them, whose 1.2 counterpart takes them (RFC 5246, Section 7.4.4).
 		List<ReadOnlyMemory<byte>> overfilling = [shortName, .. NamesOfLength(room + 1 - (2 + shortName.Length))];
 		await Assert.That(() => ProtocolPeers.CreateServerConfiguration(protocol, WithIssuers(serverOptions, overfilling))).Throws<ArgumentException>().WithParameterName(nameof(DtlsServerOptions.ClientCertificateIssuers));
+		serverOptions.RequestedTrustAnchorIds = null;
 		serverOptions.EnabledProtocols = DtlsProtocols.Dtls12;
 		ProtocolPeers.CreateServerConfiguration(protocol, WithIssuers(serverOptions, overfilling)).Dispose();
 	}
@@ -502,6 +509,139 @@ public class ClientAuthenticationTests : DtlsTestBase
 
 		serverOptions.ClientCertificateIssuers = [name, new byte[] { 0x30, 0x00 }];
 		ProtocolPeers.CreateServerConfiguration(protocol, serverOptions).Dispose();
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13, null, null)]
+	[Arguments(TestProtocol.Tls13, "", "0000")]
+	[Arguments(TestProtocol.Tls13, "32473.10 32473.2 32473.10", "000A0481FD59020481FD590A")]
+	[Arguments(TestProtocol.Dtls13, null, null)]
+	[Arguments(TestProtocol.Dtls13, "", "0000")]
+	[Arguments(TestProtocol.Dtls13, "32473.10 32473.2 32473.10", "000A0481FD59020481FD590A")]
+	public async Task RequestedTrustAnchorIds_GoInEachCertificateRequest_EachOnceInTheOrderOfTheirBytes(TestProtocol protocol, string? requested, string? expected)
+	{
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
+		serverOptions.ClientCertificateRequested = true;
+		serverOptions.RequestedTrustAnchorIds = requested is null ? null : TrustAnchorIds(requested);
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions);
+		List<byte[]> requests = RecordCertificateRequests(peers.Server);
+
+		peers.Handshake();
+		peers.Server.RequestClientCertificate();
+		peers.DeliverPending();
+
+		// draft-ietf-tls-trust-anchor-ids-08, Section 5.1: opaque TrustAnchorID<1..32> and TrustAnchorID RequestedTrustAnchorList<0..2^16-1>, of IDs in which 32473 is 81 FD 59.
+		// The server tells nothing of its trust anchors unasked.
+		await Assert.That(requests.Select(TrustAnchorsOf)).IsSequenceEqualTo([expected, expected]);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task EachCertificateRequest_AsksForWhatTheValidatorTrustsAtItsTime(TestProtocol protocol)
+	{
+		ManualTimeProvider time = new();
+		Certificate certificate = TestCredentials.Decode(_clientCertificate);
+		// It trusts the client's certificate too, which has no trust anchor ID to name it by, and one landmark of the Merkle Tree CA, which expires in 30 days.
+		using TestMerkleTreeAuthority authority = new("32473.1");
+		_ = authority.Issue(certificate);
+		using TrustAnchorCertificateValidator validator = new([new TrustAnchor(certificate), new TrustAnchor(authority.Authority)], static subjectPublicKeyInfo => SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo));
+		await Assert.That(validator.TryUpdateLandmarks(authority.CreateUpdate(1), time.GetUtcNow(), out _)).IsTrue();
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.ClientCertificateRequested = true;
+		serverOptions.CertificateValidator = validator;
+		serverOptions.RequestValidatorTrustAnchorIds = true;
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions, new DtlsEngineOptions { TimeProvider = time });
+		List<byte[]> requests = RecordCertificateRequests(peers.Server);
+
+		peers.Handshake();
+		time.Advance(TimeSpan.FromDays(31));
+		peers.Server.RequestClientCertificate();
+
+		// draft-ietf-plants-merkle-tree-certs-09, Section 8.2.1: the group {caID landmarkGroups(2) N L} while the validator has landmark L of log N, and then just the CA ID.
+		await Assert.That(requests.Select(TrustAnchorsOf)).IsSequenceEqualTo((string?[])["00080781FD5901020101", "00050481FD5901"]);
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task ValidatorWhoseTrustAnchorsCannotBeAskedFor_EndsTheConnectionOfTheServer([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool throws, [Matrix] bool afterTheHandshake)
+	{
+		NotSupportedException thrown = new("No trust anchor IDs.");
+		// More than the extensions of a CertificateRequest take together, 2^16-1 bytes (RFC 9846, Section 4.4.2), which only the request tells.
+		List<TrustAnchorId> tooMany = [.. Enumerable.Range(0, 12000).Select(static number => TrustAnchorId.Parse($"32473.1.{number}"))];
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.ClientCertificateRequested = !afterTheHandshake;
+		serverOptions.CertificateValidator = new TestValidators.Naming(TestValidators.AcceptAny, _ => throws ? throw thrown : tooMany);
+		serverOptions.RequestValidatorTrustAnchorIds = true;
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions);
+
+		Exception? failure = await Assert.That(() =>
+		{
+			peers.Handshake();
+			peers.Server.RequestClientCertificate();
+		}).Throws<Exception>();
+
+		// RFC 9846, Section 6.2: internal_error, and the application gets what its validator threw.
+		await Assert.That(peers.Server.IsHandshakeComplete).IsEqualTo(afterTheHandshake);
+		await Assert.That(ReferenceEquals(failure, thrown)).IsEqualTo(throws);
+		await Assert.That((failure as TlsException)?.Error).IsEqualTo(throws ? null : TlsError.InternalError);
+		await Assert.That(peers.Server.Core.Failure).IsSameReferenceAs(failure);
+		await Assert.That(SentAlerts(peers.Server)).IsSequenceEqualTo([TlsAlertDescription.InternalError]);
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task CertificateRequest_AsksForNoTrustAnchor_WhereTheClientAnswersWithARawPublicKey([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool acceptsCertificates)
+	{
+		using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		TestValidators.Naming validator = new(TestValidators.AcceptAny, static _ => TrustAnchorIds("32473.1"));
+		DtlsServerOptions serverOptions = ServerOptions();
+		serverOptions.ClientCertificateRequested = true;
+		serverOptions.CertificateValidator = validator;
+		serverOptions.RequestValidatorTrustAnchorIds = true;
+		serverOptions.AcceptedCertificateTypes = acceptsCertificates ? [TlsCertificateType.RawPublicKey, TlsCertificateType.X509] : [TlsCertificateType.RawPublicKey];
+		serverOptions.RawPublicKeyValidationCallback = static (_, _) => true;
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.ClientRawPublicKeys = [TestCredentials.Key(key)];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		List<byte[]> requests = RecordCertificateRequests(peers.Server);
+
+		peers.Handshake();
+		peers.Server.RequestClientCertificate();
+		peers.DeliverPending();
+
+		// A raw public key has no trust anchor, so the list would only tell the client what the server trusts, and a client that answers has nothing to choose by it.
+		await Assert.That(requests.Select(TrustAnchorsOf)).IsSequenceEqualTo((string?[])[null, null]);
+		await Assert.That(validator.Times).IsEmpty();
+		await Assert.That(peers.Server.GetRemoteRawPublicKey()?.Encoded ?? default).IsSequenceEqualTo(key.ExportSubjectPublicKeyInfo());
+	}
+
+	[Test]
+	[Covers("9846-4.3-6")]
+	[Covers("9846-4.5.1-6")]
+	[MatrixDataSource]
+	public async Task ClientCertificateThatSaysItMatchesTrustAnchors_IsTakenOnlyWhereTheServerAskedForThem([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool asked, [Matrix] bool afterTheHandshake)
+	{
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(_clientCertificate, required: false);
+		serverOptions.ClientCertificateRequested = !afterTheHandshake;
+		// An empty list asks for none, so that the library's client would not say it; what another client goes by, the server cannot tell.
+		serverOptions.RequestedTrustAnchorIds = asked ? [] : null;
+		using ProtocolPeers peers = new(protocol, ClientOptionsWithCertificate(_clientCertificate, protocol), serverOptions);
+		peers.Client.Core.OutgoingMessageFilter = static (type, body) => type is HandshakeType.Certificate ? HandshakeEdits.EditEntries13(body, static (_, extensions) => [.. extensions, new Extension(ExtensionType.TrustAnchors, [])]) : body;
+
+		TlsAlertDescription? alert = ConformanceHandshake.Refusal(() =>
+		{
+			peers.Handshake();
+			if (afterTheHandshake)
+			{
+				peers.Server.RequestClientCertificate();
+				peers.DeliverPending();
+			}
+		});
+
+		// RFC 9846, Section 4.5.1: the extensions of an entry answer those of the CertificateRequest; Section 4.3: the alert for one that answers none.
+		await Assert.That(alert).IsEqualTo(asked ? null : TlsAlertDescription.UnsupportedExtension);
+		await Assert.That(peers.Server.GetRemoteCertificate()?.Thumbprint).IsEqualTo(asked ? _clientCertificate.Thumbprint : null);
 	}
 
 	[Test]
@@ -617,13 +757,19 @@ public class ClientAuthenticationTests : DtlsTestBase
 		return Extension.ParseList(reader.ReadVector16());
 	}
 
+	/// <summary>The trust_anchors of a 1.3 CertificateRequest in hex; null without it.</summary>
+	private static string? TrustAnchorsOf(byte[] request)
+	{
+		return Extension.Find(ReadExtensions(request), ExtensionType.TrustAnchors) is { } data ? Convert.ToHexString(data) : null;
+	}
+
 	private DtlsConfiguration ClientContextWithCertificate(DtlsProtocols protocols = DtlsProtocols.Dtls13)
 	{
 		return DtlsConfiguration.CreateClient(ClientOptionsWithCertificate(_clientCertificate, protocols));
 	}
 
 	/// <summary>The CertificateRequest <paramref name="body" /> of a version with <paramref name="authorities" /> as the distinguished names of the CAs the server accepts.</summary>
-	private static byte[] WithAuthorities(DtlsProtocols protocol, byte[] body, List<byte[]> authorities)
+	private static byte[] WithAuthorities(DtlsProtocols protocol, byte[] body, ReadOnlyMemory<byte>[] authorities)
 	{
 		if (protocol is DtlsProtocols.Dtls12)
 		{
@@ -684,7 +830,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 	private static string Authorities(DtlsProtocols protocol, byte[] request)
 	{
 		CertificateRequestMessage parsed = protocol is DtlsProtocols.Dtls12 ? CertificateRequestMessage.Parse12(request) : CertificateRequestMessage.Parse13(request);
-		return string.Join(" ", parsed.CertificateAuthorities.Select(Convert.ToHexString));
+		return string.Join(" ", (parsed.CertificateAuthorities ?? []).Select(static name => Convert.ToHexString(name.Span)));
 	}
 
 	private static string Hex(X500DistinguishedName name)
@@ -700,7 +846,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 		{
 			if (type is HandshakeType.Certificate)
 			{
-				chains.Add(protocol is DtlsProtocols.Dtls12 ? CertificateMessage.Parse12(body).Count : CertificateMessage.Parse13(body).Chain.Count);
+				chains.Add(protocol is DtlsProtocols.Dtls12 ? CertificateMessage.Parse12(body).Count : CertificateMessage.Parse13(body, []).Chain.Count);
 			}
 
 			return body;

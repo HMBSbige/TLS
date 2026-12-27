@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using Tls.Protocol;
 
 //= 9846-4.3.4-1 9846-4.5.1.2-5
@@ -6,6 +7,8 @@ namespace Tls;
 /// <summary>The parts of a ClientHello that a server selects its configuration by (<see cref="TlsServerConfigurationSelector" />, <see cref="DtlsServerConfigurationSelector" />).</summary>
 public readonly struct TlsClientHelloInfo
 {
+	private readonly ReadOnlyMemory<byte>? _trustAnchors;
+
 	internal TlsClientHelloInfo(EngineCore core, ClientHelloAlgorithms algorithms)
 	{
 		ServerName = core.TargetHostName;
@@ -13,6 +16,7 @@ public readonly struct TlsClientHelloInfo
 		CertificateSignatureAlgorithms = algorithms.CertificateSignatureAlgorithms;
 		SupportedGroups = algorithms.SupportedGroups;
 		AcceptableIssuers = core.GetAcceptableIssuers();
+		_trustAnchors = core.ClientHelloTrustAnchors;
 		ClientHelloBytes = core.ClientHelloBody;
 		ClientHelloOuterBytes = core.ClientHelloOuterBody;
 	}
@@ -50,4 +54,14 @@ public readonly struct TlsClientHelloInfo
 	/// </summary>
 	/// <remarks>The memory is the engine's, like that of <see cref="ClientHelloBytes" />.</remarks>
 	public ReadOnlyMemory<byte> ClientHelloOuterBytes { get; }
+
+	/// <summary>
+	/// The trust anchor IDs, of CAs or of groups of them, that the client asks for certificates of in trust_anchors (draft-ietf-tls-trust-anchor-ids-08), in its order, such as to select a configuration by with <see cref="TlsCertificateContext.MatchesTrustAnchorIds" />.
+	/// </summary>
+	/// <remarks>Each call decodes the list anew, as the IDs take many times the bytes that the client sent.</remarks>
+	/// <returns>Null when the client sent no trust_anchors or (D)TLS 1.2 was negotiated, and until the handshake has read them, as before a second ClientHello; an empty list for an empty one.</returns>
+	public IReadOnlyList<TrustAnchorId>? GetTrustAnchorIds()
+	{
+		return _trustAnchors is { } data ? ExtensionCodec.ParseTrustAnchorIds(data.Span, allowEmpty: true) : null;
+	}
 }

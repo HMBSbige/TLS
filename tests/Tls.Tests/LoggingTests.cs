@@ -8,6 +8,9 @@ using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Tls.Protocol;
+using static Tls.Tests.Conformance.ConformanceHandshake;
+using static Tls.Tests.Conformance.EncryptedClientHelloTestBase;
+using static Tls.Tests.Conformance.HandshakeEdits;
 
 namespace Tls.Tests;
 
@@ -289,7 +292,7 @@ public class LoggingTests : DtlsTestBase
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 
 		// The client refuses a ServerHello with an extension that it did not offer (RFC 9846, Section 4.3).
-		TlsAlertDescription? refusal = Conformance.ConformanceHandshake.ClientRefusal(peers, static hello => hello.IsHelloRetryRequest ? null : Conformance.HandshakeEdits.With(hello, extensions: [.. hello.Extensions, new Extension(53, [0])]));
+		TlsAlertDescription? refusal = ClientRefusal(peers, static hello => hello.IsHelloRetryRequest ? null : With(hello, extensions: [.. hello.Extensions, new Extension(53, [0])]));
 
 		// The refusal throws the session's failure, the alert goes out, and the session keeps it to send again and forgets its secrets (RFC 9846, Section 6), as with a logger that throws nothing.
 		await Assert.That(refusal).IsEqualTo(TlsAlertDescription.UnsupportedExtension);
@@ -887,7 +890,7 @@ public class LoggingTests : DtlsTestBase
 		DtlsServerOptions serverOptions = WithCookie(protocol, new DtlsServerOptions { EncryptedClientHelloKeys = ring, LoggerFactory = serverFactory }, cookieRequired: false);
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 
-		TlsAlertDescription? refusal = Conformance.ConformanceHandshake.Refusal(peers, peers.Server);
+		TlsAlertDescription? refusal = Refusal(peers, peers.Server);
 
 		// ECH hides the inner name from everyone on the path (RFC 9849, Section 10.10), and a reader of the logs learns it from no event either: the failure says that no configuration serves the name, not which name it is, which the application has from the engine.
 		await Assert.That(refusal).IsEqualTo(TlsAlertDescription.UnrecognizedName);
@@ -933,7 +936,7 @@ public class LoggingTests : DtlsTestBase
 		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
 		TlsEngineBase refusing = clientCertificate ? peers.Server : peers.Client;
 
-		TlsAlertDescription? refusal = Conformance.ConformanceHandshake.Refusal(peers, refusing);
+		TlsAlertDescription? refusal = Refusal(peers, refusing);
 
 		// The failure names the errors, which the application reads with the validator's message from the result it gets or gives.
 		await Assert.That(refusal).IsEqualTo(clientCertificate ? TlsAlertDescription.UnknownCa : TlsAlertDescription.CertificateUnknown);
@@ -942,17 +945,154 @@ public class LoggingTests : DtlsTestBase
 		await AssertNoEventCarriesAsync([.. serverLog.Entries, .. clientLog.Entries], hostName, subject);
 	}
 
+	/// <summary>How a handshake ends whose messages and credentials hold trust anchor IDs.</summary>
+	public enum TrustAnchorOutcome
+	{
+		/// <summary>Both peers authenticate with the certificate asked for.</summary>
+		Completion,
+
+		/// <summary>The IDs that the client's validator names do not fit its ClientHello.</summary>
+		LongRequest,
+
+		/// <summary>An ID of the ClientHello does not decode.</summary>
+		MalformedRequest,
+
+		/// <summary>An ID of the EncryptedExtensions does not decode.</summary>
+		MalformedAvailableList,
+
+		/// <summary>The EncryptedExtensions have a list for a client that sent none.</summary>
+		UnrequestedAvailableList,
+
+		/// <summary>The trust_anchors of the Certificate, which has to be empty, holds a list.</summary>
+		MatchWithData,
+
+		/// <summary>An ID of the CertificateRequest does not decode.</summary>
+		MalformedCertificateRequest,
+
+		/// <summary>The server has a certificate only for clients that ask for another trust anchor.</summary>
+		NoServerCertificate,
+
+		/// <summary>The client has a certificate only of another trust anchor than the server asks for.</summary>
+		NoClientCertificate,
+
+		/// <summary>The client refuses the server's certificate, with an exception that gives the ID to retry with.</summary>
+		UntrustedServerCertificate,
+
+		/// <summary>The server refuses the client's certificate.</summary>
+		UntrustedClientCertificate,
+
+		/// <summary>The client accepts no certificate that is signed as the Merkle Tree CA of the server's signs.</summary>
+		UnlistedMerkleTreeAlgorithm
+	}
+
+	[Test]
+	[MatrixDataSource]
+	public async Task TrustAnchorIds_AreInNoEventAndNoException([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] TrustAnchorOutcome outcome)
+	{
+		// Every ID starts so, as text and in the bytes that the messages hold.
+		const string prefix = "32473.48879";
+		TrustAnchorId serverId = TrustAnchorId.Parse($"{prefix}.1");
+		TrustAnchorId clientId = TrustAnchorId.Parse($"{prefix}.2");
+		TrustAnchorId otherId = TrustAnchorId.Parse($"{prefix}.3");
+		using TestMerkleTreeAuthority authority = new($"{prefix}.4");
+		CapturingLoggerProvider log = new();
+		using ILoggerFactory factory = log.CreateFactory();
+		using X509Certificate2 clientCertificate = TestCertificateFactory.CreateEcdsaSelfSigned("CN=Client", static names => names.AddDnsName("client.example"));
+		// Each peer asks for the trust anchor of the other's certificate.
+		DtlsClientOptions clientOptions = ClientOptions(protocol);
+		clientOptions.LoggerFactory = factory;
+		clientOptions.RequestedTrustAnchorIds = [serverId];
+		clientOptions.ClientCertificateContexts = [TestCredentials.Context(clientCertificate, trustAnchorId: clientId)];
+		DtlsServerOptions serverOptions = ServerOptionsTrusting(clientCertificate, required: true);
+		serverOptions.LoggerFactory = factory;
+		serverOptions.RequestedTrustAnchorIds = [clientId];
+		serverOptions.ServerCertificateContexts = [TestCredentials.Context(Cert, trustAnchorId: serverId)];
+		switch (outcome)
+		{
+			case TrustAnchorOutcome.LongRequest:
+				TrustAnchorId[] ids = [.. Enumerable.Range(0, 10_000).Select(static index => TrustAnchorId.Parse($"{prefix}.5.{index}"))];
+				clientOptions.RequestedTrustAnchorIds = null;
+				clientOptions.RequestValidatorTrustAnchorIds = true;
+				clientOptions.CertificateValidator = new TestValidators.Naming(FixtureTrust, _ => ids);
+				break;
+			case TrustAnchorOutcome.UnrequestedAvailableList:
+				clientOptions.RequestedTrustAnchorIds = null;
+				break;
+			case TrustAnchorOutcome.MalformedCertificateRequest:
+				serverOptions.RequestedTrustAnchorIds = null;
+				break;
+			case TrustAnchorOutcome.NoServerCertificate:
+				clientOptions.RequestedTrustAnchorIds = [otherId];
+				serverOptions.ServerCertificateContexts = [TlsCertificateContext.Create(TestCredentials.Chain(Cert), TestCredentials.PrivateKey(Cert), requireAcceptableIssuer: true, serverId)];
+				break;
+			case TrustAnchorOutcome.NoClientCertificate:
+				serverOptions.RequestedTrustAnchorIds = [otherId];
+				break;
+			case TrustAnchorOutcome.UntrustedServerCertificate:
+				clientOptions.RequestedTrustAnchorIds = [];
+				clientOptions.CertificateValidator = TestValidators.TrustAnchor(TestCredentials.Decode(clientCertificate));
+				break;
+			case TrustAnchorOutcome.UntrustedClientCertificate:
+				serverOptions.CertificateValidator = FixtureTrust;
+				break;
+			case TrustAnchorOutcome.UnlistedMerkleTreeAlgorithm:
+				clientOptions.RequestedTrustAnchorIds = [authority.Authority.Id];
+				clientOptions.CertificateValidator = TestValidators.TrustAnchor(authority.Authority);
+				clientOptions.AcceptedCertificateSignatureAlgorithms = [TlsSignatureScheme.EcdsaSecp384r1Sha384];
+				serverOptions.ServerCertificateContexts = [TlsCertificateContext.Create([authority.Issue(TestCredentials.Decode(Cert)).Standalone], TestCredentials.PrivateKey(Cert))];
+				break;
+		}
+
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+		Extension list = new(ExtensionType.TrustAnchors, ExtensionCodec.WriteTrustAnchorIds([serverId]));
+		// The last byte of the last ID says that another one follows.
+		Extension malformed = new(ExtensionType.TrustAnchors, [.. list.Data.AsSpan(0, list.Data.Length - 1), 0x81]);
+		peers.Client.Core.OutgoingMessageFilter = EditClientHelloExtensions(extensions => outcome is TrustAnchorOutcome.MalformedRequest ? Replace(extensions, malformed) : extensions, protocol.IsStream);
+		peers.Server.Core.OutgoingMessageFilter = (type, body) => (type, outcome) switch
+		{
+			(HandshakeType.EncryptedExtensions, TrustAnchorOutcome.MalformedAvailableList) => EncodeExtensions(Replace(ParseEncryptedExtensions(body), malformed)),
+			(HandshakeType.EncryptedExtensions, TrustAnchorOutcome.UnrequestedAvailableList) => EncodeExtensions([.. ParseEncryptedExtensions(body), list]),
+			(HandshakeType.CertificateRequest, TrustAnchorOutcome.MalformedCertificateRequest) => WithCertificateRequestExtension(body, malformed),
+			(HandshakeType.Certificate, TrustAnchorOutcome.MatchWithData) => EditEntries13(body, (_, extensions) => Replace(extensions, list)),
+			_ => body
+		};
+
+		(Exception? client, Exception? server) = RunToFailure(peers);
+
+		TlsAlertDescription? alert = outcome switch
+		{
+			TrustAnchorOutcome.Completion or TrustAnchorOutcome.LongRequest => null,
+			TrustAnchorOutcome.UnrequestedAvailableList => TlsAlertDescription.UnsupportedExtension,
+			TrustAnchorOutcome.NoServerCertificate => TlsAlertDescription.HandshakeFailure,
+			TrustAnchorOutcome.NoClientCertificate => TlsAlertDescription.CertificateRequired,
+			TrustAnchorOutcome.UntrustedServerCertificate or TrustAnchorOutcome.UntrustedClientCertificate => TlsAlertDescription.UnknownCa,
+			TrustAnchorOutcome.UnlistedMerkleTreeAlgorithm => TlsAlertDescription.UnsupportedCertificate,
+			_ => TlsAlertDescription.DecodeError
+		};
+		await Assert.That(client is null).IsEqualTo(outcome is TrustAnchorOutcome.Completion);
+		await Assert.That(AlertOf(client)).IsEqualTo(alert);
+		await Assert.That(AlertOf(server)).IsEqualTo(alert);
+		// The IDs tell which CAs a peer trusts, and those of a client may tell which server Encrypted Client Hello hides (RFC 9849, Section 10.5).
+		string[] texts = [prefix, Convert.ToHexString(TrustAnchorId.Parse(prefix).Encoded.Span)];
+		await AssertNoEventCarriesAsync(log.Entries, texts);
+		await AssertCarriesNoneAsync($"{client}\n{server}", texts);
+	}
+
 	/// <summary>Checks that no event holds any of <paramref name="texts" />, in its message, its values or its exception with all it wraps.</summary>
 	private static async Task AssertNoEventCarriesAsync(IReadOnlyList<LogEntry> entries, params string[] texts)
 	{
 		await Assert.That(entries).IsNotEmpty();
 		foreach (LogEntry entry in entries)
 		{
-			string all = string.Join("\n", [entry.Message, entry.Exception?.ToString() ?? "", .. entry.Values.Select(static pair => pair.Value?.ToString() ?? "")]);
-			foreach (string text in texts)
-			{
-				await Assert.That(all.Contains(text, StringComparison.OrdinalIgnoreCase)).IsFalse();
-			}
+			await AssertCarriesNoneAsync(string.Join("\n", [entry.Message, entry.Exception?.ToString() ?? "", .. entry.Values.Select(static pair => pair.Value?.ToString() ?? "")]), texts);
+		}
+	}
+
+	private static async Task AssertCarriesNoneAsync(string record, string[] texts)
+	{
+		foreach (string text in texts)
+		{
+			await Assert.That(record.Contains(text, StringComparison.OrdinalIgnoreCase)).IsFalse();
 		}
 	}
 

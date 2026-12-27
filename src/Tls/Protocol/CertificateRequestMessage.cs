@@ -1,3 +1,5 @@
+using CryptoBase.X509;
+
 namespace Tls.Protocol;
 
 /// <summary>The CertificateRequest message in its 1.2 (RFC 5246, Section 7.4.4) and 1.3 (RFC 9846, Section 4.4.2) forms.</summary>
@@ -22,10 +24,21 @@ internal sealed class CertificateRequestMessage
 	/// <summary>The (D)TLS 1.3 signature_algorithms_cert list; null when absent, so <see cref="SignatureSchemes" /> covers certificates too (RFC 9846, Section 4.3.3).</summary>
 	public IReadOnlyList<TlsSignatureScheme>? CertificateSignatureSchemes { get; init; }
 
-	public List<byte[]> CertificateAuthorities { get; init; } = [];
+	/// <summary>The DER names of the CAs that the server accepts; null for none, never empty.</summary>
+	public IReadOnlyList<ReadOnlyMemory<byte>>? CertificateAuthorities { get; init; }
+
+	/// <summary>(D)TLS 1.3: the content of trust_anchors (draft-ietf-tls-trust-anchor-ids-08, Section 5.1), which decodes; null without the extension.</summary>
+	/// <remarks>Bytes, as a client keeps the requests that wait for its answers.</remarks>
+	public byte[]? TrustAnchors { get; init; }
 
 	/// <summary>(D)TLS 1.3: the compress_certificate algorithms (RFC 8879, Section 3); null without the extension.</summary>
 	public List<ushort>? CompressionAlgorithms { get; init; }
+
+	/// <summary>The IDs of <see cref="TrustAnchors" />, decoded anew; null without the extension.</summary>
+	public IReadOnlyList<TrustAnchorId>? GetTrustAnchorIds()
+	{
+		return TrustAnchors is { } data ? ExtensionCodec.ParseTrustAnchorIds(data, allowEmpty: true) : null;
+	}
 
 	/// <summary>Encodes a 1.2 CertificateRequest whose certificate_types, rsa_sign and ecdsa_sign, accept RSA or ECDSA client certificates.</summary>
 	//= 9847-D9 10015-2-6
@@ -34,7 +47,7 @@ internal sealed class CertificateRequestMessage
 		BufferWriter writer = new();
 		writer.WriteVector8([RsaSign, EcdsaSign]);
 		ExtensionCodec.WriteUInt16List(writer, SignatureSchemes.Select(static scheme => (ushort)scheme));
-		ExtensionCodec.WriteCertificateAuthorities(writer, CertificateAuthorities);
+		ExtensionCodec.WriteCertificateAuthorities(writer, CertificateAuthorities ?? []);
 		return writer.ToArray();
 	}
 
@@ -55,7 +68,8 @@ internal sealed class CertificateRequestMessage
 		{
 			CertificateTypes = certificateTypes,
 			SignatureSchemes = ExtensionCodec.ReadUInt16Items<TlsSignatureScheme>(schemes, "Invalid signature algorithm list.").AsReadOnly(),
-			CertificateAuthorities = ExtensionCodec.ReadVector16Items(authorities)
+			// An empty list, which 1.2 allows, names no CA (RFC 5246, Section 7.4.4).
+			CertificateAuthorities = authorities.IsEmpty ? null : ExtensionCodec.SliceVector16Items(authorities.ToArray()).AsReadOnly()
 		};
 	}
 
@@ -67,28 +81,16 @@ internal sealed class CertificateRequestMessage
 	{
 		BufferWriter writer = new();
 		writer.WriteVector8(Context);
-		Extension.WriteList(writer, Extensions13(certificateAuthorities: true));
+		Extension.WriteList(writer, Extensions13());
 		return writer.ToArray();
 	}
 
-	/// <summary>
-	/// (D)TLS 1.3: the bytes left for certificate_authorities names, each with its 2-byte length, within the 2^16-1 bytes of the extensions (RFC 9846, Section 4.4.2).
-	/// The current <see cref="CertificateAuthorities" /> are not counted.
-	/// </summary>
-	public int RoomForCertificateAuthorities13()
-	{
-		// The extension's type and length, plus the 2-byte length of authorities<3..2^16-1> (RFC 9846, Sections 4.3 and 4.3.4).
-		int taken = 4 + 2;
-		foreach (Extension extension in Extensions13(certificateAuthorities: false))
-		{
-			taken += 4 + extension.Data.Length;
-		}
+	/// <summary>(D)TLS 1.3: the extensions that the client's Certificate may answer (RFC 9846, Section 4.5.1): of those sent, trust_anchors alone.</summary>
+	public Extension[] AnswerableExtensions13 => TrustAnchors is { } data ? [new Extension(ExtensionType.TrustAnchors, data)] : [];
 
-		return ushort.MaxValue - taken;
-	}
-
+	/// <summary>(D)TLS 1.3: the extensions as sent.</summary>
 	//= 8701-4.1-1 8701-4.1-2 8701-4.1-3
-	private List<Extension> Extensions13(bool certificateAuthorities)
+	public List<Extension> Extensions13()
 	{
 		List<Extension> extensions = Grease is { } grease ? [new(grease.FirstExtension, [])] : [];
 		extensions.Add(new Extension(ExtensionType.SignatureAlgorithms, ExtensionCodec.WriteUInt16List(WithGrease(SignatureSchemes))));
@@ -97,11 +99,12 @@ internal sealed class CertificateRequestMessage
 			extensions.Add(new Extension(ExtensionType.SignatureAlgorithmsCert, ExtensionCodec.WriteUInt16List(WithGrease(certificateSchemes))));
 		}
 
-		if (certificateAuthorities && CertificateAuthorities.Count is not 0)
+		if (CertificateAuthorities is { } authorities)
 		{
-			extensions.Add(new Extension(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities(CertificateAuthorities)));
+			extensions.Add(new Extension(ExtensionType.CertificateAuthorities, ExtensionCodec.WriteCertificateAuthorities(authorities)));
 		}
 
+		extensions.AddRange(AnswerableExtensions13);
 		if (CompressionAlgorithms is { } algorithms)
 		{
 			extensions.Add(new Extension(ExtensionType.CompressCertificate, CompressedCertificateMessage.WriteAlgorithms(algorithms)));
@@ -130,13 +133,17 @@ internal sealed class CertificateRequestMessage
 		}
 
 		byte[] schemes = Extension.Find(extensions, ExtensionType.SignatureAlgorithms) ?? throw AlertException.MissingExtension("CertificateRequest lacks signature_algorithms.");
-		return new CertificateRequestMessage
+		CertificateRequestMessage request = new()
 		{
 			Context = context,
 			SignatureSchemes = ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(schemes),
 			CertificateSignatureSchemes = Extension.Find(extensions, ExtensionType.SignatureAlgorithmsCert) is { } certificateSchemes ? ExtensionCodec.ParseCodePoints<TlsSignatureScheme>(certificateSchemes) : null,
-			CertificateAuthorities = Extension.Find(extensions, ExtensionType.CertificateAuthorities) is { } authorities ? ExtensionCodec.ParseCertificateAuthorities(authorities) : [],
+			CertificateAuthorities = Extension.Find(extensions, ExtensionType.CertificateAuthorities) is { } authorities ? ExtensionCodec.ParseCertificateAuthorities(authorities) : null,
+			TrustAnchors = Extension.Find(extensions, ExtensionType.TrustAnchors),
 			CompressionAlgorithms = Extension.Find(extensions, ExtensionType.CompressCertificate) is { } compression ? CompressedCertificateMessage.ParseAlgorithms(compression) : null
 		};
+		// A malformed list fails with the message that holds it, not where the IDs are needed.
+		_ = request.GetTrustAnchorIds();
+		return request;
 	}
 }

@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -99,6 +100,67 @@ public class ContextSelectionTests : DtlsTestBase
 		await Assert.That(afterwards.CertificateSignatureAlgorithms).IsSameReferenceAs(selected.CertificateSignatureAlgorithms);
 		await Assert.That(afterwards.SupportedGroups).IsSameReferenceAs(selected.SupportedGroups);
 		await transports.AssertRoundTripAsync(cancellationToken);
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls12, "sent")]
+	[Arguments(TestProtocol.Tls13, "none")]
+	[Arguments(TestProtocol.Tls13, "sent")]
+	[Arguments(TestProtocol.Tls13, "encrypted")]
+	[Arguments(TestProtocol.TlsPipe13, "sent")]
+	[Arguments(TestProtocol.Dtls12, "sent")]
+	[Arguments(TestProtocol.Dtls13, "none")]
+	[Arguments(TestProtocol.Dtls13, "sent")]
+	[Arguments(TestProtocol.Dtls13, "encrypted")]
+	public async Task Selector_GetsTheTrustAnchorIdsOfTheClientHello(TestProtocol protocol, string ids, CancellationToken cancellationToken)
+	{
+		TrustAnchorId[] requested = [TrustAnchorId.Parse("32473.1"), TrustAnchorId.Parse("32473.2")];
+		TlsEncryptedClientHelloKey? key = ids is "encrypted" ? TlsEncryptedClientHelloKey.Generate("public.example", 7) : null;
+		DtlsServerOptions routingOptions = new() { EnabledProtocols = protocol.Versions, EncryptedClientHelloKeys = key is null ? null : new TlsEncryptedClientHelloKeyRing([key]) };
+		// The client offers 1.3 to a 1.2 server too, so that its ClientHello has trust_anchors, which is for 1.3 alone.
+		DtlsClientOptions clientOptions = ClientOptions();
+		clientOptions.RequestedTrustAnchorIds = ids is "none" ? null : [.. requested];
+		clientOptions.EncryptedClientHelloConfigList = key is null ? null : TlsEncryptedClientHelloKey.CreateConfigList([key]);
+		using TlsConfigurationBase selected = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions(protocol.Versions));
+		TlsClientHelloInfo info = default;
+		using TlsConfigurationBase routingContext = ProtocolTransports.CreateRoutingServer(protocol, routingOptions, (clientHello, _) =>
+		{
+			info = clientHello;
+			return ValueTask.FromResult<TlsConfigurationBase?>(selected);
+		});
+		using TlsConfigurationBase clientContext = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+
+		await using ProtocolTransports transports = await ProtocolTransports.ConnectAsync(protocol, clientContext, routingContext, cancellationToken);
+
+		bool expected = ids is not "none" && protocol.Versions is DtlsProtocols.Dtls13;
+		await Assert.That(info.GetTrustAnchorIds() is null).IsEqualTo(!expected);
+		await Assert.That(info.GetTrustAnchorIds() ?? []).IsSequenceEqualTo(expected ? requested : []);
+		if (key is not null)
+		{
+			// The network sees the ClientHelloOuter, which has none.
+			await Assert.That(ClientHello.Parse(info.ClientHelloOuterBytes.Span, protocol.IsStream).FindExtension(ExtensionType.TrustAnchors)).IsNull();
+		}
+	}
+
+	[Test]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task TrustAnchors_ChooseAmongTheChainsOfTheSelectedConfiguration(TestProtocol protocol)
+	{
+		// The client names no server, so the service that it gets is that of the first certificate of the selected configuration; the routing one has none.
+		using X509Certificate2 first = TestCertificateFactory.CreateEcdsaSelfSigned("CN=a.example", static names => names.AddDnsName("a.example"));
+		using X509Certificate2 matching = TestCertificateFactory.CreateEcdsaSelfSigned("CN=Other", static names => names.AddDnsName("a.example"));
+		using X509Certificate2 other = TestCertificateFactory.CreateEcdsaSelfSigned("CN=b.example", static names => names.AddDnsName("b.example"));
+		(TrustAnchorId id, TrustAnchorId otherId) = (TrustAnchorId.Parse("32473.1"), TrustAnchorId.Parse("32473.2"));
+		using TlsConfigurationBase selected = ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(first), TestCredentials.Context(matching, trustAnchorId: id), TestCredentials.Context(other, trustAnchorId: otherId)] });
+		DtlsClientOptions clientOptions = new() { EnabledProtocols = protocol.Versions, CertificateValidator = TestValidators.AcceptAny, RequestedTrustAnchorIds = [id, otherId] };
+		using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions()) { SelectedConfiguration = selected };
+		List<Extension> answered = ConformanceHandshake.CaptureServerExtensions(peers.Server);
+
+		peers.Handshake();
+
+		await Assert.That(peers.Client.GetRemoteCertificate()?.Thumbprint).IsEqualTo(matching.Thumbprint);
+		await Assert.That(Extension.Find(answered, ExtensionType.TrustAnchors) ?? []).IsSequenceEqualTo(ExtensionCodec.WriteTrustAnchorIds([id]));
 	}
 
 	[Test]
@@ -229,7 +291,7 @@ public class ContextSelectionTests : DtlsTestBase
 	[MatrixDataSource]
 	public async Task OptionsForCertificatesOnAServerWithoutCredentials_AreRefused(
 		[Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol,
-		[Matrix(nameof(TlsOptionsBase.LocalSignatureAlgorithms), nameof(TlsOptionsBase.AcceptedSignatureAlgorithms), nameof(TlsOptionsBase.AcceptedCertificateSignatureAlgorithms), nameof(TlsOptionsBase.LocalCertificateTypes), nameof(TlsOptionsBase.AcceptedCertificateTypes), nameof(TlsServerOptionsBase.ClientCertificateRequired), nameof(TlsServerOptionsBase.ClientCertificateRequested), nameof(TlsServerOptionsBase.ClientCertificateIssuers), nameof(TlsOptionsBase.CertificateValidator), nameof(TlsOptionsBase.RawPublicKeyValidationCallback), nameof(TlsOptionsBase.AllowLegacyRsaPkcs1ClientSignatures))] string option,
+		[Matrix(nameof(TlsOptionsBase.LocalSignatureAlgorithms), nameof(TlsOptionsBase.AcceptedSignatureAlgorithms), nameof(TlsOptionsBase.AcceptedCertificateSignatureAlgorithms), nameof(TlsOptionsBase.LocalCertificateTypes), nameof(TlsOptionsBase.AcceptedCertificateTypes), nameof(TlsServerOptionsBase.ClientCertificateRequired), nameof(TlsServerOptionsBase.ClientCertificateRequested), nameof(TlsServerOptionsBase.ClientCertificateIssuers), nameof(TlsOptionsBase.CertificateValidator), nameof(TlsOptionsBase.RequestedTrustAnchorIds), nameof(TlsOptionsBase.RequestValidatorTrustAnchorIds), nameof(TlsOptionsBase.RawPublicKeyValidationCallback), nameof(TlsOptionsBase.AllowLegacyRsaPkcs1ClientSignatures))] string option,
 		[Matrix] bool routes)
 	{
 		// A server that routes by server name, or one with external PSKs alone, would never apply the option, so that a client that its author expects to be refused gets in.
@@ -280,6 +342,13 @@ public class ContextSelectionTests : DtlsTestBase
 					break;
 				case nameof(TlsOptionsBase.CertificateValidator):
 					options.CertificateValidator = FixtureTrust;
+					break;
+				case nameof(TlsOptionsBase.RequestedTrustAnchorIds):
+					// An empty list has a meaning of its own, so it counts as set.
+					options.RequestedTrustAnchorIds = [];
+					break;
+				case nameof(TlsOptionsBase.RequestValidatorTrustAnchorIds):
+					options.RequestValidatorTrustAnchorIds = true;
 					break;
 				case nameof(TlsOptionsBase.RawPublicKeyValidationCallback):
 					options.RawPublicKeyValidationCallback = static (_, _) => false;

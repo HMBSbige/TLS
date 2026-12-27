@@ -2355,6 +2355,13 @@
 					"dtlsOnly": "Y"
 				},
 				{
+					"value": "51764",
+					"name": "trust_anchors (TEMPORARY - registered 2026-11-18, expires 2027-11-18)",
+					"recommended": "Y",
+					"tls13": "CH, EE, CR, CT",
+					"dtlsOnly": "N"
+				},
+				{
 					"value": "64768",
 					"name": "ech_outer_extensions",
 					"recommended": "Y",

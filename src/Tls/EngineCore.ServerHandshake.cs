@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using CryptoBase.X509;
 using System.Net.Security;
 using System.Security.Cryptography;
 using Tls.Crypto;
@@ -22,9 +22,9 @@ internal sealed partial class EngineCore
 		private ServerState _state;
 		private byte[]? _sessionCookieId;
 
-		/// <summary>The CertificateRequest's signature_algorithms, the only schemes the client's CertificateVerify may use (RFC 9963, Section 3).</summary>
+		/// <summary>The CertificateRequest sent, which says what the client's Certificate and CertificateVerify may hold (RFC 9846, Section 4.5.1; RFC 9963, Section 3); null when none was.</summary>
 		//= 9963-3-4
-		private IReadOnlyList<TlsSignatureScheme>? _requestedSignatureSchemes;
+		private CertificateRequestMessage? _certificateRequest;
 		private bool _clientCertificateReceived;
 		private bool _clientKeyExchangeReceived;
 
@@ -75,11 +75,8 @@ internal sealed partial class EngineCore
 		/// <summary>The client's compress_certificate algorithms (RFC 8879, Section 3).</summary>
 		private List<ushort>? _clientCompressionAlgorithms;
 
-		/// <summary>The OCSP response stapled to the server's certificate (RFC 6066, Section 8), read once; null when none applies.</summary>
-		private byte[]? _ocspResponse;
-
-		/// <summary>The SignedCertificateTimestampList sent with the server's certificate (RFC 6962, Section 3.3.1), read once; null when none applies.</summary>
-		private byte[]? _timestampList;
+		/// <summary>What goes beside the leaf, read once.</summary>
+		private LeafExtensions _leaf;
 
 		private EchOutcome _echOutcome;
 
@@ -105,6 +102,8 @@ internal sealed partial class EngineCore
 
 		private ContextSettings Settings => _session._settings;
 
+		private CertificateRequestMessage SentCertificateRequest => _certificateRequest ?? throw new InvalidOperationException();
+
 		/// <summary>The GREASE values of the server's 1.3 messages (RFC 8701, Section 4.1), drawn once per connection.</summary>
 		public Grease? Grease => Settings.UseGrease ? field ??= new Grease() : null;
 
@@ -126,6 +125,15 @@ internal sealed partial class EngineCore
 
 		/// <summary>The ClientHello's certificate_authorities (RFC 9846, Section 4.3.4), as slices of <see cref="ClientHelloBody" />; null without it, never empty.</summary>
 		public IReadOnlyList<ReadOnlyMemory<byte>>? ClientCertificateAuthorities { get; private set; }
+
+		/// <summary>The client's trust_anchors as a slice of <see cref="ClientHelloBody" />, which decodes; null without it and in 1.2.</summary>
+		public ReadOnlyMemory<byte>? TrustAnchors { get; private set; }
+
+		/// <summary>The trust anchor IDs that the 1.3 client asks for, decoded anew; null without trust_anchors.</summary>
+		public IReadOnlyList<TrustAnchorId>? GetRequestedTrustAnchorIds()
+		{
+			return TrustAnchors is { } data ? ExtensionCodec.ParseTrustAnchorIds(data.Span, allowEmpty: true) : null;
+		}
 
 		/// <summary><see cref="ClientHello.Algorithms" /> of the ClientHello the handshake goes on with, which the public API gives after the handshake too; null until it is read.</summary>
 		public ClientHelloAlgorithms? Algorithms { get; private set; }
@@ -187,7 +195,7 @@ internal sealed partial class EngineCore
 		//= 9846-4-2
 		public bool Takes(HandshakeType type, ulong epoch)
 		{
-			bool waitingForCertificate = _requestedSignatureSchemes is not null && !_clientCertificateReceived;
+			bool waitingForCertificate = _certificateRequest is not null && !_clientCertificateReceived;
 			return (_state, type, epoch) switch
 			{
 				(ServerState.WaitClientHello, HandshakeType.ClientHello, 0) => true,
@@ -295,8 +303,8 @@ internal sealed partial class EngineCore
 			_offeredTickets?.Erase();
 		}
 
-		public bool HoldsHelloState => _echKeys is not null || _helloRetryEch is not null || _offeredTickets is not null || _clientCompressionAlgorithms is not null || _ocspResponse is not null || _timestampList is not null
-			|| _requestedSignatureSchemes is not null || _sessionCookieId is not null || _storedSessionKey.Length is not 0 || _offeredPskIdentity.Length is not 0;
+		public bool HoldsHelloState => _echKeys is not null || _helloRetryEch is not null || _offeredTickets is not null || _clientCompressionAlgorithms is not null || _leaf != default
+			|| _certificateRequest is not null || _sessionCookieId is not null || _storedSessionKey.Length is not 0 || _offeredPskIdentity.Length is not 0;
 
 		/// <summary>Releases what only the ClientHellos and the server's answers need, once the handshake completes, fails or is disposed.</summary>
 		/// <remarks>
@@ -310,9 +318,8 @@ internal sealed partial class EngineCore
 			_offeredTickets?.Erase();
 			_offeredTickets = null;
 			_clientCompressionAlgorithms = null;
-			_ocspResponse = null;
-			_timestampList = null;
-			_requestedSignatureSchemes = null;
+			_leaf = default;
+			_certificateRequest = null;
 			_sessionCookieId = null;
 			_storedSessionId = [];
 			_storedSessionKey = [];
@@ -441,6 +448,7 @@ internal sealed partial class EngineCore
 			_echOutcome = EchOutcome.None;
 			_context.TargetHostName = null;
 			ClientCertificateAuthorities = null;
+			TrustAnchors = null;
 			Algorithms = null;
 		}
 
@@ -456,7 +464,7 @@ internal sealed partial class EngineCore
 			_context.ClientRandom = hello.Random;
 			_context.TargetHostName = hello.FindExtension(ExtensionType.ServerName) is { } serverName ? ExtensionCodec.ParseServerName(serverName) : null;
 			(int offset, int length) = ClientHello.LocateExtension(body, ExtensionType.CertificateAuthorities, hello.IsStream);
-			ClientCertificateAuthorities = offset < 0 ? null : new ReadOnlyCollection<ReadOnlyMemory<byte>>(ExtensionCodec.SliceCertificateAuthorities(body.AsMemory(offset, length)));
+			ClientCertificateAuthorities = offset < 0 ? null : ExtensionCodec.ParseCertificateAuthorities(body.AsMemory(offset, length));
 			// Last, as it tells that the ClientHello is read (GetClientHelloInfo).
 			Algorithms = hello.Algorithms;
 		}

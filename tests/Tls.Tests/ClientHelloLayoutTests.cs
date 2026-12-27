@@ -22,7 +22,8 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 		TlsClientHelloExtension.ServerName,
 		TlsClientHelloExtension.Cookie,
 		TlsClientHelloExtension.KeyShare,
-		TlsClientHelloExtension.SupportedVersions
+		TlsClientHelloExtension.SupportedVersions,
+		TlsClientHelloExtension.TrustAnchors
 	];
 
 	[Test]
@@ -33,9 +34,11 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 	{
 		DtlsClientOptions options = ClientOptions(protocol);
 		options.UseGrease = true;
+		options.RequestedTrustAnchorIds = [];
 		options.ClientHelloLayout = new TlsClientHelloLayout { ExtensionOrder = Listed };
 		DtlsClientOptions reference = ClientOptions(protocol);
 		reference.UseGrease = true;
+		reference.RequestedTrustAnchorIds = [];
 		reference.ClientHelloLayout = new TlsClientHelloLayout();
 		List<ushort> types = ClientHelloFingerprint.ExtensionTypes(ConformanceHandshake.FirstClientHello(protocol, options));
 		List<ushort> library = ClientHelloFingerprint.ExtensionTypes(ConformanceHandshake.FirstClientHello(protocol, reference));
@@ -51,6 +54,7 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 		await Assert.That(types.Skip(1).SkipLast(1)).IsSequenceEqualTo(listed.Concat(others));
 		await Assert.That(types.Where(static type => !Grease.IsReserved(type)).Order()).IsSequenceEqualTo(library.Where(static type => !Grease.IsReserved(type)).Order());
 		await Assert.That(listed.Contains((ushort)TlsClientHelloExtension.ConnectionId)).IsEqualTo(!protocol.IsStream);
+		await Assert.That(listed).Contains((ushort)TlsClientHelloExtension.TrustAnchors);
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 	}
 
@@ -166,10 +170,12 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 		DtlsClientOptions options = ClientOptions(protocol);
 		options.UseGrease = true;
 		options.AllowResumption = false;
+		options.RequestedTrustAnchorIds = [];
 		options.ClientHelloLayout = TlsClientHelloLayout.CreatePermuted();
 		using TlsConfigurationBase client = ProtocolPeers.CreateClientConfiguration(protocol, options);
 		using TlsConfigurationBase server = ProtocolPeers.CreateServerConfiguration(protocol, WithCookie(protocol, ServerOptions(), cookieRequired: false));
 		HashSet<string> orders = [];
+		HashSet<int> trustAnchorPlaces = [];
 		HashSet<string> ja3 = [];
 		HashSet<string> ja4 = [];
 		for (int i = 0; i < Handshakes; ++i)
@@ -179,6 +185,7 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 			peers.Handshake();
 			ClientHello hello = FirstClientHello(protocol, sent);
 			orders.Add(ClientHelloFingerprint.Order(hello));
+			trustAnchorPlaces.Add(ClientHelloFingerprint.ExtensionTypes(hello).IndexOf((ushort)ExtensionType.TrustAnchors));
 			ja3.Add(ClientHelloFingerprint.Ja3(hello));
 			ja4.Add(ClientHelloFingerprint.Ja4(hello));
 
@@ -191,6 +198,8 @@ public class ClientHelloLayoutTests : ProtocolTestBase
 		// Twenty or so extensions in 64 draws: a repeated order is all but impossible, and JA4, which sorts the extensions, does not see the order.
 		await Assert.That(orders).Count().IsGreaterThan(Handshakes / 2);
 		await Assert.That(ja3).Count().IsGreaterThan(Handshakes / 2);
+		// An extension that TlsClientHelloExtension left out would keep to the place after all of them.
+		await Assert.That(trustAnchorPlaces).Count().IsGreaterThan(1);
 		await Assert.That(ja4).HasSingleItem();
 	}
 

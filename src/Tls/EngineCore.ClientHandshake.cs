@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using CryptoBase.X509;
 using System.Diagnostics.CodeAnalysis;
 using System.Net.Security;
 using System.Security.Cryptography;
@@ -11,7 +11,7 @@ namespace Tls;
 internal sealed partial class EngineCore
 {
 	/// <summary>The client side of the handshake in both versions, from the ClientHello to the server's Finished.</summary>
-	/// <remarks>The client credential chosen here for a handshake CertificateRequest also answers post-handshake ones.</remarks>
+	/// <remarks>It also answers the CertificateRequests that come after the handshake (<see cref="AddCertificateAnswer13" />).</remarks>
 	private sealed partial class ClientHandshake(EngineCore session) : IDisposable
 	{
 		[SuppressMessage("Usage", "CA2213", Justification = "The handshake belongs to the session, which it only refers to.")]
@@ -34,6 +34,12 @@ internal sealed partial class EngineCore
 		/// <summary>Whether the ClientHellos ask for signed certificate timestamps (RFC 6962, Section 3.3.1); fixed by the first, which the others repeat.</summary>
 		private bool _requestsTimestamps;
 
+		/// <summary>The trust anchor IDs that every ClientHello of the connection asks for, fixed by the first whatever the validator names meanwhile; null for no trust_anchors.</summary>
+		private TrustAnchorId[]? _requestedTrustAnchorIds;
+
+		/// <summary>The trust_anchors of the server's EncryptedExtensions, which decodes; null for none.</summary>
+		private byte[]? _availableTrustAnchors;
+
 		/// <summary>Whether the 1.2 ServerHello answered status_request, after which a CertificateStatus may follow the Certificate (RFC 6066, Section 8).</summary>
 		private bool _certificateStatusAnnounced;
 
@@ -42,11 +48,8 @@ internal sealed partial class EngineCore
 		/// <summary>The ClientKeyExchange carries this after the private key is gone.</summary>
 		private byte[]? _ecdhePublicKey;
 
-		/// <summary>The identity the application gave at CertificateRequested; it goes regardless of the CAs the server names.</summary>
+		/// <summary>The identity the application gave at CertificateRequested; it goes regardless of the CAs and the trust anchors the server names.</summary>
 		private LocalIdentity? _applicationIdentity;
-
-		/// <summary>Cache of <see cref="AcceptableIssuers" /> for the current <see cref="LatestCertificateRequest" />.</summary>
-		private ReadOnlyCollection<ReadOnlyMemory<byte>>? _acceptableIssuers;
 
 		private ClientTicket? _ticket;
 
@@ -109,6 +112,15 @@ internal sealed partial class EngineCore
 		/// <remarks>Handshake validation consumes it before the hello state is released.</remarks>
 		public byte[] ExtensionTimestampList { get; private set; } = [];
 
+		/// <summary>The trust anchors that the server has certificates of, by its preference, decoded anew; null for none.</summary>
+		public IReadOnlyList<TrustAnchorId>? GetAvailableTrustAnchorIds()
+		{
+			return _availableTrustAnchors is { } data ? ExtensionCodec.ParseTrustAnchorIds(data, allowEmpty: false) : null;
+		}
+
+		/// <summary>Whether the server said that its certificate matches the trust anchors asked for (draft-ietf-tls-trust-anchor-ids-08, Section 5.5); the validation does not rely on it.</summary>
+		public bool MatchesTrustAnchors { get; private set; }
+
 		/// <summary>The check of the timestamps of the server's certificate, made as the handshake stops for its validation; null without one.</summary>
 		public SignedCertificateTimestampCheck? TimestampCheck { get; private set; }
 
@@ -133,19 +145,10 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>The CertificateRequest behind <see cref="AcceptableIssuers" />; a valid post-handshake one replaces the handshake's (<see cref="ClientAuthentication.HandleRequest" />).</summary>
-		public CertificateRequestMessage? LatestCertificateRequest
-		{
-			get;
-			set
-			{
-				field = value;
-				_acceptableIssuers = null;
-			}
-		}
+		public CertificateRequestMessage? LatestCertificateRequest { get; set; }
 
 		/// <summary>The certificate_authorities of <see cref="LatestCertificateRequest" />, or null when it names none (RFC 9846, Section 4.3.4; RFC 5246, Section 7.4.4).</summary>
-		/// <remarks>Cached per request, so repeated calls do not allocate.</remarks>
-		public IReadOnlyList<ReadOnlyMemory<byte>>? AcceptableIssuers => LatestCertificateRequest?.CertificateAuthorities is { Count: > 0 } names ? _acceptableIssuers ??= new(names.ConvertAll(static name => new ReadOnlyMemory<byte>(name))) : null;
+		public IReadOnlyList<ReadOnlyMemory<byte>>? AcceptableIssuers => LatestCertificateRequest?.CertificateAuthorities;
 
 		/// <summary>
 		/// The schemes of signature_algorithms, which the server signs with (RFC 9846, Section 4.5.2; RFC 5246, Section 7.4.1.4.1).
@@ -189,6 +192,9 @@ internal sealed partial class EngineCore
 			//= 6066-8-1
 			_requestsOcsp = Settings.RequestsStapledOcspResponse && (Offered13 || (_offered12 && !Settings.HasPsk));
 			_requestsTimestamps = Settings.RequestsSignedCertificateTimestamps && (Offered13 || (_offered12 && !Settings.HasPsk));
+			// Only a certificate has a trust anchor, and trust_anchors is for 1.3 (draft-ietf-tls-trust-anchor-ids-08, Section 12.1).
+			_requestedTrustAnchorIds = !Offered13 || !Settings.AcceptsPeerCertificate ? null
+				: Settings.GetRequestedTrustAnchorIds(_session.TimeProvider);
 			// Before the ticket: a ClientHelloInner offers no 1.2 session (RFC 9849, Section 6.1).
 			StartEncryptedClientHello();
 			TakeTicket();
@@ -240,9 +246,9 @@ internal sealed partial class EngineCore
 
 			if (_clientHello is null)
 			{
-				// Each configured list was size-checked alone, but together with per-handshake additions such as the server name they may overflow.
+				// Each configured list was size-checked alone, but together with per-handshake additions, such as the server name or the trust anchor IDs that a validator names, they may overflow.
 				// Fail without an alert, as nothing went out; failing also releases the key shares and forgets a remembered group (HandleFailure).
-				throw _session.FailWith(new TlsException(TlsError.InternalError, message: "The ClientHello does not fit: its extensions, with the application protocols, PSK identities, key shares and server name of this handshake, take more than the 65535 bytes that their length allows (RFC 9846, Section 4.2.2)."), description: null);
+				throw _session.FailWith(new TlsException(TlsError.InternalError, message: "The ClientHello does not fit: its extensions, with the application protocols, PSK identities, trust anchor IDs, key shares and server name of this handshake, take more than the 65535 bytes that their length allows (RFC 9846, Section 4.2.2)."), description: null);
 			}
 
 			SendClientHello();
@@ -328,7 +334,7 @@ internal sealed partial class EngineCore
 		/// </summary>
 		/// <remarks>
 		/// A ClientHelloInner offers 1.3 alone, without 1.2 suites or extensions (RFC 9849, Section 6.1).
-		/// A ClientHelloOuter names the public_name in server_name and otherwise offers what a plain ClientHello would; its key share is the inner one.
+		/// A ClientHelloOuter names the public_name in server_name, leaves out trust_anchors, and otherwise offers what a plain ClientHello would; its key share is the inner one.
 		/// </remarks>
 		//= 5077-3.2-1 5246-7.4.1.2-4 5246-7.4.1.2-5 5246-7.4.1.2-9 5246-7.4.1.4-5 5246-7.4.1.4.1-3 5746-3.4-1 5746-3.4-2 5764-4.1-1
 		//= 5764-4.1.1-1 6066-1.1-2 6066-3-1 6066-3-8 7301-3.1-1 7507-4-1 7507-4-3 7507-4-4 7627-5.2-1 7627-5.3-3 7925-5-1 7925-7-1 7925-7-2
@@ -457,6 +463,12 @@ internal sealed partial class EngineCore
 			if (_requestsTimestamps)
 			{
 				extensions.Add(new Extension(ExtensionType.SignedCertificateTimestamp, []));
+			}
+
+			// RFC 9849, Section 10.5: the IDs can tell which server the client means, as one learned from an earlier connection to it does, so the ClientHelloOuter goes without them.
+			if (kind is not HelloKind.Outer && _requestedTrustAnchorIds is { } trustAnchorIds)
+			{
+				extensions.Add(new Extension(ExtensionType.TrustAnchors, ExtensionCodec.WriteTrustAnchorIds(trustAnchorIds)));
 			}
 
 			// RFC 9147, Section 5.1: offer connection_id even without asking for one, so a server can; RFC 9146, Section 8: not where it is refused.
@@ -1053,13 +1065,13 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>
-		/// Refuses signed certificate timestamps beside a raw public key with illegal_parameter: a log signs a certificate or a precertificate (RFC 6962, Section 3.2), never a raw public key (RFC 7250), which the timestamps then contradict.
+		/// Refuses with illegal_parameter what only a certificate can have beside a raw public key: signed certificate timestamps, as a log signs no raw public key (RFC 6962, Section 3.2), and a match of trust anchors, as it has none.
 		/// </summary>
-		private void CheckTimestampedCredential()
+		private void RequireCertificate(string extension)
 		{
 			if (_context.PeerCertificateType is TlsCertificateType.RawPublicKey)
 			{
-				throw AlertException.IllegalParameter("The server sent signed certificate timestamps with a raw public key, which no log signs.");
+				throw AlertException.IllegalParameter($"The server sent {extension} with a raw public key, which is no certificate.");
 			}
 		}
 
@@ -1083,24 +1095,22 @@ internal sealed partial class EngineCore
 			send();
 		}
 
-		/// <summary>The local credential and scheme to answer a CertificateRequest with, or null to send no certificate.</summary>
+		/// <summary>The local credential and scheme to answer a CertificateRequest with, or null to send no certificate; <paramref name="trustAnchorIds" /> are those of its trust_anchors, null without it, as always in 1.2.</summary>
 		/// <remarks>
 		/// <para>
-		/// The first identity in the context's order that suits the request wins, subject to the 1.3 chain preference below.
+		/// The best identity (<see cref="LocalIdentity.Rank" />) that may answer the request (<see cref="MayAnswer" />) and suits it wins; the context's order breaks ties.
 		/// Its key must make a scheme that both <see cref="ContextSettings.Signatures" /> and the server's request list, and in 1.2 also fit the requested certificate_types (RFC 5246, Section 7.4.4; RFC 8422, Section 3).
 		/// In 1.2 every certificate of the chain must be signed with a pair the server lists (RFC 5246, Section 7.4.6); the library exempts a last one it takes as self-signed, as RFC 9846, Section 4.3.3 does in 1.3, though RFC 5246 has no such exception.
-		/// In 1.3 a chain signed with listed algorithms is preferred; another one goes only as the fallback that RFC 9846, Section 4.5.1.2 allows.
+		/// In 1.3 a chain signed with other algorithms goes only as the fallback that RFC 9846, Section 4.5.1.2 allows.
 		/// </para>
 		/// <para>
-		/// When the server names acceptable CAs, a context identity goes only if one of them issued it (RFC 9846, Section 4.5.1.2; RFC 5246, Section 7.4.6).
-		/// An identity with RequiresAcceptableIssuer also needs the server to name CAs.
-		/// An identity selected at CertificateRequested bypasses only the CA filter.
+		/// An identity selected at CertificateRequested goes whatever CAs and trust anchors the server names, if its key and, in 1.2, its chain suit the request.
 		/// </para>
 		/// </remarks>
 		//= 5246-7.4.4-1 5246-7.4.4-2 5246-7.4.4-3 5246-7.4.4-4 5246-7.4.6-8 5246-7.4.6-9 5246-7.4.6-10 5246-7.4.8-2 8422-3-1 8422-3.1-1
 		//= 8422-5.6-1 8701-4.2-2 8701-4.2-3 9155-5-1 9846-4.3.4-1 9846-4.5.1-3 9846-4.5.1.2-2 9846-4.5.1.2-5 9846-4.5.1.2-13 9846-4.5.2-5
 		//= 9847-D9 9849-6.1.7-3 9963-3-5 10015-2-5
-		private SigningCredential? SelectClientCredential(CertificateRequestMessage request)
+		private SigningCredential? SelectClientCredential(CertificateRequestMessage request, IReadOnlyList<TrustAnchorId>? trustAnchorIds)
 		{
 			// RFC 9849, Section 6.1.7: a server that rejected ECH gets an empty Certificate.
 			if (EchRejected)
@@ -1109,30 +1119,47 @@ internal sealed partial class EngineCore
 			}
 
 			Versions protocol = _session._protocol;
-			IReadOnlyList<TlsSignatureScheme> forCertificates = request.CertificateSignatureSchemes ?? request.SignatureSchemes;
-			SigningCredential? fallback = null;
-			foreach (LocalCredential credential in _applicationIdentity is { } chosen ? [chosen] : Settings.CredentialsOf(_clientCertificateType))
+			CertificateCriteria criteria = new(protocol, request.CertificateSignatureSchemes ?? request.SignatureSchemes, request.CertificateAuthorities, trustAnchorIds, trustAnchorIds is null ? default : _session.TimeProvider.GetUtcNow());
+			ReadOnlySpan<LocalCredential> candidates = _applicationIdentity is { } chosen ? [chosen] : Settings.CredentialsOf(_clientCertificateType);
+			(CertificateRank Rank, SigningCredential Signing)? best = null;
+			foreach (LocalCredential credential in candidates)
 			{
-				// A raw public key has neither a chain nor an issuer.
-				LocalIdentity? identity = credential as LocalIdentity;
-				bool chainListed = identity is null || identity.IsChainSignedWith(forCertificates, protocol);
-				if ((!chainListed && protocol is Versions.V12)
-					|| (identity is not null && _applicationIdentity is null && (request.CertificateAuthorities.Count is not 0 || identity.RequiresAcceptableIssuer) && !identity.IsIssuedByAnyOf(request.CertificateAuthorities))
-					|| !SuitsRequest(request, credential)
-					|| Settings.Signatures.Select(credential, request.SignatureSchemes, protocol) is not { } signing)
+				if (!SuitsRequest(request, credential))
 				{
 					continue;
 				}
 
-				if (chainListed)
+				CertificateRank rank = CertificateRank.RawPublicKey;
+				if (credential is LocalIdentity identity)
 				{
-					return signing;
+					rank = identity.Rank(criteria, asked: identity.TrustAnchor?.Matches(trustAnchorIds) is true);
+					if ((protocol is Versions.V12 && rank.Unlisted) || (_applicationIdentity is null && !MayAnswer(identity, rank, criteria)))
+					{
+						continue;
+					}
 				}
 
-				fallback ??= signing;
+				if ((best is not { } current || rank.CompareTo(current.Rank) < 0)
+					&& Settings.Signatures.Select(credential, request.SignatureSchemes, protocol) is { } signing)
+				{
+					best = (rank, signing);
+				}
 			}
 
-			return fallback;
+			return best?.Signing;
+		}
+
+		/// <summary>Whether an identity of the context may answer a request: the server accepts its issuer, or says nothing that leaves the issuer out.</summary>
+		/// <remarks>
+		/// certificate_authorities leaves out every issuer that it does not name (RFC 9846, Section 4.5.1.2; RFC 5246, Section 7.4.6).
+		/// trust_anchors leaves out every trust anchor with an ID that it does not ask for, unless it is empty, as only the list of a client may be inaccurate (draft-ietf-tls-trust-anchor-ids-08, Section 5.2).
+		/// A chain without an ID takes no part in it and stays a fallback (Section 5.3).
+		/// </remarks>
+		//= 5246-7.4.6-9 9846-4.5.1.2-5
+		private static bool MayAnswer(LocalIdentity identity, CertificateRank rank, CertificateCriteria criteria)
+		{
+			return rank.Signal is not IssuerSignal.None
+				|| (!identity.RequiresAcceptableIssuer && criteria.Authorities is null && (identity.TrustAnchor is null || criteria.TrustAnchorIds is null or []));
 		}
 
 		/// <summary>Whether the key of <paramref name="credential" /> is of a type that a 1.2 request names, and of SM2 for an RFC 8998 suite.</summary>
@@ -1158,7 +1185,7 @@ internal sealed partial class EngineCore
 		}
 
 		public bool HoldsHelloState => _clientHello is not null || _offeredPsks.Count is not 0 || _ticket is not null || _greaseEch is not null || _ech is { HoldsHelloState: true }
-			|| StapledOcspResponse.Length is not 0 || ExtensionTimestampList.Length is not 0 || TimestampCheck is not null;
+			|| StapledOcspResponse.Length is not 0 || ExtensionTimestampList.Length is not 0 || TimestampCheck is not null || _requestedTrustAnchorIds is not null || _availableTrustAnchors is not null;
 
 		/// <summary>Drops what only the ClientHellos and the server's answer need, once the handshake completes, fails or is disposed.</summary>
 		/// <remarks>
@@ -1175,6 +1202,8 @@ internal sealed partial class EngineCore
 			StapledOcspResponse = [];
 			ExtensionTimestampList = [];
 			TimestampCheck = null;
+			_requestedTrustAnchorIds = null;
+			_availableTrustAnchors = null;
 			ReleaseTicket();
 			_ech?.ReleaseHelloState();
 		}

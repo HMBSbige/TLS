@@ -22,7 +22,7 @@ namespace Tls;
 /// <para>
 /// Misuse, such as reading before the handshake completes or resolving a status the engine is not waiting for, throws an <see cref="InvalidOperationException" /> or an <see cref="ArgumentException" /> before anything changes.
 /// Past those checks, a call that changes the session fails it on any error: a fatal protocol error throws a <see cref="TlsException" />, a failed authentication an <see cref="System.Security.Authentication.AuthenticationException" />, and anything else, such as what the application's clock, validator or connection ID generator throws, fails the session with internal_error and propagates unchanged.
-/// A <see cref="System.Security.Cryptography.CryptographicException" /> of the certificate validator, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback is wrapped in a <see cref="TlsException" />.
+/// A <see cref="System.Security.Cryptography.CryptographicException" /> of certificate validation, RawPublicKeyValidationCallback or SignedCertificateTimestampValidationCallback is wrapped in a <see cref="TlsException" />.
 /// The session queues its fatal alert unless no alert may go out: a client sends none before its ClientHello, and nothing follows this side's close_notify.
 /// Once failed, each such call throws the failure, while DrainPendingOutput still writes the alert and <see cref="TryDequeueAlert" /> and <see cref="Dispose" /> still work.
 /// Queries change nothing; what they throw leaves the session as it was.
@@ -277,11 +277,29 @@ public closed class TlsEngineBase : IDisposable
 	/// Treat the returned list as read-only because the engine shares it.
 	/// It is available until the engine is disposed, after a failure too.
 	/// For a post-handshake request, the client does not suspend: it rechecks the application-selected identity or its configured credentials and sends an empty Certificate if none suits.
+	/// The peer may also name CAs by trust anchor ID (<see cref="GetPeerAdvertisedTrustAnchorIds" />).
 	/// </remarks>
 	/// <returns>Null when the peer listed none.</returns>
 	public IReadOnlyList<ReadOnlyMemory<byte>>? GetAcceptableIssuers()
 	{
 		return Core.GetAcceptableIssuers();
+	}
+
+	/// <summary>
+	/// The trust anchor IDs, of CAs or of groups of them, that the peer asks for certificates of in trust_anchors (draft-ietf-tls-trust-anchor-ids-08), such as to choose a certificate by at CertificateRequested with <see cref="TlsCertificateContext.MatchesTrustAnchorIds" />.
+	/// Client: those of the server's latest CertificateRequest.
+	/// Server: those of the ClientHello.
+	/// </summary>
+	/// <remarks>
+	/// They are available until the engine is disposed, after a failure too.
+	/// Each call decodes the list anew.
+	/// The peer may also name CAs by distinguished name (<see cref="GetAcceptableIssuers" />).
+	/// </remarks>
+	/// <returns>Null when the peer sent no trust_anchors or the version is (D)TLS 1.2, and until the handshake has read them; an empty list for an empty one.</returns>
+	/// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
+	public IReadOnlyList<TrustAnchorId>? GetPeerAdvertisedTrustAnchorIds()
+	{
+		return Core.GetPeerAdvertisedTrustAnchorIds();
 	}
 
 	/// <summary>

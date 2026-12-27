@@ -235,11 +235,12 @@ public class Rfc6066OcspStaplingTests : ProtocolTestBase
 		using TlsConfigurationBase server = ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerCertificateContexts = [context] });
 
 		byte[]? stapled = StapledResponse13(protocol, server);
+		byte[] certificate = CertificateMessage.Encode13([], [Cert.RawData], new LeafExtensions(longest, MatchesTrustAnchors: true));
 
-		// The extensions of an entry are a vector of at most 2^16-1 bytes (RFC 9846, Section 4.5.1): the type and length of status_request, the status type and the length of the response take 8 of them, and the response the rest, so that one byte more does not fit.
+		// The extensions of an entry are a vector of at most 2^16-1 bytes (RFC 9846, Section 4.5.1): the type and length of status_request, the status type and the length of the response take 8 of them, an empty trust_anchors, which may go beside it (draft-ietf-tls-trust-anchor-ids-08, Section 5.5), 4, and the response the rest, so that one byte more does not fit.
 		await Assert.That(stapled).IsSequenceEqualTo(Status(longest));
-		await Assert.That(stapled?.Length).IsEqualTo(ushort.MaxValue - Extension.HeaderSize);
-		await Assert.That(() => CertificateMessage.Encode13([], [Cert.RawData], new byte[TlsCertificateContext.MaxOcspResponseLength + 1])).Throws<EncodingLimitException>();
+		await Assert.That(Extension.GetListSize(HandshakeEdits.ReadEntries13(certificate)[0].Extensions)).IsEqualTo(ushort.MaxValue);
+		await Assert.That(() => context.UpdateOcspResponseUnchecked(new byte[longest.Length + 1])).Throws<ArgumentException>().WithParameterName("ocspResponse");
 	}
 
 	[Test]

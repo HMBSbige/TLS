@@ -1,5 +1,9 @@
+using CryptoBase.Abstractions.Signatures;
+using CryptoBase.Signatures.Ecdsa;
+using CryptoBase.X509;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Tls.Engine;
 using Tls.Protocol;
 using Tls.Tests.Conformance;
 
@@ -7,6 +11,7 @@ namespace Tls.Tests;
 
 /// <summary>
 /// The algorithms that sign the local chain: which the peer must list in 1.2 (RFC 5246, Sections 7.4.2 and 7.4.6), the fallback chain of 1.3 (RFC 9846, Section 4.5.1.2), and the ones no chain may use; over TLS and DTLS.
+/// A Merkle Tree proof, which a chain may end with, is none of them, and the name of the CA does not tell whether the peer takes it (draft-ietf-plants-merkle-tree-certs-09, Section 8).
 /// </summary>
 public class LocalChainSignatureTests : DtlsTestBase
 {
@@ -328,6 +333,23 @@ public class LocalChainSignatureTests : DtlsTestBase
 		// Path validation does not check the signature of a self-signed certificate, which begins the path (RFC 9846, Section 4.3.3).
 		ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerCertificateContexts = [TestCredentials.Context(certificate)] }).Dispose();
 		await Assert.That(certificate.SignatureAlgorithm.Value).IsEqualTo("1.2.840.113549.1.1.5");
+	}
+
+	[Test]
+	[RunsTls]
+	[RunsDtls]
+	public async Task NamesOfCas_DoNotTellThatThePeerHasTheLandmarkOfAnIntermediateCa()
+	{
+		using TestMerkleTreeAuthority authority = new();
+		using EcdsaP256 intermediateKey = EcdsaP256.GenerateKey(), leafKey = EcdsaP256.GenerateKey();
+		(_, Certificate intermediate, ulong landmark) = authority.Issue(TestCertificateFactory.CreateRoot(intermediateKey, SignatureAlgorithm.EcdsaSha256));
+		Certificate leaf = TestCertificateFactory.CreateLeaf(intermediate, intermediateKey, SignatureAlgorithm.EcdsaSha256, leafKey);
+		LocalIdentity identity = TlsCertificateContext.Create([leaf, intermediate], leafKey, trustAnchorId: authority.Authority.GetLandmarkId(1, landmark)).Identity;
+
+		CertificateRank rank = identity.Rank(new CertificateCriteria(Versions.V13, [TlsSignatureScheme.EcdsaSecp256r1Sha256], [intermediate.Issuer, leaf.Issuer], TrustAnchorIds: null, Time: default), asked: false);
+
+		// Section 8.2 of the draft: a peer that trusts the Merkle Tree CA "may not have sufficiently up-to-date trusted subtrees", nor may one that names the CA below it.
+		await Assert.That(rank.Signal).IsEqualTo(IssuerSignal.None);
 	}
 
 	/// <summary>Peers of <paramref name="protocol" />: a server with <paramref name="serverCertificate" />, and a client with <paramref name="clientCertificate" />, which the server requires then.</summary>

@@ -50,7 +50,7 @@ public sealed class CertificateChainConformanceTests : IDisposable
 		{
 			if (type is HandshakeType.Certificate)
 			{
-				sent = protocol.Versions is DtlsProtocols.Dtls12 ? CertificateMessage.Parse12(body) : CertificateMessage.Parse13(body).Chain;
+				sent = protocol.Versions is DtlsProtocols.Dtls12 ? CertificateMessage.Parse12(body) : CertificateMessage.Parse13(body, []).Chain;
 			}
 
 			return body;

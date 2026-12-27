@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Net.Security;
 using Tls.Crypto;
 using Tls.Engine;
@@ -95,11 +96,8 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	[Test]
 	[Covers("9849-6.2.1-1")]
 	[Covers("9849-6.1.3-3")]
-	[Arguments(TestProtocol.Tls)]
-	[Arguments(TestProtocol.Tls13)]
-	[Arguments(TestProtocol.Dtls)]
-	[Arguments(TestProtocol.Dtls13)]
-	public async Task GreaseEch_IsAsLongAsRealEch_ForEveryNameLength(TestProtocol protocol)
+	[MatrixDataSource]
+	public async Task GreaseEch_IsAsLongAsRealEch_ForEveryNameLength([Matrix(TestProtocol.Tls, TestProtocol.Tls13, TestProtocol.Dtls, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool trustAnchors)
 	{
 		// A config whose maximum_name_length is zero, as GREASE ECH takes it to be, so that only the ClientHelloInner sizes either payload.
 		byte[] configList = TlsEncryptedClientHelloKey.CreateConfigList([TlsEncryptedClientHelloKey.Generate(PublicName, 7, maximumNameLength: 0)]);
@@ -123,6 +121,8 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		{
 			DtlsClientOptions options = ClientOptions(configs, protocol);
 			options.TargetHost = name;
+			// More bytes than the padding could hide: real ECH shows none of them, and the ClientHello with GREASE ECH all.
+			options.RequestedTrustAnchorIds = trustAnchors ? [.. Enumerable.Range(1, 10).Select(static number => TrustAnchorId.Parse($"32473.{number}"))] : null;
 			ClientHello hello = ReadClientHelloWithBody(protocol, ProtocolPeers.FirstFlight(protocol, options).Single()).Hello;
 			return EchClientHello.Parse(hello.FindExtension(ExtensionType.EncryptedClientHello) ?? []).Payload.Length;
 		}
@@ -229,6 +229,33 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 		await Assert.That(ReadClientHelloWithBody(protocol, second).Hello.FindExtension(ExtensionType.StatusRequest)).IsSequenceEqualTo((byte[])[1, 0, 0, 0, 0]);
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
 		await Assert.That(validator.Contexts.Single().StapledOcspResponse).IsSequenceEqualTo(response);
+	}
+
+	[Test]
+	[Covers("9849-10.5-5")]
+	[Covers("9849-10.5-8")]
+	[Arguments(TestProtocol.Tls)]
+	[Arguments(TestProtocol.Dtls)]
+	public async Task TrustAnchors_GoInTheClientHelloInnersAlone(TestProtocol protocol)
+	{
+		const string trustAnchors = "00050481FD5901";
+		DtlsClientOptions options = ClientOptions(ConfigList, protocol);
+		options.RequestedTrustAnchorIds = [TrustAnchorId.Parse("32473.1")];
+		(_, ClientHello inner, byte[] encoded) = FirstClientHello(protocol, options);
+		ClientHello encodedHello = ClientHello.Parse(encoded, out _, protocol.IsStream);
+		using ProtocolPeers peers = Peers(protocol, options, RetryingServerOptions(protocol));
+		List<(HandshakeType Type, byte[] Body)> sent = RecordMessages(peers.Client);
+
+		peers.Handshake();
+
+		// RFC 9849, Section 10.5: which trust anchors a client asks for can tell which server it means, as those do that it learned from an earlier connection to it, so no ClientHelloOuter shows them, and ech_outer_extensions has none to reference.
+		List<ClientHello> outers = ClientHellos(protocol, sent);
+		await Assert.That(outers).Count().IsEqualTo(2);
+		await Assert.That(outers).All(static outer => outer.FindExtension(ExtensionType.TrustAnchors) is null);
+		await Assert.That(ConformanceHandshake.Hex(inner.FindExtension(ExtensionType.TrustAnchors))).IsEqualTo(trustAnchors);
+		await Assert.That(ConformanceHandshake.Hex(encodedHello.FindExtension(ExtensionType.TrustAnchors))).IsEqualTo(trustAnchors);
+		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsTrue();
+		await Assert.That(peers.Server.GetPeerAdvertisedTrustAnchorIds()).IsSequenceEqualTo(options.RequestedTrustAnchorIds);
 	}
 
 	[Test]
@@ -486,7 +513,9 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	public async Task ClientHelloState_GoesOnceTheHandshakeCompletes([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool grease)
 	{
 		// A ticket that the server cannot open, which the ClientHelloInner offers and a GREASE pre_shared_key stands for in the ClientHelloOuter, or which goes beside GREASE ECH.
-		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, ClientOptions(grease ? default : ConfigList, protocol));
+		DtlsClientOptions options = ClientOptions(grease ? default : ConfigList, protocol);
+		options.RequestedTrustAnchorIds = [];
+		using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, options);
 		using TlsConfigurationBase serverConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, ServerOptions(protocol));
 		ProtocolPeers.CacheTicket13(clientConfiguration, SecretName, 100);
 		using ProtocolPeers peers = Peers(protocol, clientConfiguration, serverConfiguration);
@@ -495,7 +524,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 
 		Drive(peers, firstFlight);
 
-		// The ClientHelloInner, its transcript, the encodings kept for a second ClientHelloOuter, the GREASE identities and GREASE ECH serve the ClientHellos and the server's answer to them alone; the public name stays, as the application reads it.
+		// The ClientHelloInner, its transcript, the encodings kept for a second ClientHelloOuter, the GREASE identities, GREASE ECH and the trust anchors asked for serve the ClientHellos and the server's answer to them alone; the public name stays, as the application reads it.
 		await Assert.That(peers.Client.IsHandshakeComplete).IsTrue();
 		await Assert.That(peers.Client.IsEncryptedClientHelloAccepted).IsEqualTo(!grease);
 		await Assert.That(heldForTheServer).IsTrue();

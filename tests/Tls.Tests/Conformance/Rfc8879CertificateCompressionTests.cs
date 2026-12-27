@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Security.Cryptography.X509Certificates;
@@ -412,6 +413,7 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 				SignatureSchemes = request.SignatureSchemes,
 				CertificateSignatureSchemes = request.CertificateSignatureSchemes,
 				CertificateAuthorities = request.CertificateAuthorities,
+				TrustAnchors = request.TrustAnchors,
 				CompressionAlgorithms = [(ushort)TlsCertificateCompressionAlgorithm.Brotli]
 			}.Encode13();
 		};
@@ -791,11 +793,11 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 
 	[Test]
 	[Covers("8879-4-1")]
-	public async Task Cache_KeepsFourCertificatesOfEachAlgorithm_ForClientsThatAlternate()
+	public async Task Cache_KeepsEightCertificatesOfEachAlgorithm_ForClientsThatAlternate()
 	{
 		CertificateCompression.Cache cache = new();
-		// A server's Certificate without attachments, with its OCSP response, with its SignedCertificateTimestampList, and with both.
-		byte[][] certificates = [RepetitiveCertificate(97), RepetitiveCertificate(89), RepetitiveCertificate(83), RepetitiveCertificate(79)];
+		// A server's Certificate with and without each of its OCSP response, its SignedCertificateTimestampList and the match of trust anchors.
+		byte[][] certificates = DistinctCertificates(8);
 		List<(TlsCertificateCompressionAlgorithm Algorithm, byte[] Certificate, byte[] Message)> sent = [];
 
 		for (int round = 0; round < 3; ++round)
@@ -809,8 +811,8 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 			}
 		}
 
-		// Clients that ask for each attachment or not, by turns: each Certificate is compressed once with each of the two algorithms, and each session gets the message of its own Certificate and algorithm.
-		await Assert.That(cache.Compressions).IsEqualTo(8);
+		// Clients that ask for each of these or not, by turns: each Certificate is compressed once with each of the two algorithms, and each session gets the message of its own Certificate and algorithm.
+		await Assert.That(cache.Compressions).IsEqualTo(16);
 		foreach ((TlsCertificateCompressionAlgorithm algorithm, byte[] certificate, byte[] message) in sent)
 		{
 			await Assert.That(CompressedCertificateMessage.Parse(message).Algorithm).IsEqualTo((ushort)algorithm);
@@ -823,14 +825,17 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 	public async Task Cache_ReplacesTheCertificateUsedLongestAgo()
 	{
 		CertificateCompression.Cache cache = new();
-		byte[] first = RepetitiveCertificate(97);
-		byte[] second = RepetitiveCertificate(89);
-		byte[] third = RepetitiveCertificate(83);
-		byte[] fourth = RepetitiveCertificate(79);
-		byte[] fifth = RepetitiveCertificate(73);
+		int room = CertificateCompression.Cache.EntriesPerAlgorithm;
+		byte[][] certificates = DistinctCertificates(room + 1);
+		byte[] first = certificates[0];
+		byte[] second = certificates[1];
+		byte[] last = certificates[room];
+		_ = CompressionsAfterEach(cache, certificates[..room]);
 
-		// The fifth Certificate replaces the second, which was used longest ago, so the first is still there and the second is compressed anew.
-		await Assert.That(CompressionsAfterEach(cache, first, second, third, fourth, first, fifth, first, second)).IsEqualTo("1,2,3,4,4,5,5,6");
+		string compressions = CompressionsAfterEach(cache, first, last, first, second);
+
+		// The last Certificate finds the cache full and replaces the second, which was used longest ago, so the first is still there and the second is compressed anew.
+		await Assert.That(compressions).IsEqualTo($"{room},{room + 1},{room + 1},{room + 2}");
 	}
 
 	[Test]
@@ -838,19 +843,75 @@ public partial class Rfc8879CertificateCompressionTests : DtlsTestBase
 	public async Task Cache_CompressesTheAnswerToAPostHandshakeRequest_WithoutTakingAnEntry()
 	{
 		CertificateCompression.Cache cache = new();
-		byte[] first = RepetitiveCertificate(97);
-		byte[] second = RepetitiveCertificate(89);
-		byte[] third = RepetitiveCertificate(83);
-		byte[] fourth = RepetitiveCertificate(79);
+		int room = CertificateCompression.Cache.EntriesPerAlgorithm;
+		byte[][] certificates = DistinctCertificates(room);
 		// The certificate_request_context of a post-handshake CertificateRequest, which the answer echoes, has a byte here.
-		byte[] answer = [1, 0x2A, .. first.AsSpan(1)];
+		byte[] answer = [1, 0x2A, .. certificates[0].AsSpan(1)];
+		_ = CompressionsAfterEach(cache, certificates);
 
-		string compressions = CompressionsAfterEach(cache, first, second, third, fourth, answer, answer, first, second, third, fourth);
+		string answers = CompressionsAfterEach(cache, answer, answer);
+		_ = CompressionsAfterEach(cache, certificates);
 
 		// Each answer is compressed, and neither takes the place of the Certificates of the handshakes, which fill the cache.
-		await Assert.That(compressions).IsEqualTo("1,2,3,4,5,6,6,6,6,6");
+		await Assert.That(answers).IsEqualTo($"{room + 1},{room + 2}");
+		await Assert.That(cache.Compressions).IsEqualTo(room + 2);
 		byte[] message = cache.GetOrCompress(TlsCertificateCompressionAlgorithm.Brotli, answer);
 		await Assert.That(CertificateCompression.Decompress(message, [TlsCertificateCompressionAlgorithm.Brotli], 0xffffff)).IsSequenceEqualTo(answer);
+	}
+
+	[Test]
+	[Covers("8879-4-1")]
+	[Covers("8879-5-1")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task ServerCertificateWithEachMixOfWhatItsLeafCarries_RoundTrips_AndIsCompressedOnce(TestProtocol protocol)
+	{
+		// Many similar names, so that the server compresses the certificate alone too, which would else be about as long compressed.
+		using TestStaplingChain chain = new(["localhost", .. Enumerable.Range(0, 20).Select(static index => $"host-{index:D2}.example.com")]);
+		using TestLog log = new();
+		TrustAnchorId trustAnchorId = TrustAnchorId.Parse("32473.1");
+		TlsCertificateContext context = TestCredentials.Context(chain.Leaf, trustAnchorId: trustAnchorId);
+		context.UpdateOcspResponseUnchecked(chain.Response());
+		context.UpdateSignedCertificateTimestampList(TestLog.List(log.Sign(chain.Leaf.RawData)));
+		using TlsConfigurationBase serverConfiguration = ProtocolPeers.CreateServerConfiguration(protocol, new DtlsServerOptions { ServerCertificateContexts = [context] });
+		ExtensionType[] all = [ExtensionType.StatusRequest, ExtensionType.SignedCertificateTimestamp, ExtensionType.TrustAnchors];
+		ExtensionType[][] mixes = [.. Enumerable.Range(0, 1 << all.Length).Select(bits => (ExtensionType[])[.. all.Where((_, index) => (bits >> index & 1) is 1)])];
+
+		// Clients that each ask for some of these, by turns, twice.
+		foreach (ExtensionType[] mix in (ExtensionType[][])[.. mixes, .. mixes])
+		{
+			DtlsClientOptions clientOptions = ClientOptions(protocol);
+			clientOptions.CertificateValidator = chain.Validator(ignoreRevocationUnknown: true, ignoreStapledOcspResponse: !mix.Contains(ExtensionType.StatusRequest));
+			clientOptions.SignedCertificateTimestampValidationCallback = mix.Contains(ExtensionType.SignedCertificateTimestamp) ? static _ => true : null;
+			clientOptions.RequestedTrustAnchorIds = mix.Contains(ExtensionType.TrustAnchors) ? [trustAnchorId] : null;
+			using TlsConfigurationBase clientConfiguration = ProtocolPeers.CreateClientConfiguration(protocol, clientOptions);
+			using ProtocolPeers peers = new(protocol, clientConfiguration, serverConfiguration);
+			List<(HandshakeType Type, byte[] Body)> sent = RecordMessages(peers.Server);
+
+			peers.Handshake();
+
+			// 8879-5-1: the client reads from the message what it would read from the Certificate, the match of its trust anchor included.
+			byte[] certificate = CertificateCompression.Decompress(Single(sent, HandshakeType.CompressedCertificate), CertificateCompression.DefaultAlgorithms, 0xffffff);
+			await Assert.That(certificate).IsSequenceEqualTo(Single(sent, HandshakeType.Certificate));
+			await Assert.That(ReadEntries13(certificate).Single().Extensions.Select(static extension => (ExtensionType)extension.Type).Order()).IsSequenceEqualTo(mix);
+			await Assert.That(peers.Client.Core.MatchesTrustAnchors).IsEqualTo(mix.Contains(ExtensionType.TrustAnchors));
+		}
+
+		// Eight messages of one certificate, all of which the cache keeps.
+		ContextSettings settings = serverConfiguration.AcquireSettings();
+		try
+		{
+			await Assert.That(settings.CompressedCertificates.Compressions).IsEqualTo(mixes.Length);
+		}
+		finally
+		{
+			settings.Release();
+		}
+	}
+
+	private static byte[][] DistinctCertificates(int count)
+	{
+		return [.. Enumerable.Range(80, count).Select(RepetitiveCertificate)];
 	}
 
 	/// <summary>3000 bytes that repeat every <paramref name="period" /> bytes and start with 0, the empty certificate_request_context of a Certificate in the handshake.</summary>

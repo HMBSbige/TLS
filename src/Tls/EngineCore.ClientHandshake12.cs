@@ -160,7 +160,7 @@ internal sealed partial class EngineCore
 			// After the loop, as server_certificate_type may follow.
 			if (timestamps)
 			{
-				CheckTimestampedCredential();
+				RequireCertificate("signed_certificate_timestamp");
 			}
 
 			RequireSrtp(hello.Extensions);
@@ -334,7 +334,7 @@ internal sealed partial class EngineCore
 			SigningCredential? signing = null;
 			if (CertificateRequest is { } request)
 			{
-				signing = SelectClientCredential(request);
+				signing = SelectClientCredential(request, trustAnchorIds: null);
 				// Declining either type sends an empty 24-bit vector, even though RFC 7250, Section 3 only defines nonempty keys.
 				_session.AddMessage(flight, HandshakeType.Certificate, signing?.Credential.Encode12() ?? BufferWriter.EncodeVector([], 3), 0);
 			}

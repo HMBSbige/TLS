@@ -245,6 +245,7 @@ internal sealed partial class EngineCore
 		/// <summary>
 		/// Splits the inner extensions into those carried directly and those the ClientHelloOuter repeats, which ech_outer_extensions replaces (RFC 9849, Section 5.1).
 		/// server_name and encrypted_client_hello are always carried directly (Section 6.1).
+		/// So is trust_anchors, which the ClientHelloOuter leaves out; the ClientHello of GREASE ECH shows it, but its payload is to be as long as a real one (Section 6.2.1).
 		/// </summary>
 		/// <remarks>Both lists preserve the inner extension order, which matches the outer relative order for repeated extensions (RFC 9849, Section 5.1).</remarks>
 		//= 9849-5.1-2 9849-5.1-3 9849-5.1-4 9849-6.1-5 9849-6.1-8 9849-6.1.5-3 9849-10.5-7 9849-10.5-8
@@ -254,7 +255,7 @@ internal sealed partial class EngineCore
 			List<Extension> repeated = [];
 			foreach (Extension extension in inner)
 			{
-				bool same = extension.Type is not ((ushort)ExtensionType.ServerName or (ushort)ExtensionType.EncryptedClientHello)
+				bool same = extension.Type is not ((ushort)ExtensionType.ServerName or (ushort)ExtensionType.TrustAnchors or (ushort)ExtensionType.EncryptedClientHello)
 					&& Extension.Find(outer, (ExtensionType)extension.Type) is { } data && data.AsSpan().SequenceEqual(extension.Data);
 				(same ? repeated : own).Add(extension);
 			}

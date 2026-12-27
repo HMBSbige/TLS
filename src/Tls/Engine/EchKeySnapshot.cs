@@ -20,10 +20,11 @@ internal sealed class EchKeySnapshot
 	public static readonly EchKeySnapshot Disposed = new([], [], disposed: true);
 
 	/// <summary>
-	/// The most that EncryptedExtensions carries besides encrypted_client_hello, each extension at its longest with its header: ALPN with one 255-byte name (RFC 7301, Section 3.1), supported_groups with every <see cref="TlsKeyExchangeGroup" />, both certificate type answers, record_size_limit, an empty server_name, and use_srtp with one profile and no MKI (RFC 5764, Section 4.1.3).
+	/// The most that EncryptedExtensions carries besides encrypted_client_hello and trust_anchors, each extension at its longest with its header: ALPN with one 255-byte name (RFC 7301, Section 3.1), supported_groups with every <see cref="TlsKeyExchangeGroup" />, both certificate type answers, record_size_limit, an empty server_name, and use_srtp with one profile and no MKI (RFC 5764, Section 4.1.3).
 	/// </summary>
 	/// <remarks>
 	/// The server sends nothing else there, not even GREASE (RFC 8701, Section 3).
+	/// trust_anchors, which answers that of a ClientHelloOuter, is as long as the IDs of the server's certificates make it.
 	/// </remarks>
 	public static readonly int OtherEncryptedExtensionsLength = Extension.HeaderSize + 2 + 1 + 255
 		+ Extension.HeaderSize + 2 + (2 * Enum.GetValues<TlsKeyExchangeGroup>().Length)
@@ -35,7 +36,7 @@ internal sealed class EchKeySnapshot
 	/// <summary>
 	/// The longest retry config a ring accepts: what the 65535 bytes of EncryptedExtensions (RFC 9846, Section 4.4.1) leave after the encrypted_client_hello header, the ECHConfigList length (RFC 9849, Section 5) and <see cref="OtherEncryptedExtensionsLength" />.
 	/// </summary>
-	/// <remarks>So the first retry config always fits (<see cref="RetryConfigsWithin" />); all of them together may not.</remarks>
+	/// <remarks>So the first retry config fits (<see cref="RetryConfigsWithin" />), unless a long trust_anchors takes its room; all of them together may not.</remarks>
 	public static readonly int MaxRetryConfigLength = ushort.MaxValue - Extension.HeaderSize - 2 - OtherEncryptedExtensionsLength;
 
 	/// <summary><paramref name="isRetryConfig" /> tells, per key of <paramref name="keys" />, whether it goes in retry_configs; an update may change this for a key it keeps.</summary>
@@ -71,10 +72,10 @@ internal sealed class EchKeySnapshot
 	/// When the period's set holds none of the retry configs, as after an update that replaced every key, all go.
 	/// </para>
 	/// <para>
-	/// The ring caps each retry config at <see cref="MaxRetryConfigLength" />, and the server's room is at least 2 bytes more, so the first always fits.
+	/// Without trust_anchors the first always fits, as the ring caps each retry config at <see cref="MaxRetryConfigLength" /> and the server's room is at least 2 bytes more.
 	/// </para>
 	/// </remarks>
-	/// <exception cref="InvalidOperationException">No retry config fits, which the server's room rules out.</exception>
+	/// <exception cref="EncodingLimitException">No retry config fits beside trust_anchors; without one, the client would take ECH for disabled (Section 6.1.6).</exception>
 	//= 9849-5-3 9849-7.1-8
 	public byte[]? RetryConfigsWithin(int room, EchKeySnapshot decrypting)
 	{
@@ -104,7 +105,7 @@ internal sealed class EchKeySnapshot
 			}
 		}
 
-		return fitting.Count is not 0 ? EchConfig.EncodeList(fitting) : throw new InvalidOperationException($"No retry config fits in the {room} bytes that EncryptedExtensions leave.");
+		return fitting.Count is not 0 ? EchConfig.EncodeList(fitting) : throw new EncodingLimitException(2 + retryKeys.Min(static key => key.Config.Raw.Length), room);
 	}
 
 	/// <summary>Whether this set holds <paramref name="key" /> or a key with the same config.</summary>

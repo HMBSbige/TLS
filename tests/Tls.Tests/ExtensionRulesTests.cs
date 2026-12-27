@@ -80,6 +80,8 @@ public class ExtensionRulesTests
 		[ExtensionType.ConnectionId] = ClientHello | ServerHello12 | ServerHello13,
 		// RFC 9853, Section 3 negotiates RRC in ClientHello and ServerHello.
 		[ExtensionType.ReturnRoutabilityCheck] = ClientHello | ServerHello12 | ServerHello13,
+		// draft-ietf-tls-trust-anchor-ids-08, Section 12.1: "CH, EE, CR, CT".
+		[ExtensionType.TrustAnchors] = ClientHello | EncryptedExtensions | CertificateRequest | Certificate,
 		// RFC 9849, Section 11.1: "CH", in the EncodedClientHelloInner alone.
 		[ExtensionType.EchOuterExtensions] = ClientHello,
 		// RFC 9849, Section 11.1: "CH, HRR, EE".
@@ -114,6 +116,33 @@ public class ExtensionRulesTests
 
 		// RFC 9846, Section 4.3: "If an implementation receives an extension which it recognizes and which is not specified for the message in which it appears, it MUST abort the handshake with an "illegal_parameter" alert."
 		await Assert.That(wrong).IsEmpty();
+	}
+
+	[Test]
+	[Covers("5246-7.4.1.4-2")]
+	public async Task ExtensionOfA12ServerHello_IsRefusedWithUnsupportedExtensionFirst_WhenItWasNotRequested()
+	{
+		ExtensionType[] types = Enum.GetValues<ExtensionType>();
+		List<ExtensionType> notRequested = [.. types.Where(static type => Alert(() => ExtensionRules.CheckAnswer(new Extension(type, []), ServerHello12, [])) is not TlsAlertDescription.UnsupportedExtension)];
+		List<ExtensionType> misplaced = [.. types.Where(static type => (Allowed[type] & ServerHello12) is 0 && Alert(() => ExtensionRules.CheckAnswer(new Extension(type, []), ServerHello12, [new Extension(type, [])])) is not TlsAlertDescription.IllegalParameter)];
+
+		// RFC 5246, Section 7.4.1.4: "If a client receives an extension type in ServerHello that it did not request in the associated ClientHello, it MUST abort the handshake with an unsupported_extension fatal alert.", whichever messages it belongs in.
+		await Assert.That(notRequested).IsEmpty();
+		// One that the client did request, as it offers 1.3 too, but that no 1.2 ServerHello carries.
+		await Assert.That(misplaced).IsEmpty();
+	}
+
+	[Test]
+	public async Task TrustAnchors_AreEmptyInACertificateAlone()
+	{
+		Extension[] requested = [new(ExtensionType.TrustAnchors, [0, 0])];
+		Extension empty = new(ExtensionType.TrustAnchors, []);
+		// A list of one ID, 1.
+		Extension list = new(ExtensionType.TrustAnchors, [0, 2, 1, 1]);
+
+		await Assert.That(Alert(() => ExtensionRules.CheckAnswer(empty, Certificate, requested))).IsNull();
+		await Assert.That(Alert(() => ExtensionRules.CheckAnswer(list, Certificate, requested))).IsEqualTo(TlsAlertDescription.DecodeError);
+		await Assert.That(Alert(() => ExtensionRules.CheckAnswer(list, EncryptedExtensions, requested))).IsNull();
 	}
 
 	[Test]

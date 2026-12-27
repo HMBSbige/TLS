@@ -257,6 +257,32 @@ public class CertificateSelectionTests : RsaTestBase
 
 	[Test]
 	[Covers("5246-7.4.2-13")]
+	[Covers("9846-4.5.1.2-5")]
+	[Covers("9846-4.5.1.2-9")]
+	[MatrixDataSource]
+	public async Task Server_ThatAllowsOtherNames_PutsTheClientsSchemesAheadOfItsCas_AndThoseAheadOfItsServerName([Matrix(TestProtocol.Tls12, TestProtocol.Tls13, TestProtocol.Dtls12, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("schemes", "CAs")] string decisive)
+	{
+		// The first certificate names the server name, and the second does not.
+		// Of the client's schemes and CAs, the first fits the CA alone, or the schemes alone, and the second always fits the schemes, as its self-signature needs none.
+		using X509Certificate2 root = decisive is "schemes" ? TestCertificateFactory.CreateRsaRoot() : TestCertificateFactory.CreateEcdsaRoot();
+		using X509Certificate2 other = TestCertificateFactory.CreateEcdsaSelfSigned("CN=other.example", static names => names.AddDnsName("other.example"));
+		(X509Certificate2 named, TlsCertificateContext context) = Issue(root);
+		using (named)
+		{
+			DtlsClientOptions clientOptions = ClientOptions(protocol);
+			clientOptions.CertificateValidator = TestValidators.AcceptAny;
+			using ProtocolPeers peers = new(protocol, clientOptions, new DtlsServerOptions { ServerCertificateContexts = [context, TestCredentials.Context(other)], AllowUnrecognizedServerName = true });
+			EditClientHello(peers.Client, certificateSchemes: EcdsaP256Only, authorities: [(decisive is "schemes" ? root : other).SubjectName.RawData]);
+
+			peers.Handshake();
+
+			// RFC 9846, Section 4.5.1.2: the chain MUST be signed with what the client lists if one is, and SHOULD be issued by a CA that it lists, while the server name is the context's to insist on.
+			await Assert.That(peers.Server.LocalCertificate?.Thumbprint).IsEqualTo(other.Thumbprint);
+		}
+	}
+
+	[Test]
+	[Covers("5246-7.4.2-13")]
 	[Covers("9846-4.3.3-1")]
 	[Covers("9846-4.5.1.2-9")]
 	[Covers("9846-4.5.1.2-14")]
@@ -804,7 +830,7 @@ public class CertificateSelectionTests : RsaTestBase
 	}
 
 	/// <summary>Rewrites the client's ClientHellos to list <paramref name="schemes" />, <paramref name="certificateSchemes" /> in signature_algorithms_cert and <paramref name="authorities" /> in certificate_authorities, each when given.</summary>
-	private static void EditClientHello(TlsEngineBase client, TlsSignatureScheme[]? schemes = null, TlsSignatureScheme[]? certificateSchemes = null, byte[][]? authorities = null)
+	private static void EditClientHello(TlsEngineBase client, TlsSignatureScheme[]? schemes = null, TlsSignatureScheme[]? certificateSchemes = null, ReadOnlyMemory<byte>[]? authorities = null)
 	{
 		bool stream = client is TlsEngine;
 		client.Core.OutgoingMessageFilter = (type, body) =>
@@ -855,13 +881,14 @@ public class CertificateSelectionTests : RsaTestBase
 					SignatureSchemes = schemes,
 					CertificateSignatureSchemes = certificateSchemes ?? request.CertificateSignatureSchemes,
 					CertificateAuthorities = request.CertificateAuthorities,
+					TrustAnchors = request.TrustAnchors,
 					CompressionAlgorithms = request.CompressionAlgorithms
 				}.Encode13();
 			}
 
 			CertificateRequestMessage original = CertificateRequestMessage.Parse12(body);
 			byte[] types = certificateTypes ?? original.CertificateTypes ?? [];
-			return [(byte)types.Length, .. types, .. WriteSchemes(schemes), .. ExtensionCodec.WriteCertificateAuthorities(original.CertificateAuthorities)];
+			return [(byte)types.Length, .. types, .. WriteSchemes(schemes), .. ExtensionCodec.WriteCertificateAuthorities(original.CertificateAuthorities ?? [])];
 		};
 	}
 

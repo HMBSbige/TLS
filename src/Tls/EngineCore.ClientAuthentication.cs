@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Security.Cryptography;
 using Tls.Engine;
 using Tls.Protocol;
@@ -87,6 +88,14 @@ internal sealed partial class EngineCore
 		return FailWith(new InvalidOperationException("The client certificate negotiation was given up, which closed the connection."), description: null, Ending.Abandoned);
 	}
 
+	/// <summary>Server: a 1.3 CertificateRequest, in the handshake (empty <paramref name="context" />) or after it.</summary>
+	private CertificateRequestMessage CreateCertificateRequest13(byte[] context)
+	{
+		// A client that answers with a raw public key has no trust anchor to choose by.
+		TrustAnchorId[]? trustAnchorIds = _context.PeerCertificateType is TlsCertificateType.X509 ? _settings.GetRequestedTrustAnchorIds(TimeProvider) : null;
+		return _settings.CertificateRequest13(context, _context.Suite.IsShangMi, Server.Grease, trustAnchorIds);
+	}
+
 	/// <summary>1.3 post-handshake client authentication (RFC 9846, Section 4.7.2; RFC 9147, Section 5.8.4).</summary>
 	//= 9846-4.7.2-1
 	private sealed class ClientAuthentication(EngineCore session)
@@ -113,13 +122,13 @@ internal sealed partial class EngineCore
 		//= 8879-4-1 9155-3-1 9846-4.3.4-3 9846-4.4.2-3 9846-4.4.2-5 9846-4.4.2-6 9963-3-3 9963-3-4
 		public void Request()
 		{
-			CertificateRequestMessage request = _session._settings.CertificateRequest13(RandomNumberGenerator.GetBytes(CertificateRequestContextLength), _context.Suite.IsShangMi, _session.Server.Grease);
+			CertificateRequestMessage request = _session.CreateCertificateRequest13(RandomNumberGenerator.GetBytes(CertificateRequestContextLength));
 			byte[] body = request.Encode13();
 			Transcript transcript = _context.Transcript.Clone();
 			transcript.Add(HandshakeType.CertificateRequest, 0, body);
 			// The client's Certificate answers the request, so the flight needs no ACK (RFC 9147, Section 7.1).
 			_session.SendWhenIdle(FlightCategory.ClientAuthentication, () => _session.SendPostHandshakeMessage(new OutgoingFlight(FlightCategory.ClientAuthentication) { AnsweredBy = HandshakeType.Certificate, Padded = _session.Server.PadsSensitiveFlights }, HandshakeType.CertificateRequest, body));
-			_pending = new PendingRequest(request.Context, request.SignatureSchemes, transcript);
+			_pending = new PendingRequest(request, transcript);
 		}
 
 		/// <summary>Client: answers a post-handshake CertificateRequest with a certificate, or with none.</summary>
@@ -197,8 +206,8 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate or HandshakeType.CompressedCertificate when pending.Expected is HandshakeType.Certificate:
-					(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
-					if (!context.AsSpan().SequenceEqual(pending.Context))
+					(byte[] context, List<byte[]> chain, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message), pending.Request.AnswerableExtensions13);
+					if (!context.AsSpan().SequenceEqual(pending.Request.Context))
 					{
 						throw AlertException.IllegalParameter("The Certificate answers an unknown certificate_request_context.");
 					}
@@ -208,7 +217,7 @@ internal sealed partial class EngineCore
 					pending.Expected = chain.Count is 0 ? HandshakeType.Finished : HandshakeType.CertificateVerify;
 					break;
 				case HandshakeType.CertificateVerify when pending.Expected is HandshakeType.CertificateVerify:
-					pending.Peer = _context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false, pending.Transcript), _session._protocol, pending.SignatureSchemes);
+					pending.Peer = _context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false, pending.Transcript), _session._protocol, pending.Request.SignatureSchemes);
 					pending.Expected = HandshakeType.Finished;
 					break;
 				case HandshakeType.Finished when pending.Expected is HandshakeType.Finished:
@@ -227,12 +236,10 @@ internal sealed partial class EngineCore
 			return true;
 		}
 
-		private sealed class PendingRequest(byte[] context, IReadOnlyList<TlsSignatureScheme> signatureSchemes, Transcript transcript)
+		private sealed class PendingRequest(CertificateRequestMessage request, Transcript transcript)
 		{
-			public byte[] Context { get; } = context;
-
-			/// <summary>The client's CertificateVerify may use only these schemes (RFC 9963, Section 3).</summary>
-			public IReadOnlyList<TlsSignatureScheme> SignatureSchemes { get; } = signatureSchemes;
+			/// <summary>The request sent, which says what the client's Certificate and CertificateVerify may hold (RFC 9846, Section 4.5.1; RFC 9963, Section 3).</summary>
+			public CertificateRequestMessage Request { get; } = request;
 
 			public Transcript Transcript { get; } = transcript;
 

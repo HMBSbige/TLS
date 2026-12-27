@@ -30,19 +30,26 @@ internal static class ExtensionRules
 	/// <remarks>
 	/// A known extension in the wrong message is an illegal_parameter.
 	/// An unrequested one is an unsupported_extension, except a HelloRetryRequest cookie (RFC 9846, Section 4.3).
+	/// One that is both is an illegal_parameter in 1.3, but an unsupported_extension in a 1.2 ServerHello, for which RFC 5246, Section 7.4.1.4 names no other alert.
 	/// An unknown type counts as unrequested even if it echoes a GREASE extension (RFC 8701, Section 3.1).
 	/// A non-empty answer where an empty one is required is a decode_error.
 	/// </remarks>
 	//= 5246-7.4.1.4-2 6066-3-11 8701-3.1-11 8701-3.1-14 8701-3.1-15 9846-4.3-6 9846-4.4.1-2 9847-D2 9847-D3
 	public static void CheckAnswer(Extension extension, ExtensionContext context, IReadOnlyList<Extension> requested)
 	{
-		CheckContext(extension, context);
-		if ((AllowedIn((ExtensionType)extension.Type) is 0 || Extension.Find(requested, (ExtensionType)extension.Type) is null) && !(context is ExtensionContext.HelloRetryRequest && extension.Type is (ushort)ExtensionType.Cookie))
+		ExtensionType type = (ExtensionType)extension.Type;
+		bool answers = (AllowedIn(type) is not 0 && Extension.Find(requested, type) is not null) || (context is ExtensionContext.HelloRetryRequest && type is ExtensionType.Cookie);
+		if (answers || context is not ExtensionContext.ServerHello12)
+		{
+			CheckContext(extension, context);
+		}
+
+		if (!answers)
 		{
 			throw new AlertException(TlsAlertDescription.UnsupportedExtension, $"Extension {extension.Type} answers no request.");
 		}
 
-		if (extension.Data.Length is not 0 && IsEmptyAnswer((ExtensionType)extension.Type, context))
+		if (extension.Data.Length is not 0 && IsEmptyAnswer(type, context))
 		{
 			throw AlertException.Decode($"Extension {extension.Type} must be empty in an answer.");
 		}
@@ -51,12 +58,14 @@ internal static class ExtensionRules
 	/// <summary>
 	/// Whether an answer to the extension must carry no data (RFC 6066, RFC 7627, RFC 5077, RFC 9853).
 	/// status_request must be empty only in a 1.2 ServerHello, as a 1.3 CertificateEntry carries the OCSP response in it (RFC 6066, Section 8; RFC 9846, Section 4.5.1.1).
+	/// trust_anchors must be empty only in a Certificate, as EncryptedExtensions carry a list in it (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).
 	/// </summary>
 	//= 6066-3-11 6066-8-6
 	private static bool IsEmptyAnswer(ExtensionType type, ExtensionContext context)
 	{
 		return type is ExtensionType.ServerName or ExtensionType.ExtendedMasterSecret or ExtensionType.SessionTicket or ExtensionType.ReturnRoutabilityCheck
-			|| (type is ExtensionType.StatusRequest && context is ExtensionContext.ServerHello12);
+			|| (type is ExtensionType.StatusRequest && context is ExtensionContext.ServerHello12)
+			|| (type is ExtensionType.TrustAnchors && context is ExtensionContext.Certificate);
 	}
 
 	//= 5246-7.4.1.4.1-6 7250-C2 7301-3.1-6 8879-3-1 9846-4.3-7 9846-4.3.7-C1
@@ -88,6 +97,8 @@ internal static class ExtensionRules
 			// The client tolerates an echoed compress_certificate in a 1.2 ServerHello and ignores it (RFC 8879, Section 3).
 			ExtensionType.CompressCertificate => ExtensionContext.ClientHello | ExtensionContext.ServerHello12 | ExtensionContext.CertificateRequest,
 			ExtensionType.ConnectionId or ExtensionType.ReturnRoutabilityCheck => ExtensionContext.ClientHello | ExtensionContext.ServerHello12 | ExtensionContext.ServerHello13,
+			// draft-ietf-tls-trust-anchor-ids-08, Section 12.1: "CH, EE, CR, CT".
+			ExtensionType.TrustAnchors => ExtensionContext.ClientHello | ExtensionContext.EncryptedExtensions | ExtensionContext.CertificateRequest | ExtensionContext.Certificate,
 			// RFC 9849, Section 11.1: "CH, HRR, EE" in TLS 1.3, and nothing in TLS 1.2.
 			ExtensionType.EncryptedClientHello => ExtensionContext.ClientHello | ExtensionContext.HelloRetryRequest | ExtensionContext.EncryptedExtensions,
 			_ => 0

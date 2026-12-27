@@ -329,9 +329,9 @@ public class Rfc6066ClientOcspStaplingTests : ProtocolTestBase
 		TlsAlertDescription? alert = Refusal(peers, peers.Client);
 
 		// The server staples the response, after a ServerHello that answers status_request in 1.2 and in the leaf's entry in 1.3, and the client refuses that answer to a request that it did not make (RFC 5246, Section 7.4.1.4; RFC 9846, Section 4.3).
-		byte[] stapled = protocol.Versions is DtlsProtocols.Dtls12
+		byte[]? stapled = protocol.Versions is DtlsProtocols.Dtls12
 			? CertificateStatus.ReadOcspResponse(HandshakeEdits.Single(sent, HandshakeType.CertificateStatus)).ToArray()
-			: CertificateMessage.Parse13(HandshakeEdits.Single(sent, HandshakeType.Certificate), [request]).OcspResponse;
+			: CertificateMessage.Parse13(HandshakeEdits.Single(sent, HandshakeType.Certificate), [request]).Leaf.OcspResponse;
 		await Assert.That(stapled).IsSequenceEqualTo(response);
 		await Assert.That(alert).IsEqualTo(TlsAlertDescription.UnsupportedExtension);
 	}

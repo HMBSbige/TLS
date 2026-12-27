@@ -66,17 +66,21 @@ internal sealed partial class EngineCore
 				: AlertException.HandshakeFailure("The client takes X.509 alone, and the server sends raw public keys alone.");
 		}
 
-		/// <summary>A raw public key has neither a name nor an issuer, so both checks pass.</summary>
-		private readonly record struct RankedCredential(LocalCredential Credential, bool Named, bool IssuerAllowed, (int Rank, int Order) Preference = default)
+		private readonly record struct RankedCredential(LocalCredential Credential, CertificateRank Rank)
 		{
-			public ServerCredentialChoice Choose(SigningCredential signing, CipherSuiteInfo? suite12 = null)
-			{
-				return new ServerCredentialChoice(signing, Named, suite12);
-			}
+			/// <summary>Whether what the client says of issuers lets the credential go; a raw public key has none.</summary>
+			public bool IssuerAllowed => Credential is not LocalIdentity { RequiresAcceptableIssuer: true } || Rank.Signal is not IssuerSignal.None;
 		}
 
 		/// <summary><paramref name="Suite12" /> is, in 1.2, the first certificate suite in the context's order that the credential authenticates; null in 1.3.</summary>
-		private readonly record struct ServerCredentialChoice(SigningCredential Signing, bool Named, CipherSuiteInfo? Suite12);
+		private readonly record struct ServerCredentialChoice(SigningCredential Signing, CertificateRank Rank, CipherSuiteInfo? Suite12);
+
+		/// <summary>What the client says of the certificates that it takes.</summary>
+		private CertificateCriteria CriteriaOf(ClientHello hello, Versions protocol)
+		{
+			IReadOnlyList<TrustAnchorId>? trustAnchorIds = GetRequestedTrustAnchorIds();
+			return new CertificateCriteria(protocol, hello.Algorithms.ForCertificates, ClientCertificateAuthorities, trustAnchorIds, trustAnchorIds is null ? default : _session.TimeProvider.GetUtcNow());
+		}
 
 		/// <summary>
 		/// Selects the first type of <paramref name="types" /> that has a credential able to authenticate this handshake, and the best credential of it (RFC 7250, Section 4.2).
@@ -86,12 +90,14 @@ internal sealed partial class EngineCore
 		/// On failure, <paramref name="failure" /> holds the first type's error, or null for an empty list.
 		/// </remarks>
 		//= 7250-C3
-		private ServerCredentialChoice? SelectServerCredential(ClientHello hello, List<TlsCertificateType> types, Versions protocol, out AlertException? failure)
+		private ServerCredentialChoice? SelectServerCredential(ClientHello hello, List<TlsCertificateType> types, CertificateCriteria criteria, out AlertException? failure)
 		{
 			failure = null;
 			foreach (TlsCertificateType type in types)
 			{
-				ServerCredentialChoice? choice = protocol is Versions.V13 ? SelectServerCredential13(hello, type, out AlertException? typeFailure) : SelectServerCredential12(hello, type, out typeFailure);
+				ServerCredentialChoice? choice = criteria.Protocol is Versions.V12
+					? SelectServerCredential12(hello, type, criteria, out AlertException? typeFailure)
+					: UsableServerCredentials13(hello, type, criteria, assumeRequested: null, limit: 1, out typeFailure) is [var best] ? best : null;
 				if (choice is not null)
 				{
 					failure = null;
@@ -108,29 +114,26 @@ internal sealed partial class EngineCore
 		/// Answers server_certificate_type in a resumption with the type a full handshake would take.
 		/// The session keeps what it restored.
 		/// </summary>
-		private void AnswerServerCertificateTypeOfResumption(ClientHello hello, Versions protocol)
+		private void AnswerServerCertificateTypeOfResumption(ClientHello hello, CertificateCriteria criteria)
 		{
 			List<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool answered);
-			_negotiatedServerCertificateType = answered ? SelectServerCredential(hello, types, protocol, out _)?.Signing.Credential.Type : null;
+			_negotiatedServerCertificateType = answered ? SelectServerCredential(hello, types, criteria, out _)?.Signing.Credential.Type : null;
 		}
 
-		/// <summary>The server's credentials of <paramref name="type" /> that may serve the server name, best first; without AllowUnrecognizedServerName, only certificates that name it.</summary>
-		/// <remarks>
-		/// First, in 1.3, chains signed with algorithms the client lists, which RFC 9846, Section 4.5.1.2 requires when available.
-		/// Next, chains with a certificate issued by a CA in the client's certificate_authorities (RFC 9846, Section 4.3.4).
-		/// Next, with AllowUnrecognizedServerName, certificates that name the server name.
-		/// The context's order breaks ties.
-		/// In 1.2, <see cref="FirstCertificateSuite12" /> checks chain signatures (RFC 5246, Section 7.4.2).
-		/// </remarks>
+		/// <summary>
+		/// The server's credentials of <paramref name="type" /> that may serve the server name, best first by <see cref="CertificateRank" /> and then in the context's order; without AllowUnrecognizedServerName, only certificates that name it.
+		/// For the list of available IDs, <paramref name="assumeRequested" /> simulates a request for all or none of the service's trust anchors.
+		/// </summary>
 		//= 5246-7.4.6-9 9846-4.3.4-1 9846-4.5.1.2-5 9846-4.5.1.2-9 9846-4.5.1.2-11
-		private List<RankedCredential> RankServerCredentials(ClientHello hello, TlsCertificateType type, bool dtls13)
+		private List<RankedCredential> RankServerCredentials(TlsCertificateType type, CertificateCriteria criteria, bool? assumeRequested = null)
 		{
 			if (type is TlsCertificateType.RawPublicKey)
 			{
-				return [.. Settings.RawPublicKeys.Select(static key => new RankedCredential(key, Named: true, IssuerAllowed: true))];
+				return [.. Settings.RawPublicKeys.Select(static key => new RankedCredential(key, CertificateRank.RawPublicKey))];
 			}
 
-			IReadOnlyList<ReadOnlyMemory<byte>>? authorities = ClientCertificateAuthorities;
+			// trust_anchors chooses only among the certificates of the service that the client asks for, so that a client learns nothing of the others from it (draft-ietf-tls-trust-anchor-ids-08, Section 10.2).
+			bool recognized = criteria.TrustAnchorIds is not null && _context.TargetHostName is not null && Array.Exists(Settings.Identities, NamesServerName);
 			List<RankedCredential> ranked = [with(capacity: Settings.Identities.Length)];
 			foreach (LocalIdentity identity in Settings.Identities)
 			{
@@ -140,19 +143,16 @@ internal sealed partial class EngineCore
 					continue;
 				}
 
-				bool issued = authorities is not null && identity.IsIssuedByAnyOf(authorities);
-				int rank = (named ? 0 : 1)
-					+ (!dtls13 || identity.IsChainSignedWith(hello.Algorithms.ForCertificates, Versions.V13) ? 0 : 4)
-					+ (authorities is null || issued ? 0 : 2);
-				ranked.Add(new RankedCredential(identity, named, !identity.RequiresAcceptableIssuer || issued, (rank, ranked.Count)));
+				bool asked = criteria.TrustAnchorIds is { } ids && identity.TrustAnchor is { } anchor
+					&& (recognized ? named : Settings.DefaultService.Contains(identity)) && (assumeRequested ?? anchor.Matches(ids));
+				ranked.Add(new RankedCredential(identity, identity.Rank(criteria, asked) with { Unnamed = !named }));
 			}
 
-			// List.Sort is unstable, so the context's order is part of the sort key.
-			ranked.Sort(static (left, right) => left.Preference.CompareTo(right.Preference));
-			return ranked;
+			// Unlike List.Sort, stable: the context's order breaks ties.
+			return ranked.Count <= 1 ? ranked : [.. ranked.OrderBy(static candidate => candidate.Rank)];
 		}
 
-		private const string NoMatchingIssuer = "The client names no CA that issued a certificate that requires an acceptable issuer.";
+		private const string NoMatchingIssuer = "The client accepts no issuer of a certificate that requires an acceptable issuer.";
 
 		/// <summary>What the alert messages call the credentials of <paramref name="type" /> that may go to the client, as they tell of no others.</summary>
 		private static string NameOf(TlsCertificateType type)
@@ -206,19 +206,19 @@ internal sealed partial class EngineCore
 		/// A lone certificate under AllowUnrecognizedServerName, or a raw public key, is chosen regardless of the name.
 		/// </remarks>
 		//= 6066-3-9 6066-3-10
-		private SigningCredential UseServerCredential(ClientHello hello, ServerCredentialChoice choice, bool typeAnswered)
+		private SigningCredential UseServerCredential(ClientHello hello, ServerCredentialChoice choice, CertificateCriteria criteria, bool typeAnswered)
 		{
 			LocalIdentity? identity = choice.Signing.Credential as LocalIdentity;
 			_negotiatedServerCertificateType = typeAnswered ? choice.Signing.Credential.Type : null;
-			if (identity is not null && choice.Named && _context.TargetHostName is not null && (!Settings.AllowUnrecognizedServerName || Settings.Identities.Length > 1))
+			if (identity is not null && !choice.Rank.Unnamed && _context.TargetHostName is not null && (!Settings.AllowUnrecognizedServerName || Settings.Identities.Length > 1))
 			{
 				_serverNameUsed = true;
 			}
 
 			// Read the two attachments together: the application can replace them during the handshake.
 			IdentityAttachments attachments = identity?.Attachments ?? IdentityAttachments.None;
-			_ocspResponse = StapledOcspResponse(hello, attachments.OcspResponse);
-			_timestampList = TimestampList(hello, attachments.TimestampList);
+			// A chain outside the requested service, which goes out for another reason, says that it matches too.
+			_leaf = new LeafExtensions(StapledOcspResponse(hello, attachments.OcspResponse), TimestampList(hello, attachments.TimestampList), identity?.TrustAnchor?.Matches(criteria.TrustAnchorIds) is true);
 			if (Settings.ClientCertificateRequested && SelectClientCertificateType(hello) is { } type)
 			{
 				_requestedCertificateType = _context.PeerCertificateType = type;

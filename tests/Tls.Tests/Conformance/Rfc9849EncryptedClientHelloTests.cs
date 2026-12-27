@@ -590,7 +590,7 @@ public class Rfc9849EncryptedClientHelloTests : EncryptedClientHelloTestBase
 
 		// RFC 9849, Section 6.1.7: the client sends an empty Certificate to a server that rejected ECH, and no CertificateVerify.
 		await Assert.That(AsDtlsException(failure)?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
-		await Assert.That(CertificateMessage.Parse13(Single(sent, HandshakeType.Certificate)).Chain).IsEmpty();
+		await Assert.That(CertificateMessage.Parse13(Single(sent, HandshakeType.Certificate), []).Chain).IsEmpty();
 		await Assert.That(sent).DoesNotContain(static message => message.Type is HandshakeType.CertificateVerify);
 	}
 

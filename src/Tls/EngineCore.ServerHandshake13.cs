@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Tls.Crypto;
@@ -73,6 +74,15 @@ internal sealed partial class EngineCore
 			_session._clientAuthentication.IsOffered = hello.FindExtension(ExtensionType.PostHandshakeAuth) is not null;
 			_pskDheOffered = offer.PskDheKe;
 			_clientCompressionAlgorithms = hello.FindExtension(ExtensionType.CompressCertificate) is { } compression ? CompressedCertificateMessage.ParseAlgorithms(compression) : null;
+			// Only now that the version is known, as a 1.2 server ignores trust_anchors, malformed or not (draft-ietf-tls-trust-anchor-ids-08, Section 12.1), but ahead of the PSKs, so that a malformed list fails a handshake that takes one too.
+			(int offset, int length) = ClientHello.LocateExtension(body, ExtensionType.TrustAnchors, hello.IsStream);
+			if (offset >= 0)
+			{
+				ReadOnlyMemory<byte> trustAnchors = body.AsMemory(offset, length);
+				_ = ExtensionCodec.ParseTrustAnchorIds(trustAnchors.Span, allowEmpty: true);
+				TrustAnchors = trustAnchors;
+			}
+
 			KeyShareEntry? clientShare = share ?? (pskOnly ? null : throw AlertException.HandshakeFailure("No usable key share."));
 			ContinueWithPsk13(hello, body, message, suite, clientShare, pskOnly);
 		}
@@ -179,34 +189,34 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>
-		/// The best-ranked 1.3 credential of <paramref name="type" /> that may go to the client and signs with a scheme it lists, ECDSA only on its own curve (RFC 9846, Section 4.3.3).
+		/// The best <paramref name="limit" /> 1.3 credentials of <paramref name="type" /> that may go to the client and sign with a scheme that it lists, best first, ECDSA only on its own curve (RFC 9846, Section 4.3.3).
 		/// Without AllowUnrecognizedServerName, an X.509 credential must name the server name.
 		/// </summary>
 		/// <remarks>
 		/// An RFC 8998 suite needs an SM2 credential and sm2sig_sm3 (RFC 8998, Sections 3.3.3 and 3.3.4).
-		/// <paramref name="failure" /> receives null on success; otherwise unrecognized_name, missing_extension or handshake_failure.
+		/// Without any, <paramref name="failure" /> receives unrecognized_name, missing_extension or handshake_failure, and otherwise null.
 		/// </remarks>
 		//= 9846-4.5.1.2-2 9846-4.5.2-4
-		private ServerCredentialChoice? SelectServerCredential13(ClientHello hello, TlsCertificateType type, out AlertException? failure)
+		private List<ServerCredentialChoice> UsableServerCredentials13(ClientHello hello, TlsCertificateType type, CertificateCriteria criteria, bool? assumeRequested, int limit, out AlertException? failure)
 		{
-			List<RankedCredential> credentials = RankServerCredentials(hello, type, dtls13: true);
+			List<RankedCredential> credentials = RankServerCredentials(type, criteria, assumeRequested);
 			if (credentials.Count is 0)
 			{
 				failure = UnrecognizedServerName();
-				return null;
+				return [];
 			}
 
 			if (hello.Algorithms.SignatureAlgorithms is not { } accepted)
 			{
 				failure = AlertException.MissingExtension("The ClientHello lacks signature_algorithms.");
-				return null;
+				return [];
 			}
 
 			_ = credentials.RemoveAll(static candidate => !candidate.IssuerAllowed);
 			if (credentials.Count is 0)
 			{
 				failure = AlertException.HandshakeFailure(NoMatchingIssuer);
-				return null;
+				return [];
 			}
 
 			//= 8998-3.3.3-1 8998-3.3.3-2 8998-3.3.4-1
@@ -216,21 +226,41 @@ internal sealed partial class EngineCore
 				if (credentials.Count is 0)
 				{
 					failure = AlertException.HandshakeFailure("The server has no SM2 certificate signed with SM2 and SM3 for the negotiated cipher suite.");
-					return null;
+					return [];
 				}
 			}
 
+			List<ServerCredentialChoice> choices = [];
 			foreach (RankedCredential candidate in credentials)
 			{
+				if (choices.Count == limit)
+				{
+					break;
+				}
+
 				if (Settings.Signatures.Select(candidate.Credential, accepted, Versions.V13) is { } signing)
 				{
-					failure = null;
-					return candidate.Choose(signing);
+					choices.Add(new ServerCredentialChoice(signing, candidate.Rank, Suite12: null));
 				}
 			}
 
-			failure = AlertException.HandshakeFailure(NoSignatureScheme(type, credentials, Versions.V13));
-			return null;
+			failure = choices.Count is 0 ? AlertException.HandshakeFailure(NoSignatureScheme(type, credentials, Versions.V13)) : null;
+			return choices;
+		}
+
+		/// <summary>The trust anchors of the requested service of which a client that asks for them gets a certificate, by the server's preference; empty for none (draft-ietf-tls-trust-anchor-ids-08, Section 5.6).</summary>
+		private List<TrustAnchorId> FindAvailableTrustAnchorIds(ClientHello hello, CertificateCriteria criteria)
+		{
+			// What a client that asks for none of them gets: a chain that does not rank ahead of it once its trust anchor is asked for goes to no client.
+			CertificateRank? fallback = UsableServerCredentials13(hello, TlsCertificateType.X509, criteria, assumeRequested: false, limit: 1, out _) is [var first] ? first.Rank : null;
+			return
+			[
+				.. UsableServerCredentials13(hello, TlsCertificateType.X509, criteria, assumeRequested: true, int.MaxValue, out _)
+					.TakeWhile(choice => fallback is not { } other || choice.Rank.CompareTo(other) < 0)
+					.Select(static choice => (choice.Signing.Credential as LocalIdentity)?.TrustAnchor?.Id)
+					.OfType<TrustAnchorId>()
+					.Distinct()
+			];
 		}
 
 		/// <summary>Goes on with <paramref name="hello" /> and <paramref name="clientShare" />, the client's key share, or null for psk_ke.</summary>
@@ -267,10 +297,12 @@ internal sealed partial class EngineCore
 					return;
 				}
 			}
-			else if (_context.Resumed)
+
+			CertificateCriteria criteria = CriteriaOf(hello, Versions.V13);
+			if (_context.Resumed)
 			{
 				// Only answers server_certificate_type; a resumption goes on even when no type has a credential.
-				AnswerServerCertificateTypeOfResumption(hello, Versions.V13);
+				AnswerServerCertificateTypeOfResumption(hello, criteria);
 			}
 
 			// The routing context negotiated the version, suite and group before a context was selected by server name, which must allow them too.
@@ -282,8 +314,8 @@ internal sealed partial class EngineCore
 			SigningCredential? signing = null;
 			if (!_context.PskAccepted)
 			{
-				ServerCredentialChoice choice = SelectServerCredential(hello, types, Versions.V13, out AlertException? failure) ?? throw failure ?? NoCommonServerCertificateType(hello);
-				signing = UseServerCredential(hello, choice, typeAnswered);
+				ServerCredentialChoice choice = SelectServerCredential(hello, types, criteria, out AlertException? failure) ?? throw failure ?? NoCommonServerCertificateType(hello);
+				signing = UseServerCredential(hello, choice, criteria, typeAnswered);
 			}
 
 			// Negotiated before the handshake keys exist, so that no_application_protocol goes out unprotected, which the client can still read.
@@ -295,6 +327,12 @@ internal sealed partial class EngineCore
 			if (clientShare is { } share && share.Group != (ushort)groups[0])
 			{
 				encrypted.Add(new Extension(ExtensionType.SupportedGroups, ExtensionCodec.WriteUInt16List(groups.Select(static group => (ushort)group))));
+			}
+
+			// A PSK handshake sends the list too, as it tells of the certificates that the server has, not of the one that it sends.
+			if (criteria.TrustAnchorIds is not null && _negotiatedServerCertificateType is not TlsCertificateType.RawPublicKey && FindAvailableTrustAnchorIds(hello, criteria) is { Count: not 0 } available)
+			{
+				encrypted.Add(new Extension(ExtensionType.TrustAnchors, ExtensionCodec.WriteTrustAnchorIds(available)));
 			}
 
 			// A server that rejects ECH sends retry configs (RFC 9849, Section 7.1).
@@ -356,12 +394,11 @@ internal sealed partial class EngineCore
 			{
 				if (_requestedCertificateType is not null)
 				{
-					CertificateRequestMessage request = Settings.CertificateRequest13([], _context.Suite.IsShangMi, Grease);
-					_requestedSignatureSchemes = request.SignatureSchemes;
-					_session.AddMessage(flight, HandshakeType.CertificateRequest, request.Encode13(), 2);
+					_certificateRequest = _session.CreateCertificateRequest13([]);
+					_session.AddMessage(flight, HandshakeType.CertificateRequest, _certificateRequest.Encode13(), 2);
 				}
 
-				_session.AddCertificate13(flight, CertificateMessage.Encode13([], signer.Credential.Entries, _ocspResponse, _timestampList), _clientCompressionAlgorithms, 2);
+				_session.AddCertificate13(flight, CertificateMessage.Encode13([], signer.Credential.Entries, _leaf), _clientCompressionAlgorithms, 2);
 				_session.AddMessage(flight, HandshakeType.CertificateVerify, _context.Sign(signer, _context.CertificateVerifyContent13(server: true)).Encode(), 2);
 			}
 
@@ -382,7 +419,7 @@ internal sealed partial class EngineCore
 			switch (message.Type)
 			{
 				case HandshakeType.Certificate or HandshakeType.CompressedCertificate:
-					(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message));
+					(byte[] context, List<byte[]> chain, _) = CertificateMessage.Parse13(_session.ReadCertificate13(message), SentCertificateRequest.AnswerableExtensions13);
 					if (context.Length is not 0)
 					{
 						throw AlertException.IllegalParameter("Unexpected certificate_request_context.");
@@ -401,7 +438,7 @@ internal sealed partial class EngineCore
 
 					break;
 				case HandshakeType.CertificateVerify:
-					_context.TakePeer(_context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false), _session._protocol, _requestedSignatureSchemes ?? throw new InvalidOperationException()));
+					_context.TakePeer(_context.AuthenticatePeer(SignedData.Parse(message.Body), _context.CertificateVerifyContent13(server: false), _session._protocol, SentCertificateRequest.SignatureSchemes));
 					_context.Transcript.Add(message);
 					_session.Suspend(TlsEngineStatus.NeedsCertificateValidation);
 					return;

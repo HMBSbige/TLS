@@ -1376,6 +1376,6 @@ public class RawPublicKeyTests : DtlsTestBase
 		}
 
 		CertificateRequestMessage request13 = CertificateRequestMessage.Parse13(body);
-		return new CertificateRequestMessage { Context = request13.Context, SignatureSchemes = [TlsSignatureScheme.RsaPssRsaeSha256], CertificateSignatureSchemes = request13.CertificateSignatureSchemes }.Encode13();
+		return new CertificateRequestMessage { Context = request13.Context, SignatureSchemes = [TlsSignatureScheme.RsaPssRsaeSha256], CertificateSignatureSchemes = request13.CertificateSignatureSchemes, TrustAnchors = request13.TrustAnchors }.Encode13();
 	}
 }

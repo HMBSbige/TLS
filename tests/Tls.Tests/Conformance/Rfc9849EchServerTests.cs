@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Security;
@@ -871,6 +872,25 @@ public class Rfc9849EchServerTests : EncryptedClientHelloTestBase
 		TlsException? rejection = AsDtlsException(failure);
 		await Assert.That(rejection?.Error).IsEqualTo(TlsError.EncryptedClientHelloRejected);
 		await Assert.That(rejection?.EncryptedClientHelloRetryConfigList ?? default).IsSequenceEqualTo(expected);
+	}
+
+	[Test]
+	[Covers("9849-7.1-8")]
+	[Arguments(TestProtocol.Tls13)]
+	[Arguments(TestProtocol.Dtls13)]
+	public async Task RetryConfigsThatDoNotFitBesideTheTrustAnchorsOfTheServer_FailTheHandshake(TestProtocol protocol)
+	{
+		// A ClientHello with GREASE ECH asks for trust anchors in the clear, as a ClientHelloOuter may, and the server owes both answers.
+		// The IDs take 663 bytes, and the longest retry config leaves 321 to all other extensions.
+		TrustAnchorId[] ids = [.. Enumerable.Range(1, 20).Select(static number => TrustAnchorId.Decode([.. Enumerable.Repeat((byte)1, 31), (byte)number]))];
+		using TlsEncryptedClientHelloKeyRing ring = new([new TlsEncryptedClientHelloKey(ConfigOfLength(7, EchKeySnapshot.MaxRetryConfigLength), Key.PrivateKey)]);
+		DtlsServerOptions serverOptions = new() { EncryptedClientHelloKeys = ring, ServerCertificateContexts = [.. ids.Select(id => TestCredentials.Context(SharedCertificate, trustAnchorId: id))] };
+		DtlsClientOptions clientOptions = ClientOptions(default, protocol);
+		clientOptions.RequestedTrustAnchorIds = [];
+		using ProtocolPeers peers = new(protocol, clientOptions, serverOptions);
+
+		TlsException? failure = await Assert.That(RunToFailure(peers).Server).IsTypeOf<TlsException>();
+		await Assert.That((failure?.Error, failure?.Alert)).IsEqualTo((TlsError.InternalError, TlsAlertDescription.InternalError));
 	}
 
 	/// <summary>An ECHConfig of the public key of <see cref="EncryptedClientHelloTestBase.Key" /> that takes exactly <paramref name="length" /> bytes: empty extensions, and a public name for the rest.</summary>

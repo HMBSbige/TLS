@@ -275,7 +275,7 @@
 			"level": "MUST",
 			"applies": "server",
 			"note": [
-				"`EngineCore.ServerHandshake.SelectServerCredential13` picks only an SM2 credential for these suites.",
+				"`EngineCore.ServerHandshake.UsableServerCredentials13` keeps only SM2 credentials for these suites.",
 				"The client imports the key with `SM2Key.ImportSubjectPublicKeyInfo`, which refuses a point off the curve."
 			]
 		},

@@ -1,5 +1,6 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.X509;
+using System.Security.Cryptography;
 using Tls.Crypto;
 using Tls.Protocol;
 
@@ -11,8 +12,9 @@ namespace Tls.Engine;
 /// It is immutable except for its attachments, the OCSP response and the SignedCertificateTimestampList, which are replaced whole and shared by every context that shares the identity.
 /// <paramref name="chainSignatures12" /> holds, for each certificate whose signature a peer validates, the TLS 1.2 pairs that name its signature algorithm.
 /// <paramref name="chainSignatures13" /> holds the same as TLS 1.3 schemes; ECDSA schemes also name the issuer's curve.
+/// Neither covers a Merkle Tree proof, which <see cref="HasProof" /> tells of.
 /// </remarks>
-internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, TlsSignatureScheme[][] chainSignatures12, TlsSignatureScheme[][] chainSignatures13, bool endsSelfSigned, CertificateKey key, bool requiresAcceptableIssuer)
+internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, TlsSignatureScheme[][] chainSignatures12, TlsSignatureScheme[][] chainSignatures13, bool endsSelfSigned, CertificateKey key, bool requiresAcceptableIssuer, PathTrustAnchor? trustAnchor)
 	: LocalCredential(key, chain)
 {
 	/// <summary>The chain, leaf first.</summary>
@@ -23,8 +25,20 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	/// <summary>Whether the last certificate is self-signed, so it begins the certification path.</summary>
 	public bool EndsSelfSigned { get; } = endsSelfSigned;
 
-	/// <summary>Whether the identity goes only to a peer whose certificate_authorities names an issuer of its chain.</summary>
-	public bool RequiresAcceptableIssuer { get; } = requiresAcceptableIssuer;
+	/// <summary>The trust anchor by which a peer can ask for the chain in trust_anchors; null for a chain that takes no part.</summary>
+	public PathTrustAnchor? TrustAnchor { get; } = trustAnchor;
+
+	/// <summary>Whether the identity goes only to a peer that accepts an issuer of its chain; always true for a landmark-relative Merkle Tree certificate (draft-ietf-plants-merkle-tree-certs-09, Section 8.2).</summary>
+	public bool RequiresAcceptableIssuer { get; } = requiresAcceptableIssuer || trustAnchor is { IsLandmarkRelative: true };
+
+	/// <summary>Whether the last certificate holds a Merkle Tree proof, which no signature scheme names.</summary>
+	public bool HasProof { get; } = MerkleTreeCertificates.HasProof(certificates[^1]);
+
+	/// <summary>The earliest expiration among the certificates of the chain.</summary>
+	public DateTimeOffset NotAfter { get; } = certificates.Min(static certificate => certificate.NotAfter);
+
+	/// <summary>The DNS names of the leaf; empty without one, and when its subjectAltName does not decode.</summary>
+	public IReadOnlyList<string> DnsNames { get; } = ReadDnsNames(certificates[0]);
 
 	/// <summary>Whether the identity fits the RFC 8998 cipher suites: an SM2 key on a certificate signed with sm2sig_sm3 (RFC 8998, Section 3.3.3).</summary>
 	//= 8998-3.3.3-2
@@ -41,13 +55,13 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	public Lock UpdateLock { get; } = new();
 
 	/// <summary>Validates a chain (leaf first) and the private key of its leaf.</summary>
-	/// <exception cref="ArgumentException">The chain is empty, holds null, is out of order or is too long for a Certificate message, or the key is not the leaf's private key or fails to sign.</exception>
+	/// <exception cref="ArgumentException">The chain is empty, holds null, is out of order or is too long for a Certificate message, the trust anchor ID or groups do not fit it, or the key is not the leaf's private key or fails to sign.</exception>
 	/// <exception cref="NotSupportedException">The leaf, its key or a chain signature is one TLS does not allow.</exception>
 	/// <exception cref="ObjectDisposedException">The private key has been disposed.</exception>
 	//= 5246-7.4.2-2 5246-7.4.2-3 5246-7.4.2-4 5246-7.4.2-5 5246-7.4.2-7 5246-7.4.2-8 5246-7.4.2-9 5246-7.4.2-10 5246-7.4.2-11 5246-7.4.2-15
 	//= 5246-7.4.6-4 5246-7.4.6-5 5246-7.4.6-6 5246-7.4.6-7 7925-4.4.4-4 7925-4.4.4-5 8422-2.2-1 8998-3.3.3-3 9325-4.2-4 9846-4.5.1-9 9846-4.5.1-10
 	//= 9846-4.5.1-11 9846-4.5.1-16 9846-4.5.1.2-1 9846-4.5.1.2-3 9846-4.5.1.2-4 9846-C.3-1 10015-2-5
-	public static LocalIdentity Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer)
+	public static LocalIdentity Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer, TrustAnchorId? trustAnchorId, IReadOnlyList<TrustAnchorIdPattern>? trustAnchorGroups)
 	{
 		ArgumentNullException.ThrowIfNull(chain);
 		ArgumentNullException.ThrowIfNull(privateKey);
@@ -88,37 +102,40 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 
 		bool endsSelfSigned = CertificateSignatures.IsSelfSigned(certificates[^1]);
 		(TlsSignatureScheme[][] chainSignatures12, TlsSignatureScheme[][] chainSignatures13) = GetChainSignatures(certificates, endsSelfSigned);
+		PathTrustAnchor? trustAnchor = PathTrustAnchor.Create(certificates, requireAcceptableIssuer, trustAnchorId, trustAnchorGroups);
+		// Last, as the key signs, which may prompt the user.
 		CertificateKey key = CertificateKey.FromLocalCertificate(leaf, privateKey);
-		return new LocalIdentity(certificates, encoded, chainSignatures12, chainSignatures13, endsSelfSigned, key, requireAcceptableIssuer);
+		return new LocalIdentity(certificates, encoded, chainSignatures12, chainSignatures13, endsSelfSigned, key, requireAcceptableIssuer, trustAnchor);
 	}
 
-	/// <summary>Whether every validated signature of the chain is among <paramref name="schemes" /> (RFC 5246, Sections 7.4.2 and 7.4.6; RFC 9846, Section 4.5.1.2).</summary>
+	/// <summary>How well the chain suits a peer, its name aside; <paramref name="asked" /> tells that the peer asks for its trust anchor, which a caller limits to the service that a client asks for.</summary>
+	/// <remarks>The name of a CA does not tell that the peer has a landmark, even if the peer trusts the CA, so it counts for no landmark-relative Merkle Tree certificate (draft-ietf-plants-merkle-tree-certs-09, Section 8.2).</remarks>
+	public CertificateRank Rank(CertificateCriteria criteria, bool asked)
+	{
+		IssuerSignal signal = asked ? IssuerSignal.TrustAnchorId
+			: TrustAnchor is not { IsLandmarkRelative: true } && criteria.Authorities is { } authorities && IsIssuedByAnyOf(authorities) ? IssuerSignal.DistinguishedName
+			: IssuerSignal.None;
+		return new CertificateRank(
+			Unlisted: !IsChainSignedWith(criteria.SignatureSchemes, criteria.Protocol, takesProof: asked),
+			signal,
+			Unnamed: false,
+			Doubtful: asked ? NotAfter < criteria.Time : HasProof);
+	}
+
+	/// <summary>
+	/// Whether <paramref name="schemes" /> name every signature of the chain that a peer validates (RFC 5246, Sections 7.4.2 and 7.4.6; RFC 9846, Section 4.5.1.2); <paramref name="takesProof" /> tells that the peer takes the proof, if the chain ends with one.
+	/// </summary>
 	/// <remarks>In TLS 1.3 an ECDSA scheme also fixes the issuer's curve, which a TLS 1.2 pair does not.</remarks>
 	//= 5246-7.4.2-13 5246-7.4.4-2 5246-7.4.6-10 8701-4.2-3 9846-4.5.1.2-9
-	public bool IsChainSignedWith(IReadOnlyList<TlsSignatureScheme> schemes, Versions protocol)
+	private bool IsChainSignedWith(IReadOnlyList<TlsSignatureScheme> schemes, Versions protocol, bool takesProof)
 	{
-		return Array.TrueForAll(protocol is Versions.V12 ? chainSignatures12 : chainSignatures13, signature => Array.Exists(signature, schemes.Contains));
+		return (!HasProof || takesProof) && Array.TrueForAll(protocol is Versions.V12 ? chainSignatures12 : chainSignatures13, signature => Array.Exists(signature, schemes.Contains));
 	}
 
 	/// <summary>Whether one of <paramref name="authorities" /> (DER names of CAs the peer accepts) issued a certificate of the chain.</summary>
 	/// <remarks>Names compare byte for byte: a CA copies its subject into the issuer field of what it issues (RFC 5280, Section 4.1.2.6).</remarks>
 	//= 5246-7.4.6-9 9846-4.3.4-1 9846-4.5.1.2-5
-	public bool IsIssuedByAnyOf(List<byte[]> authorities)
-	{
-		foreach (byte[] authority in authorities)
-		{
-			if (IsIssuedBy(authority))
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/// <inheritdoc cref="IsIssuedByAnyOf(List{byte[]})" />
-	//= 5246-7.4.6-9 9846-4.3.4-1 9846-4.5.1.2-5
-	public bool IsIssuedByAnyOf(IReadOnlyList<ReadOnlyMemory<byte>> authorities)
+	private bool IsIssuedByAnyOf(IReadOnlyList<ReadOnlyMemory<byte>> authorities)
 	{
 		for (int index = 0; index < authorities.Count; ++index)
 		{
@@ -144,7 +161,19 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 		return false;
 	}
 
-	/// <summary>The signature code points of each chain certificate except a self-signed last one, as TLS 1.2 pairs and TLS 1.3 schemes.</summary>
+	private static IReadOnlyList<string> ReadDnsNames(Certificate leaf)
+	{
+		try
+		{
+			return leaf.GetSubjectAlternativeName()?.DnsNames ?? [];
+		}
+		catch (CryptographicException)
+		{
+			return [];
+		}
+	}
+
+	/// <summary>The signature code points of each chain certificate except a last one that is self-signed or holds a Merkle Tree proof, as TLS 1.2 pairs and TLS 1.3 schemes.</summary>
 	/// <remarks>
 	/// <para>
 	/// Path validation does not check the signature of the certificate that a path begins with (RFC 5280, Section 6.1; RFC 9846, Section 4.5.1.2), so a last certificate the library takes as self-signed may use any algorithm (RFC 9846, Section 4.3.3).
@@ -160,7 +189,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	//= 5246-7.4.2-13 5246-7.4.4-2 5246-7.4.6-10 9325-4.5-5 9846-4.3.3-16 9846-4.5.1.2-10 9846-4.5.1.2-12
 	private static (TlsSignatureScheme[][] Tls12, TlsSignatureScheme[][] Tls13) GetChainSignatures(Certificate[] certificates, bool endsSelfSigned)
 	{
-		int validated = endsSelfSigned ? certificates.Length - 1 : certificates.Length;
+		int validated = endsSelfSigned || MerkleTreeCertificates.HasProof(certificates[^1]) ? certificates.Length - 1 : certificates.Length;
 		TlsSignatureScheme[][] signatures12 = new TlsSignatureScheme[validated][];
 		TlsSignatureScheme[][] signatures13 = new TlsSignatureScheme[validated][];
 		for (int i = 0; i < validated; ++i)

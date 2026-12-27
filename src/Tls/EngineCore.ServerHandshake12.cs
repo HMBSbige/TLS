@@ -113,11 +113,12 @@ internal sealed partial class EngineCore
 			// The routing context authenticates with no suite itself, so whether it enables one the client offers says nothing about the contexts it selects.
 			bool certificateSuiteOffered = (Settings.RoutesByServerName ? CipherSuiteInfo.All : Settings.CipherSuites).Any(candidate => candidate is { Protocol: Versions.V12, UsesCertificate: true } && hello.CipherSuites.Contains((ushort)candidate.Id));
 			List<TlsCertificateType> types = OfferedServerCertificateTypes(hello, out bool typeAnswered);
+			CertificateCriteria criteria = CriteriaOf(hello, Versions.V12);
 			ServerCredentialChoice? choice = null;
 			AlertException? failure = null;
 			if (certificateSuiteOffered && !Settings.RoutesByServerName)
 			{
-				choice = SelectServerCredential(hello, types, Versions.V12, out failure);
+				choice = SelectServerCredential(hello, types, criteria, out failure);
 			}
 
 			// A routing context has no certificate suite to put ahead of its PSK suites, so a client that offers one of those gets it, and no other context is selected.
@@ -138,7 +139,7 @@ internal sealed partial class EngineCore
 			_session._protocol = Versions.V12;
 			bool ecdhe = suite.KeyExchange is not KeyExchangeKind.Psk;
 			TlsKeyExchangeGroup group = ecdhe ? SelectGroup12(hello) ?? throw new InvalidOperationException() : default;
-			SigningCredential? signing = suite.UsesPsk ? null : UseServerCredential(hello, choice ?? throw new InvalidOperationException(), typeAnswered);
+			SigningCredential? signing = suite.UsesPsk ? null : UseServerCredential(hello, choice ?? throw new InvalidOperationException(), criteria, typeAnswered);
 
 			_context.ServerRandom = NewServerRandom12();
 			// An external PSK session resumes too, saving a round trip and the key exchange (RFC 4279, Section 2; RFC 7925, Section 7).
@@ -153,7 +154,7 @@ internal sealed partial class EngineCore
 			{
 				_session.AddMessage(flight, HandshakeType.Certificate, credential.Encode12(), 0);
 				//= 6066-1.1-1 6066-8-8 6066-8-C1
-				if (_ocspResponse is { } ocspResponse)
+				if (_leaf.OcspResponse is { } ocspResponse)
 				{
 					// RFC 6066, Section 8: immediately after the Certificate, before any ServerKeyExchange or CertificateRequest.
 					_session.AddMessage(flight, HandshakeType.CertificateStatus, CertificateStatus.Encode(ocspResponse), 0);
@@ -188,8 +189,8 @@ internal sealed partial class EngineCore
 			if (_requestedCertificateType is not null)
 			{
 				// The legacy code points are for 1.3 (RFC 9963, Section 3); 1.2 signs with rsa_pkcs1_* itself.
-				_requestedSignatureSchemes = Settings.Signatures.Accepted(Versions.V12);
-				_session.AddMessage(flight, HandshakeType.CertificateRequest, new CertificateRequestMessage { SignatureSchemes = _requestedSignatureSchemes, CertificateAuthorities = [.. Settings.ClientCertificateIssuers] }.Encode12(), 0);
+				_certificateRequest = new CertificateRequestMessage { SignatureSchemes = Settings.Signatures.Accepted(Versions.V12), CertificateAuthorities = Settings.ClientCertificateIssuers };
+				_session.AddMessage(flight, HandshakeType.CertificateRequest, _certificateRequest.Encode12(), 0);
 			}
 
 			_session.AddMessage(flight, HandshakeType.ServerHelloDone, [], 0);
@@ -229,7 +230,7 @@ internal sealed partial class EngineCore
 			AddNegotiatedExtensions(hello, extensions);
 			AddCertificateTypeAnswers(hello, extensions);
 			//= 6066-8-6
-			if (_ocspResponse is not null)
+			if (_leaf.OcspResponse is not null)
 			{
 				// RFC 6066, Section 8: an empty status_request announces the CertificateStatus, which goes only after it.
 				// A resumption sends neither.
@@ -244,7 +245,7 @@ internal sealed partial class EngineCore
 
 			// RFC 6962, Section 3.3.1: the list in extension_data, when the other extensions leave it room; a 1.3 CertificateEntry carries a longer one.
 			// A client then finds the timestamps that the certificate embeds or that the OCSP response carries, if any.
-			if (_timestampList is { } timestampList && Extension.GetListSize(extensions) + Extension.HeaderSize + timestampList.Length <= ushort.MaxValue)
+			if (_leaf.TimestampList is { } timestampList && Extension.GetListSize(extensions) + Extension.HeaderSize + timestampList.Length <= ushort.MaxValue)
 			{
 				extensions.Add(new Extension(ExtensionType.SignedCertificateTimestamp, timestampList));
 			}
@@ -259,9 +260,9 @@ internal sealed partial class EngineCore
 		/// </summary>
 		/// <remarks>Credential preference takes precedence over cipher suite preference.</remarks>
 		//= 5246-7.4.2-15
-		private ServerCredentialChoice? SelectServerCredential12(ClientHello hello, TlsCertificateType type, out AlertException? failure)
+		private ServerCredentialChoice? SelectServerCredential12(ClientHello hello, TlsCertificateType type, CertificateCriteria criteria, out AlertException? failure)
 		{
-			List<RankedCredential> credentials = RankServerCredentials(hello, type, dtls13: false);
+			List<RankedCredential> credentials = RankServerCredentials(type, criteria);
 			if (credentials.Count is 0)
 			{
 				failure = UnrecognizedServerName();
@@ -326,7 +327,7 @@ internal sealed partial class EngineCore
 				return NoSignatureScheme(type, allowed, Versions.V12);
 			}
 
-			return allowed.TrueForAll(candidate => candidate.Credential is LocalIdentity identity && !identity.IsChainSignedWith(hello.Algorithms.ForCertificates, Versions.V12))
+			return allowed.TrueForAll(static candidate => candidate.Rank.Unlisted)
 				? "Every certificate chain for this client has a certificate signed with an algorithm that the client does not list for (D)TLS 1.2 (RFC 5246, Section 7.4.2)."
 				: "No common cipher suite.";
 		}
@@ -351,9 +352,8 @@ internal sealed partial class EngineCore
 					return null;
 				}
 
-				return Settings.Signatures.Select(candidate.Credential, hello.Algorithms.SignatureAlgorithms ?? [], Versions.V12) is { } signing
-					&& (candidate.Credential is not LocalIdentity identity || identity.IsChainSignedWith(hello.Algorithms.ForCertificates, Versions.V12))
-					? candidate.Choose(signing, suite)
+				return !candidate.Rank.Unlisted && Settings.Signatures.Select(candidate.Credential, hello.Algorithms.SignatureAlgorithms ?? [], Versions.V12) is { } signing
+					? new ServerCredentialChoice(signing, candidate.Rank, suite)
 					: null;
 			}
 
@@ -475,7 +475,7 @@ internal sealed partial class EngineCore
 		/// <returns>What the client authenticated with.</returns>
 		private PeerAuthentication ReadCertificateVerify12(ReadOnlySpan<byte> body)
 		{
-			return _context.AuthenticatePeer(SignedData.Parse(body), _context.Transcript.GetBytes(Versions.V12), _session._protocol, _requestedSignatureSchemes ?? throw new InvalidOperationException());
+			return _context.AuthenticatePeer(SignedData.Parse(body), _context.Transcript.GetBytes(Versions.V12), _session._protocol, SentCertificateRequest.SignatureSchemes);
 		}
 
 		//= 5246-7.3-5 5246-7.4.9-1
@@ -564,7 +564,7 @@ internal sealed partial class EngineCore
 			}
 			else
 			{
-				AnswerServerCertificateTypeOfResumption(hello, Versions.V12);
+				AnswerServerCertificateTypeOfResumption(hello, CriteriaOf(hello, Versions.V12));
 			}
 
 			_context.ServerRandom = NewServerRandom12();

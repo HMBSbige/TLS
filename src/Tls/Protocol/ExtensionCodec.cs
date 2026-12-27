@@ -1,4 +1,5 @@
 //= 9846-4.3-1
+using CryptoBase.X509;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -12,10 +13,6 @@ internal static class ExtensionCodec
 	public const byte PskDheKeyExchange = 1;
 
 	public const int MaxServerNameLength = 255;
-
-	private const string EmptyItem = "Empty item in a list of opaque<1..2^16-1>.";
-
-	private const string EmptyCertificateAuthorities = "Empty certificate_authorities list.";
 
 	public static byte[] WriteUInt16List(IEnumerable<ushort> values, int lengthSize = 2)
 	{
@@ -67,23 +64,25 @@ internal static class ExtensionCodec
 		return values;
 	}
 
-	/// <summary>Reads the opaque&lt;1..2^16-1&gt; items of a list whose length prefix was already read; an empty item is a decode_error.</summary>
+	/// <summary>Slices the opaque&lt;1..2^16-1&gt; items out of a list whose length prefix was already read; an empty item is a decode_error.</summary>
 	//= 5246-7.4.4-1 9846-4.3.4-1
-	public static List<byte[]> ReadVector16Items(ReadOnlySpan<byte> list)
+	public static List<ReadOnlyMemory<byte>> SliceVector16Items(ReadOnlyMemory<byte> list)
 	{
-		List<byte[]> items = [];
-		BufferReader reader = new(list);
+		List<ReadOnlyMemory<byte>> items = [];
+		BufferReader reader = new(list.Span);
 		while (!reader.IsEmpty)
 		{
-			ReadOnlySpan<byte> item = reader.ReadVector16();
-			if (item.IsEmpty)
+			int length = reader.ReadVector16().Length;
+			if (length is 0)
 			{
-				throw AlertException.Decode(EmptyItem);
+				throw AlertException.Decode("Empty item in a list of opaque<1..2^16-1>.");
 			}
 
-			items.Add(item.ToArray());
+			items.Add(list.Slice(reader.Position - length, length));
 		}
 
+		// The list may live as long as the connection, so it keeps no spare capacity.
+		items.TrimExcess();
 		return items;
 	}
 
@@ -438,64 +437,78 @@ internal static class ExtensionCodec
 		return (ReadUInt16Items<ushort>(list, "Invalid SRTP profile list."), mki);
 	}
 
-	public static byte[] WriteCertificateAuthorities(IEnumerable<byte[]> names)
+	public static byte[] WriteCertificateAuthorities(IEnumerable<ReadOnlyMemory<byte>> names)
 	{
 		BufferWriter writer = new();
 		WriteCertificateAuthorities(writer, names);
 		return writer.ToArray();
 	}
 
-	public static void WriteCertificateAuthorities(BufferWriter writer, IEnumerable<byte[]> names)
+	public static void WriteCertificateAuthorities(BufferWriter writer, IEnumerable<ReadOnlyMemory<byte>> names)
 	{
 		int list = writer.BeginVector(2);
-		foreach (byte[] name in names)
+		foreach (ReadOnlyMemory<byte> name in names)
 		{
-			writer.WriteVector16(name);
+			writer.WriteVector16(name.Span);
 		}
 
 		writer.EndVector(list, 2);
 	}
 
-	/// <summary>Reads certificate_authorities: authorities&lt;3..2^16-1&gt; of DistinguishedName&lt;1..2^16-1&gt; (RFC 9846, Section 4.3.4).</summary>
+	/// <summary>Reads certificate_authorities: authorities&lt;3..2^16-1&gt; of DistinguishedName&lt;1..2^16-1&gt; (RFC 9846, Section 4.3.4), as slices of <paramref name="data" />.</summary>
+	/// <remarks>The public API hands the list out, so nothing can change it.</remarks>
 	//= 9846-4.3.4-1
-	public static List<byte[]> ParseCertificateAuthorities(ReadOnlySpan<byte> data)
+	public static IReadOnlyList<ReadOnlyMemory<byte>> ParseCertificateAuthorities(ReadOnlyMemory<byte> data)
 	{
-		List<byte[]> names = ReadVector16Items(BufferReader.ParseVector(data));
-		if (names.Count is 0)
-		{
-			throw AlertException.Decode(EmptyCertificateAuthorities);
-		}
-
-		return names;
+		int length = BufferReader.ParseVector(data.Span).Length;
+		List<ReadOnlyMemory<byte>> names = SliceVector16Items(data.Slice(data.Length - length));
+		return names.Count is not 0 ? names.AsReadOnly() : throw AlertException.Decode("Empty certificate_authorities list.");
 	}
 
-	/// <summary>Like <see cref="ParseCertificateAuthorities" />, but returns slices of <paramref name="data" /> rather than copies.</summary>
-	//= 9846-4.3.4-1
-	public static ReadOnlyMemory<byte>[] SliceCertificateAuthorities(ReadOnlyMemory<byte> data)
+	/// <summary>Writes trust_anchors of a ClientHello, a CertificateRequest or EncryptedExtensions: opaque TrustAnchorID&lt;1..32&gt; items in the order given (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).</summary>
+	public static byte[] WriteTrustAnchorIds(IEnumerable<TrustAnchorId> ids)
 	{
-		BufferReader reader = new(data.Span);
-		BufferReader list = new(reader.ReadVector16());
-		reader.EnsureEmpty();
-		List<ReadOnlyMemory<byte>> names = [];
+		BufferWriter writer = new();
+		int list = writer.BeginVector(2);
+		foreach (TrustAnchorId id in ids)
+		{
+			writer.WriteVector8(id.Encoded.Span);
+		}
+
+		writer.EndVector(list, 2);
+		return writer.ToArray();
+	}
+
+	/// <summary>Reads what <see cref="WriteTrustAnchorIds" /> writes; <paramref name="allowEmpty" /> for a request, whose list may be empty, but not for EncryptedExtensions (Section 5.1).</summary>
+	/// <remarks>The IDs take many times the bytes, so a caller that keeps what a peer sent keeps the bytes and decodes them where it needs the IDs.</remarks>
+	/// <exception cref="AlertException">decode_error: the list or an ID does not decode, or the list is empty where it must not be.</exception>
+	public static IReadOnlyList<TrustAnchorId> ParseTrustAnchorIds(ReadOnlySpan<byte> data, bool allowEmpty)
+	{
+		BufferReader list = new(BufferReader.ParseVector(data));
+		if (list.IsEmpty && !allowEmpty)
+		{
+			throw AlertException.Decode("trust_anchors of EncryptedExtensions is empty.");
+		}
+
+		List<TrustAnchorId> ids = [];
 		while (!list.IsEmpty)
 		{
-			int length = list.ReadUInt16();
-			// The list starts after its 2-byte length.
-			int offset = 2 + list.Position;
-			if (length is 0)
-			{
-				throw AlertException.Decode(EmptyItem);
-			}
-
-			list.ReadBytes(length);
-			names.Add(data.Slice(offset, length));
+			ids.Add(DecodeTrustAnchorId(list.ReadVector8()));
 		}
 
-		if (names.Count is 0)
+		return ids.AsReadOnly();
+	}
+
+	/// <summary>The ID of its binary representation (Section 4); decode_error for other bytes.</summary>
+	public static TrustAnchorId DecodeTrustAnchorId(ReadOnlySpan<byte> encoded)
+	{
+		try
 		{
-			throw AlertException.Decode(EmptyCertificateAuthorities);
+			return TrustAnchorId.Decode(encoded);
 		}
-
-		return [.. names];
+		catch (ArgumentException)
+		{
+			throw AlertException.Decode("A trust anchor ID does not decode.");
+		}
 	}
 }

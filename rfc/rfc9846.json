@@ -1170,8 +1170,10 @@
 			"quote": "The server sends extension requests in the CertificateRequest message which a client MAY respond to with a Certificate message.",
 			"level": "MAY",
 			"applies": "client",
-			"status": "optional-unimplemented",
-			"reason": "The client sends no extensions in its CertificateEntry (`CertificateMessage.Encode13`), because the library's servers ask for none."
+			"note": [
+				"Of the extensions that a CertificateRequest may have, the client answers trust_anchors alone: it puts an empty one in the first CertificateEntry when the server asks for the trust anchor of the chain that it sends (`EngineCore.ClientHandshake.AddCertificateAnswer13`).",
+				"The library's servers ask for nothing else that a Certificate answers (9846-4.5.1.1-6)."
+			]
 		},
 		{
 			"id": "9846-4.3-4",
@@ -1192,9 +1194,9 @@
 			"quote": "Implementations MUST NOT send extension responses (i.e., in the ServerHello, EncryptedExtensions, HelloRetryRequest, and Certificate messages) if the remote endpoint did not send the corresponding extension requests, with the exception of the \"cookie\" extension in the HelloRetryRequest.",
 			"level": "MUST NOT",
 			"applies": "both",
-			"note": "The server answers ALPN, use_srtp, server_name, connection_id, rrc and status_request only when the client sent them.",
+			"note": "The server answers ALPN, use_srtp, server_name, connection_id, rrc, status_request, signed_certificate_timestamp and trust_anchors only when the client sent them, and the client answers trust_anchors only when the CertificateRequest has it.",
 			"tls": {
-				"note": "The server answers ALPN, server_name and the other extensions only when the client sent them."
+				"note": "The server answers ALPN, server_name and the other extensions only when the client sent them, and the client answers trust_anchors only when the CertificateRequest has it."
 			}
 		},
 		{
@@ -1206,8 +1208,9 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"The server receives answers only in the extensions of the client Certificate, which it checks the same way.",
-				"The client takes status_request in a CertificateEntry only when its ClientHello asked for OCSP (6066-8-1)."
+				"The server receives answers only in the extensions of the client's Certificate, which it checks against its CertificateRequest the same way.",
+				"The client takes status_request in a CertificateEntry only when its ClientHello asked for OCSP (6066-8-1), and trust_anchors there and in EncryptedExtensions only when its ClientHello had it.",
+				"trust_anchors in a CertificateEntry other than the first answers nothing, so it gets the same alert."
 			]
 		},
 		{
@@ -1219,7 +1222,7 @@
 			"level": "MUST",
 			"applies": "both",
 			"note": [
-				"The allowed messages follow Table 1, RFC 9146, RFC 9853 and RFC 9849, Section 11.1, and an extension in the wrong message gets illegal_parameter.",
+				"The allowed messages follow Table 1, RFC 9146, RFC 9853, RFC 9849, Section 11.1, and, for trust_anchors, Section 12.1 of draft-ietf-tls-trust-anchor-ids-08, and an extension in the wrong message gets illegal_parameter.",
 				"`ExtensionRulesTests` checks each `ExtensionType` in each message, so a type added without a rule fails it.",
 				"Table 1 does not cover the 1.2 ServerHello, which may carry the answers that the 1.2 specifications define, and not `supported_groups` (9846-4.3.7-C1)."
 			]
@@ -1791,8 +1794,9 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"note": [
-				"The server hands the parsed list to the context selection (`GetAcceptableIssuers`, `TlsClientHelloInfo.AcceptableIssuers`), and prefers a certificate that a listed CA issued (`RankServerCredentials`).",
-				"The client sends a certificate only when some issuer in its chain is in the server's latest list, and otherwise sends an empty Certificate (`EngineCore.ClientAuthentication.HandleRequest`).",
+				"The server hands the parsed list to the context selection (`GetAcceptableIssuers`, `TlsClientHelloInfo.AcceptableIssuers`), and prefers a certificate that a listed CA issued (`RankServerCredentials`), after one whose trust anchor the client asks for in trust_anchors.",
+				"When the server's latest request lists CAs, the client sends a certificate only when some issuer in its chain is listed, or when the request asks for its trust anchor, and otherwise sends an empty Certificate (`EngineCore.ClientAuthentication.HandleRequest`).",
+				"The name of a Merkle Tree CA counts for its standalone certificates alone.",
 				"An empty list or an empty name gets `decode_error` (`ClientHelloValidationTests.ClientHelloExtensionOfTheWrongLength_IsRefusedWithDecodeError`)."
 			]
 		},
@@ -3024,7 +3028,7 @@
 			"level": "MUST",
 			"applies": "server",
 			"note": [
-				"Only the leaf's CertificateEntry carries extensions: status_request for a client that asked for OCSP stapling, and signed_certificate_timestamp for one that asked for signed certificate timestamps.",
+				"Only the first CertificateEntry carries extensions: status_request for a client that asked for OCSP stapling, signed_certificate_timestamp for one that asked for signed certificate timestamps, and an empty trust_anchors for one that asked for the trust anchor of the chain.",
 				"All other entries are empty.",
 				"The client takes each of these in an entry only when its ClientHello sent it, and refuses any other extension there (`CertificateMessage.Parse13`)."
 			]
@@ -3037,7 +3041,10 @@
 			"quote": "Extensions in the Certificate message from the client MUST correspond to extensions in the CertificateRequest message from the server.",
 			"level": "MUST",
 			"applies": "client",
-			"note": "As above; the client sends no extensions either."
+			"note": [
+				"The client sends nothing but an empty trust_anchors, to a server that asks for the trust anchor of its chain (9846-4.3-3).",
+				"The server takes an extension only as an answer to its CertificateRequest (`CertificateMessage.Parse13`)."
+			]
 		},
 		{
 			"id": "9846-4.5.1-8",
@@ -3047,8 +3054,10 @@
 			"quote": "If an extension applies to the entire chain, it SHOULD be included in the first CertificateEntry.",
 			"level": "SHOULD",
 			"applies": "both",
-			"status": "not-applicable",
-			"reason": "The only CertificateEntry extensions that the library sends are status_request and signed_certificate_timestamp, which concern the leaf alone and go in its entry."
+			"note": [
+				"trust_anchors is the one extension of a Certificate that speaks for the whole chain, and goes in the first CertificateEntry alone (`CertificateMessage.Encode13`).",
+				"status_request and signed_certificate_timestamp concern the leaf, whose entry that is."
+			]
 		},
 		{
 			"id": "9846-4.5.1-9",
@@ -3082,7 +3091,7 @@
 			"level": "MAY",
 			"applies": "both",
 			"status": "optional-unimplemented",
-			"reason": "The library sends the chain as given, so a caller that wants the trust anchor left out leaves it out of the chain."
+			"reason": "The library sends the chain as given, so a caller that wants the trust anchor left out leaves it out of the chain, as a chain with a trust anchor ID has to."
 		},
 		{
 			"id": "9846-4.5.1-12",
@@ -3281,8 +3290,9 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"note": [
-				"When the CertificateRequest has certificate_authorities, the client sends only a certificate whose chain names a listed issuer, or else an empty Certificate.",
-				"The server prefers a certificate that a listed CA issued (`RankServerCredentials`), and exposes the list through `GetAcceptableIssuers` and `TlsClientHelloInfo.AcceptableIssuers`."
+				"When the CertificateRequest has certificate_authorities, the client sends only a certificate whose chain names a listed issuer, or whose trust anchor the CertificateRequest asks for in trust_anchors, or else an empty Certificate.",
+				"The server prefers a certificate that a listed CA issued (`RankServerCredentials`), after one whose trust anchor the client asks for, and exposes the list through `GetAcceptableIssuers` and `TlsClientHelloInfo.AcceptableIssuers`.",
+				"A chain that goes for its trust anchor may have no listed issuer, as Section 5.4 of draft-ietf-tls-trust-anchor-ids-08 takes one that satisfies either extension."
 			]
 		},
 		{
@@ -3327,7 +3337,8 @@
 			"note": [
 				"A context with several certificates prefers, on both endpoints, a chain signed with algorithms that the peer lists (`RankServerCredentials`, `SelectClientCredential`), and falls back as 9846-4.5.1.2-11 allows when none is.",
 				"An ECDSA chain signature counts by the curve of its issuer as well as by its hash, because a scheme names both (`SignatureSchemes.OfCertificateSignature`).",
-				"(D)TLS 1.2 requires a fitting chain (5246-7.4.2-13), so a chain that does not fit is not sent."
+				"A Merkle Tree proof, which no scheme names, counts as listed for a peer that asks for its trust anchor in trust_anchors, and as not listed for any other (`LocalIdentity.IsChainSignedWith`).",
+				"(D)TLS 1.2 requires a fitting chain (5246-7.4.2-13), so a chain that does not fit, as none with a proof does, is not sent."
 			]
 		},
 		{
@@ -3352,7 +3363,8 @@
 			"level": "SHOULD",
 			"applies": "server",
 			"note": [
-				"When no chain matches signature_algorithms_cert, a (D)TLS 1.3 server sends the first chain the client can take anyway.",
+				"When no chain matches signature_algorithms_cert, a (D)TLS 1.3 server sends the best of the others whose key the client can take (`CertificateRank`): one whose trust anchor or CA the client names goes first, and among equals a standalone Merkle Tree certificate that it does not ask for goes last.",
+				"One that requires an acceptable issuer, as a landmark-relative Merkle Tree certificate always does, is no such fallback: with nothing else, the server answers handshake_failure.",
 				"(D)TLS 1.2 aborts instead, by the MUST of RFC 5246 (see 5246-7.4.2-13)."
 			]
 		},
@@ -3379,7 +3391,8 @@
 			"level": "MAY",
 			"applies": "client",
 			"note": [
-				"A (D)TLS 1.3 client sends the first certificate whose key and chain fit the lists of the CertificateRequest, or an empty certificate when no key can sign.",
+				"A (D)TLS 1.3 client prefers a certificate whose chain fits the lists of the CertificateRequest, and otherwise sends another whose key fits.",
+				"It sends an empty certificate when no key can sign, or when the CAs and trust anchors that the server names leave out every chain that it has.",
 				"(D)TLS 1.2 sends an empty certificate when the chain does not fit (see 5246-7.4.4-2)."
 			]
 		},
@@ -3394,6 +3407,7 @@
 			"note": [
 				"The library maps each `CertificateValidationError` to the alert of Section 6.2, with certificate_unknown for anything without a specific alert.",
 				"A path that relies on a signature outside an explicit `AcceptedCertificateSignatureAlgorithms`, or outside an explicit `AcceptedSignatureAlgorithms` where the former is empty, gets unsupported_certificate (`CertificateValidation.RefuseUnlistedSignature`).",
+				"A Merkle Tree certificate, whose proof no scheme names, counts there as signed with the algorithm that the trust anchor gives for its CA.",
 				"`PlatformCertificateValidator` reports every chain status, so an ignored soft-fail status does not hide the real reason for a refusal.",
 				"On macOS, `X509Chain` reports a bad signature as an incomplete chain, so it gets unknown_ca instead of bad_certificate, and the handshake still aborts."
 			]

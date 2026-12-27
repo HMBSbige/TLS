@@ -125,7 +125,7 @@ public class AuthenticationSchemeAnswerTests : DtlsTestBase
 		peers.Client.Core.OutgoingMessageFilter = (type, body) => (fault, type) switch
 		{
 			("context", HandshakeType.Certificate) => [body[0], (byte)~body[1], .. body.AsSpan(2)],
-			("no signature", HandshakeType.Certificate) => CertificateMessage.Encode13(CertificateMessage.Parse13(body).Context, [_second.Encoded.ToArray()]),
+			("no signature", HandshakeType.Certificate) => CertificateMessage.Encode13(CertificateMessage.Parse13(body, []).Context, [_second.Encoded.ToArray()]),
 			("signature", HandshakeType.CertificateVerify) or ("Finished", HandshakeType.Finished) => [.. body[..^1], (byte)~body[^1]],
 			_ => body
 		};

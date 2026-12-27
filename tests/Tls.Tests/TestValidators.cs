@@ -115,6 +115,11 @@ internal static class TestValidators
 			}
 		}
 
+		public IReadOnlyList<TrustAnchorId> GetTrustAnchorIds(DateTimeOffset time)
+		{
+			return inner.GetTrustAnchorIds(time);
+		}
+
 		public ValueTask<CertificateValidationResult> ValidateAsync(CertificateValidationContext context, CancellationToken cancellationToken = default)
 		{
 			lock (_contexts)
@@ -126,9 +131,46 @@ internal static class TestValidators
 		}
 	}
 
+	/// <summary>Validates with <paramref name="inner" />, names the trust anchors that <paramref name="name" /> gives, and records the times that it was asked for them at.</summary>
+	public sealed class Naming(ICertificateValidator inner, Func<DateTimeOffset, IReadOnlyList<TrustAnchorId>> name) : ICertificateValidator
+	{
+		private readonly List<DateTimeOffset> _times = [];
+
+		public List<DateTimeOffset> Times
+		{
+			get
+			{
+				lock (_times)
+				{
+					return [.. _times];
+				}
+			}
+		}
+
+		public IReadOnlyList<TrustAnchorId> GetTrustAnchorIds(DateTimeOffset time)
+		{
+			lock (_times)
+			{
+				_times.Add(time);
+			}
+
+			return name(time);
+		}
+
+		public ValueTask<CertificateValidationResult> ValidateAsync(CertificateValidationContext context, CancellationToken cancellationToken = default)
+		{
+			return inner.ValidateAsync(context, cancellationToken);
+		}
+	}
+
 	/// <summary>Validates with <paramref name="inner" />, then lets <paramref name="decide" /> keep or replace its result.</summary>
 	public sealed class Wrapping(ICertificateValidator inner, Func<CertificateValidationContext, CertificateValidationResult, CertificateValidationResult> decide) : ICertificateValidator
 	{
+		public IReadOnlyList<TrustAnchorId> GetTrustAnchorIds(DateTimeOffset time)
+		{
+			return inner.GetTrustAnchorIds(time);
+		}
+
 		public async ValueTask<CertificateValidationResult> ValidateAsync(CertificateValidationContext context, CancellationToken cancellationToken = default)
 		{
 			return decide(context, await inner.ValidateAsync(context, cancellationToken).ConfigureAwait(false));

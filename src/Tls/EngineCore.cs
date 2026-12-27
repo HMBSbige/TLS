@@ -833,6 +833,12 @@ internal sealed partial class EngineCore : IDisposable
 		return _settings.IsServer ? Server.ClientCertificateAuthorities : Client.AcceptableIssuers;
 	}
 
+	public IReadOnlyList<TrustAnchorId>? GetPeerAdvertisedTrustAnchorIds()
+	{
+		ObjectDisposedException.ThrowIf(_disposed, Owner);
+		return _settings.IsServer ? Server.GetRequestedTrustAnchorIds() : Client.LatestCertificateRequest?.GetTrustAnchorIds();
+	}
+
 	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedSignatureAlgorithms => _settings.IsServer ? Server.Algorithms?.SignatureAlgorithms : Client.LatestCertificateRequest?.SignatureSchemes;
 
 	public IReadOnlyList<TlsSignatureScheme>? PeerAdvertisedCertificateSignatureAlgorithms => _settings.IsServer ? Server.Algorithms?.CertificateSignatureAlgorithms : Client.LatestCertificateRequest?.CertificateSignatureSchemes;
@@ -911,6 +917,12 @@ internal sealed partial class EngineCore : IDisposable
 
 	/// <summary>Tests: the SignedCertificateTimestampList that the server sent with its certificate, for the BoGo shim to compare; empty for none.</summary>
 	internal byte[] ReceivedTimestampList => _client?.ExtensionTimestampList ?? [];
+
+	/// <summary>Tests: the trust anchors of the server's EncryptedExtensions, for the BoGo shim to compare; null for none.</summary>
+	internal IReadOnlyList<TrustAnchorId>? AvailableTrustAnchorIds => _client?.GetAvailableTrustAnchorIds();
+
+	/// <summary>Tests: whether the server said that its certificate matches the trust anchors asked for, for the BoGo shim to compare.</summary>
+	internal bool MatchesTrustAnchors => _client?.MatchesTrustAnchors is true;
 
 	/// <summary>Tests: the certificate_types of the server's 1.2 CertificateRequest, for the BoGo shim to compare; empty for none.</summary>
 	internal byte[] RequestedCertificateTypes => _client?.LatestCertificateRequest?.CertificateTypes ?? [];
@@ -1185,6 +1197,9 @@ internal sealed partial class EngineCore : IDisposable
 	/// <summary>Server: the ClientHelloOuter as sent when ECH is accepted; empty otherwise.
 	/// Its array is never written, as for <see cref="ClientHelloBody" />.</summary>
 	public ReadOnlyMemory<byte> ClientHelloOuterBody => _server?.ClientHelloOuterBody ?? [];
+
+	/// <summary>Server: the client's trust_anchors, which decodes, for <see cref="TlsClientHelloInfo" />; null without it and in 1.2.</summary>
+	internal ReadOnlyMemory<byte>? ClientHelloTrustAnchors => _server?.TrustAnchors;
 
 	public int GetClientHelloOuterLength()
 	{

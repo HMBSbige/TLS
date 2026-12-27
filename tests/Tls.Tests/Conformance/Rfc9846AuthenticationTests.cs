@@ -339,7 +339,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 			List<(HandshakeType Type, byte[] Body)> sent = RecordMessages(peers.Server);
 
 			peers.Handshake();
-			List<X509Certificate2> chain = [.. CertificateMessage.Parse13(Single(sent, HandshakeType.Certificate)).Chain.Select(static der => X509CertificateLoader.LoadCertificate(der))];
+			List<X509Certificate2> chain = [.. CertificateMessage.Parse13(Single(sent, HandshakeType.Certificate), []).Chain.Select(static der => X509CertificateLoader.LoadCertificate(der))];
 
 			// 9846-4.5.1-10: "Each following certificate SHOULD directly certify the one immediately preceding it", after the sender's own certificate, which comes first (Section 4.5.1).
 			await Assert.That(chain).Count().IsGreaterThanOrEqualTo(2);
@@ -449,7 +449,7 @@ public class Rfc9846AuthenticationTests : DtlsTestBase
 
 		// 9846-4.7.2-4: a client that declines "MUST send a Certificate message containing no certificates followed by Finished."
 		await Assert.That(answer.Select(static message => message.Type)).IsSequenceEqualTo([HandshakeType.Certificate, HandshakeType.Finished]);
-		(byte[] context, List<byte[]> chain, _, _) = CertificateMessage.Parse13(answer[0].Body);
+		(byte[] context, List<byte[]> chain, _) = CertificateMessage.Parse13(answer[0].Body, []);
 		await Assert.That(context).IsSequenceEqualTo((byte[])[1, 2, 3, 4, 5, 6, 7, 8]);
 		await Assert.That(chain).IsEmpty();
 	}

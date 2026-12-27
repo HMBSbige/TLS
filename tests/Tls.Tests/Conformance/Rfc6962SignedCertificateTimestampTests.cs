@@ -184,8 +184,8 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 	public async Task OcspResponseAndList_FillTheLeafEntryTogether_AndNoMore()
 	{
 		TlsCertificateContext context = TestCredentials.Context(Cert);
-		// The status_request of the entry takes 8 bytes and the response, signed_certificate_timestamp 4 bytes and the list, of 2^16-1 together.
-		int room = ushort.MaxValue - 8 - Extension.HeaderSize - UnknownVersionList.Length;
+		// The status_request of the entry takes 8 bytes and the response, signed_certificate_timestamp 4 bytes and the list, and an empty trust_anchors, which may go beside them (draft-ietf-tls-trust-anchor-ids-08, Section 5.5), 4 bytes, of 2^16-1 together.
+		int room = ushort.MaxValue - 8 - 4 - UnknownVersionList.Length - 4;
 		context.UpdateOcspResponseUnchecked(new byte[room + 1]);
 
 		// Each update checks what it sets against what the context holds, and a refused one leaves it as it was.
@@ -196,12 +196,28 @@ public class Rfc6962SignedCertificateTimestampTests : ProtocolTestBase
 		await Assert.That(() => context.UpdateOcspResponseUnchecked(new byte[room + 1])).Throws<ArgumentException>().WithParameterName("ocspResponse");
 		await Assert.That(context.OcspResponse.Length).IsEqualTo(room);
 
-		// Both fill the extensions of the leaf's 1.3 entry to the byte.
-		byte[] certificate = CertificateMessage.Encode13([], [Cert.RawData], context.OcspResponse.Span, context.SignedCertificateTimestampList.Span);
-		(_, _, byte[] response, byte[]? timestampList) = CertificateMessage.Parse13(certificate, [new Extension(ExtensionType.StatusRequest, [1, 0, 0, 0, 0]), new Extension(ExtensionType.SignedCertificateTimestamp, [])]);
+		// All three fill the extensions of the leaf's 1.3 entry to the byte.
+		byte[] certificate = CertificateMessage.Encode13([], [Cert.RawData], new LeafExtensions(context.OcspResponse.ToArray(), context.SignedCertificateTimestampList.ToArray(), MatchesTrustAnchors: true));
+		(_, _, LeafExtensions leaf) = CertificateMessage.Parse13(certificate, [new Extension(ExtensionType.StatusRequest, [1, 0, 0, 0, 0]), new Extension(ExtensionType.SignedCertificateTimestamp, []), new Extension(ExtensionType.TrustAnchors, [0, 0])]);
 		await Assert.That(Extension.GetListSize(HandshakeEdits.ReadEntries13(certificate)[0].Extensions)).IsEqualTo(ushort.MaxValue);
-		await Assert.That(response.Length).IsEqualTo(room);
-		await Assert.That(timestampList).IsSequenceEqualTo(UnknownVersionList);
+		await Assert.That(leaf.OcspResponse?.Length).IsEqualTo(room);
+		await Assert.That(leaf.TimestampList).IsSequenceEqualTo(UnknownVersionList);
+		await Assert.That(leaf.MatchesTrustAnchors).IsTrue();
+	}
+
+	[Test]
+	[Covers("9846-4.5.1.1-1")]
+	public async Task LongestList_FillsTheExtensionsOfTheLeafEntry()
+	{
+		TlsCertificateContext context = TestCredentials.Context(Cert);
+		// A list of one timestamp has two lengths of 2 bytes ahead of it.
+		byte[] longest = TestLog.List(TestLog.Padded(TlsCertificateContext.MaxSignedCertificateTimestampListLength - 4));
+		context.UpdateSignedCertificateTimestampList(longest);
+		byte[] certificate = CertificateMessage.Encode13([], [Cert.RawData], new LeafExtensions(TimestampList: longest, MatchesTrustAnchors: true));
+
+		// signed_certificate_timestamp takes 4 bytes and the list, and an empty trust_anchors 4 bytes, of 2^16-1 together.
+		await Assert.That(context.SignedCertificateTimestampList).IsSequenceEqualTo(longest);
+		await Assert.That(Extension.GetListSize(HandshakeEdits.ReadEntries13(certificate)[0].Extensions)).IsEqualTo(ushort.MaxValue);
 	}
 
 	[Test]

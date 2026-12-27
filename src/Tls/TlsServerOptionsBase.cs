@@ -8,7 +8,7 @@ namespace Tls;
 /// <para>
 /// "(D)TLS 1.3" means TLS 1.3 in TLS options and DTLS 1.3 in DTLS options; "(D)TLS 1.2" likewise.
 /// An engine is the <see cref="TlsEngine" /> or <see cref="DtlsEngine" /> of one connection.
-/// The drivers, <see cref="TlsStream" />, <see cref="TlsPipe" />, <see cref="DtlsTransport" /> and <see cref="DtlsListener" />, invoke the callbacks of these options, the validators on the thread pool; an engine used directly returns a status instead.
+/// The drivers, <see cref="TlsStream" />, <see cref="TlsPipe" />, <see cref="DtlsTransport" /> and <see cref="DtlsListener" />, invoke the callbacks of these options, and validate on the thread pool; an engine used directly returns a status instead.
 /// </para>
 /// <para>
 /// Creating a configuration validates the options, throws <see cref="ArgumentException" /> for invalid ones, and copies them.
@@ -19,10 +19,22 @@ public closed class TlsServerOptionsBase : TlsOptionsBase
 {
 	/// <summary>The certificates the server authenticates with, in preference order.</summary>
 	/// <remarks>
-	/// Each handshake takes the first certificate whose key and chain suit the client's signature schemes, <see cref="TlsOptionsBase.LocalSignatureAlgorithms" /> and, in (D)TLS 1.2, an allowed cipher suite (RFC 8422, Section 5.3); in (D)TLS 1.3 matching chains and CAs go first (RFC 9846, Section 4.5.1.2).
+	/// <para>
+	/// Each handshake takes the first certificate whose key and chain suit the client's signature schemes, <see cref="TlsOptionsBase.LocalSignatureAlgorithms" /> and, in (D)TLS 1.2, an allowed cipher suite (RFC 8422, Section 5.3).
+	/// In (D)TLS 1.3 those go first whose chain is signed as the client lists (RFC 9846, Section 4.5.1.2), of these the ones whose trust anchor it asks for in trust_anchors (draft-ietf-tls-trust-anchor-ids-08), then the ones of a CA that it names, and of each, with <see cref="AllowUnrecognizedServerName" />, the ones that name its server name.
+	/// Among equals, a certificate that has expired although the client asks for its trust anchor, and one of a Merkle Tree CA that the client does not ask for, go behind the others.
+	/// So list the landmark-relative certificate of a Merkle Tree CA ahead of its standalone one, and last a certificate that every client trusts.
+	/// </para>
+	/// <para>
+	/// A client gets certificates by trust anchor, and learns which trust anchors there are, only of the service that it asks for (Section 10.2 of that draft): the certificates that name its server name.
+	/// Without a server name, or with one that no certificate names, those are the default certificate, the ones that share a DNS name with it, and the ones without a DNS name.
+	/// The default certificate is the first that requires no acceptable issuer, or the first of all when each requires one, an ordinary one ahead of those of Merkle Tree CAs.
+	/// </para>
+	/// <para>
 	/// When none fits, the handshake fails with unrecognized_name if none names the client's server name, and with handshake_failure otherwise.
 	/// With no certificates and no <see cref="ServerRawPublicKeys" />, certificate handshakes suspend with NeedsConfiguration so the caller can select a configuration by server name, or refuse with RejectCertificateHandshake.
 	/// The options of client authentication, the validators included, and the lists of signature algorithms and certificate types belong in that configuration then, and are refused in this one.
+	/// </para>
 	/// </remarks>
 	public List<TlsCertificateContext>? ServerCertificateContexts { get; set; }
 
@@ -40,8 +52,11 @@ public closed class TlsServerOptionsBase : TlsOptionsBase
 
 	/// <summary>
 	/// The DER-encoded names of the CAs that CertificateRequests list in certificate_authorities, to guide the client's choice, such as the <see cref="ICertificateValidator.TrustAnchorSubjects" /> of <see cref="TlsOptionsBase.CertificateValidator" />; null or empty lists none.
-	/// The encoded list must fit in 65535 bytes, less about a hundred for the other extensions of a (D)TLS 1.3 CertificateRequest.
+	/// The encoded list must fit in 65535 bytes, less about a hundred for the other extensions of a (D)TLS 1.3 CertificateRequest and what <see cref="TlsOptionsBase.RequestedTrustAnchorIds" /> takes.
 	/// </summary>
+	/// <remarks>
+	/// Leave out Merkle Tree CAs, as the name of one does not tell a client which of its certificates the validator accepts (draft-ietf-plants-merkle-tree-certs-09, Section 8): ask for their trust anchor IDs.
+	/// </remarks>
 	//= 9846-4.3.4-3
 	public List<ReadOnlyMemory<byte>>? ClientCertificateIssuers { get; set; }
 
