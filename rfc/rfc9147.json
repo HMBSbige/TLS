@@ -76,7 +76,7 @@
 						"",
 						"| Erratum | Status | Concerns | Effect on this report |",
 						"| --- | --- | --- | --- |",
-						"| 8047 | Reported | RFC 9147, Section 8 | Has new keys wait until the KeyUpdate and all prior messages are acknowledged, and forbids other post-handshake messages after a KeyUpdate in its epoch. The library follows it (`EngineCore.KeyUpdates.TryActivateNextWriteKeys`, `EngineCore.SendWhenIdle`) and answers such a message of the peer with unexpected_message (`Reassembler.EndEpoch`). A peer that follows RFC 9147 alone can therefore lose the connection; see \"DTLS follows the revision of RFC 9147\" in docs/design.md. |",
+						"| 8047 | Reported | RFC 9147, Section 8 | `EngineCore.KeyUpdates.TryActivateNextWriteKeys` waits for acknowledgment of the KeyUpdate and all prior messages. `EngineCore.SendWhenIdle` defers further post-handshake messages until the next epoch. A peer following RFC 9147 alone may send one after KeyUpdate in the same epoch, which closes the connection with `unexpected_message` (`Reassembler.EndEpoch`). |",
 						"| 8050 | Reported | RFC 9147, Section 8 | Proposes to drop 9147-8-8 and let both endpoints limit the epoch to 2^16-1. The library follows the RFC text, which conforms under both texts. |",
 						"| 8051 | Reported | RFC 9147, Section 6.1 | Changes \"initial handshake\" to \"handshake\" in the description of epoch 2. No requirement changes. |",
 						"| 8107 | Reported | RFC 9147, Section 7 | Keeps ACKs out of epoch 1. The library never installs epoch 1, so it is not affected (9147-7-6). |",
@@ -1179,7 +1179,7 @@
 			"applies": "client",
 			"status": "deviation",
 			"reason": [
-				"A DTLS 1.2 ticket session without a session ID goes with a random 32-byte session ID, also when the ClientHello offers DTLS 1.3.",
+				"When resuming a DTLS 1.2 ticket without a cached session ID, the client sends a random 32-byte ID even when offering DTLS 1.3 (`ResumptionTests.TicketOf12_BesideVersion13_GoesWithARandomSessionId_WhichTheServerEchoes`).",
 				"Erratum 8067 and draft-ietf-tls-rfc9147bis-02 ask for this, because otherwise the client cannot reliably detect an abbreviated handshake in DTLS."
 			],
 			"severity": "low",
