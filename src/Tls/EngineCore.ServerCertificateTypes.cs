@@ -69,6 +69,7 @@ internal sealed partial class EngineCore
 		private readonly record struct RankedCredential(LocalCredential Credential, CertificateRank Rank)
 		{
 			/// <summary>Whether what the client says of issuers lets the credential go; a raw public key has none.</summary>
+			//= draft-ietf-plants-merkle-tree-certs-09-8.2-1
 			public bool IssuerAllowed => Credential is not LocalIdentity { RequiresAcceptableIssuer: true } || Rank.Signal is not IssuerSignal.None;
 		}
 
@@ -125,6 +126,8 @@ internal sealed partial class EngineCore
 		/// For the list of available IDs, <paramref name="assumeRequested" /> simulates a request for all or none of the service's trust anchors.
 		/// </summary>
 		//= 5246-7.4.6-9 9846-4.3.4-1 9846-4.5.1.2-5 9846-4.5.1.2-9 9846-4.5.1.2-11
+		//= draft-ietf-tls-trust-anchor-ids-08-5.3-4 draft-ietf-tls-trust-anchor-ids-08-5.4-1 draft-ietf-tls-trust-anchor-ids-08-10.2-C1
+		//= draft-ietf-plants-merkle-tree-certs-09-6.4-1 draft-ietf-plants-merkle-tree-certs-09-8.1-3
 		private List<RankedCredential> RankServerCredentials(TlsCertificateType type, CertificateCriteria criteria, bool? assumeRequested = null)
 		{
 			if (type is TlsCertificateType.RawPublicKey)
@@ -205,7 +208,7 @@ internal sealed partial class EngineCore
 		/// The server acknowledges server_name only when the name decided the certificate (RFC 6066, Section 3): several were ranked, or without AllowUnrecognizedServerName a non-matching one would have failed.
 		/// A lone certificate under AllowUnrecognizedServerName, or a raw public key, is chosen regardless of the name.
 		/// </remarks>
-		//= 6066-3-9 6066-3-10
+		//= 6066-3-9 6066-3-10 draft-ietf-tls-trust-anchor-ids-08-5.5-1
 		private SigningCredential UseServerCredential(ClientHello hello, ServerCredentialChoice choice, CertificateCriteria criteria, bool typeAnswered)
 		{
 			LocalIdentity? identity = choice.Signing.Credential as LocalIdentity;

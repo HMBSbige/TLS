@@ -35,6 +35,7 @@ internal sealed class CertificateRequestMessage
 	public List<ushort>? CompressionAlgorithms { get; init; }
 
 	/// <summary>The IDs of <see cref="TrustAnchors" />, decoded anew; null without the extension.</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.1-C1
 	public IReadOnlyList<TrustAnchorId>? GetTrustAnchorIds()
 	{
 		return TrustAnchors is { } data ? ExtensionCodec.ParseTrustAnchorIds(data, allowEmpty: true) : null;

@@ -29,6 +29,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	public PathTrustAnchor? TrustAnchor { get; } = trustAnchor;
 
 	/// <summary>Whether the identity goes only to a peer that accepts an issuer of its chain; always true for a landmark-relative Merkle Tree certificate (draft-ietf-plants-merkle-tree-certs-09, Section 8.2).</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.4.1-1 draft-ietf-plants-merkle-tree-certs-09-8.2-1
 	public bool RequiresAcceptableIssuer { get; } = requiresAcceptableIssuer || trustAnchor is { IsLandmarkRelative: true };
 
 	/// <summary>Whether the last certificate holds a Merkle Tree proof, which no signature scheme names.</summary>
@@ -61,6 +62,7 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 	//= 5246-7.4.2-2 5246-7.4.2-3 5246-7.4.2-4 5246-7.4.2-5 5246-7.4.2-7 5246-7.4.2-8 5246-7.4.2-9 5246-7.4.2-10 5246-7.4.2-11 5246-7.4.2-15
 	//= 5246-7.4.6-4 5246-7.4.6-5 5246-7.4.6-6 5246-7.4.6-7 7925-4.4.4-4 7925-4.4.4-5 8422-2.2-1 8998-3.3.3-3 9325-4.2-4 9846-4.5.1-9 9846-4.5.1-10
 	//= 9846-4.5.1-11 9846-4.5.1-16 9846-4.5.1.2-1 9846-4.5.1.2-3 9846-4.5.1.2-4 9846-C.3-1 10015-2-5
+	//= draft-ietf-plants-merkle-tree-certs-09-8-C1
 	public static LocalIdentity Create(IReadOnlyList<Certificate> chain, ISignatureKey privateKey, bool requireAcceptableIssuer, TrustAnchorId? trustAnchorId, IReadOnlyList<TrustAnchorIdPattern>? trustAnchorGroups)
 	{
 		ArgumentNullException.ThrowIfNull(chain);
@@ -110,6 +112,8 @@ internal sealed class LocalIdentity(Certificate[] certificates, byte[][] chain, 
 
 	/// <summary>How well the chain suits a peer, its name aside; <paramref name="asked" /> tells that the peer asks for its trust anchor, which a caller limits to the service that a client asks for.</summary>
 	/// <remarks>The name of a CA does not tell that the peer has a landmark, even if the peer trusts the CA, so it counts for no landmark-relative Merkle Tree certificate (draft-ietf-plants-merkle-tree-certs-09, Section 8.2).</remarks>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.3-3 draft-ietf-tls-trust-anchor-ids-08-5.3-4 draft-ietf-tls-trust-anchor-ids-08-5.4-1 draft-ietf-tls-trust-anchor-ids-08-5.4-2
+	//= draft-ietf-plants-merkle-tree-certs-09-8.1-1 draft-ietf-plants-merkle-tree-certs-09-8.2-2
 	public CertificateRank Rank(CertificateCriteria criteria, bool asked)
 	{
 		IssuerSignal signal = asked ? IssuerSignal.TrustAnchorId

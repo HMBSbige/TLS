@@ -11,6 +11,7 @@ namespace Tls.Engine;
 internal readonly record struct CertificateCriteria(Versions Protocol, IReadOnlyList<TlsSignatureScheme> SignatureSchemes, IReadOnlyList<ReadOnlyMemory<byte>>? Authorities, IReadOnlyList<TrustAnchorId>? TrustAnchorIds, DateTimeOffset Time);
 
 /// <summary>What tells that a peer accepts an issuer of a chain, best first.</summary>
+//= draft-ietf-tls-trust-anchor-ids-08-5.4-1 draft-ietf-tls-trust-anchor-ids-08-5.4-2
 internal enum IssuerSignal
 {
 	/// <summary>The peer asks for the trust anchor of the chain (draft-ietf-tls-trust-anchor-ids-08, Section 5.3).</summary>
@@ -27,6 +28,7 @@ internal enum IssuerSignal
 /// <param name="Signal">What tells that the peer accepts an issuer.</param>
 /// <param name="Unnamed">Server: the leaf does not name the server name, as AllowUnrecognizedServerName allows.</param>
 /// <param name="Doubtful">The peer is likely to refuse the chain: it asks for its trust anchor but the chain has expired, or it does not ask for that of the Merkle Tree proof in it.</param>
+//= draft-ietf-plants-merkle-tree-certs-09-8.1-3 draft-ietf-plants-merkle-tree-certs-09-8.2-3
 internal readonly record struct CertificateRank(bool Unlisted, IssuerSignal Signal, bool Unnamed, bool Doubtful) : IComparable<CertificateRank>
 {
 	public static CertificateRank RawPublicKey => new(Unlisted: false, IssuerSignal.None, Unnamed: false, Doubtful: false);

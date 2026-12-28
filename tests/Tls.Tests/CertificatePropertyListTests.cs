@@ -74,6 +74,11 @@ public sealed class CertificatePropertyListTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.1-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-C1")]
 	public async Task ExampleOfTheDraft_GivesItsPropertiesAndItsCertificates()
 	{
 		List<(CertificatePropertyList? Properties, List<Certificate> Chain)> paths = PemCredentialList.Read($"{ExampleProperties}\n{ExampleCertificates}");
@@ -85,6 +90,11 @@ public sealed class CertificatePropertyListTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7-6")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.1-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-1")]
 	[Arguments("0000", null, null)]
 	[Arguments("000e" + "0000000101" + "000100050003020101", "1", "1")]
 	// Type 2, which older versions of the draft defined, and the last type.
@@ -102,6 +112,9 @@ public sealed class CertificatePropertyListTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7-7")]
 	[Arguments("types out of order", "000e" + "000100050003020101" + "0000000101")]
 	[Arguments("a type twice", "000a" + "0000000101" + "0000000101")]
 	[Arguments("an unknown type twice", "0008" + "00020000" + "00020000")]
@@ -121,6 +134,12 @@ public sealed class CertificatePropertyListTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-6")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.5-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.5-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.5-3")]
 	public async Task PemCredentialList_GivesACredentialForEachPath_InTheOrderOfTheText()
 	{
 		Certificate alone = TestCertificateFactory.CreateLeaf(_root, _rootKey, SignatureAlgorithm.EcdsaSha256, _key);
@@ -159,6 +178,10 @@ public sealed class CertificatePropertyListTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-7")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.5-1")]
 	[Arguments("no certificate", "holds no certificate")]
 	[Arguments("a certificate ahead of the first properties", "ahead of its first CERTIFICATE PROPERTIES block")]
 	[Arguments("a first path without a certificate", "that no certificate follows")]

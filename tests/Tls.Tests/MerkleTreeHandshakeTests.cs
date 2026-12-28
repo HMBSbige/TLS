@@ -44,6 +44,10 @@ public class MerkleTreeHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-6")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
 	[MatrixDataSource]
 	public async Task Server_SendsTheStandaloneCertificate_ToAClientOfTheMerkleTreeCaAlone_OnlyWhenItAsks([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool asks)
 	{
@@ -60,6 +64,15 @@ public class MerkleTreeHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.4-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-7.4-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-7.4-9")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-2")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-3")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-4")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-C1")]
 	[MatrixDataSource]
 	public async Task Server_SendsTheLandmarkRelativeCertificate_OnceTheClientKnowsItsLandmark([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix(1UL, 2UL, 3UL)] ulong known)
 	{
@@ -80,6 +93,10 @@ public class MerkleTreeHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
 	[MatrixDataSource]
 	public async Task Client_AnswersWithTheCertificateThatTheValidatorOfTheServerTakes([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool knowsTheLandmark, [Matrix] bool afterTheHandshake)
 	{
@@ -117,6 +134,7 @@ public class MerkleTreeHandshakeTests : ProtocolTestBase
 	[Test]
 	[Covers("5246-7.4.2-13")]
 	[Covers("5246-7.4.6-10")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C2")]
 	[MatrixDataSource]
 	public async Task PeerOf12_GetsTheOrdinaryCertificateAlone([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool ofTheClient, [Matrix] bool withOrdinary)
 	{
@@ -153,6 +171,7 @@ public class MerkleTreeHandshakeTests : ProtocolTestBase
 	[Covers("9846-4.5.2-4")]
 	[Covers("9846-4.5.2-5")]
 	[Covers("9846-4.5.2-6")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8-C1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task LeafKeySignsTheHandshake_WithItsOwnScheme_WhichIsAllThatThePeerLists(TestProtocol protocol)

@@ -151,6 +151,7 @@ public class MerkleTreeCertificateValidationTests : ProtocolTestBase
 	[Test]
 	[Covers("9846-4.5.1.2-14")]
 	[Covers("9846-6.2-9")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-7.2-2")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task MerkleTreeCertificateThatTheValidatorRefuses_IsRefusedForItsReasonWhateverTheList(TestProtocol protocol)

@@ -1,0 +1,568 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": "draft-ietf-plants-merkle-tree-certs-09",
+	"title": "Merkle Tree Certificates",
+	"scope": {
+		"include": [
+			"1-C"
+		],
+		"exclude": [
+			{
+				"sections": [
+					"5-6.1",
+					"6.3",
+					"6.4.1-6.4.3"
+				],
+				"reason": "These sections bind CAs, their logs and cosigners, and those who build certificates or publish landmarks; the library is none of them, as the application gives it finished certificates."
+			},
+			{
+				"sections": [
+					"7.1",
+					"7.3",
+					"7.5"
+				],
+				"reason": [
+					"These sections say what a relying party trusts a Merkle Tree CA with: its keys, cosigners and revoked ranges.",
+					"The application configures them in the MerkleTreeAuthority of its validator, and CryptoBase.X509 enforces them."
+				]
+			},
+			{
+				"sections": [
+					"9"
+				],
+				"reason": "ACME is how an authenticating party obtains its certificates, which is up to the application."
+			},
+			{
+				"sections": [
+					"10-12.5",
+					"12.7-13"
+				],
+				"reason": [
+					"These sections advise the operators of CAs, monitors, mirrors and servers, and the vendors that set policies for CAs.",
+					"What they ask of path validation is in CryptoBase.X509."
+				]
+			},
+			{
+				"sections": [
+					"A-C"
+				],
+				"reason": "The appendices are an ASN.1 module and the structure and test vectors of Merkle Tree proofs, which CryptoBase.X509 evaluates."
+			},
+			{
+				"quotes": [
+					"The TBSCertificate's version, issuer, validity, subject, issuerUniqueID, subjectUniqueID, and extensions MUST be equal to the corresponding fields of the TBSCertificateLogEntry.",
+					"If any of issuerUniqueID, subjectUniqueID, or extensions is absent in the TBSCertificateLogEntry, the corresponding field MUST be absent in the TBSCertificate.",
+					"Per Section 5.2.1, this means issuer MUST be the issuance log's CA ID as a PKIX distinguished name, as described in Section 4.1 of [I-D.ietf-tls-trust-anchor-ids].",
+					"The serialNumber MUST be equal to (log_number << 48) ... index.",
+					"Its algorithm field MUST match the TBSCertificateLogEntry's subjectPublicKeyAlgorithm.",
+					"Its hash MUST match the TBSCertificateLogEntry's subjectPublicKeyInfoHash.",
+					"The TBSCertificate's signature and the Certificate's signatureAlgorithm MUST contain an AlgorithmIdentifier whose algorithm is id-alg-mtcProof, defined below, and whose parameters is omitted.",
+					"extensions MUST contain the log entry's extensions value (Section 5.2.1).",
+					"start and end MUST contain the corresponding parameters of the chosen subtree. inclusion_proof MUST contain a subtree inclusion proof (Section 4.3) for the log entry and the subtree.",
+					"The timestamp field used when computing the signature MUST be zero.",
+					"Each element of the signatures field MUST have a unique cosigner_id.",
+					"Elements MUST be ordered by cosigner_id (excluding length prefix) as follows:",
+					"CAs, or other parties, MAY include GREASE [RFC8701] cosignatures in an MTCProof by allocating an unused cosigner ID and inserting it into the signatures field.",
+					"A cosigner ID allocated for GREASE MUST NOT be later repurposed for a real cosigner.",
+					"The most significant bit of the first octet of the signature value SHALL become the first bit of the bit string, and so on through the least significant bit of the last octet of the signature value, which SHALL become the last bit of the bit string"
+				],
+				"reason": "These sentences bind the CA, or whoever else builds the certificate; CryptoBase.X509 checks what a relying party has to."
+			},
+			{
+				"quotes": [
+					"If the relying party is able to validate a reference checkpoint of size 350, it MAY incorporate subtrees from the first two landmarks."
+				],
+				"reason": "An example of the rule before it (draft-ietf-plants-merkle-tree-certs-09-7.4-3)."
+			},
+			{
+				"quotes": [
+					"To preserve this property in Merkle Tree Certificates, such non-conforming implementations MUST do the following when implementing Section 7.2:"
+				],
+				"reason": "CryptoBase.X509, which implements Section 7.2, parses certificates as DER, so it is no such implementation."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **How the draft applies**: to TLS 1.3 and DTLS 1.3, where either endpoint may be the authenticating party, which sends a certificate, and the relying party, which receives one. Issuance, logs, cosigners and landmarks are up to CAs. CryptoBase.X509 decodes the certificates and verifies their proofs: an application trusts a Merkle Tree CA by a `MerkleTreeAuthority` in the `TrustAnchorCertificateValidator` that it gives as `TlsOptionsBase.CertificateValidator`. The library chooses certificates by trust_anchors, whose own requirements are in the [report of that draft](draft-ietf-tls-trust-anchor-ids-08.md): it derives the trust anchor ID and the landmark groups of its certificates, sends no landmark-relative one without a signal, and, when configured to, asks the peer for what its validator accepts.",
+				"- **Signature algorithms**: the draft has no signature scheme for a proof, so no list of a peer names one, and a certificate counts as listed for a peer that asks for its trust anchor (9846-4.5.1.2-9). The library's own list, an explicit `TlsOptionsBase.AcceptedCertificateSignatureAlgorithms`, holds a Merkle Tree certificate to the algorithm of its CA, which the trust anchor gives and not the certificate, and leaves the other cosigners to the `MerkleTreeCosignerPolicy` (9846-4.5.1.2-14).",
+				"- **(D)TLS 1.2**: the library never sends a Merkle Tree certificate in this version, whose peers cannot ask for one and take only chains signed with the algorithms that they list (5246-7.4.2-13, 5246-7.4.4-2). It judges one that a peer sends as in 1.3."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-6.2-13",
+			"sections": [
+				"6.2"
+			],
+			"quote": "An MTCProof parser MUST reject the input if there are duplicate cosigner_id values, or if they are not ordered correctly.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The library reads a proof only to see whether the CA signed it (`MerkleTreeCertificates.IsCosignedBy`): that of a certificate of its own, where `TlsCertificateContext.Create` refuses one with a cosigner twice or out of order, and that of a certificate that a client refused, to choose what a retry may ask for.",
+				"Checking the proof of a peer's certificate is up to the validator: CryptoBase.X509's `TrustAnchorCertificateValidator` takes such a one for malformed, which gets bad_certificate."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-6.4-1",
+			"sections": [
+				"6.4"
+			],
+			"quote": "Authenticating parties thus SHOULD deploy a corresponding standalone certificate alongside any landmark-relative certificate, and use some application-protocol-specific mechanism to select between the two.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"trust_anchors is the mechanism, for a server and a client alike: a landmark-relative certificate goes only to a peer that asks for its landmark, and the standalone one to the others that a certificate of its CA suits.",
+				"Deploying both is up to the application, which lists the landmark-relative one first, as the documentation of `TlsServerOptionsBase.ServerCertificateContexts` says.",
+				"With the landmark-relative one alone, a server answers handshake_failure to a client that does not ask for its landmark, and a client sends such a server an empty Certificate."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-6.4.4-1",
+			"sections": [
+				"6.4.4"
+			],
+			"quote": "the certificate MAY include cosignatures for other purposes, such as GREASE [RFC8701] cosignatures as described in Section 6.2.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "Signatures of cosigners other than the CA make no certificate standalone (`MerkleTreeCertificates.IsCosignedBy`), and the ID of a landmark makes one landmark-relative whatever signatures it holds (`PathTrustAnchor.Create`)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.2-1",
+			"sections": [
+				"7.2"
+			],
+			"quote": "Unrecognized cosigners MUST be ignored.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"The library verifies no proof: the `ICertificateValidator` of the configuration does.",
+				"CryptoBase.X509's `TrustAnchorCertificateValidator` looks only for the signatures of the CA and of the cosigners in its `MerkleTreeCosignerPolicy`, so that of any other cosigner neither helps nor harms."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.2-2",
+			"sections": [
+				"7.2"
+			],
+			"quote": "The relying party MUST continue to perform other checks, such as checking expiry.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The validator gets the host name, the usage and the clock for a Merkle Tree certificate as for any other (`CertificateValidation.CreateContext`), and a valid proof exempts it from none of the library's own rules on names, keys and signatures (`CertificateValidation.Review`)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-1",
+			"sections": [
+				"7.4"
+			],
+			"quote": "As an optional optimization, a relying party MAY incorporate a periodically updated, predistributed list of trusted subtrees from the CA.",
+			"level": "MAY",
+			"applies": "both",
+			"basis": "The validator holds the trusted subtrees: an application gives CryptoBase.X509's `TrustAnchorCertificateValidator` the landmarks of a log with `TryUpdateLandmarks`, also while connections run, and those that follow take the landmark-relative certificates of these landmarks."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-2",
+			"sections": [
+				"7.4"
+			],
+			"quote": "Before configuring the subtrees as trusted, the relying party MUST obtain assurance that each subtree is consistent with checkpoints observed by a sufficient set of cosigners (see Section 5.3) to meet its cosigner requirements.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"The library holds no trusted subtrees: its validator does.",
+				"`TrustAnchorCertificateValidator.TryUpdateLandmarks` of CryptoBase.X509 takes a landmark only with a checkpoint that the CA and as many other cosigners signed as the `MerkleTreeCosignerPolicy` requires, and with a proof that each of its subtrees is consistent with that checkpoint."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-3",
+			"sections": [
+				"7.4"
+			],
+			"quote": "If a relying party is unable to validate some active landmark, it MAY discard that landmark, along with all landmarks in the log newer than it, while still using the older active landmarks that it was able to validate.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"As draft-ietf-plants-merkle-tree-certs-09-7.4-2, this is up to the validator.",
+				"That of CryptoBase.X509 takes an update that ends before the latest landmark of the log, so an application whose checkpoint does not reach the newest landmarks gives it the older ones alone."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-5",
+			"sections": [
+				"7.4"
+			],
+			"quote": "To bound local state, the relying party SHOULD define some upper bound on the number of active landmarks accepted per CA.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"As draft-ietf-plants-merkle-tree-certs-09-7.4-2, this is up to the validator.",
+				"That of CryptoBase.X509 takes at most 2048 active landmarks of a CA, over all of its logs."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-6",
+			"sections": [
+				"7.4"
+			],
+			"quote": "If the CA exceeds this bound, the relying party SHOULD similarly discard the newest active landmarks to meet its limit.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"As draft-ietf-plants-merkle-tree-certs-09-7.4-2, this is up to the validator.",
+				"That of CryptoBase.X509 leaves out the newest landmarks beyond its bound."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-7",
+			"sections": [
+				"7.4"
+			],
+			"quote": "A relying party MAY, for example, use an application-specific update service, such as the services described in [CHROMIUM] and [FIREFOX].",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The application gets the landmarks from wherever it chooses and gives them to its validator; neither the library nor CryptoBase.X509 fetches any."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-8",
+			"sections": [
+				"7.4"
+			],
+			"quote": "If the relying party considers the service sufficiently trusted (e.g. if the service provides the trust anchor list or certificate validation software), it MAY trust the update service to perform these checks.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"As draft-ietf-plants-merkle-tree-certs-09-7.4-2, this is up to the validator.",
+				"That of CryptoBase.X509 checks the evidence of every update, wherever it comes from."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-7.4-9",
+			"sections": [
+				"7.4"
+			],
+			"quote": "The relying party SHOULD incorporate its trusted subtree configuration in application-protocol-specific certificate selection mechanisms, to allow an authenticating party to select a landmark-relative certificate.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"A client or a server asks for trust anchors only when configured to, an exception that this SHOULD allows: its list tells the network, or whoever connects, what it trusts and how recent its landmarks are (Section 11; Section 10.1 of draft-ietf-tls-trust-anchor-ids-08).",
+				"The cost is that the peer then sends no landmark-relative certificate, but a larger one."
+			],
+			"note": "With `TlsOptionsBase.RequestValidatorTrustAnchorIds`, a client asks for what `ICertificateValidator.GetTrustAnchorIds` names in the ClientHello of each connection, and a server in each CertificateRequest (`ContextSettings.GetRequestedTrustAnchorIds`)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "This section describes a RECOMMENDED integration of Merkle Tree certificates into TLS trust anchor IDs ([I-D.ietf-tls-trust-anchor-ids])",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "Both endpoints choose Merkle Tree certificates by the trust_anchors of the peer, and ask for those that they accept when configured to (draft-ietf-plants-merkle-tree-certs-09-7.4-9)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8-2",
+			"sections": [
+				"8"
+			],
+			"quote": "Relying parties SHOULD NOT include Merkle Tree CAs in the certificate_authorities extension (Section 4.3.4 of [RFC9846]).",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"basis": [
+				"The library names no CA of its own accord: a client sends no certificate_authorities (9846-4.3.4-2), and a server lists the names that the application gives in `TlsServerOptionsBase.ClientCertificateIssuers`.",
+				"The documentation of that option says to leave out Merkle Tree CAs, and `ICertificateValidator.TrustAnchorSubjects`, the source that it suggests, holds none."
+			],
+			"untestable": "Every name in a CertificateRequest comes from the application, so no behavior of the library can add that of a Merkle Tree CA."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8-3",
+			"sections": [
+				"8"
+			],
+			"quote": "applications MAY use application-specific criteria in addition to, or instead of, this recommendation.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"This is addressed to applications.",
+				"One with criteria of its own chooses a server configuration in `ServerConfigurationSelector`, or a client certificate at CertificateRequested, which then goes whatever the server asks for; `TlsCertificateContext.MatchesTrustAnchorIds` tells it whether the peer asks for a chain."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.1-1",
+			"sections": [
+				"8.1"
+			],
+			"quote": "Authenticating and relying parties SHOULD use the trust_anchors extension to determine whether a standalone certificate would be acceptable.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"A standalone certificate whose CA the peer asks for counts as signed the way the peer lists, though no signature scheme names its proof (9846-4.5.1.2-9), and so goes ahead of the chains that the peer does not ask for (`LocalIdentity.Rank`).",
+				"A relying party asks for the CA, by its own ID or by that of a landmark group, as draft-ietf-plants-merkle-tree-certs-09-7.4-9 describes."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.1-2",
+			"sections": [
+				"8.1"
+			],
+			"quote": "CA IDs MAY be incorporated into other trust anchor groups, following the guidance in Section 6 of [I-D.ietf-tls-trust-anchor-ids].",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"The caller gives the patterns of other groups in `trustAnchorGroups` of `TlsCertificateContext.Create`, or `TlsCertificateContext.CreateAllFromPem` reads them from the CERTIFICATE PROPERTIES.",
+				"`PathTrustAnchor.Create` adds those of the landmark groups to them."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.1-3",
+			"sections": [
+				"8.1"
+			],
+			"quote": "A standalone certificate MAY also be sent without explicit relying party trust signals, however doing so means the authenticating party implicitly assumes the relying party trusts the issuing CA.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"A standalone certificate goes to a peer that does not ask for its CA only when no chain for that peer is signed the way the peer lists, and then as the last among equals (`CertificateRank`).",
+				"A client does not send it to a server that names other CAs or asks for other trust anchors alone.",
+				"With `requireAcceptableIssuer` it goes to no such peer at all."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2-1",
+			"sections": [
+				"8.2"
+			],
+			"quote": "An authenticating party SHOULD NOT send a landmark-relative certificate without a signal that the relying party trusts the corresponding landmark subtree.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"A landmark-relative certificate always requires an acceptable issuer (`LocalIdentity.RequiresAcceptableIssuer`), which the ID of its landmark, or of a group that holds it, shows in the trust_anchors of the peer.",
+				"`TlsCertificateContext.Create` refuses a certificate without a signature of its CA unless the caller gives the ID of its landmark, so none goes out as a standalone one.",
+				"Only an application that chooses such a certificate itself at CertificateRequested sends it without the signal, to that request and to the later ones of the connection."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2-2",
+			"sections": [
+				"8.2"
+			],
+			"quote": "TLS implementations SHOULD use the trust_anchors extension to determine this.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "No name in certificate_authorities counts for a landmark-relative certificate, neither that of its CA, which its standalone certificate shares, nor that of a CA below it in the chain (`LocalIdentity.Rank`)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2-3",
+			"sections": [
+				"8.2"
+			],
+			"quote": "If both a landmark-relative and a standalone certificate are usable, an authenticating party SHOULD preferentially use the landmark-relative certificate.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"A peer that asks for a landmark group asks for both, and the one that the configuration lists first goes (`CertificateRank`), as the order is the application's preference in every other respect too.",
+				"So the exception is an application that lists the standalone one first, against the documentation of `TlsServerOptionsBase.ServerCertificateContexts` and `TlsClientOptionsBase.ClientCertificateContexts`.",
+				"The cost is a larger Certificate, as the standalone one holds signatures."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2-4",
+			"sections": [
+				"8.2"
+			],
+			"quote": "To keep standalone certificates exercised, an authenticating party MAY choose to send a standalone certificate on some connections when a landmark-relative certificate is also usable.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": [
+				"The library chooses alike for all peers that ask for the same.",
+				"An application can give some connections a configuration with the standalone certificate alone."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-1",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "To support these groups in the authenticating party, CAs SHOULD configure certificates to match the following trust anchor groups (Sections 5.3 and 7.2 of [I-D.ietf-tls-trust-anchor-ids]):",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "This binds CAs. The library takes the groups that they give with a certificate (`TlsCertificateContext.CreateAllFromPem`), and knows these two without them (draft-ietf-plants-merkle-tree-certs-09-8.2.1-2, draft-ietf-plants-merkle-tree-certs-09-8.2.1-3)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-2",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "A standalone certificate SHOULD include a trust anchor ID pattern of caID.2.{0-}.{0-}.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`PathTrustAnchor.Create` derives the pattern and the trust anchor ID from the name of the issuer, so the caller gives neither.",
+				"Only with `requireAcceptableIssuer` does the caller have to give the ID, as the server names it to clients that do not get the certificate."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-3",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "A landmark-relative log number N and landmark L SHOULD include a trust anchor ID pattern of caID.2.N.{L-}.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The caller gives the ID of the landmark, and `PathTrustAnchor.Create` derives the pattern from it, after checking that its CA and log are those of the certificate."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-4",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "A relying party whose latest trusted subtree (Section 7.4) in log N is landmark L SHOULD configure the trust_anchors extension to advertise the above landmark group.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The validator names the group, and the library asks for it when configured to (draft-ietf-plants-merkle-tree-certs-09-7.4-9).",
+				"CryptoBase.X509's `TrustAnchorCertificateValidator` names, for each log, the group of the latest landmark that it trusts, if it trusts every earlier active one too."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-5",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "If this landmark information becomes too stale, such a relying party SHOULD switch to advertising just the CA ID.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The library asks the validator anew for each connection of a client and each CertificateRequest of a server (`ContextSettings.GetRequestedTrustAnchorIds`).",
+				"That of CryptoBase.X509 names the CA alone once it trusts no active landmark; the draft does not say when landmarks are too stale, and until they expire the validator accepts their certificates."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-6",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "To keep standalone certificates exercised and detect problems early, a relying party MAY choose to advertise just the CA ID on some connections.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": [
+				"The library asks for the same on every connection, or for all that the validator names.",
+				"An application can give some connections a configuration whose `TlsOptionsBase.RequestedTrustAnchorIds` lists the CA ID alone."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.2-1",
+			"sections": [
+				"8.2.2"
+			],
+			"quote": "start_time SHOULD be set to sometime before the group is in use.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"This binds whoever defines a group.",
+				"To the library, a group with timestamps is one like any other: its pattern comes with the certificate (draft-ietf-plants-merkle-tree-certs-09-8.1-2), and a relying party asks for its ID in `TlsOptionsBase.RequestedTrustAnchorIds`, or by a validator that names it by the time."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.2-2",
+			"sections": [
+				"8.2.2"
+			],
+			"quote": "To keep standalone certificates exercised, it MAY also choose to send just base.V on some connections, as described in Section 8.2.1.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": "As draft-ietf-plants-merkle-tree-certs-09-8.2.1-6: an application can give some connections a configuration that asks for base.V alone."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.2-3",
+			"sections": [
+				"8.2.2"
+			],
+			"quote": "tick_duration SHOULD be set near the expected time between landmarks in the group, e.g. one hour.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "As draft-ietf-plants-merkle-tree-certs-09-8.2.2-1, this binds whoever defines a group."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-12.6-2",
+			"sections": [
+				"12.6"
+			],
+			"quote": "Applications that derive a unique identifier from the Certificate MUST instead use the TBSCertificate, or some portion of it, for Merkle Tree Certificates.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"This binds applications; the library derives no identifier from a certificate.",
+				"The README explains why a whole-certificate fingerprint is not a stable identifier for a Merkle Tree certificate: the proof can change without changing the certified data."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8-C1",
+			"kind": "convention",
+			"sections": [
+				"8"
+			],
+			"quote": "Most X.509 fields such as subjectPublicKeyInfo and X.509 extensions such as subjectAltName are unmodified in Merkle Tree certificates. They apply to TLS-based applications as in any X.509 certificate.",
+			"applies": "both",
+			"note": [
+				"A Merkle Tree certificate authenticates as any other does: its key signs CertificateVerify with a scheme that the peer lists, and its names, key usage and version are checked alike.",
+				"The proof takes the place of the CA's signature alone, so no handshake signature uses id-alg-mtcProof."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.1-C1",
+			"kind": "convention",
+			"sections": [
+				"8.1"
+			],
+			"quote": "A standalone certificate has a trust anchor ID of the corresponding CA ID (Section 5.1). This trust anchor ID is additionally contained in the trust anchor groups defined in Section 8.2.1.",
+			"applies": "both",
+			"note": "`PathTrustAnchor.Create` reads the CA ID from the name of the issuer, and takes a certificate for standalone if its proof holds a signature of the CA, which is a cosigner under its own ID (Section 5.4)."
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2-C1",
+			"kind": "convention",
+			"sections": [
+				"8.2"
+			],
+			"quote": "A landmark-relative certificate issued by a CA with ID caID, log number N, and constructed from landmark L has a trust anchor ID of {caID landmarks(1) N L}.",
+			"applies": "both",
+			"note": [
+				"The caller gives the ID, as the certificate tells its CA and log but not its landmark.",
+				"`TlsCertificateContext.Create` refuses that of another CA or log, and that of landmark 0, which holds no entries (Section 6.4.1)."
+			]
+		},
+		{
+			"id": "draft-ietf-plants-merkle-tree-certs-09-8.2.1-C1",
+			"kind": "convention",
+			"sections": [
+				"8.2.1"
+			],
+			"quote": "For each Merkle Tree Certificates CA with ID caID, each log number N, and each landmark number L, the ID {caID landmarkGroups(2) N L} defines a landmark group. It contains the following trust anchor IDs: ... caID itself (see Section 8.1). This selects all standalone certificates. ... {caID landmarks(1) N M} for all M from 0 to L, inclusive.",
+			"applies": "both",
+			"note": [
+				"An endpoint finds its certificates for a group by their patterns (draft-ietf-plants-merkle-tree-certs-09-8.2.1-2, draft-ietf-plants-merkle-tree-certs-09-8.2.1-3).",
+				"A client that retries goes the other way: the server lists single trust anchors (Section 5.6 of draft-ietf-tls-trust-anchor-ids-08), which it looks for in the groups that it trusts (`MerkleTreeCertificates.TrustAnchorsNamedBy`).",
+				"The example of 32473.100.2.8.42 speaks of landmarks 23 to 42, but the definition, which the library follows, starts with landmark 0."
+			]
+		}
+	]
+}

@@ -28,6 +28,7 @@ internal static class CertificateValidation
 	/// A validator checks a certificate without one as it would without stapling, so a server that omits it to hide a revocation gains nothing (RFC 6066, Section 11.6).
 	/// </remarks>
 	//= 6066-8-9 6066-11.6-C1 6066-11.6-1 7925-4.4.4-2 7925-4.4.4-6 9325-3.7-5 9846-4.5.1-12 9846-4.5.1-13 9849-6.1.7-1 9849-6.1.7-4
+	//= draft-ietf-plants-merkle-tree-certs-09-7.2-2
 	public static CertificateValidationContext CreateContext(bool isServer, IReadOnlyList<Certificate> certificates, string? hostName, byte[] stapledOcspResponse, DateTimeOffset deadline, TimeProvider timeProvider)
 	{
 		return new CertificateValidationContext(certificates, isServer ? CertificateUsage.ClientAuthentication : CertificateUsage.ServerAuthentication)
@@ -59,6 +60,7 @@ internal static class CertificateValidation
 	/// </remarks>
 	/// <returns>The result with the added errors, and the alert, null when the result is accepted.</returns>
 	//= 5246-7.4.6-3 7925-4.4.4-1 9325-3.7-5 9846-4.5.1.2-14 9846-C.5-1 9846-E-5
+	//= draft-ietf-plants-merkle-tree-certs-09-7.2-2
 	private static Verdict Review(CertificateValidationResult result, IReadOnlyList<Certificate> certificates, bool isServer, string? hostName, bool stapled)
 	{
 		Certificate leaf = certificates[0];

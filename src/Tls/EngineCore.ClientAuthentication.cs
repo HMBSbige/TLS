@@ -89,6 +89,7 @@ internal sealed partial class EngineCore
 	}
 
 	/// <summary>Server: a 1.3 CertificateRequest, in the handshake (empty <paramref name="context" />) or after it.</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.2-C1
 	private CertificateRequestMessage CreateCertificateRequest13(byte[] context)
 	{
 		// A client that answers with a raw public key has no trust anchor to choose by.

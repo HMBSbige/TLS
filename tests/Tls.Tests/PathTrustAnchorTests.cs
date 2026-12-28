@@ -64,6 +64,9 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.2-1")]
 	public async Task OrdinaryChain_HasTheIdThatItIsGiven_AndNoneByItself()
 	{
 		Certificate[] chain = [_leaf, _crossSigned];
@@ -76,6 +79,7 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-2")]
 	public async Task SelfSignedLeaf_MayBeItsOwnTrustAnchor()
 	{
 		await Assert.That(TlsCertificateContext.Create([_selfSignedLeaf], _key, trustAnchorId: AnchorId).TrustAnchorId).IsEqualTo(AnchorId);
@@ -97,6 +101,10 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-5")]
 	[MatrixDataSource]
 	public async Task ChainWithAnId_IsAPath_WithoutTheCertificateOfATrustAnchor([Matrix] Issuers issuers)
 	{
@@ -114,6 +122,7 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-3")]
 	public async Task ChainWithAnId_MayHaveASignatureThatTheLibraryDoesNotVerify()
 	{
 		// The peer may verify the algorithm all the same.
@@ -123,6 +132,8 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-7.3-5")]
 	public async Task MerkleTreeCertificate_EndsThePath()
 	{
 		// Its CA is the trust anchor, which another CA certifies here.
@@ -132,6 +143,11 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.4.4-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-C1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-1")]
 	// The signature of the CA makes a certificate standalone, whose ID is that of the CA.
 	[Arguments(true, false, null, false)]
 	[Arguments(true, false, "32473.100", false)]
@@ -149,6 +165,9 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-C1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.2-1")]
 	// A server would name the CA to clients that do not get the certificate, which the caller has to want.
 	[Arguments(true, true, null)]
 	// Without the signature of the CA only a landmark vouches for it, and nothing in it tells which.
@@ -167,6 +186,7 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.2-13")]
 	[MatrixDataSource]
 	public async Task MerkleTreeCertificate_WhoseProofDoesNotDecode_IsRefused([Matrix] bool cutShort, [Matrix(null, "32473.100.1.8.2")] string? given)
 	{
@@ -190,6 +210,7 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-1")]
 	public async Task Groups_NeedTheIdOfTheTrustAnchorThatTheyHold()
 	{
 		await Assert.That(() => TlsCertificateContext.Create([_leaf], _key, trustAnchorGroups: Groups)).Throws<ArgumentException>().WithParameterName("trustAnchorGroups");
@@ -212,6 +233,10 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-C1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-2")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-2")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-3")]
 	[Arguments(LocalChain.WithoutId, "", "32473.7 32473.8.2 32473.100")]
 	[Arguments(LocalChain.Ordinary, "32473.7 32473.8.2 32473.8.3", "32473 32473.7.1 32473.8 32473.8.1 32473.8.2.0")]
 	// The landmark groups of every log hold the CA.
@@ -228,6 +253,7 @@ public sealed class PathTrustAnchorTests : IDisposable
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-1")]
 	public async Task Request_MatchesByAnyOfItsIds_AndWithoutOneNoChain()
 	{
 		TlsCertificateContext context = CreateContext(LocalChain.Ordinary);

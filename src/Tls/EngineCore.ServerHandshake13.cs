@@ -75,6 +75,7 @@ internal sealed partial class EngineCore
 			_pskDheOffered = offer.PskDheKe;
 			_clientCompressionAlgorithms = hello.FindExtension(ExtensionType.CompressCertificate) is { } compression ? CompressedCertificateMessage.ParseAlgorithms(compression) : null;
 			// Only now that the version is known, as a 1.2 server ignores trust_anchors, malformed or not (draft-ietf-tls-trust-anchor-ids-08, Section 12.1), but ahead of the PSKs, so that a malformed list fails a handshake that takes one too.
+			//= draft-ietf-tls-trust-anchor-ids-08-12.1-C2
 			(int offset, int length) = ClientHello.LocateExtension(body, ExtensionType.TrustAnchors, hello.IsStream);
 			if (offset >= 0)
 			{
@@ -196,7 +197,7 @@ internal sealed partial class EngineCore
 		/// An RFC 8998 suite needs an SM2 credential and sm2sig_sm3 (RFC 8998, Sections 3.3.3 and 3.3.4).
 		/// Without any, <paramref name="failure" /> receives unrecognized_name, missing_extension or handshake_failure, and otherwise null.
 		/// </remarks>
-		//= 9846-4.5.1.2-2 9846-4.5.2-4
+		//= 9846-4.5.1.2-2 9846-4.5.2-4 draft-ietf-tls-trust-anchor-ids-08-5.4-3
 		private List<ServerCredentialChoice> UsableServerCredentials13(ClientHello hello, TlsCertificateType type, CertificateCriteria criteria, bool? assumeRequested, int limit, out AlertException? failure)
 		{
 			List<RankedCredential> credentials = RankServerCredentials(type, criteria, assumeRequested);
@@ -249,6 +250,7 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>The trust anchors of the requested service of which a client that asks for them gets a certificate, by the server's preference; empty for none (draft-ietf-tls-trust-anchor-ids-08, Section 5.6).</summary>
+		//= draft-ietf-tls-trust-anchor-ids-08-5.1-C2 draft-ietf-tls-trust-anchor-ids-08-5.6-2 draft-ietf-tls-trust-anchor-ids-08-5.6-C1
 		private List<TrustAnchorId> FindAvailableTrustAnchorIds(ClientHello hello, CertificateCriteria criteria)
 		{
 			// What a client that asks for none of them gets: a chain that does not rank ahead of it once its trust anchor is asked for goes to no client.
@@ -330,6 +332,7 @@ internal sealed partial class EngineCore
 			}
 
 			// A PSK handshake sends the list too, as it tells of the certificates that the server has, not of the one that it sends.
+			//= draft-ietf-tls-trust-anchor-ids-08-5.1-4 draft-ietf-tls-trust-anchor-ids-08-5.1-5 draft-ietf-tls-trust-anchor-ids-08-5.6-2
 			if (criteria.TrustAnchorIds is not null && _negotiatedServerCertificateType is not TlsCertificateType.RawPublicKey && FindAvailableTrustAnchorIds(hello, criteria) is { Count: not 0 } available)
 			{
 				encrypted.Add(new Extension(ExtensionType.TrustAnchors, ExtensionCodec.WriteTrustAnchorIds(available)));

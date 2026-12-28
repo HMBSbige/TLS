@@ -619,6 +619,8 @@ internal sealed class ContextSettings
 	}
 
 	/// <summary>The trust anchor IDs to ask for now; null to send no trust_anchors.</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.2-6 draft-ietf-plants-merkle-tree-certs-09-7.4-9 draft-ietf-plants-merkle-tree-certs-09-8.1-1
+	//= draft-ietf-plants-merkle-tree-certs-09-8.2.1-4 draft-ietf-plants-merkle-tree-certs-09-8.2.1-5
 	public TrustAnchorId[]? GetRequestedTrustAnchorIds(TimeProvider time)
 	{
 		if (!RequestsValidatorTrustAnchorIds)
@@ -1182,6 +1184,7 @@ internal sealed class ContextSettings
 		return identities;
 	}
 
+	//= draft-ietf-tls-trust-anchor-ids-08-10.2-C1
 	private static HashSet<LocalIdentity> FindDefaultService(LocalIdentity[] identities)
 	{
 		// The default certificate is the one that a client without trust_anchors gets, to which a Merkle Tree certificate goes only when no other can.
@@ -1296,6 +1299,7 @@ internal sealed class ContextSettings
 	private static readonly Comparer<TrustAnchorId> ByBytes = Comparer<TrustAnchorId>.Create(static (left, right) => left.Encoded.Span.SequenceCompareTo(right.Encoded.Span));
 
 	/// <summary>The IDs each once, in the order of their bytes, so that the list tells nothing but which they are (draft-ietf-tls-trust-anchor-ids-08, Section 10.1).</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-10.1-5
 	private static TrustAnchorId[] Canonicalize(IEnumerable<TrustAnchorId> ids)
 	{
 		return [.. ids.Distinct().Order(ByBytes)];

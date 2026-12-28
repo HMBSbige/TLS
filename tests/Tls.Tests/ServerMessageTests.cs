@@ -198,6 +198,7 @@ public class ServerMessageTests : DtlsTestBase
 
 	[Test]
 	[Covers("9846-6-10")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C1")]
 	[Arguments(TestProtocol.Tls, (ushort)ExtensionType.KeyShare, new byte[] { 0x00, 0x17, 0x00, 0x01, 0x04 })]
 	[Arguments(TestProtocol.Tls, (ushort)ExtensionType.TrustAnchors, new byte[] { })]
 	[Arguments(TestProtocol.Dtls, (ushort)ExtensionType.KeyShare, new byte[] { 0x00, 0x17, 0x00, 0x01, 0x04 })]
@@ -331,6 +332,7 @@ public class ServerMessageTests : DtlsTestBase
 	[Covers("8701-4.2-3")]
 	[Covers("9846-4.7.1-18")]
 	[Covers("9846-9.3-6")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C1")]
 	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.KeyShare, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.Padding, true)]
 	[Arguments(TestProtocol.Tls13, (ushort)ExtensionType.TrustAnchors, true)]

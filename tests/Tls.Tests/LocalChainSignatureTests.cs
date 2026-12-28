@@ -336,6 +336,7 @@ public class LocalChainSignatureTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-2")]
 	[RunsTls]
 	[RunsDtls]
 	public async Task NamesOfCas_DoNotTellThatThePeerHasTheLandmarkOfAnIntermediateCa()

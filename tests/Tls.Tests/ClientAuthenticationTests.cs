@@ -512,6 +512,11 @@ public class ClientAuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-7")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.1-5")]
 	[Arguments(TestProtocol.Tls13, null, null)]
 	[Arguments(TestProtocol.Tls13, "", "0000")]
 	[Arguments(TestProtocol.Tls13, "32473.10 32473.2 32473.10", "000A0481FD59020481FD590A")]
@@ -536,6 +541,11 @@ public class ClientAuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-6")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-7.4-9")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-4")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-5")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task EachCertificateRequest_AsksForWhatTheValidatorTrustsAtItsTime(TestProtocol protocol)
@@ -590,6 +600,7 @@ public class ClientAuthenticationTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-C1")]
 	[MatrixDataSource]
 	public async Task CertificateRequest_AsksForNoTrustAnchor_WhereTheClientAnswersWithARawPublicKey([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool acceptsCertificates)
 	{

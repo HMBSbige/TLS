@@ -152,6 +152,8 @@ public closed class TlsOptionsBase
 	/// Over DTLS keep the list short: a server that asks for a cookie may take a first ClientHello only if it fits one record.
 	/// </para>
 	/// </remarks>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.1-1 draft-ietf-tls-trust-anchor-ids-08-5.2-7 draft-ietf-tls-trust-anchor-ids-08-5.2-10
+	//= draft-ietf-tls-trust-anchor-ids-08-10.1-1 draft-ietf-tls-trust-anchor-ids-08-10.1-2 draft-ietf-tls-trust-anchor-ids-08-10.1-3
 	public List<TrustAnchorId>? RequestedTrustAnchorIds { get; set; }
 
 	/// <summary>

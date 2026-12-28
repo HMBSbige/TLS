@@ -1485,8 +1485,10 @@
 		}
 	},
 	"drafts": {
+		"draft-ietf-plants-merkle-tree-certs-09": "45235b15b62b4a8a163183e8bf66782b4f96f15eca6614cffddc6c7b1197659c",
 		"draft-ietf-tls-mldsa-06": "757d524c02e6753fcb3645cfb443e0a3d2d7533ff4000d80f4349080a1c4a587",
-		"draft-ietf-tls-mlkem-11": "4c4882d49acb16e3a997c83e5845f51c2211c39b80f3d44c803825031e1bf5cc"
+		"draft-ietf-tls-mlkem-11": "4c4882d49acb16e3a997c83e5845f51c2211c39b80f3d44c803825031e1bf5cc",
+		"draft-ietf-tls-trust-anchor-ids-08": "4c2ab3ecbbec0efc3f538a9f049669f6602f8fcce3676ebc842863be75190140"
 	},
 	"registries": [
 		{

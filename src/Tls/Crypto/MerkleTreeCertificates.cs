@@ -4,6 +4,7 @@ using Tls.Protocol;
 namespace Tls.Crypto;
 
 /// <summary>What the library reads of Merkle Tree certificates and of the IDs of their trust anchors, to choose and judge chains (draft-ietf-plants-merkle-tree-certs-09); a proof is the validator's to verify.</summary>
+//= draft-ietf-plants-merkle-tree-certs-09-8-1
 internal static class MerkleTreeCertificates
 {
 	/// <summary>id-alg-mtcProof (Section 6.2).</summary>
@@ -16,6 +17,7 @@ internal static class MerkleTreeCertificates
 	}
 
 	/// <summary>Whether the proof holds a signature of <paramref name="cosigner" />, not whether it verifies; null when the proof does not decode, or has cosigners twice or out of order (Section 6.2).</summary>
+	//= draft-ietf-plants-merkle-tree-certs-09-6.2-13 draft-ietf-plants-merkle-tree-certs-09-6.4.4-1
 	public static bool? IsCosignedBy(ReadOnlySpan<byte> encodedProof, TrustAnchorId cosigner)
 	{
 		try
@@ -56,6 +58,7 @@ internal static class MerkleTreeCertificates
 	/// The patterns of the single trust anchors that <paramref name="id" /> names: of itself, and of a landmark group, {caID landmarkGroups(2) N L}, of the CA and the landmarks {caID landmarks(1) N M} of the log up to L (Section 8.2.1).
 	/// </summary>
 	/// <remarks>Nothing marks the ID of a landmark group as one, so an ID of its form that is another's names trust anchors that it does not hold; and what another group holds, only its definition tells.</remarks>
+	//= draft-ietf-plants-merkle-tree-certs-09-8.2.1-C1 draft-ietf-tls-trust-anchor-ids-08-8-1
 	public static IEnumerable<TrustAnchorIdPattern> TrustAnchorsNamedBy(TrustAnchorId id)
 	{
 		string text = id.ToString();

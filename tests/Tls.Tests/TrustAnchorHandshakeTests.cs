@@ -45,6 +45,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	[Arguments(TestProtocol.Dtls12)]
@@ -68,6 +69,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 
 	[Test]
 	[Covers("8879-5-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task CompressedCertificatesOfBothPeers_SayThatTheyMatch(TestProtocol protocol)
@@ -98,6 +100,8 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	[Test]
 	[Covers("9849-10.5-3")]
 	[Covers("9849-10.5-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.2-C1")]
 	[MatrixDataSource]
 	public async Task AcceptedEch_HasTheServerChooseByTheListOfTheClientHelloInner_WhichNoClientHelloOuterShows([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool retried)
 	{
@@ -126,6 +130,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C4")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task RejectedEch_LeavesTheServerWithoutTheList_AndTheClientWithRetryConfigsAlone(TestProtocol protocol)
@@ -165,6 +170,9 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task RequestAfterAResumedHandshake_GetsTheClientCertificateItAsksFor(TestProtocol protocol)
@@ -188,6 +196,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	[Test]
 	[Covers("9147-4.4-13")]
 	[Covers("9147-5.5-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
 	public async Task ListsOfSeveralDatagrams_ArriveWhole()
 	{
 		// Of each list, some 4 KB, the last ID alone chooses the second certificate of the peer.
@@ -228,6 +237,7 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-4")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task EmptyListOfTheServer_IsRefusedWithDecodeError(TestProtocol protocol)
@@ -254,6 +264,9 @@ public class TrustAnchorHandshakeTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
 	[MatrixDataSource]
 	[MatrixExclusion(TestProtocol.Tls13, true, true)]
 	[MatrixExclusion(TestProtocol.Dtls13, true, true)]

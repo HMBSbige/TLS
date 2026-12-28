@@ -193,6 +193,7 @@ internal sealed partial class EngineCore
 			_requestsOcsp = Settings.RequestsStapledOcspResponse && (Offered13 || (_offered12 && !Settings.HasPsk));
 			_requestsTimestamps = Settings.RequestsSignedCertificateTimestamps && (Offered13 || (_offered12 && !Settings.HasPsk));
 			// Only a certificate has a trust anchor, and trust_anchors is for 1.3 (draft-ietf-tls-trust-anchor-ids-08, Section 12.1).
+			//= draft-ietf-tls-trust-anchor-ids-08-5.6-C3 draft-ietf-tls-trust-anchor-ids-08-12.1-C2
 			_requestedTrustAnchorIds = !Offered13 || !Settings.AcceptsPeerCertificate ? null
 				: _session._options.RetryTrustAnchorId is { } retry ? [retry]
 				: Settings.GetRequestedTrustAnchorIds(_session.TimeProvider);
@@ -467,6 +468,7 @@ internal sealed partial class EngineCore
 			}
 
 			// RFC 9849, Section 10.5: the IDs can tell which server the client means, as one learned from an earlier connection to it does, so the ClientHelloOuter goes without them.
+			//= draft-ietf-tls-trust-anchor-ids-08-5.2-C1
 			if (kind is not HelloKind.Outer && _requestedTrustAnchorIds is { } trustAnchorIds)
 			{
 				extensions.Add(new Extension(ExtensionType.TrustAnchors, ExtensionCodec.WriteTrustAnchorIds(trustAnchorIds)));
@@ -1110,7 +1112,7 @@ internal sealed partial class EngineCore
 		/// </remarks>
 		//= 5246-7.4.4-1 5246-7.4.4-2 5246-7.4.4-3 5246-7.4.4-4 5246-7.4.6-8 5246-7.4.6-9 5246-7.4.6-10 5246-7.4.8-2 8422-3-1 8422-3.1-1
 		//= 8422-5.6-1 8701-4.2-2 8701-4.2-3 9155-5-1 9846-4.3.4-1 9846-4.5.1-3 9846-4.5.1.2-2 9846-4.5.1.2-5 9846-4.5.1.2-13 9846-4.5.2-5
-		//= 9847-D9 9849-6.1.7-3 9963-3-5 10015-2-5
+		//= 9847-D9 9849-6.1.7-3 9963-3-5 10015-2-5 draft-ietf-tls-trust-anchor-ids-08-5.4-1
 		private SigningCredential? SelectClientCredential(CertificateRequestMessage request, IReadOnlyList<TrustAnchorId>? trustAnchorIds)
 		{
 			// RFC 9849, Section 6.1.7: a server that rejected ECH gets an empty Certificate.
@@ -1156,7 +1158,7 @@ internal sealed partial class EngineCore
 		/// trust_anchors leaves out every trust anchor with an ID that it does not ask for, unless it is empty, as only the list of a client may be inaccurate (draft-ietf-tls-trust-anchor-ids-08, Section 5.2).
 		/// A chain without an ID takes no part in it and stays a fallback (Section 5.3).
 		/// </remarks>
-		//= 5246-7.4.6-9 9846-4.5.1.2-5
+		//= 5246-7.4.6-9 9846-4.5.1.2-5 draft-ietf-tls-trust-anchor-ids-08-5.3-4 draft-ietf-tls-trust-anchor-ids-08-5.4-2 draft-ietf-plants-merkle-tree-certs-09-8.2-1
 		private static bool MayAnswer(LocalIdentity identity, CertificateRank rank, CertificateCriteria criteria)
 		{
 			return rank.Signal is not IssuerSignal.None

@@ -18,6 +18,8 @@ internal static class PemCredentialList
 
 	/// <returns>The paths, in the order of the text; the properties are null for a plain certificate chain, which is one path (Section 7.4).</returns>
 	/// <exception cref="ArgumentException">As for <see cref="TlsCertificateContext.CreateAllFromPem" />.</exception>
+	//= draft-ietf-tls-trust-anchor-ids-08-7.3-1 draft-ietf-tls-trust-anchor-ids-08-7.3-2 draft-ietf-tls-trust-anchor-ids-08-7.3-3 draft-ietf-tls-trust-anchor-ids-08-7.3-6
+	//= draft-ietf-tls-trust-anchor-ids-08-7.3-7 draft-ietf-tls-trust-anchor-ids-08-7.3-C1 draft-ietf-tls-trust-anchor-ids-08-7.5-1
 	public static List<(CertificatePropertyList? Properties, List<Certificate> Chain)> Read(ReadOnlySpan<char> pem)
 	{
 		List<(CertificatePropertyList? Properties, List<Certificate> Chain)> paths = [];

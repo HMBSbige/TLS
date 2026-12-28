@@ -232,6 +232,7 @@ public class Rfc9849EchClientHelloOuterTests : EncryptedClientHelloTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-C1")]
 	[Covers("9849-10.5-5")]
 	[Covers("9849-10.5-8")]
 	[Arguments(TestProtocol.Tls)]

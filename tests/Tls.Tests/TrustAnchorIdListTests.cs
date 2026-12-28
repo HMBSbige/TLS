@@ -12,6 +12,14 @@ namespace Tls.Tests;
 public class TrustAnchorIdListTests
 {
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-4-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-4-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-4-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-6")]
 	[Arguments("00020101", "1")]
 	// 2^224-1, whose one component takes all of the 32 bytes that an ID may have.
 	[Arguments("002120ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", "26959946667150639794667015087019630673637144422540572481103610249215")]
@@ -28,6 +36,8 @@ public class TrustAnchorIdListTests
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-4-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-4-C1")]
 	[Arguments("no data", "")]
 	[Arguments("a list shorter than its length", "00030101")]
 	[Arguments("a byte after the list", "0002010100")]

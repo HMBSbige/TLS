@@ -50,6 +50,7 @@ internal static class CertificateMessage
 	/// <param name="chain">The DER certificate chain in leaf-first order, a single DER SubjectPublicKeyInfo, or an empty list for a client without a credential.</param>
 	/// <param name="leaf">The extensions of the first entry; ignored for an empty list.</param>
 	//= 9846-4.3-5 9846-4.5.1-6 9846-4.5.1-7 9846-4.5.1-8 9846-4.5.1.1-1 9846-4.5.1.1-3 9846-4.5.1.1-7
+	//= draft-ietf-tls-trust-anchor-ids-08-5.1-2 draft-ietf-tls-trust-anchor-ids-08-5.1-3
 	public static byte[] Encode13(ReadOnlySpan<byte> context, IReadOnlyList<byte[]> chain, LeafExtensions leaf = default)
 	{
 		BufferWriter writer = new(1024 + (leaf.OcspResponse?.Length ?? 0) + (leaf.TimestampList?.Length ?? 0));
@@ -102,6 +103,7 @@ internal static class CertificateMessage
 	/// trust_anchors speaks for the whole path, so only the first entry may hold it (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).
 	/// </remarks>
 	//= 8701-3.1-15 8701-4.1-5 8701-4.1-6 9846-4.3-6 9846-4.5.1-6 9846-4.5.1.1-1
+	//= draft-ietf-tls-trust-anchor-ids-08-5.1-2 draft-ietf-tls-trust-anchor-ids-08-5.1-3
 	public static (byte[] Context, List<byte[]> Chain, LeafExtensions Leaf) Parse13(ReadOnlySpan<byte> body, IReadOnlyList<Extension> requested)
 	{
 		BufferReader reader = new(body);

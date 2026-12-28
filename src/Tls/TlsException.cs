@@ -70,6 +70,8 @@ public sealed class TlsException(TlsError error, TlsAlertDescription? alert = nu
 	/// </returns>
 	/// <exception cref="ArgumentNullException"><paramref name="trusted" /> is null.</exception>
 	/// <exception cref="ArgumentException"><paramref name="trusted" /> holds null.</exception>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.2-12 draft-ietf-tls-trust-anchor-ids-08-5.6-3 draft-ietf-tls-trust-anchor-ids-08-5.6-C2
+	//= draft-ietf-tls-trust-anchor-ids-08-5.6-C4 draft-ietf-tls-trust-anchor-ids-08-6-3 draft-ietf-tls-trust-anchor-ids-08-10.1-3
 	public TrustAnchorId? SelectRetryTrustAnchorId(IReadOnlyList<TrustAnchorId> trusted)
 	{
 		ArgumentNullException.ThrowIfNull(trusted);

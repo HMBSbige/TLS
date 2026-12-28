@@ -42,6 +42,7 @@ public sealed class TlsEngineOptions
 	/// The failure of such a connection gives no other ID, so that a client retries once.
 	/// Set it on options of that connection alone: others would ask for this one CA too, which links them to this one (Section 10.1), and could not recover.
 	/// </remarks>
+	//= draft-ietf-tls-trust-anchor-ids-08-10.1-4
 	public TrustAnchorId? RetryTrustAnchorId { get; set; }
 
 	internal DtlsEngineOptions ToEngineOptions()

@@ -125,6 +125,28 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 
 	[Test]
 	[Covers("9846-4.5.1.2-9")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4.1-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.2-C1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.4-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-3")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-2")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-3")]
 	[MatrixDataSource]
 	public async Task Server_SendsTheChainThatSuitsTheClientBest_AndSaysWhichItHas([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [MatrixMethod<TrustAnchorSelectionTests>(nameof(Selections))] Selection selection)
 	{
@@ -137,6 +159,9 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task AvailableTrustAnchors_AreThoseThatAClientGetsAChainOfByAskingForThemAlone_InTheServersOrder(TestProtocol protocol)
@@ -204,6 +229,7 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.2-C1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task ClientWithoutAServerName_FindsNoCertificateOfAnotherService(TestProtocol protocol)
@@ -225,6 +251,7 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
 	[Arguments(TestProtocol.Tls13, 1985, null)]
 	[Arguments(TestProtocol.Tls13, 1986, TlsAlertDescription.InternalError)]
 	[Arguments(TestProtocol.Dtls13, 1985, null)]
@@ -239,6 +266,7 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 
 	[Test]
 	[Covers("9849-7.1-8")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task ServerThatRejectsEch_NamesEveryTrustAnchor_BesideTheRetryConfigsThatStillFit(TestProtocol protocol)
@@ -280,6 +308,8 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
 	[MatrixDataSource]
 	public async Task ServerOfAPskHandshake_SaysWhichChainsItHasToo([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix("ticket", "external", "external without signature_algorithms")] string psk)
 	{
@@ -326,6 +356,8 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task ServerThatAnswersWithARawPublicKey_SaysNothingOfTrustAnchors(TestProtocol protocol)
@@ -356,6 +388,7 @@ public class TrustAnchorSelectionTests : ProtocolTestBase
 
 	[Test]
 	[Covers("5246-7.4.2-13")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C2")]
 	[Arguments(TestProtocol.Tls12, "S, N", "N", null)]
 	[Arguments(TestProtocol.Tls12, "S", null, TlsAlertDescription.HandshakeFailure)]
 	[Arguments(TestProtocol.Dtls12, "S, N", "N", null)]

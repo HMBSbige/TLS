@@ -262,6 +262,7 @@ public sealed class TlsCertificateContext
 	/// <exception cref="ArgumentException"><paramref name="pem" /> holds no certificate, a path without one, a certificate ahead of the first CERTIFICATE PROPERTIES block, or a block that is cut off or does not decode; or <see cref="Create" /> refuses a path.</exception>
 	/// <exception cref="NotSupportedException">As for <see cref="Create" />.</exception>
 	/// <exception cref="ObjectDisposedException">As for <see cref="Create" />.</exception>
+	//= draft-ietf-tls-trust-anchor-ids-08-7.5-2
 	public static TlsCertificateContext[] CreateAllFromPem(ReadOnlySpan<char> pem, ISignatureKey privateKey, bool requireAcceptableIssuer = false)
 	{
 		ArgumentNullException.ThrowIfNull(privateKey);

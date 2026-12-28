@@ -11,6 +11,8 @@ public sealed class MerkleTreeCertificatesTests
 	private static readonly TrustAnchorId Authority = TrustAnchorId.Parse("32473.100");
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.2-13")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.4.4-1")]
 	// A landmark-relative certificate has no cosignature, or only those of others, such as GREASE.
 	[Arguments("", false)]
 	[Arguments("81FD5963 81FD5965", false)]
@@ -30,6 +32,7 @@ public sealed class MerkleTreeCertificatesTests
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-6.2-13")]
 	public async Task IsCosignedBy_RefusesAnEmptyCosignerId()
 	{
 		// opaque TrustAnchorID<1..2^8-1> (Section 6.2)
@@ -47,6 +50,8 @@ public sealed class MerkleTreeCertificatesTests
 	}
 
 	[Test]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-8-1")]
 	// A single trust anchor names itself alone, and so does a group that is not of landmarks.
 	[Arguments("32473.100", "32473.100", "32473 32473.100.1.8.42 32473.100.2.8.42")]
 	[Arguments("32473.100.1.8.42", "32473.100.1.8.42", "32473.100 32473.100.1.8.41")]

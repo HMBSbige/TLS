@@ -60,7 +60,7 @@ internal static class ExtensionRules
 	/// status_request must be empty only in a 1.2 ServerHello, as a 1.3 CertificateEntry carries the OCSP response in it (RFC 6066, Section 8; RFC 9846, Section 4.5.1.1).
 	/// trust_anchors must be empty only in a Certificate, as EncryptedExtensions carry a list in it (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).
 	/// </summary>
-	//= 6066-3-11 6066-8-6
+	//= 6066-3-11 6066-8-6 draft-ietf-tls-trust-anchor-ids-08-5.1-2
 	private static bool IsEmptyAnswer(ExtensionType type, ExtensionContext context)
 	{
 		return type is ExtensionType.ServerName or ExtensionType.ExtendedMasterSecret or ExtensionType.SessionTicket or ExtensionType.ReturnRoutabilityCheck
@@ -68,7 +68,7 @@ internal static class ExtensionRules
 			|| (type is ExtensionType.TrustAnchors && context is ExtensionContext.Certificate);
 	}
 
-	//= 5246-7.4.1.4.1-6 7250-C2 7301-3.1-6 8879-3-1 9846-4.3-7 9846-4.3.7-C1
+	//= 5246-7.4.1.4.1-6 7250-C2 7301-3.1-6 8879-3-1 9846-4.3-7 9846-4.3.7-C1 draft-ietf-tls-trust-anchor-ids-08-12.1-C1
 	private static ExtensionContext AllowedIn(ExtensionType type)
 	{
 		return type switch

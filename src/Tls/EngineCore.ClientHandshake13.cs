@@ -264,6 +264,7 @@ internal sealed partial class EngineCore
 		/// <paramref name="transcript" /> is the transcript of a post-handshake authentication, which the answer extends; null during the handshake.
 		/// </summary>
 		//= 8879-4-1 9846-4.3-3 9846-4.5.1-2 9846-4.5.1-3 9846-4.5.2-2 9846-4.5.2-3 9846-4.7.2-3 9846-4.7.2-4 9849-6.1.7-3 9963-3-5
+		//= draft-ietf-tls-trust-anchor-ids-08-5.5-1
 		public void AddCertificateAnswer13(OutgoingFlight flight, CertificateRequestMessage request, ulong epoch, Transcript? transcript = null)
 		{
 			IReadOnlyList<TrustAnchorId>? trustAnchorIds = request.GetTrustAnchorIds();

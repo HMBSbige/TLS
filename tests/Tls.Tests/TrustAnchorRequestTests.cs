@@ -14,6 +14,16 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	private const int LongestList = ushort.MaxValue - 2;
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-4-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-7")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-10")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-C1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.1-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.1-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C1")]
 	[Arguments(TestProtocol.Tls13, null, null, null)]
 	[Arguments(TestProtocol.Tls13, "", "0000", "")]
 	[Arguments(TestProtocol.Tls13, "32473.2 32473.1.5 32473.1 32473.2", "00100481FD59010581FD5901050481FD5902", "32473.1 32473.1.5 32473.2")]
@@ -36,6 +46,8 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-6")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-13")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task Validator_IsAskedOnceForEachConnection_AtTheTimeOfItsClock(TestProtocol protocol)
@@ -88,6 +100,7 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C2")]
 	[Arguments(TestProtocol.Tls12, new[] { TlsCertificateType.X509 }, false)]
 	[Arguments(TestProtocol.Tls13, new[] { TlsCertificateType.RawPublicKey }, false)]
 	[Arguments(TestProtocol.Tls13, new[] { TlsCertificateType.RawPublicKey, TlsCertificateType.X509 }, true)]
@@ -113,6 +126,8 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.1-4")]
 	[MatrixDataSource]
 	public async Task RetryTrustAnchorId_IsAllThatItsConnectionAsksFor([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool fromValidator)
 	{
@@ -196,6 +211,7 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-C1")]
 	[MatrixDataSource]
 	public async Task TrustAnchorsThatDoNotDecode_AreRefusedWithDecodeError([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool resumption)
 	{
@@ -219,6 +235,7 @@ public class TrustAnchorRequestTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C2")]
 	[MatrixDataSource]
 	public async Task TrustAnchors_CountForNothingToAServerOf12([Matrix(TestProtocol.Tls, TestProtocol.Dtls)] TestProtocol protocol, [Matrix] bool malformed)
 	{

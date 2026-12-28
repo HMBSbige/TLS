@@ -466,6 +466,7 @@ internal static class ExtensionCodec
 	}
 
 	/// <summary>Writes trust_anchors of a ClientHello, a CertificateRequest or EncryptedExtensions: opaque TrustAnchorID&lt;1..32&gt; items in the order given (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-4-C1 draft-ietf-tls-trust-anchor-ids-08-5.1-C1 draft-ietf-tls-trust-anchor-ids-08-5.1-C2
 	public static byte[] WriteTrustAnchorIds(IEnumerable<TrustAnchorId> ids)
 	{
 		BufferWriter writer = new();
@@ -482,6 +483,8 @@ internal static class ExtensionCodec
 	/// <summary>Reads what <see cref="WriteTrustAnchorIds" /> writes; <paramref name="allowEmpty" /> for a request, whose list may be empty, but not for EncryptedExtensions (Section 5.1).</summary>
 	/// <remarks>The IDs take many times the bytes, so a caller that keeps what a peer sent keeps the bytes and decodes them where it needs the IDs.</remarks>
 	/// <exception cref="AlertException">decode_error: the list or an ID does not decode, or the list is empty where it must not be.</exception>
+	//= draft-ietf-tls-trust-anchor-ids-08-4-C1 draft-ietf-tls-trust-anchor-ids-08-5.1-1 draft-ietf-tls-trust-anchor-ids-08-5.1-4
+	//= draft-ietf-tls-trust-anchor-ids-08-5.1-C1 draft-ietf-tls-trust-anchor-ids-08-5.1-C2 draft-ietf-tls-trust-anchor-ids-08-8-6
 	public static IReadOnlyList<TrustAnchorId> ParseTrustAnchorIds(ReadOnlySpan<byte> data, bool allowEmpty)
 	{
 		BufferReader list = new(BufferReader.ParseVector(data));
@@ -500,6 +503,8 @@ internal static class ExtensionCodec
 	}
 
 	/// <summary>The ID of its binary representation (Section 4); decode_error for other bytes.</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-4-1 draft-ietf-tls-trust-anchor-ids-08-4-2 draft-ietf-tls-trust-anchor-ids-08-8-1
+	//= draft-ietf-tls-trust-anchor-ids-08-8-2 draft-ietf-tls-trust-anchor-ids-08-8-4
 	public static TrustAnchorId DecodeTrustAnchorId(ReadOnlySpan<byte> encoded)
 	{
 		try

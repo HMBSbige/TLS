@@ -36,6 +36,7 @@ internal enum ExtensionType : ushort
 	ConnectionId = 54,
 	ReturnRoutabilityCheck = 61,
 	/// <summary>Trust anchor IDs (draft-ietf-tls-trust-anchor-ids-08, Section 5.1).</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-12.1-C1
 	TrustAnchors = 0xca34,
 	/// <summary>Valid only in an EncodedClientHelloInner (RFC 9849, Section 5.1).</summary>
 	EchOuterExtensions = 0xfd00,

@@ -77,6 +77,18 @@ public class TrustAnchorClientCertificateTests : ProtocolTestBase
 	[Covers("9846-4.5.1-7")]
 	[Covers("9846-4.5.1-8")]
 	[Covers("9846-4.5.1.2-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.3-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-11.2.1-C1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.1-3")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-1")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2-2")]
 	[MatrixDataSource]
 	public async Task Client_SendsTheCertificateThatSuitsTheRequestBest_AndSaysWhetherItMatches([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [MatrixMethod<TrustAnchorClientCertificateTests>(nameof(Choices))] Choice choice)
 	{
@@ -103,6 +115,7 @@ public class TrustAnchorClientCertificateTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.5-1")]
 	[Arguments(TestProtocol.Tls13, X, true)]
 	[Arguments(TestProtocol.Tls13, Y, false)]
 	[Arguments(TestProtocol.Dtls13, X, true)]
@@ -123,6 +136,7 @@ public class TrustAnchorClientCertificateTests : ProtocolTestBase
 	[Test]
 	[Covers("9846-4.7.2-3")]
 	[Covers("9846-4.7.2-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task RequestAfterTheHandshake_IsAnsweredByItsOwnTrustAnchors(TestProtocol protocol)
@@ -151,6 +165,7 @@ public class TrustAnchorClientCertificateTests : ProtocolTestBase
 
 	[Test]
 	[RunsDtls]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.4-1")]
 	public async Task AnswerThatWaitedForTheOneBefore_GoesByTheTrustAnchorsOfItsOwnRequest()
 	{
 		DtlsServerOptions serverOptions = RequestingServer();
@@ -177,6 +192,7 @@ public class TrustAnchorClientCertificateTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-3")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task MatchInAnotherEntryThanTheFirst_IsRefusedByTheServer(TestProtocol protocol)
@@ -196,6 +212,7 @@ public class TrustAnchorClientCertificateTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C2")]
 	[Arguments(TestProtocol.Tls12)]
 	[Arguments(TestProtocol.Dtls12)]
 	public async Task RequestOf12_CannotAskForTrustAnchors(TestProtocol protocol)

@@ -1210,7 +1210,7 @@
 			"note": [
 				"The server receives answers only in the extensions of the client's Certificate, which it checks against its CertificateRequest the same way.",
 				"The client takes status_request in a CertificateEntry only when its ClientHello asked for OCSP (6066-8-1), and trust_anchors there and in EncryptedExtensions only when its ClientHello had it.",
-				"trust_anchors in a CertificateEntry other than the first answers nothing, so it gets the same alert."
+				"trust_anchors in a CertificateEntry other than the first answers nothing, so it gets the same alert (draft-ietf-tls-trust-anchor-ids-08-5.1-3)."
 			]
 		},
 		{
@@ -1796,7 +1796,7 @@
 			"note": [
 				"The server hands the parsed list to the context selection (`GetAcceptableIssuers`, `TlsClientHelloInfo.AcceptableIssuers`), and prefers a certificate that a listed CA issued (`RankServerCredentials`), after one whose trust anchor the client asks for in trust_anchors.",
 				"When the server's latest request lists CAs, the client sends a certificate only when some issuer in its chain is listed, or when the request asks for its trust anchor, and otherwise sends an empty Certificate (`EngineCore.ClientAuthentication.HandleRequest`).",
-				"The name of a Merkle Tree CA counts for its standalone certificates alone.",
+				"The name of a Merkle Tree CA counts for its standalone certificates alone (draft-ietf-plants-merkle-tree-certs-09-8.2-2).",
 				"An empty list or an empty name gets `decode_error` (`ClientHelloValidationTests.ClientHelloExtensionOfTheWrongLength_IsRefusedWithDecodeError`)."
 			]
 		},
@@ -3055,7 +3055,7 @@
 			"level": "SHOULD",
 			"applies": "both",
 			"note": [
-				"trust_anchors is the one extension of a Certificate that speaks for the whole chain, and goes in the first CertificateEntry alone (`CertificateMessage.Encode13`).",
+				"trust_anchors is the one extension of a Certificate that speaks for the whole chain, and goes in the first CertificateEntry alone (`CertificateMessage.Encode13`, draft-ietf-tls-trust-anchor-ids-08-5.1-3).",
 				"status_request and signed_certificate_timestamp concern the leaf, whose entry that is."
 			]
 		},
@@ -3091,7 +3091,7 @@
 			"level": "MAY",
 			"applies": "both",
 			"status": "optional-unimplemented",
-			"reason": "The library sends the chain as given, so a caller that wants the trust anchor left out leaves it out of the chain, as a chain with a trust anchor ID has to."
+			"reason": "The library sends the chain as given, so a caller that wants the trust anchor left out leaves it out of the chain, as a chain with a trust anchor ID has to (draft-ietf-tls-trust-anchor-ids-08-5.5-2)."
 		},
 		{
 			"id": "9846-4.5.1-12",

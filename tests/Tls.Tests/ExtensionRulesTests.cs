@@ -92,6 +92,7 @@ public class ExtensionRulesTests
 
 	[Test]
 	[Covers("9846-4.3-7")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C1")]
 	public async Task KnownExtension_InAMessageThatCannotCarryIt_IsRefusedWithIllegalParameter()
 	{
 		List<string> wrong = [];
@@ -133,6 +134,7 @@ public class ExtensionRulesTests
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.1-2")]
 	public async Task TrustAnchors_AreEmptyInACertificateAlone()
 	{
 		Extension[] requested = [new(ExtensionType.TrustAnchors, [0, 0])];

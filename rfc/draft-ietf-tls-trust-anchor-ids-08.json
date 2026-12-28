@@ -1,0 +1,1277 @@
+{
+	"$schema": "../eng/RfcTrace/requirements.schema.json",
+	"rfc": "draft-ietf-tls-trust-anchor-ids-08",
+	"title": "TLS Trust Anchor Identifiers",
+	"scope": {
+		"include": [
+			"1-B"
+		],
+		"exclude": [
+			{
+				"sections": [
+					"7.4"
+				],
+				"reason": [
+					"ACME is how an authenticating party obtains its certificates, which is up to the application.",
+					"The library reads the format that an ACME server delivers, whose rules are in Sections 7.3 and 7.5."
+				]
+			},
+			{
+				"sections": [
+					"A-B"
+				],
+				"reason": "The appendices are an ASN.1 module and test vectors for matching IDs against patterns, which CryptoBase.X509 does."
+			}
+		]
+	},
+	"prose": [
+		{
+			"body": [
+				"- **How the draft applies**: an endpoint of TLS 1.3 or DTLS 1.3 asks its peer for certificates by trust anchor ID, a client in its ClientHello and a server in each CertificateRequest, and the peer chooses among its own by them. By default neither asks: it takes `TlsOptionsBase.RequestedTrustAnchorIds`, `TlsOptionsBase.RequestValidatorTrustAnchorIds` or, for one connection of a client, `RetryTrustAnchorId` of the engine options. A server lists the trust anchors of its certificates only to a client that sends the extension. The IDs guide the choice of a certificate and never its validation.",
+				"- **What is not the library's**: the application obtains the certificates and their properties (Section 7.4), and opens the second connection of Section 5.6. The validator, such as the one of CryptoBase.X509, holds the trust anchors and their IDs. CryptoBase.X509 has the types of the IDs and patterns as well.",
+				"- **Merkle Tree certificates**: the [report of draft-ietf-plants-merkle-tree-certs-09](draft-ietf-plants-merkle-tree-certs-09.md) has the rules on their trust anchor IDs and landmark groups.",
+				"- **Code point**: IANA registered 51764 (0xca34) for revision 07 on 2026-11-18 as a temporary code point, and the registration expires on 2027-11-18. The weekly upstream check reports a change of the registry, such as a permanent registration or another value.",
+				"- **An exception to the terms for drafts**: [design.md](../../docs/design.md#algorithms) asks for IESG approval, entry into the RFC Editor queue and assigned code points before an Internet-Draft comes in, and lets this one in as an exception. On 2026-12-28 it was a document of the TLS working group that had not gone to the IESG. A later revision may change the format or the code point, which concerns only connections on which one side asks by trust anchor ID. The weekly check reports new revisions and publication."
+			]
+		}
+	],
+	"requirements": [
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-4-1",
+			"sections": [
+				"4"
+			],
+			"quote": "The length of a trust anchor ID's binary representation MUST NOT exceed 32 bytes.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"CryptoBase's `TrustAnchorId` holds 1 to 32 bytes, so neither the library nor the application can make a longer ID.",
+				"A longer one that a peer sends gets decode_error, and one in a CERTIFICATE PROPERTIES block makes `TlsCertificateContext.CreateAllFromPem` throw ArgumentException."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-4-2",
+			"sections": [
+				"4"
+			],
+			"quote": "OID components in a trust anchor ID MAY be arbitrarily large, but see Section 8 for additional guidance.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "A single component may take all 32 bytes of an ID, as the library reads no component into an integer of fixed size."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-4-3",
+			"sections": [
+				"4"
+			],
+			"quote": "A trust anchor ID representing a single trust anchor SHOULD be allocated by the CA operator and be common among relying parties that trust the CA.",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": [
+				"This binds whoever allocates the ID of a CA.",
+				"The library allocates none: it sends and compares the IDs that the application, its validator and its certificates give."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-4-4",
+			"sections": [
+				"4"
+			],
+			"quote": "They MAY be allocated by another party, e.g. when bootstrapping an existing ecosystem, if all parties agree on the ID.",
+			"level": "MAY",
+			"status": "not-applicable",
+			"reason": "This lets others than the CA operator allocate an ID, and the library allocates none (draft-ietf-tls-trust-anchor-ids-08-4-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-4-5",
+			"sections": [
+				"4"
+			],
+			"quote": "A trust anchor ID representing a trust anchor group MAY be allocated by any party.",
+			"level": "MAY",
+			"status": "not-applicable",
+			"reason": "This lets anyone allocate the ID of a group, and the library allocates none (draft-ietf-tls-trust-anchor-ids-08-4-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-1",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The list is unordered, and MAY be empty.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"An empty `TlsOptionsBase.RequestedTrustAnchorIds` sends an empty list.",
+				"A receiver takes an empty list in a ClientHello and in a CertificateRequest, and reads no preference into the order of the IDs."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-2",
+			"sections": [
+				"5.1"
+			],
+			"quote": "When the trust_anchors extension is sent in Certificate, the extension_data MUST be empty.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The sender writes no data.",
+				"The receiver answers data with decode_error (`ExtensionRules.CheckAnswer`)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-3",
+			"sections": [
+				"5.1"
+			],
+			"quote": "The extension MUST only be sent in the first CertificateEntry.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The sender writes the extension in the first entry alone.",
+				"The draft names no alert for one in a later entry, which the receiver refuses with unsupported_extension, as it answers nothing there (9846-4.3-6)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-4",
+			"sections": [
+				"5.1"
+			],
+			"quote": "This list MUST NOT be empty.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"A server without an ID to list leaves the extension out (draft-ietf-tls-trust-anchor-ids-08-5.1-5).",
+				"A client answers an empty list with decode_error."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-5",
+			"sections": [
+				"5.1"
+			],
+			"quote": "If the server has no available trust anchors to present, it MUST omit the extension.",
+			"level": "MUST",
+			"applies": "server",
+			"note": "The server sends no trust_anchors in EncryptedExtensions when none of the certificates that it could send to the client has a trust anchor ID."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-1",
+			"sections": [
+				"5.2"
+			],
+			"quote": "A trust anchor's associated ID MUST be the trust anchor ID which represents it.",
+			"level": "MUST",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": [
+				"This binds whoever configures the trust anchors, which are the validator's.",
+				"The library holds none, and cannot tell which ID represents one."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-2",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The ID MAY be extracted from the trust anchor, if its PKIX distinguished name is of the form described in Section 4.1.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The trust anchors are the validator's: CryptoBase's `TrustAnchor` takes the ID from the name of the CA if the application gives none."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-3",
+			"sections": [
+				"5.2"
+			],
+			"quote": "It MAY also be configured separately from the trust anchor for compatibility with existing PKIs.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The trust anchors are the validator's: the application gives CryptoBase's `TrustAnchor` an ID beside the certificate, or the name and key, of the CA."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-4",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Relying parties MAY support trust anchors without associated trust anchor IDs, but such trust anchors will not participate in this protocol.",
+			"level": "MAY",
+			"applies": "both",
+			"basis": [
+				"The validator alone decides what is trusted, and the library needs no ID of the trust anchor for a certificate that it accepts.",
+				"With `TlsOptionsBase.RequestValidatorTrustAnchorIds`, the trust anchors without an ID stay unnamed."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-5",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Those trust anchors MAY participate in other trust anchor negotiation protocols, such as the certificate_authorities extension.",
+			"level": "MAY",
+			"applies": "server",
+			"basis": "A server names CAs without an ID in certificate_authorities (`TlsServerOptionsBase.ClientCertificateIssuers`), beside trust_anchors in the same CertificateRequest.",
+			"note": "A client sends no certificate_authorities (9846-4.3.4-2)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-6",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The requested trust anchor IDs MAY be determined by collecting the associated IDs of each supported trust anchor.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"With `TlsOptionsBase.RequestValidatorTrustAnchorIds`, a client asks for what `ICertificateValidator.GetTrustAnchorIds` names when the connection starts, and a server for what it names when each CertificateRequest goes out.",
+				"The option is off by default, as the list tells its readers what the validator trusts."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-7",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Alternatively, a relying party MAY configure a requested list of IDs for individual trust anchors and IDs for trust anchor groups.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"`TlsOptionsBase.RequestedTrustAnchorIds` takes the IDs of single trust anchors and of groups alike.",
+				"Its documentation asks a server to list every CA whose certificates it takes, as only a client can recover from a wrong choice."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-8",
+			"sections": [
+				"5.2"
+			],
+			"quote": "A client MAY omit trust anchors that it trusts or signal trust anchors which it does not trust.",
+			"level": "MAY",
+			"applies": "client",
+			"basis": "The client sends the IDs that `TlsOptionsBase.RequestedTrustAnchorIds` lists, and the library never compares them with what `TlsOptionsBase.CertificateValidator` trusts."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-9",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The client MAY try to reduce size with a common trust anchor group, but the group contains some untrusted trust anchors.",
+			"level": "MAY",
+			"applies": "client",
+			"basis": [
+				"The ID of a group goes out like any other, and the library does not ask which trust anchors the group has.",
+				"The validator still refuses a certificate of a member that it does not trust, from which the client can recover (Section 5.6)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-10",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The client MAY send a (possibly empty) subset of its trust anchors due to fingerprinting risks (see Section 10) or size concerns.",
+			"level": "MAY",
+			"applies": "client",
+			"note": [
+				"An empty list asks for no trust anchor, and still learns those of the server's certificates for a retry (Section 5.6).",
+				"With real Encrypted Client Hello the list goes in the ClientHelloInner alone, so the network does not see it.",
+				"Over DTLS the documentation advises a short list, as a server that asks for a cookie may take a first ClientHello only if it fits one record."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-11",
+			"sections": [
+				"5.2"
+			],
+			"quote": "The client MAY send trust anchors it does not trust.",
+			"level": "MAY",
+			"applies": "client",
+			"basis": "See draft-ietf-tls-trust-anchor-ids-08-5.2-8."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-12",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Clients that send potentially inaccurate lists SHOULD implement the recovery mechanism described in Section 5.6.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": "See draft-ietf-tls-trust-anchor-ids-08-5.6-3."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-13",
+			"sections": [
+				"5.2"
+			],
+			"quote": "Recovery requires a round-trip, so clients SHOULD send as accurate a list as feasible.",
+			"level": "SHOULD",
+			"applies": "client",
+			"basis": [
+				"With `TlsOptionsBase.RequestValidatorTrustAnchorIds`, the list is what the validator names when the connection starts, so it is as accurate as the IDs of its trust anchors.",
+				"How accurate `TlsOptionsBase.RequestedTrustAnchorIds` is, the application decides, which weighs the round trip against its privacy (Section 10.1)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.3-1",
+			"sections": [
+				"5.3"
+			],
+			"quote": "each candidate certification path that participates in this protocol MUST be configured with: ... The trust anchor ID for the CA that issued this candidate path. ... The trust anchor groups known to contain the issuing CA.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"An ordinary chain takes part with the ID and the patterns that the application gives `TlsCertificateContext.Create`, or that `TlsCertificateContext.CreateAllFromPem` reads from a CERTIFICATE PROPERTIES block.",
+				"Patterns without an ID are refused with ArgumentException.",
+				"Whether the patterns cover every group known to hold the CA is up to the application, or to the CA that issued the block.",
+				"A standalone Merkle Tree certificate has the ID of its CA in its issuer name, and the library adds the pattern of the landmark groups to every Merkle Tree certificate (Section 8.2.1 of draft-ietf-plants-merkle-tree-certs-09)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.3-2",
+			"sections": [
+				"5.3"
+			],
+			"quote": "Authenticating parties MAY have candidate certification paths that do not participate in this protocol and lack these properties.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "A chain without an ID matches no request, and a server lists nothing for it in EncryptedExtensions."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.3-3",
+			"sections": [
+				"5.3"
+			],
+			"quote": "These paths MAY participate in other trust anchor negotiation protocols, such as the certificate_authorities extension",
+			"level": "MAY",
+			"applies": "both",
+			"note": "A chain without an ID still counts as accepted when certificate_authorities names the issuer of one of its certificates (9846-4.5.1.2-5)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.3-4",
+			"sections": [
+				"5.3"
+			],
+			"quote": "they MAY be used as a fallback when no matching issuer is found.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"A server falls back to such a chain when what the client asks for selects no other, unless the chain requires an acceptable issuer.",
+				"A client does so only when the CertificateRequest has no certificate_authorities, which would leave the chain out (9846-4.5.1.2-5)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.3.1-1",
+			"sections": [
+				"5.3.1"
+			],
+			"quote": "Integers in a trust anchor ID pattern MAY be arbitrarily large, but see Section 8 for additional guidance.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "CryptoBase's `TrustAnchorIdPattern` keeps the bytes of a pattern and compares its bounds as bytes, so a bound may have any size that fits the 255 bytes of a pattern."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.4-1",
+			"sections": [
+				"5.4"
+			],
+			"quote": "If the ClientHello or CertificateRequest contains a trust_anchors extension, the authenticating party SHOULD send a certification path that matches the requested trust anchor IDs, as described in Section 5.3.",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "conforming",
+			"reason": [
+				"A chain that matches goes ahead of the others, with two exceptions.",
+				"A chain signed only with algorithms that the peer lists goes first even if it does not match, because RFC 9846, Section 4.5.1.2 makes that a MUST.",
+				"A server prefers a matching chain only among those of the service that the client asks for, as it would otherwise tell the client which other services it has (Section 10.2).",
+				"In both cases the peer may get a chain that it does not trust, and the handshake then fails."
+			],
+			"note": [
+				"A client leaves out a chain whose ID does not match, unless the list is empty or certificate_authorities names an issuer of the chain; one without an ID is its fallback (draft-ietf-tls-trust-anchor-ids-08-5.3-4).",
+				"A certificate that the application gives at CertificateRequested goes out whatever the server asks for."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.4-2",
+			"sections": [
+				"5.4"
+			],
+			"quote": "If the ClientHello or CertificateRequest contains both trust_anchors and certificate_authorities, certification paths that satisfy either extension's criteria MAY be used.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"Either extension makes a chain acceptable, and a chain whose trust anchor is asked for goes ahead of one whose issuer is named.",
+				"The name of a Merkle Tree CA does not count for a landmark-relative certificate, as it does not tell that the peer has the landmark (Section 8 of draft-ietf-plants-merkle-tree-certs-09)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.4-3",
+			"sections": [
+				"5.4"
+			],
+			"quote": "If no certification paths satisfy either extension, the authenticating party MAY return a handshake_failure alert, or send some fallback certificate, without considering trust_anchors or certificate_authorities.",
+			"level": "MAY",
+			"applies": "both",
+			"note": [
+				"A server sends the first of its other certificates that suits the client, and answers handshake_failure when each of them requires an acceptable issuer.",
+				"That failure comes before EncryptedExtensions, so the client learns no trust anchor to retry with; the documentation of `TlsServerOptionsBase.ServerCertificateContexts` therefore asks for a last certificate that every client trusts.",
+				"A client sends a certificate without an ID, or else an empty Certificate, which RFC 9846, Section 4.5.1.2 allows it."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.4.1-1",
+			"sections": [
+				"5.4.1"
+			],
+			"quote": "To account for the different ordering criteria, authenticating parties are RECOMMENDED to configure negotiated and fallback certificates separately.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"With `requireAcceptableIssuer`, `TlsCertificateContext.Create` makes a chain that is only negotiated; the chains without it are the fallback ones.",
+				"One list holds both kinds, and its order decides among equals, so the application lists the negotiated chains first, in an order of their own.",
+				"A landmark-relative Merkle Tree certificate is only ever negotiated."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.4.1-2",
+			"sections": [
+				"5.4.1"
+			],
+			"quote": "Due to the limited per-connection selection criteria for fallback certificates, authenticating parties MAY select fallback certificates configuration time by, for example, only configuring a single fallback certificate per key type.",
+			"level": "MAY",
+			"applies": "both",
+			"basis": "The application chooses the fallback certificates, those without `requireAcceptableIssuer`, and their order when it creates the configuration, so it may list a single one for each key type."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.5-1",
+			"sections": [
+				"5.5"
+			],
+			"quote": "If, and only if, the authenticating party sends a certification path that matches the relying party's trust_anchors extension, the authenticating party MUST send an empty trust_anchors extension in the first CertificateEntry of the Certificate message.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The sender compares the chain that it sends with the IDs that the peer asked for, whatever the chain was chosen for.",
+				"So the extension also goes with a matching client certificate that the application gave at CertificateRequested, and with a matching certificate of another service that a server falls back to.",
+				"A chain without an ID never has it."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.5-2",
+			"sections": [
+				"5.5"
+			],
+			"quote": "The certificate_list MUST contain a complete certification path, correctly ordered and with no extraneous certificates.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"`TlsCertificateContext.Create` refuses a chain with a trust anchor ID that is no such path.",
+				"Each certificate must have issued the one before it, by name and by signature, and none after the first may represent the trust anchor, as a self-signed certificate, an unsigned one and that of a Merkle Tree CA do."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.5-3",
+			"sections": [
+				"5.5"
+			],
+			"quote": "That is, each certificate MUST certify the one immediately preceding it, and the path's trust anchor MUST certify the final certificate.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A signature of an algorithm that the library does not verify passes.",
+				"That the trust anchor certifies the last certificate is for the application to ensure, as the documentation of `TlsCertificateContext.Create` says, because the library does not have the trust anchor.",
+				"A mistake there makes the handshake fail, and never makes the path trusted (Section 11.1)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.5-4",
+			"sections": [
+				"5.5"
+			],
+			"quote": "If a relying party receives this extension in the Certificate message, it MAY choose to disable path building [RFC4158] and validate the peer's certificate list as a pre-built certification path.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": [
+				"The library does not pass the extension on to the validator, which builds a path as from any other certificate list.",
+				"The extension is no evidence of trust, as it comes from the peer that the path is to authenticate."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-1",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If the relying party is a client, it MAY, as described in Section 5.2, request extra trust anchors or omit trusted ones.",
+			"level": "MAY",
+			"applies": "client",
+			"basis": "See draft-ietf-tls-trust-anchor-ids-08-5.2-8."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-2",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If this collection is non-empty, the server MUST send a trust_anchors extension in EncryptedExtensions, containing the corresponding trust anchor IDs in preference order.",
+			"level": "MUST",
+			"applies": "server",
+			"note": [
+				"The list has the trust anchor of each certificate that a client asking for it would get, each once, in the order in which the server prefers the certificates.",
+				"The candidates are those of the service that the client asks for (draft-ietf-tls-trust-anchor-ids-08-10.2-C1).",
+				"A chain that has expired is listed too, as the conditions of the draft do not mention expiry.",
+				"A handshake with a PSK sends the list as well, as the draft makes no exception for one.",
+				"A server that authenticates with a raw public key has no candidate, as its certificates are then not of the negotiated type (RFC 9846, Section 4.5.1.2).",
+				"A handshake that fails for want of a certificate ends before EncryptedExtensions (draft-ietf-tls-trust-anchor-ids-08-5.4-3)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-3",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If a client requests extra trust anchors or omits trusted ones, it SHOULD implement the following recovery mechanism:",
+			"level": "SHOULD",
+			"applies": "client",
+			"status": "conforming",
+			"reason": [
+				"The library keeps what the server listed, and the application reconnects, as with the retry_configs of ECH (9849-6.1.6-7).",
+				"The failure of the connection has the listed IDs that a retry may ask for, `TlsException.SelectRetryTrustAnchorId` selects one of them, and the application opens a new connection with it.",
+				"The exception is a transport that ends without an alert.",
+				"Its failure is the IOException of any broken connection, which has no place for the IDs, and another type there would change how every lost connection is reported.",
+				"The cost is that a client cannot recover from a server that closes a TLS connection without an alert after its EncryptedExtensions.",
+				"Over DTLS such a server falls silent, and the failure of the handshake timeout does have the IDs."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-4",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If the server's certification path chains to a trust anchor the client trusts, but the client rejected the path for some other reason (e.g., expiry, revocation, a name mismatch, or a relying party constraint on that trust anchor), the client SHOULD NOT select that trust anchor's associated trust anchor ID when retrying.",
+			"level": "SHOULD NOT",
+			"applies": "client",
+			"status": "conforming",
+			"reason": [
+				"Once a certificate is refused, the trust anchor that the validator reports for it is no longer among the IDs that a retry may ask for.",
+				"The exception is a validator that reports no trust anchor, or one without an ID, so that the library cannot tell which ID to leave out.",
+				"The default `PlatformCertificateValidator` is one, unless the name of the CA is its ID, as the platform knows no other ID.",
+				"The cost is that the one retry may ask for the same trust anchor again and fail in the same way."
+			],
+			"note": [
+				"A path of an ordinary CA whose last signature the key of the trust anchor does not verify chains to another CA of the same name, so the ID stays.",
+				"The refusal of a standalone Merkle Tree certificate leaves out the ID of its CA, and that of a landmark-relative one leaves out every landmark of the CA, as nothing in the certificate names its own.",
+				"After the latter the client may still ask for the standalone certificate, the fallback of Section 8.2 of draft-ietf-plants-merkle-tree-certs-09, but not for another landmark-relative one of the CA, even if it would accept that one."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-5",
+			"sections": [
+				"5.6"
+			],
+			"quote": "Clients SHOULD retry at most once per connection attempt.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"The failure of a connection that was opened with a `RetryTrustAnchorId` gives no ID to retry with.",
+				"The only ID that a connection asked for is not given again either, as a retry would repeat the same request."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-6",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If the ClientHello contains trust_anchors, the server MAY opportunistically send a less ubiquitous, more bandwidth-efficient path based on local heuristics, with the expectation that the client will retry when the heuristics fail.",
+			"level": "MAY",
+			"applies": "server",
+			"status": "optional-unimplemented",
+			"reason": [
+				"The library has no heuristics of its own: the order that the application configures is the only preference.",
+				"An application that has some can select a configuration for each client in its `ServerConfigurationSelector`, by what `TlsClientHelloInfo.GetTrustAnchorIds` tells."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-6-1",
+			"sections": [
+				"6"
+			],
+			"quote": "A client relying party MAY send a group containing CAs it does not trust",
+			"level": "MAY",
+			"applies": "client",
+			"basis": "See draft-ietf-tls-trust-anchor-ids-08-5.2-9."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-6-2",
+			"sections": [
+				"6"
+			],
+			"quote": "Where feasible, deployments SHOULD use groups that are more broadly applicable and require lower coordination overhead.",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "This advises those who choose the groups of a deployment, and the library matches any group alike (draft-ietf-tls-trust-anchor-ids-08-5.3-C1)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-6-3",
+			"sections": [
+				"6"
+			],
+			"quote": "A client relying party MAY send a group containing CAs it does not trust, however it SHOULD then be prepared to recover (see Section 5.6) in case of signaling failure.",
+			"level": "SHOULD",
+			"applies": "client",
+			"note": [
+				"See draft-ietf-tls-trust-anchor-ids-08-5.6-3.",
+				"A server lists single trust anchors, and the library knows the members of no group but the landmark groups of Merkle Tree CAs, so for another group the application passes the IDs of the members that it trusts to `TlsException.SelectRetryTrustAnchorId`."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-6.1-1",
+			"sections": [
+				"6.1"
+			],
+			"quote": "Existing trust anchor groups SHOULD NOT be redefined",
+			"level": "SHOULD NOT",
+			"status": "not-applicable",
+			"reason": "This binds those who define groups, and the library defines none."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-6.1-2",
+			"sections": [
+				"6.1"
+			],
+			"quote": "the following versioning scheme MAY be used to define updated groups",
+			"level": "MAY",
+			"status": "not-applicable",
+			"reason": [
+				"This offers those who define groups a way to number them, and the library defines none.",
+				"Such a group is matched as any other (draft-ietf-tls-trust-anchor-ids-08-5.3-C1)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-1",
+			"sections": [
+				"7"
+			],
+			"quote": "This section introduces a RECOMMENDED extensible CertificatePropertyList structure for representing this and other additional properties of a certification path.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": [
+				"`TlsCertificateContext.CreateAllFromPem` reads the structure, and takes the trust anchor ID and the groups from it.",
+				"`TlsCertificateContext.Create` takes the two as arguments, for a chain that comes without the structure."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-2",
+			"sections": [
+				"7"
+			],
+			"quote": "The entries in a CertificatePropertyList MUST be sorted numerically by type",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library writes no CertificatePropertyList, and refuses one whose types are not in ascending order (draft-ietf-tls-trust-anchor-ids-08-7-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-3",
+			"sections": [
+				"7"
+			],
+			"quote": "Inputs that do not satisfy these invariants are syntax errors and MUST be rejected by parsers.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "`TlsCertificateContext.CreateAllFromPem` throws ArgumentException, as for every CERTIFICATE PROPERTIES block that does not decode."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-4",
+			"sections": [
+				"7"
+			],
+			"quote": "Future documents MAY define other properties for use with other mechanisms.",
+			"level": "MAY",
+			"status": "not-applicable",
+			"reason": "This addresses future documents, whose properties the library skips (draft-ietf-tls-trust-anchor-ids-08-7-6)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-5",
+			"sections": [
+				"7"
+			],
+			"quote": "Such a document MUST define the format of the data field and how authenticating parties interpret the property.",
+			"level": "MUST",
+			"status": "not-applicable",
+			"reason": "This binds future documents that define a property."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-6",
+			"sections": [
+				"7"
+			],
+			"quote": "Authenticating parties MUST ignore properties with unrecognized CertificatePropertyType values.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library reads trust_anchor_id and trust_anchor_groups, and skips the data of any other property."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7-7",
+			"sections": [
+				"7"
+			],
+			"quote": "The entries in a CertificatePropertyList ... MUST NOT contain values with a duplicate type.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": "See draft-ietf-tls-trust-anchor-ids-08-7-2: a type that comes twice is not in ascending order either."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-1",
+			"sections": [
+				"7.3"
+			],
+			"quote": "Files of this type MUST use the strict encoding",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library reads such files and writes none, and its reader takes laxer ones as well."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-2",
+			"sections": [
+				"7.3"
+			],
+			"quote": "The first element MUST be the encoded CertificatePropertyList.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The reader refuses a text whose first CERTIFICATE PROPERTIES block comes after a certificate.",
+				"A text without such a block is a plain certificate chain, the other format that an ACME server delivers."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-3",
+			"sections": [
+				"7.3"
+			],
+			"quote": "The second element MUST be an end-entity certificate.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The first certificate of a path is the leaf, to which the private key must belong.",
+				"The reader refuses a CERTIFICATE PROPERTIES block that no certificate follows."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-4",
+			"sections": [
+				"7.3"
+			],
+			"quote": "Each following element MUST contain a certificate that directly certifies the one preceding it.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"The issuer name of each certificate must be the subject of the next one.",
+				"In a path with a trust anchor ID, the key of the next one must also verify its signature (draft-ietf-tls-trust-anchor-ids-08-5.5-3)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-5",
+			"sections": [
+				"7.3"
+			],
+			"quote": "The certificate representing the trust anchor MUST be omitted from the path.",
+			"level": "MUST",
+			"applies": "both",
+			"note": [
+				"A path with a trust anchor ID is refused if a certificate after the first represents a trust anchor (draft-ietf-tls-trust-anchor-ids-08-5.5-2).",
+				"A path without one may end with a self-signed certificate, as a plain certificate chain may."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-6",
+			"sections": [
+				"7.3"
+			],
+			"quote": "This element is required in this format, but the CertificatePropertyList MAY contain no properties if the path has no associated properties.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "A path whose properties are empty takes no part in the negotiation, unless it is that of a standalone Merkle Tree certificate, whose issuer name is the ID."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-7",
+			"sections": [
+				"7.3"
+			],
+			"quote": "Certificates are encoded as in Section 5.1 of [RFC7468], except DER [X690] MUST be used.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "CryptoBase's `Certificate` decodes DER alone, so `TlsCertificateContext.CreateAllFromPem` throws ArgumentException for any other encoding."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-8",
+			"sections": [
+				"7.3"
+			],
+			"quote": "Files of this type ... MUST NOT include explanatory text.",
+			"level": "MUST NOT",
+			"status": "not-applicable",
+			"reason": [
+				"This binds those who write such files, and the library writes none.",
+				"Its reader passes over text around the blocks, as RFC 7468, Section 2 has parsers do."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.5-1",
+			"sections": [
+				"7.5"
+			],
+			"quote": "Each path MUST begin with a CertificatePropertyList, which signals a new path to the decoder.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The certificates between one CERTIFICATE PROPERTIES block and the next are one path."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.5-2",
+			"sections": [
+				"7.5"
+			],
+			"quote": "Depending on the application, the order of paths MAY be significant or MAY be ignored.",
+			"level": "MAY",
+			"applies": "both",
+			"note": "`TlsCertificateContext.CreateAllFromPem` returns the paths in the order of the text, which becomes the preference when the application lists them so in its configuration."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.5-3",
+			"sections": [
+				"7.5"
+			],
+			"quote": "However, applications MAY combine this format with private keys in one of several ways:",
+			"level": "MAY",
+			"applies": "both",
+			"basis": [
+				"`TlsCertificateContext.CreateAllFromPem` does the first: it takes one private key, that of every path in the text.",
+				"An application whose paths have several keys gives it the paths of one key at a time."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-1",
+			"sections": [
+				"8"
+			],
+			"quote": "Implementations MUST NOT misinterpret large components or otherwise exhibit undefined behavior on overflow.",
+			"level": "MUST NOT",
+			"applies": "both",
+			"note": [
+				"The library compares IDs and patterns by their bytes.",
+				"Where it derives one from another, for the landmarks of Merkle Tree CAs, it works on the dotted decimal text and on integers of any size."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-2",
+			"sections": [
+				"8"
+			],
+			"quote": "Implementations are RECOMMENDED to retain IDs in the byte representation, which naturally supports arbitrary OID components.",
+			"level": "RECOMMENDED",
+			"applies": "both",
+			"note": "CryptoBase's `TrustAnchorId` keeps the binary representation, by which IDs are compared and sorted."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-3",
+			"sections": [
+				"8"
+			],
+			"quote": "In these contexts, implementations MAY set an implementation-defined upper bound on supported trust anchor IDs.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": [
+				"The library limits no component: CryptoBase's `TrustAnchorId` parses and prints components of any size.",
+				"An ID has at most 32 bytes and a pattern 255, which already bounds the cost of the conversion."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-4",
+			"sections": [
+				"8"
+			],
+			"quote": "When limiting OID components, implementations MUST still correctly and interoperably handle unsupported but valid trust anchor IDs.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "The library limits no component (draft-ietf-tls-trust-anchor-ids-08-8-3), so there is no valid ID that it does not support."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-5",
+			"sections": [
+				"8"
+			],
+			"quote": "Implementations that print a trust anchor ID for diagnostic purposes MAY skip printing an ID, or printing some fallback representation, if they are unable to convert a large OID component to dotted decimal.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The premise does not hold, as the library can print every valid ID in dotted decimal (draft-ietf-tls-trust-anchor-ids-08-8-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-6",
+			"sections": [
+				"8"
+			],
+			"quote": "TLS implementations MUST accept IDs with arbitrarily large OID components in ClientHello, EncryptedExtensions, and CertificateRequest.",
+			"level": "MUST",
+			"applies": "both",
+			"note": "An ID with one component of 32 bytes is taken in each of the three messages, and matched as any other."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-7",
+			"sections": [
+				"8"
+			],
+			"quote": "They MAY discard unsupported IDs before passing them to another component.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The premise does not hold, as the library supports every valid ID (draft-ietf-tls-trust-anchor-ids-08-8-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-8",
+			"sections": [
+				"8"
+			],
+			"quote": "Relying parties MAY limit their local configuration (Section 5.2) to trust anchor IDs with bounded OID components.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": "`TlsOptionsBase.RequestedTrustAnchorIds` takes IDs with components of any size."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-9",
+			"sections": [
+				"8"
+			],
+			"quote": "Authenticating parties MAY limit their local configuration (Section 5.3) to trust anchor IDs and patterns with bounded OID components.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "optional-unimplemented",
+			"reason": "`TlsCertificateContext.Create` takes IDs and patterns with components of any size."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-10",
+			"sections": [
+				"8"
+			],
+			"quote": "Authenticating parties MAY discard unsupported IDs or patterns in CertificatePropertyList structures before applying them in local configuration, but doing so might result in an incomplete configuration.",
+			"level": "MAY",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The premise does not hold, as the library supports every valid ID and pattern (draft-ietf-tls-trust-anchor-ids-08-8-3, draft-ietf-tls-trust-anchor-ids-08-8-9)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-11",
+			"sections": [
+				"8"
+			],
+			"quote": "Implementations with an OID component limit SHOULD, at minimum, support OID components up to 2^32-1 to support the full range of PEN values defined in Section 3 of [RFC9371].",
+			"level": "SHOULD",
+			"applies": "both",
+			"status": "not-applicable",
+			"reason": "The library has no limit on OID components (draft-ietf-tls-trust-anchor-ids-08-8-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-8-12",
+			"sections": [
+				"8"
+			],
+			"quote": "Trust anchor IDs SHOULD be allocated to fit in this limit.",
+			"level": "SHOULD",
+			"status": "not-applicable",
+			"reason": "This binds whoever allocates an ID (draft-ietf-tls-trust-anchor-ids-08-4-3)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.1-1",
+			"sections": [
+				"10.1"
+			],
+			"quote": "Relying parties SHOULD NOT unconditionally advertise trust anchor lists that are unique to an individual user.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"Neither endpoint sends trust_anchors unless the application asks for it.",
+				"What `TlsOptionsBase.RequestedTrustAnchorIds` lists is up to the application, and its documentation says to list no CA that only few trust."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.1-2",
+			"sections": [
+				"10.1"
+			],
+			"quote": "Rather, unconditionally-advertised lists SHOULD be empty or computed only from the trust anchors common to the relying party's anonymity set (Section 3.3 of [RFC6973]).",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"`TlsOptionsBase.RequestedTrustAnchorIds` may be empty, and the client can still recover with what the server lists.",
+				"The library does not know the anonymity set of a client, so any other list is up to the application.",
+				"`TlsOptionsBase.RequestValidatorTrustAnchorIds` lists all that the validator names, which may single out a user, so it is off by default and its documentation says who sees the list."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.1-3",
+			"sections": [
+				"10.1"
+			],
+			"quote": "Relying parties SHOULD determine which trust anchors participate in this mechanism, and whether to advertise them unconditionally or conditionally, based on their privacy goals.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": [
+				"The application decides for each trust anchor.",
+				"It lists the ones to advertise unconditionally in `TlsOptionsBase.RequestedTrustAnchorIds`, passes the ones to reveal only when a server offers them to `TlsException.SelectRetryTrustAnchorId`, and leaves the others out of both."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.1-4",
+			"sections": [
+				"10.1"
+			],
+			"quote": "Relying parties SHOULD NOT maintain such state across connections that are intended to be uncorrelated.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"note": [
+				"The library keeps nothing of the extension from one connection to another.",
+				"The ID of a retry is an option of that connection alone, whose documentation warns against giving it to others.",
+				"What a validator learns, such as landmarks, reaches the extension only with `TlsOptionsBase.RequestValidatorTrustAnchorIds`."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.1-5",
+			"sections": [
+				"10.1"
+			],
+			"quote": "Relying parties SHOULD mitigate this by serializing the IDs in a canonical order.",
+			"level": "SHOULD",
+			"applies": "both",
+			"note": "The library sorts the IDs by their bytes and sends each once, whether the application or the validator names them."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.2-1",
+			"sections": [
+				"10.2"
+			],
+			"quote": "Servers SHOULD NOT use this mechanism to negotiate certification paths with sensitive trust anchors.",
+			"level": "SHOULD NOT",
+			"applies": "server",
+			"note": [
+				"Which certificates take part is up to the application.",
+				"An ordinary chain takes part only with an ID that the application gives, even if the name of its issuer is one.",
+				"A standalone Merkle Tree certificate takes part by itself, except with `requireAcceptableIssuer`, which needs the ID spelled out.",
+				"The documentation of `TlsCertificateContext.Create` says that a server names the ID to clients that send trust_anchors, and that a CA whose use is a secret belongs in a configuration of its own, selected by server name."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-11.2.3-1",
+			"sections": [
+				"11.2.3"
+			],
+			"quote": "Relying parties thus SHOULD NOT interpret the authenticating party's choice of CA as an endorsement of the CA.",
+			"level": "SHOULD NOT",
+			"applies": "both",
+			"basis": "The trust anchors are those that the application gives its validator, and the library adds none for a certificate that a peer sent.",
+			"untestable": "Nothing that a peer sends can reach the trust anchors of the validator, so no behavior of the library can break the rule."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-4-C1",
+			"kind": "convention",
+			"sections": [
+				"4"
+			],
+			"quote": "a trust anchor ID's binary representation consists of the contents octets of the relative object identifier's DER encoding ... The contents of the TrustAnchorID, after the one-byte length prefix, are the binary representation of the trust anchor ID.",
+			"applies": "both",
+			"note": [
+				"The library writes the bytes of `TrustAnchorId.Encoded` after one length byte.",
+				"Bytes that are not the contents of a RELATIVE-OID, such as a last component that is cut off, get decode_error."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-C1",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "When the trust_anchors extension is sent in ClientHello or CertificateRequest, the extension_data is a RequestedTrustAnchorList. It indicates that the sender supports the specified trust anchors or trust anchor groups.",
+			"applies": "both",
+			"note": [
+				"A list or an ID that does not decode gets decode_error.",
+				"The application reads the peer's list with `TlsEngineBase.GetPeerAdvertisedTrustAnchorIds`, and a server that selects a configuration by the ClientHello with `TlsClientHelloInfo.GetTrustAnchorIds`."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.1-C2",
+			"kind": "convention",
+			"sections": [
+				"5.1"
+			],
+			"quote": "When the trust_anchors extension is sent in EncryptedExtensions, the extension_data is an AvailableTrustAnchorList. It indicates individual trust anchors for which the server has a candidate path, in order of most to least preferred by the server.",
+			"applies": "both",
+			"note": [
+				"The server lists the trust anchors of its certificates (draft-ietf-tls-trust-anchor-ids-08-5.6-2), and never a group.",
+				"The client keeps the list until the handshake ends, to choose what a retry may ask for (draft-ietf-tls-trust-anchor-ids-08-5.6-C2)."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.2-C1",
+			"kind": "convention",
+			"sections": [
+				"5.2"
+			],
+			"quote": "In a TLS connection, the relying party sends its requested trust anchor IDs in the ClientHello message (if a client) or CertificateRequest message (if a server).",
+			"applies": "both",
+			"note": [
+				"Every ClientHello of a connection has the list of the first, also after a HelloRetryRequest and when the validator would name others by then.",
+				"With real Encrypted Client Hello the ClientHelloInner alone has it, as the IDs may tell which server the client means (RFC 9849, Section 10.5).",
+				"The cost is that a server that rejects Encrypted Client Hello chooses the certificate of the public name without it.",
+				"A server asks in each CertificateRequest, in the handshake or after it.",
+				"An endpoint that takes only raw public keys from its peer asks for no trust anchor."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.3-C1",
+			"kind": "convention",
+			"sections": [
+				"5.3",
+				"5.3.1"
+			],
+			"quote": "A candidate path is said to _match_ the requested trust anchor IDs if either: ... One of the requested trust anchor IDs is equal to the path's trust anchor ID. ... One of the requested trust anchor IDs is contained in one of the path's trust anchor group patterns.",
+			"applies": "both",
+			"note": [
+				"Equality and containment work on the bytes of the ID and of the pattern (CryptoBase's `TrustAnchorIdPattern.Contains`).",
+				"Nothing tells the ID of a group from that of a single trust anchor, so each requested ID is compared in both ways."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-C1",
+			"kind": "convention",
+			"sections": [
+				"5.6"
+			],
+			"quote": "When receiving a ClientHello with trust_anchors, the server collects all candidate certification paths which: ... Have a trust anchor ID, and ... Satisfy the conditions in Section 4.5.1.2 of [RFC9846], with the exception of certificate_authorities, and any future extensions that play a similar role",
+			"applies": "server",
+			"note": [
+				"The key of the certificate must sign with a scheme that the client lists.",
+				"A chain signed with an algorithm that the client does not list is a candidate only if a client that asks for its trust anchor alone would get no other, as RFC 9846, Section 4.5.1.2 has it.",
+				"A Merkle Tree proof, which no signature scheme names, counts as listed, because a client that asks for the trust anchor takes it."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-C2",
+			"kind": "convention",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If the client receives either a connection error or an untrusted certificate, the client looks in the server's EncryptedExtensions for a trust anchor ID that it trusts. If there are multiple, it selects an option based on the server's preference order and its local preferences.",
+			"applies": "client",
+			"note": [
+				"A connection error is a failure while the client waits for the server's Certificate, after EncryptedExtensions, such as a fatal alert, or the timeout of a DTLS handshake.",
+				"An untrusted certificate is one that the validation refuses or that the client cannot load.",
+				"Any other failure, such as a timeout while the validator runs, does not tell that another certificate would do better, so it gives no ID.",
+				"The first ID in the server's order that the application passes to `TlsException.SelectRetryTrustAnchorId` wins, so what it passes is the local preference."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-C3",
+			"kind": "convention",
+			"sections": [
+				"5.6"
+			],
+			"quote": "It then makes a new connection to the same endpoint, requesting only the selected trust anchor ID in the ClientHello trust_anchors extension.",
+			"applies": "client",
+			"note": [
+				"The application opens the connection with the ID as the `RetryTrustAnchorId` of `TlsEngineOptions` or `DtlsEngineOptions`.",
+				"The ClientHello asks for that ID alone, in place of what the configuration asks for."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-5.6-C4",
+			"kind": "convention",
+			"sections": [
+				"5.6"
+			],
+			"quote": "If the EncryptedExtensions had no trust_anchors extension, or no match was found, the client returns the error to the application.",
+			"applies": "client",
+			"note": "The application already has the failure of the connection, and `TlsException.SelectRetryTrustAnchorId` returns null."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.1-C1",
+			"kind": "convention",
+			"sections": [
+				"7.1",
+				"7"
+			],
+			"quote": "The trust_anchor_id property's data field contains the binary representation of the trust anchor ID of the certification path's trust anchor, as described in Section 5.3. The binary representation is encoded directly into the data field with no additional length prefix.",
+			"applies": "both",
+			"note": "Data that is not the binary representation of an ID makes the block fail to decode."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.2-C1",
+			"kind": "convention",
+			"sections": [
+				"7.2",
+				"7"
+			],
+			"quote": "The trust_anchor_groups property's data field contains a TrustAnchorIDPatternList structure, defined below. Its value is the certification path's trust anchor group patterns",
+			"applies": "both",
+			"note": "An empty list of patterns, or a pattern whose bounds do not decode, makes the block fail to decode."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-7.3-C1",
+			"kind": "convention",
+			"sections": [
+				"7.3"
+			],
+			"quote": "CertificatePropertyLists are encoded using the \"CERTIFICATE PROPERTIES\" label. The encoded data is a serialized CertificatePropertyList, defined in Section 7.",
+			"applies": "both",
+			"note": "The reader ignores blocks of labels other than CERTIFICATE PROPERTIES and CERTIFICATE, such as that of a private key."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-10.2-C1",
+			"kind": "convention",
+			"sections": [
+				"10.2"
+			],
+			"quote": "In servers that host multiple services, this protocol only enumerates certification paths for the requested service. If, for example, a server uses the server_name extension to select services, this list is expected to be filtered by server_name.",
+			"applies": "server",
+			"note": [
+				"The certificates of the requested service are those that name the server name that the client sent.",
+				"For a client that sends none, or one that no certificate names, they are the default certificate, those that share a DNS name with it, and those without a DNS name.",
+				"The default certificate is the first that requires no acceptable issuer, or the first of all if each requires one, an ordinary one ahead of those of Merkle Tree CAs.",
+				"The other certificates are neither listed nor chosen by their trust anchors."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-11.2.1-C1",
+			"kind": "convention",
+			"sections": [
+				"11.2.1",
+				"11.1"
+			],
+			"quote": "The negotiation mechanism described in this document allows certificate selection to reflect a relying party's certificate policies. It does not determine the certificate policies themselves.",
+			"applies": "both",
+			"basis": [
+				"The validator alone decides whether a certificate is trusted, and learns neither what was asked for nor whether the peer sent the extension.",
+				"No check of the library's own depends on either."
+			]
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-12.1-C1",
+			"kind": "convention",
+			"sections": [
+				"12.1 table 1",
+				"5.1"
+			],
+			"summary": "trust_anchors, extension 51764, appears in ClientHello, EncryptedExtensions, CertificateRequest and Certificate, and in no other message.",
+			"applies": "both",
+			"note": "The extension in any other TLS 1.3 message gets illegal_parameter, as RFC 9846, Section 4.3 requires (`ExtensionRules.CheckContext`)."
+		},
+		{
+			"id": "draft-ietf-tls-trust-anchor-ids-08-12.1-C2",
+			"kind": "convention",
+			"sections": [
+				"12.1"
+			],
+			"quote": "The value for the \"Comment\" column of this entry is \"For TLS 1.3 or later\".",
+			"applies": "both",
+			"note": [
+				"A client sends the extension only when it offers (D)TLS 1.3, and a server reads it only when it negotiates (D)TLS 1.3.",
+				"One in a (D)TLS 1.2 ServerHello is refused."
+			]
+		}
+	]
+}

@@ -103,6 +103,7 @@ public class ContextSelectionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-12.1-C2")]
 	[Arguments(TestProtocol.Tls12, "sent")]
 	[Arguments(TestProtocol.Tls13, "none")]
 	[Arguments(TestProtocol.Tls13, "sent")]
@@ -143,6 +144,8 @@ public class ContextSelectionTests : DtlsTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.2-C1")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task TrustAnchors_ChooseAmongTheChainsOfTheSelectedConfiguration(TestProtocol protocol)

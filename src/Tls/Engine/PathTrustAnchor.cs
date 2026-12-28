@@ -16,6 +16,7 @@ internal sealed class PathTrustAnchor(TrustAnchorId id, TrustAnchorIdPattern[] g
 	public bool IsLandmarkRelative { get; } = isLandmarkRelative;
 
 	/// <summary>Whether one of the IDs that the peer asks for is that of the trust anchor or of a group that holds it; false for null.</summary>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.3-C1
 	public bool Matches(IReadOnlyList<TrustAnchorId>? requested)
 	{
 		return requested is not null && (requested.Contains(Id) || Array.Exists(groups, group => requested.Any(group.Contains)));
@@ -33,6 +34,9 @@ internal sealed class PathTrustAnchor(TrustAnchorId id, TrustAnchorIdPattern[] g
 	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">The ID or the groups do not fit the chain, or the chain is no complete path (Section 5.5).</exception>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.3-1 draft-ietf-tls-trust-anchor-ids-08-5.3-2 draft-ietf-tls-trust-anchor-ids-08-10.2-1
+	//= draft-ietf-plants-merkle-tree-certs-09-8.1-2 draft-ietf-plants-merkle-tree-certs-09-8.1-C1 draft-ietf-plants-merkle-tree-certs-09-8.2-C1
+	//= draft-ietf-plants-merkle-tree-certs-09-8.2.1-2 draft-ietf-plants-merkle-tree-certs-09-8.2.1-3
 	public static PathTrustAnchor? Create(Certificate[] chain, bool requireAcceptableIssuer, TrustAnchorId? trustAnchorId, IReadOnlyList<TrustAnchorIdPattern>? trustAnchorGroups)
 	{
 		if (trustAnchorId is null && !Array.Exists(chain, MerkleTreeCertificates.HasProof))
@@ -76,6 +80,7 @@ internal sealed class PathTrustAnchor(TrustAnchorId id, TrustAnchorIdPattern[] g
 
 	/// <summary>Checks that each certificate of the chain certifies the one before it, and that none represents the trust anchor. That the trust anchor issued the last one cannot be checked.</summary>
 	/// <remarks>A signature that the library does not verify passes, as elsewhere in a local chain.</remarks>
+	//= draft-ietf-tls-trust-anchor-ids-08-5.5-2 draft-ietf-tls-trust-anchor-ids-08-5.5-3 draft-ietf-tls-trust-anchor-ids-08-7.3-4 draft-ietf-tls-trust-anchor-ids-08-7.3-5
 	private static void CheckPath(Certificate[] chain)
 	{
 		for (int i = 1; i < chain.Length; ++i)

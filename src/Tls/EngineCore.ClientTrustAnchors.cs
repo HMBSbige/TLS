@@ -16,6 +16,7 @@ internal sealed partial class EngineCore
 		/// The trust anchors that a retry may ask for, by the server's preference, as the content of trust_anchors: those that it has certificates of, while it has sent none, or once the client refused the one that it sent, without those that would bring its like.
 		/// Null for a connection that is a retry itself.
 		/// </summary>
+		//= draft-ietf-tls-trust-anchor-ids-08-5.6-3 draft-ietf-tls-trust-anchor-ids-08-5.6-5 draft-ietf-tls-trust-anchor-ids-08-5.6-C2
 		public byte[]? GetRetryTrustAnchors()
 		{
 			// Also after a certificate that the client could not load, as nothing tells its trust anchor.
@@ -38,6 +39,7 @@ internal sealed partial class EngineCore
 		}
 
 		/// <summary>The pattern of the trust anchors whose request would bring a path like the one refused; null for none.</summary>
+		//= draft-ietf-tls-trust-anchor-ids-08-5.6-4
 		private static TrustAnchorIdPattern? GetRefusedTrustAnchors(CertificateValidationResult refusal)
 		{
 			if (refusal.TrustAnchor is not { Id: { } id } anchor)

@@ -106,6 +106,20 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-8")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-9")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-11")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.2-12")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C4")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-6-1")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-6-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-10.1-3")]
+	[Covers("draft-ietf-plants-merkle-tree-certs-09-8.2.1-C1")]
 	[MatrixDataSource]
 	public async Task RefusedCertificate_GivesTheFirstTrustedAnchorOfTheServer_ThatWouldBringAnother([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [MatrixMethod<TrustAnchorRecoveryTests>(nameof(RefusedCertificates))] RefusedCertificate refused)
 	{
@@ -133,6 +147,7 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-4")]
 	[MatrixDataSource]
 	public async Task RefusedCertificateOfACaBelowC_LeavesOutWhatIsLikeTheCertificateOfThatCa([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ofAMerkleTreeCa)
 	{
@@ -154,6 +169,7 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-4")]
 	[MatrixDataSource]
 	public async Task ForgedCertificateOfAPathToX_LeavesOutX_UnlessXWouldHaveIssuedIt([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool ofTheCa)
 	{
@@ -194,6 +210,10 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C4")]
 	[MatrixDataSource]
 	public async Task AlertInPlaceOfTheCertificate_GivesATrustedAnchorThatWasNotAskedForAlone([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [MatrixMethod<TrustAnchorRecoveryTests>(nameof(MissingCertificates))] MissingCertificate missing)
 	{
@@ -208,6 +228,10 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C4")]
 	[MatrixDataSource]
 	public async Task TimeoutBeforeTheCertificate_GivesATrustedAnchorThatWasNotAskedForAlone([Matrix(TestProtocol.Dtls13)] TestProtocol protocol, [MatrixMethod<TrustAnchorRecoveryTests>(nameof(MissingCertificates))] MissingCertificate missing)
 	{
@@ -247,6 +271,8 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C4")]
 	[Arguments(TestProtocol.Tls13, OtherFailure.InPlaceOfTheServerHello)]
 	[Arguments(TestProtocol.Dtls13, OtherFailure.InPlaceOfTheServerHello)]
 	[Arguments(TestProtocol.Tls13, OtherFailure.AfterRejectedEncryptedClientHello)]
@@ -319,6 +345,7 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
 	[Arguments(TestProtocol.Tls13)]
 	[Arguments(TestProtocol.Dtls13)]
 	public async Task RefusalWhoseAlertDoesNotGoOut_StillGivesTheAnchor(TestProtocol protocol)
@@ -345,6 +372,7 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
 	public async Task TimeoutThatANetworkErrorMayExplain_StillGivesTheAnchor(CancellationToken cancellationToken)
 	{
 		using DtlsConfiguration clientConfiguration = DtlsConfiguration.CreateClient(AnsweredClientOptions(TestProtocol.Dtls13, ""));
@@ -374,6 +402,10 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C3")]
 	[MatrixDataSource]
 	public Task Transport_RetriedWithWhatItsFailureGives_ConnectsOrFailsForGood([Matrix(TestProtocol.Tls13, TestProtocol.TlsPipe13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool forged, CancellationToken cancellationToken)
 	{
@@ -385,6 +417,10 @@ public class TrustAnchorRecoveryTests : ProtocolTestBase
 	}
 
 	[Test]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-3")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-5")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C2")]
+	[Covers("draft-ietf-tls-trust-anchor-ids-08-5.6-C3")]
 	[MatrixDataSource]
 	public Task Engine_RetriedWithWhatItsFailureGives_ConnectsOrFailsForGood([Matrix(TestProtocol.Tls13, TestProtocol.Dtls13)] TestProtocol protocol, [Matrix] bool forged)
 	{
