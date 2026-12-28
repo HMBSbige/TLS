@@ -1,6 +1,8 @@
 using CryptoBase.Signatures.MLDsa;
 using CryptoBase.X509;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using Tls;
 using Tls.Engine;
 using Tls.Protocol;
@@ -136,7 +138,7 @@ internal sealed class ClientHelloTarget : FuzzTarget
 
 	public override IEnumerable<byte[]> Seeds(Recording recording)
 	{
-		foreach ((Protocol protocol, byte[] body) in recording.Messages(HandshakeType.ClientHello, fromClient: true))
+		foreach ((Protocol protocol, byte[] body) in recording.Messages(HandshakeType.ClientHello, fromClient: true).Concat(recording.FilledMessages(HandshakeType.ClientHello)))
 		{
 			yield return [(byte)(protocol.IsStream ? 1 : 0), .. body];
 		}
@@ -195,7 +197,7 @@ internal sealed class ServerHelloTarget : FuzzTarget
 			yield return [0, .. body];
 		}
 
-		foreach ((_, byte[] body) in recording.Messages(HandshakeType.EncryptedExtensions, fromClient: false))
+		foreach ((_, byte[] body) in recording.Messages(HandshakeType.EncryptedExtensions, fromClient: false).Concat(recording.FilledMessages(HandshakeType.EncryptedExtensions)))
 		{
 			yield return [1, .. body];
 		}
@@ -206,9 +208,12 @@ internal sealed class ExtensionTarget : FuzzTarget
 {
 	public override string Name => "codec/extensions";
 
-	public override string Description => "The data of the extension that the 2-byte selector names through the ClientHello and the server's parser of that type (key_share, pre_shared_key, ECH, certificate_authorities, server_name, ALPN, ...), and Extension.ParseList; AlertException alone";
+	public override string Description => "The data of the extension that the 2-byte selector names through the ClientHello and the server's parser of that type (key_share, pre_shared_key, ECH, certificate_authorities, trust_anchors, server_name, ALPN, ...), and Extension.ParseList; AlertException alone";
 
 	public override InputLayout Layout => InputLayout.SelectorAndBody;
+
+	/// <summary>Covers the second of the two parsers, each of which takes 40 bytes of memory for a byte of a list of one-byte names or IDs.</summary>
+	public override long AllocationAllowance => 2 * 1024 * 1024;
 
 	public override int SelectorLength => 2;
 
@@ -236,29 +241,20 @@ internal sealed class ExtensionTarget : FuzzTarget
 				continue;
 			}
 
-			foreach ((ushort extension, byte[] data) in Extensions(tree))
+			foreach ((ushort extension, Node data) in tree.Extensions())
 			{
-				if (seen.Add($"{extension}:{Convert.ToHexString(data)}"))
+				if (seen.Add($"{extension}:{Convert.ToHexString(data.Bytes)}"))
 				{
-					yield return [(byte)(extension >> 8), (byte)extension, .. data];
+					yield return Input(extension, data.Bytes);
 				}
 			}
 		}
-	}
 
-	private static IEnumerable<(ushort, byte[])> Extensions(Node node)
-	{
-		if (node is { Signature: "E", Children: [{ Kind: NodeKind.Fixed, Bytes: [byte high, byte low] }, { Kind: NodeKind.Vector } data] })
-		{
-			yield return ((ushort)(high << 8 | low), data.Bytes);
-		}
+		yield return Input((ushort)ExtensionType.TrustAnchors, Material.LongTrustAnchors(Mutator.MaxInputLength - SelectorLength));
 
-		foreach (Node child in node.Children)
+		static byte[] Input(ushort extension, byte[] data)
 		{
-			foreach ((ushort, byte[]) found in Extensions(child))
-			{
-				yield return found;
-			}
+			return [(byte)(extension >> 8), (byte)extension, .. data];
 		}
 	}
 }
@@ -276,7 +272,7 @@ internal sealed class CertificateTarget : FuzzTarget
 
 	public override string Name => "codec/certificate";
 
-	public override string Description => "By selector: Certificate of 1.2, of 1.3 with ML-DSA-44 peer key usage checks, CompressedCertificate through CertificateCompression.Decompress (brotli, zlib, zstd) into a 1.3 Certificate, a 1.2 raw public key, a 1.3 Certificate after a ClientHello with status_request and signed_certificate_timestamp, a 1.2 CertificateStatus; AlertException alone; decompression allocates no more than the 64 KiB message limit allows";
+	public override string Description => "By selector: Certificate of 1.2, of 1.3 with ML-DSA-44 peer key usage checks, CompressedCertificate through CertificateCompression.Decompress (brotli, zlib, zstd) into a 1.3 Certificate, a 1.2 raw public key, a 1.3 Certificate after a ClientHello with status_request, signed_certificate_timestamp and trust_anchors, a 1.2 CertificateStatus; AlertException alone; decompression allocates no more than the 64 KiB message limit allows";
 
 	public override InputLayout Layout => InputLayout.SelectorAndBody;
 
@@ -423,7 +419,7 @@ internal sealed class CertificateTarget : FuzzTarget
 		}
 
 		// Recorded chains contain only the leaf, so this seed also exercises discarding a staple on another entry.
-		byte[] status = CertificateStatus.Encode(Material.StaplingContext.OcspResponse.Span);
+		byte[] status = CertificateStatus.Encode(Material.StaplingContexts[0].OcspResponse.Span);
 		yield return [4, .. CertificateMessage13(2, new Extension(ExtensionType.StatusRequest, status))];
 		yield return [5, .. status];
 	}
@@ -447,11 +443,11 @@ internal sealed class CertificateTarget : FuzzTarget
 
 internal sealed class MessageTarget : FuzzTarget
 {
-	private const int Kinds = 11;
+	private const int Kinds = 13;
 
 	public override string Name => "codec/messages";
 
-	public override string Description => "By selector: CertificateRequest 1.2 and 1.3, NewSessionTicket 1.2 and 1.3, HelloVerifyRequest, ServerKeyExchange and ClientKeyExchange with and without PSK, the PSK identity, a signature; AlertException alone";
+	public override string Description => "By selector: CertificateRequest 1.2 and 1.3, NewSessionTicket 1.2 and 1.3, HelloVerifyRequest, ServerKeyExchange and ClientKeyExchange with and without PSK, the PSK identity, a signature, a CertificatePropertyList, all with AlertException alone; the text of a PEM credential list with ArgumentException alone";
 
 	public override InputLayout Layout => InputLayout.SelectorAndBody;
 
@@ -469,7 +465,9 @@ internal sealed class MessageTarget : FuzzTarget
 			7 => [Grammar.Of("V1")],
 			8 => [Grammar.Of("V2 V1")],
 			9 => [Grammar.Of("V2")],
-			_ => [Grammar.Of("F2 V2")]
+			10 => [Grammar.Of("F2 V2")],
+			11 => [Grammar.Of("L2(F2 V2)")],
+			_ => []
 		};
 	}
 
@@ -489,14 +487,29 @@ internal sealed class MessageTarget : FuzzTarget
 			7 => Codecs.Try(() => KeyExchangeMessages.ParseClientKeyExchange(body, psk: false)),
 			8 => Codecs.Try(() => KeyExchangeMessages.ParseClientKeyExchange(body, psk: true)),
 			9 => Codecs.Try(() => KeyExchangeMessages.ParsePskIdentity(body)),
-			_ => Codecs.Try(() => SignedData.Parse(body))
+			10 => Codecs.Try(() => SignedData.Parse(body)),
+			11 => Codecs.Try(() => CertificatePropertyList.Parse(body)),
+			_ => ReadPem(body)
 		};
 		return $"{kind}:{outcome ?? "ok"}";
 	}
 
+	/// <summary>Reads text of one character per byte, and tells a plain certificate chain from paths with properties.</summary>
+	private static string ReadPem(byte[] text)
+	{
+		try
+		{
+			return PemCredentialList.Read(Encoding.Latin1.GetString(text)) is [(null, _)] ? "chain" : "paths";
+		}
+		catch (ArgumentException exception)
+		{
+			return Outcome(exception);
+		}
+	}
+
 	public override IEnumerable<byte[]> Seeds(Recording recording)
 	{
-		foreach ((Protocol protocol, byte[] body) in recording.Messages(HandshakeType.CertificateRequest, fromClient: false))
+		foreach ((Protocol protocol, byte[] body) in recording.Messages(HandshakeType.CertificateRequest, fromClient: false).Concat(recording.FilledMessages(HandshakeType.CertificateRequest)))
 		{
 			yield return [(byte)(protocol is Protocol.Tls12 or Protocol.Dtls12 ? 0 : 1), .. body];
 		}
@@ -528,6 +541,26 @@ internal sealed class MessageTarget : FuzzTarget
 		{
 			yield return [10, .. body];
 		}
+
+		byte[] properties = Properties();
+		string certificate = PemEncoding.WriteString("CERTIFICATE", Material.Certificate.Encoded.Span);
+		string path = $"{PemEncoding.WriteString(CertificatePropertyList.PemLabel, properties)}\n{certificate}\n";
+		yield return [11, .. properties];
+		yield return [12, .. Encoding.ASCII.GetBytes(path + path)];
+		yield return [12, .. Encoding.ASCII.GetBytes(certificate)];
+	}
+
+	/// <summary>A CertificatePropertyList of the properties that the library reads and one that it does not know, framed as an extension block is.</summary>
+	private static byte[] Properties()
+	{
+		BufferWriter writer = new();
+		Extension.WriteList(writer,
+		[
+			new Extension((ushort)0, Material.TrustAnchorId.Encoded.ToArray()),
+			new Extension(1, BufferWriter.EncodeVector(BufferWriter.EncodeVector(Material.TrustAnchorGroups.Encoded.Span, lengthSize: 1))),
+			new Extension(2, [1, 2, 3])
+		]);
+		return writer.ToArray();
 	}
 }
 

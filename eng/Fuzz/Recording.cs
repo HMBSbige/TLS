@@ -15,7 +15,7 @@ internal sealed record Scenario(string Name, Protocol Protocol, ClientKind Clien
 		["ech-outer"] = (ClientKind.Ech, ServerKind.Rich, false)
 	};
 
-	/// <summary>Scenarios that the golden files leave out: for each protocol the rich configurations, PSKs, client certificates, selection by name and rich resumption, and post-quantum algorithms alone where only version 1.3 is enabled.</summary>
+	/// <summary>Scenarios that the golden files leave out: for each protocol the rich configurations, PSKs, client certificates, selection by name and rich resumption, for each with version 1.3 the rich configurations without ECH, and for each with that version alone post-quantum algorithms alone.</summary>
 	public static readonly Scenario[] Extra =
 	[
 		.. Protocols.All.SelectMany(static protocol => (Scenario[])
@@ -27,6 +27,7 @@ internal sealed record Scenario(string Name, Protocol Protocol, ClientKind Clien
 			new($"cookie-{protocol}", protocol, ClientKind.Rich, ServerKind.Cookie),
 			new($"resumption-rich-{protocol}", protocol, ClientKind.RichResuming, ServerKind.Rich, Resumes: true)
 		]),
+		.. Protocols.All.Where(static protocol => protocol.Has13).Select(static protocol => new Scenario($"rich-without-ech-{protocol}", protocol, ClientKind.RichWithoutEch, ServerKind.Rich)),
 		new("post-quantum-Tls13", Protocol.Tls13, ClientKind.PostQuantum, ServerKind.PostQuantum),
 		new("post-quantum-Dtls13", Protocol.Dtls13, ClientKind.PostQuantum, ServerKind.PostQuantum)
 	];
@@ -57,7 +58,23 @@ internal sealed record Scenario(string Name, Protocol Protocol, ClientKind Clien
 	}
 }
 
-internal sealed record RecordedMessage(bool FromClient, byte Type, byte[] Body);
+internal sealed record RecordedMessage(bool FromClient, byte Type, byte[] Body)
+{
+	/// <summary>The length of <see cref="FillTrustAnchors" />, which leaves an input of <see cref="Mutator.MaxInputLength" /> room to frame the message in DTLS datagrams.</summary>
+	private const int FilledLength = 62 * 1024;
+
+	/// <summary>The body with <see cref="Material.LongTrustAnchors" /> in place of the list in its trust_anchors; null without one, as in a Certificate, whose trust_anchors holds nothing.</summary>
+	public byte[]? FillTrustAnchors(bool stream)
+	{
+		if (Grammar.ParseAny(Grammar.ForMessage(Type, stream), Body) is not { } message || message.Extensions().FirstOrDefault(static extension => extension.Type is (ushort)ExtensionType.TrustAnchors).Data is not { Bytes: not [] } trustAnchors)
+		{
+			return null;
+		}
+
+		trustAnchors.Bytes = Material.LongTrustAnchors(FilledLength - (Body.Length - trustAnchors.Bytes.Length));
+		return message.Encode();
+	}
+}
 
 internal sealed record RecordedHandshake(Scenario Scenario, List<(bool FromClient, byte[] Chunk)> Wire, List<RecordedMessage> Messages, bool Completed);
 
@@ -133,6 +150,19 @@ internal sealed class Recording(List<RecordedHandshake> handshakes, List<string>
 	public IEnumerable<(Protocol Protocol, byte[] Body)> Messages(HandshakeType type, bool? fromClient)
 	{
 		return Handshakes.SelectMany(handshake => handshake.Messages.Where(message => message.Type == (byte)type && (fromClient is not { } client || message.FromClient == client)).Select(message => (handshake.Scenario.Protocol, message.Body)));
+	}
+
+	/// <summary>For each protocol, the first recorded message of <paramref name="type" /> with trust_anchors, as <see cref="RecordedMessage.FillTrustAnchors" /> gives it.</summary>
+	public IEnumerable<(Protocol Protocol, byte[] Body)> FilledMessages(HandshakeType type)
+	{
+		foreach (IGrouping<Protocol, RecordedHandshake> handshakes in Handshakes.GroupBy(static handshake => handshake.Scenario.Protocol))
+		{
+			IEnumerable<RecordedMessage> messages = handshakes.SelectMany(static handshake => handshake.Messages).Where(message => message.Type == (byte)type);
+			if (messages.Select(message => message.FillTrustAnchors(handshakes.Key.IsStream)).FirstOrDefault(static body => body is not null) is { } body)
+			{
+				yield return (handshakes.Key, body);
+			}
+		}
 	}
 
 	public IEnumerable<(byte[] Body, bool Stream, byte Type)> AllMessages()

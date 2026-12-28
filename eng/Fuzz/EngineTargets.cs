@@ -72,7 +72,10 @@ internal sealed class ServerFlightTarget : EngineTarget
 		TlsConfigurationBase? selected = kind is ServerKind.Selector ? Configurations.Server(protocol, ServerKind.Rich) : null;
 		using Endpoint server = new(Configurations.Server(protocol, kind), isClient: false, selectedConfiguration: selected);
 		meter.Restart();
-		return Feed(server, reader);
+		string outcome = Feed(server, reader);
+		// The corpus keeps one input of each outcome, so these tell the certificate that the server chose, and whether ECH hides from mutations the trust anchors that it chose by.
+		int certificate = Array.FindIndex(Material.StaplingContexts, context => ReferenceEquals(context.TargetCertificate, server.Engine.LocalCertificate));
+		return $"{outcome}:{(server.Engine.IsEncryptedClientHelloAccepted ? "ech" : "clear")}:{certificate}";
 	}
 
 	public override IEnumerable<byte[]> Seeds(Recording recording)
@@ -81,6 +84,15 @@ internal sealed class ServerFlightTarget : EngineTarget
 		{
 			int selector = Array.IndexOf(Scenarios, (handshake.Scenario.Protocol, ServerKind.Rich));
 			yield return Chunks.Encode((byte)selector, handshake.Wire.Where(static chunk => chunk.FromClient).Select(static chunk => chunk.Chunk));
+		}
+
+		foreach ((Protocol protocol, byte[] body) in recording.FilledMessages(HandshakeType.ClientHello))
+		{
+			int selector = Array.IndexOf(Scenarios, (protocol, ServerKind.Rich));
+			using Endpoint client = new(Configurations.Client(protocol, ClientKind.Default), isClient: true);
+			client.Engine.Core.OutgoingMessageFilter = (_, _) => body;
+			client.Start();
+			yield return Chunks.Encode((byte)selector, client.Drain().SelectMany(static output => output.Chunk(Chunks.MaxLength)));
 		}
 	}
 }
@@ -242,7 +254,7 @@ internal sealed class TranscriptTarget : EngineTarget
 				}
 
 				// The corpus keeps one input of each outcome, so the scenario's name in it gives every scenario inputs of its own to mutate.
-				return $"{scenario.Name}:{replaced}:{(completed ? "completed" : "stalled")}";
+				return $"{scenario.Name}:{replaced}:{(!completed ? "stalled" : pair.Server.Engine.GetRemoteCertificate() is null ? "completed" : "completed with a client certificate")}";
 			}
 			catch (EndpointException failure) when (changed && IsDocumented(failure.Thrown))
 			{
@@ -424,6 +436,10 @@ internal sealed class TranscriptTarget : EngineTarget
 				yield return [(byte)scenario, (byte)index, message.Type, .. message.Body];
 				yield return [(byte)scenario, (byte)index, EditFlag];
 				yield return [(byte)scenario, (byte)index, EditFlag, (byte)(index % 4), 0, (byte)index, (byte)message.Body.Length];
+				if (message.FillTrustAnchors(Scenarios[scenario].Protocol.IsStream) is { } filled)
+				{
+					yield return [(byte)scenario, (byte)index, message.Type, .. filled];
+				}
 			}
 		}
 	}
@@ -596,7 +612,7 @@ internal sealed class PostHandshakeTarget : EngineTarget
 	public override IEnumerable<byte[]> Seeds(Recording recording)
 	{
 		byte[] ticket = new NewSessionTicketMessage { LifetimeSeconds = 60, AgeAdd = 7, Nonce = [1], Ticket = [1, 2, 3, 4] }.Encode13();
-		byte[] request = new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPssRsaeSha256] }.Encode13();
+		byte[] request = new CertificateRequestMessage { Context = [1, 2, 3, 4, 5, 6, 7, 8], SignatureSchemes = [TlsSignatureScheme.EcdsaSecp256r1Sha256, TlsSignatureScheme.RsaPssRsaeSha256], TrustAnchors = ExtensionCodec.WriteTrustAnchorIds(Material.RequestedTrustAnchorIds) }.Encode13();
 		byte[] ack = [0, 32, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1];
 		Operation[][] sequences =
 		[
@@ -626,6 +642,13 @@ internal sealed class PostHandshakeTarget : EngineTarget
 			{
 				yield return Operation.Encode((byte)scenario, sequence);
 			}
+		}
+
+		foreach ((Protocol protocol, byte[] body) in recording.FilledMessages(HandshakeType.CertificateRequest))
+		{
+			int scenario = Array.IndexOf(Scenarios, (protocol, ClientKind.Rich, true));
+			// Each timeout lets the client acknowledge datagrams, after which the server sends the next of a DTLS message.
+			yield return Operation.Encode((byte)scenario, [new(Operation.Handshake, (byte)HandshakeType.CertificateRequest, body), .. Enumerable.Repeat(new Operation(Operation.Timeout, 0, []), 8)]);
 		}
 
 		byte[]? clientHello = recording.Handshakes.FirstOrDefault(static handshake => handshake.Scenario.Protocol is Protocol.Dtls)?.Wire.FirstOrDefault(static chunk => chunk.FromClient).Chunk;

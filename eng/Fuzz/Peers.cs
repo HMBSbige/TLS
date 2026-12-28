@@ -105,7 +105,16 @@ internal static class Material
 
 	public static Certificate Certificate { get; } = CreateCertificate(Key, SignatureAlgorithm.EcdsaSha256);
 
-	public static TlsCertificateContext Context { get; } = TlsCertificateContext.Create([Certificate], Key);
+	/// <summary>The trust anchor ID of <see cref="Context" /> (draft-ietf-tls-trust-anchor-ids-08).</summary>
+	public static TrustAnchorId TrustAnchorId { get; } = TrustAnchorId.Parse("32473.1");
+
+	/// <summary>The groups that hold the trust anchor of the first of <see cref="StaplingContexts" />.</summary>
+	public static TrustAnchorIdPattern TrustAnchorGroups { get; } = TrustAnchorIdPattern.Parse("32473.3.{0-}");
+
+	/// <summary>What the rich clients and <see cref="ServerKind.ClientAuth" /> ask for: one of <see cref="TrustAnchorGroups" />, and <see cref="TrustAnchorId" />.</summary>
+	public static readonly TrustAnchorId[] RequestedTrustAnchorIds = [TrustAnchorId.Parse("32473.3.7"), TrustAnchorId];
+
+	public static TlsCertificateContext Context { get; } = TlsCertificateContext.Create([Certificate], Key, trustAnchorId: TrustAnchorId);
 
 	// The seed is all zeros, so that every process has the same key.
 	private static readonly MLDsa44 PostQuantumKey = MLDsa44.ImportPrivateSeed(new byte[MLDsa44.PrivateSeedLength]);
@@ -115,10 +124,14 @@ internal static class Material
 	public static TlsCertificateContext PostQuantumContext { get; } = TlsCertificateContext.Create([CreatePostQuantumCertificate()], PostQuantumKey);
 
 	/// <summary>
-	/// <see cref="Context" /> with an OCSP response to staple.
+	/// Two contexts with an OCSP response to staple: one that goes only to clients that ask for its trust anchor or a group that holds it, and one of <see cref="Certificate" /> for all others.
 	/// The validators ignore the OCSP payload, so the fixture uses a successful DER OCSPResponse with only a type in responseBytes.
 	/// </summary>
-	public static TlsCertificateContext StaplingContext { get; } = CreateStaplingContext();
+	public static TlsCertificateContext[] StaplingContexts { get; } =
+	[
+		CreateStaplingContext(CreateCertificate(Key, SignatureAlgorithm.EcdsaSha256), requireAcceptableIssuer: true, TrustAnchorId.Parse("32473.2"), TrustAnchorGroups),
+		CreateStaplingContext(Certificate, requireAcceptableIssuer: false, TrustAnchorId)
+	];
 
 	public static TlsEncryptedClientHelloKey EchKey { get; } = CreateEchKey();
 
@@ -165,9 +178,18 @@ internal static class Material
 		return builder.CreateSelfSigned(key, algorithm, FixedClock.Start.AddDays(-30), FixedClock.Start.AddDays(365));
 	}
 
-	private static TlsCertificateContext CreateStaplingContext()
+	/// <summary>
+	/// The content of a trust_anchors of <paramref name="length" /> bytes that costs its reader the most: IDs of one byte take the most memory, and a search goes through all of them to <see cref="RequestedTrustAnchorIds" /> at the end.
+	/// </summary>
+	public static byte[] LongTrustAnchors(int length)
 	{
-		TlsCertificateContext context = TlsCertificateContext.Create([Certificate], Key);
+		int rest = length - ExtensionCodec.WriteTrustAnchorIds(RequestedTrustAnchorIds).Length;
+		return ExtensionCodec.WriteTrustAnchorIds([.. Enumerable.Repeat(TrustAnchorId.Parse("1"), rest / 2), .. RequestedTrustAnchorIds]);
+	}
+
+	private static TlsCertificateContext CreateStaplingContext(Certificate certificate, bool requireAcceptableIssuer, TrustAnchorId id, params TrustAnchorIdPattern[] groups)
+	{
+		TlsCertificateContext context = TlsCertificateContext.Create([certificate], Key, requireAcceptableIssuer, id, groups);
 		context.UpdateOcspResponseUnchecked([0x30, 0x0A, 0x0A, 0x01, 0x00, 0xA0, 0x05, 0x30, 0x03, 0x06, 0x01, 0x00]);
 		return context;
 	}
@@ -212,7 +234,7 @@ internal enum ServerKind
 	Default,
 
 	/// <summary>
-	/// Offers a certificate with stapled OCSP, raw public keys, PSKs, ALPN and tickets, and requests a client certificate.
+	/// Offers certificates of two trust anchors with stapled OCSP, raw public keys, PSKs, ALPN and tickets, and requests a client certificate, with an empty trust_anchors.
 	/// Version 1.3 adds ECH, and DTLS adds SRTP.
 	/// </summary>
 	Rich,
@@ -226,7 +248,7 @@ internal enum ServerKind
 	/// <summary>The defaults with secp256r1 alone, which in 1.3 asks the client for its key share with a HelloRetryRequest.</summary>
 	Retry,
 
-	/// <summary><see cref="Rich" /> that requires a client certificate.</summary>
+	/// <summary><see cref="Rich" /> that requires a client certificate, and names the trust anchors that it takes.</summary>
 	ClientAuth,
 
 	/// <summary>Post-quantum algorithms alone, which a configuration that enables version 1.2 cannot have: ML-KEM-768 and an ML-DSA-44 certificate, with one required of the client.</summary>
@@ -244,8 +266,13 @@ internal enum ClientKind
 	/// <summary>ALPN and, when version 1.3 is enabled, ECH with the fixed key for the ech-outer golden handshake.</summary>
 	Ech,
 
-	/// <summary>ALPN, a client certificate, raw public keys accepted and a stapled OCSP response requested, with ECH in 1.3 and SRTP in DTLS.</summary>
+	/// <summary>ALPN, a client certificate, raw public keys accepted, and a stapled OCSP response and certificates of trust anchors requested, with ECH in 1.3 and SRTP in DTLS.</summary>
 	Rich,
+
+	/// <summary>
+	/// <see cref="Rich" /> without ECH, which would hide the trust anchor IDs from an input that changes them, and with X25519 alone, whose key share the first ClientHello of DTLS carries too, so that a server chooses its certificate by it.
+	/// </summary>
+	RichWithoutEch,
 
 	/// <summary>The external PSK device-1.</summary>
 	Psk,
@@ -304,7 +331,7 @@ internal static class Configurations
 	{
 		return kind switch
 		{
-			ClientKind.Rich or ClientKind.RichResuming => Material.Context,
+			ClientKind.Rich or ClientKind.RichWithoutEch or ClientKind.RichResuming => Material.Context,
 			ClientKind.PostQuantum => Material.PostQuantumContext,
 			_ => null
 		};
@@ -371,11 +398,12 @@ internal static class Configurations
 			return;
 		}
 
-		options.ServerCertificateContexts = [Material.StaplingContext];
+		options.ServerCertificateContexts = [.. Material.StaplingContexts];
 		options.ServerRawPublicKeys = [Material.Key];
 		options.PskKeyResolver = Material.ResolvePsk;
 		options.ClientCertificateRequested = true;
 		options.ClientCertificateRequired = kind is ServerKind.ClientAuth;
+		options.RequestedTrustAnchorIds = kind is ServerKind.ClientAuth ? [.. Material.RequestedTrustAnchorIds] : [];
 		options.CertificateValidator = Material.AcceptAny;
 		options.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 		options.RawPublicKeyValidationCallback = Material.AcceptRawPublicKey;
@@ -404,7 +432,7 @@ internal static class Configurations
 
 		DtlsClientOptions dtls = new() { EnabledProtocols = protocol.DtlsVersions };
 		ApplyClient(dtls, protocol, kind);
-		if (kind is ClientKind.Rich or ClientKind.RichResuming)
+		if (kind is ClientKind.Rich or ClientKind.RichWithoutEch or ClientKind.RichResuming)
 		{
 			dtls.SrtpProfiles = [DtlsSrtpProfile.AeadAes128Gcm];
 		}
@@ -444,14 +472,19 @@ internal static class Configurations
 			return;
 		}
 
-		if (protocol.Has13)
+		if (kind is ClientKind.RichWithoutEch)
+		{
+			options.KeyExchangeGroups = [TlsKeyExchangeGroup.X25519];
+		}
+		else if (protocol.Has13)
 		{
 			options.EncryptedClientHelloConfigList = Material.EchConfigList;
 		}
 
-		if (kind is ClientKind.Rich or ClientKind.RichResuming)
+		if (kind is ClientKind.Rich or ClientKind.RichWithoutEch or ClientKind.RichResuming)
 		{
 			options.CertificateValidator = Material.AcceptAnyStapled;
+			options.RequestedTrustAnchorIds = [.. Material.RequestedTrustAnchorIds];
 			options.ClientCertificateContexts = [Material.Context];
 			options.AcceptedCertificateTypes = [TlsCertificateType.X509, TlsCertificateType.RawPublicKey];
 			options.RawPublicKeyValidationCallback = Material.AcceptRawPublicKey;

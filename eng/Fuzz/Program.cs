@@ -16,11 +16,11 @@ internal static class Program
 	private const string Usage = """
 		Usage: dotnet run --project eng/Fuzz -c Release -- [command] [options] [--root <path>]
 
-		Fuzzes what parses peer-controlled bytes: the codecs of src/Tls/Protocol, the record layer, the DTLS reassembler and stateless server, and whole
-		engines, fed a first flight, a server flight, an honest handshake with one message replaced, or a faulty peer after the handshake. Each target
-		lets escape only what the code documents, and checks per input that it ends in time and allocates at most 64 bytes per byte of the input, and of
-		the records a faulty peer sends for it, beyond its allowance. The seeds are honest handshakes that the tool records, of the scenarios of
-		tests/Tls.Tests/Golden and more.
+		Fuzzes what parses bytes from outside: the codecs of src/Tls/Protocol, PEM credential lists, the record layer, the DTLS reassembler and stateless
+		server, and whole engines, fed a first flight, a server flight, an honest handshake with one message replaced, or a faulty peer after the
+		handshake. Each target lets escape only what the code documents, and checks per input that it ends in time and allocates at most 64 bytes per
+		byte of the input, and of the records a faulty peer sends for it, beyond its allowance. The seeds are honest handshakes that the tool records, of
+		the scenarios of tests/Tls.Tests/Golden and more, and their messages with the longest trust_anchors.
 
 		Commands:
 		  run       The built-in mutational mode, without external tools (the default): seeded and corpus-driven, for --time per target.

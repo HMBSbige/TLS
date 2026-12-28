@@ -86,6 +86,7 @@ internal sealed class Grammar
 			18 or 47 => ["L2(V2)"],
 			51 => ["L2(F2 V2)", "F2 V2", "F2"],
 			54 => ["V1"],
+			0xca34 => ["L2(V1)"],
 			0xfd00 => ["L1(F2)"],
 			0xfe0d => ["F1 F2 F2 F1 V2 V2", "F1", "V2"],
 			_ => []
@@ -304,6 +305,12 @@ internal sealed class Node(NodeKind kind, int width, byte[]? bytes, List<Node>? 
 
 	/// <summary>Whether this is the data of an extension, whose type is the fixed field before it.</summary>
 	public bool IsExtensionData { get; init; }
+
+	/// <summary>The extensions in this node, each as its type and the node of its data.</summary>
+	public IEnumerable<(ushort Type, Node Data)> Extensions()
+	{
+		return Children is [{ Bytes: [byte high, byte low] }, { IsExtensionData: true } data] ? [((ushort)(high << 8 | low), data)] : Children.SelectMany(static child => child.Extensions());
+	}
 
 	public byte[] Encode()
 	{

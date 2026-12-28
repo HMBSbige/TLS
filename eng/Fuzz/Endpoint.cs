@@ -211,6 +211,9 @@ internal static class Exchange
 {
 	private const int MaxRounds = 64;
 
+	/// <summary>Enough for a DTLS message of 64 KiB, which goes out ten datagrams at a time, each time after an ACK that a timer sends.</summary>
+	private const int MaxIdleRounds = 4;
+
 	/// <summary>
 	/// Exchanges pending output and advances timers during idle rounds until both handshakes complete or a round limit is reached.
 	/// <paramref name="observe" /> sees each datagram or stream turn before delivery, and whether the client sent it.
@@ -225,7 +228,7 @@ internal static class Exchange
 			List<byte[]> fromServer = server.Drain();
 			if (fromClient.Count is 0 && fromServer.Count is 0)
 			{
-				if ((client.Engine.IsHandshakeComplete && server.Engine.IsHandshakeComplete) || ++idle > 3)
+				if ((client.Engine.IsHandshakeComplete && server.Engine.IsHandshakeComplete) || ++idle > MaxIdleRounds)
 				{
 					break;
 				}
@@ -338,7 +341,10 @@ internal static class EngineChecks
 			throw new InvariantException($"A failed engine took more input: the next call threw {again?.GetType().Name ?? "nothing"}, not {exception.GetType().Name} again.");
 		}
 
-		return $"{exception.GetType().Name}:{tls.Error}:{tls.Alert}:{FuzzTarget.Normalize(tls.Message)}";
+		// The trust anchor that an application would retry with, one that the server's EncryptedExtensions named to a client.
+		string retry = tls.SelectRetryTrustAnchorId(Material.RequestedTrustAnchorIds) is { } id ? $":retry {id}" : "";
+		// Alerts without a name are numbers, so the whole is normalized to give them one outcome.
+		return FuzzTarget.Normalize($"{exception.GetType().Name}:{tls.Error}:{tls.Alert}:{tls.Message}{retry}");
 	}
 
 	private static string Describe(List<TlsAlert> alerts)
