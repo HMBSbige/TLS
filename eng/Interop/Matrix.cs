@@ -152,6 +152,12 @@ internal static class Matrix
 					}
 
 					Add(Feature.Ech);
+					foreach (TrustAnchorPath path in Enum.GetValues<TrustAnchorPath>())
+					{
+						string name = path.ToString().ToLowerInvariant();
+						Add(Feature.TrustAnchors, name);
+						Add(Feature.TrustAnchors, "mutual-" + name);
+					}
 				}
 
 				Add(Feature.Psk);

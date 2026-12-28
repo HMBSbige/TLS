@@ -146,6 +146,7 @@ internal sealed partial class GnuTlsPeer : Peer
 			CertificateCompression = [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => compression.Contains("COMP-" + algorithm.ToString().ToUpperInvariant()))],
 			Ech = false,
 			OcspStapling = clientHelp.Contains("--save-ocsp=", StringComparison.Ordinal) && serverHelp.Contains("--ocsp-response=", StringComparison.Ordinal),
+			TrustAnchors = false,
 			HandshakeLog = true
 		};
 		return new GnuTlsPeer(client, server, version, capabilities);

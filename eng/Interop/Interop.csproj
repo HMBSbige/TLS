@@ -13,6 +13,7 @@
     <Compile Include="../Bogo/ProcessBoundary.cs" Link="ProcessBoundary.cs" />
     <Compile Include="../Bogo/ProcessGroup.cs" Link="ProcessGroup.cs" />
     <Compile Include="../Bogo/WindowsJob.cs" Link="WindowsJob.cs" />
+    <Compile Include="../../tests/Tls.Tests/TestMerkleTreeAuthority.cs" Link="TestMerkleTreeAuthority.cs" />
   </ItemGroup>
 
 </Project>

@@ -15,7 +15,8 @@ internal static class Program
 		and holds the results against eng/Interop/interop_config.json: every failure must be an ExpectedFailures entry, with its reason, and
 		every such entry must still fail where its cases run. What a peer's tools lack, as the tool detects it from them, is skipped with the reason.
 		In each handshake, the group and the signature schemes that the library reports must be those that the peer's tool itself logs, with
-		OpenSSL's -trace or GnuTLS's --debug.
+		OpenSSL's -trace or GnuTLS's --debug. The trust-anchors cases need a build of OpenSSL's branch feature/merkle-tree-certificates, as
+		4.1 has neither trust_anchors nor Merkle Tree certificates.
 
 		Commands:
 		  run           Detects the peers, runs the cases, writes the report and checks it (the default).

@@ -41,7 +41,24 @@ internal enum Feature
 	CertificateCompression,
 	Ech,
 	Psk,
-	OcspStapling
+	OcspStapling,
+	TrustAnchors
+}
+
+/// <summary>The certification paths that a side of the trust anchor cases has, by what its peer asks for in trust_anchors to get them (draft-ietf-tls-trust-anchor-ids-08), the best first.</summary>
+internal enum TrustAnchorPath
+{
+	/// <summary>A landmark-relative Merkle Tree certificate, for the group of the landmarks that the peer knows.</summary>
+	Landmark,
+
+	/// <summary>A standalone Merkle Tree certificate, for its CA.</summary>
+	Standalone,
+
+	/// <summary>An ordinary certificate and that of its intermediate CA, for their root.</summary>
+	Plain,
+
+	/// <summary>An ordinary certificate without a trust anchor ID, for anything else.</summary>
+	Fallback
 }
 
 internal enum CredentialKind
@@ -95,7 +112,8 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 		Feature.CertificateCompression => "certificate-compression",
 		Feature.Ech => "ech",
 		Feature.Psk => "psk",
-		Feature.OcspStapling => "ocsp-stapling"
+		Feature.OcspStapling => "ocsp-stapling",
+		Feature.TrustAnchors => "trust-anchors"
 	};
 
 	public bool IsDatagram => Protocol is WireProtocol.Dtls12 or WireProtocol.Dtls13;
@@ -116,6 +134,9 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 	};
 
 	public TlsCertificateCompressionAlgorithm? Compression => this is { Feature: Feature.CertificateCompression, Parameter: { } name } ? Enum.Parse<TlsCertificateCompressionAlgorithm>(name) : null;
+
+	/// <summary>The path that whoever authenticates its peer asks for in a trust anchor case; null in the other cases.</summary>
+	public TrustAnchorPath? TrustAnchorPath => this is { Feature: Feature.TrustAnchors, Parameter: { } name } ? Enum.Parse<TrustAnchorPath>(name.Substring(name.LastIndexOf('-') + 1), ignoreCase: true) : null;
 
 	/// <summary>The number of connections: two in the resumption cases, whose second must resume the first.</summary>
 	public int Connections => Feature is Feature.TicketResumption or Feature.SessionIdResumption ? 2 : 1;
@@ -153,6 +174,7 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 		"ecdsa" => CredentialKind.EcdsaP256,
 		"rsa" => CredentialKind.Rsa,
 		"mldsa87" => CredentialKind.MLDsa87,
+		{ } name when name.StartsWith("mutual-", StringComparison.Ordinal) => CredentialKind.EcdsaP256,
 		_ => null
 	};
 

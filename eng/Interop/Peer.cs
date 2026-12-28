@@ -22,6 +22,9 @@ internal sealed record PeerCapabilities
 	/// <summary>Whether the server staples an OCSP response from a file, and the client asks for one and shows what it received.</summary>
 	public required bool OcspStapling { get; init; }
 
+	/// <summary>Whether both tools choose their certificates by trust anchor ID, and take Merkle Tree certificates.</summary>
+	public required bool TrustAnchors { get; init; }
+
 	/// <summary>Whether the tools show which groups and signature schemes their handshakes use.</summary>
 	public required bool HandshakeLog { get; init; }
 }
@@ -41,6 +44,12 @@ internal sealed record PeerHandshake
 	/// <summary>Whether the KeyUpdates after the handshake, from either side, ask for one in return.</summary>
 	public HashSet<bool> KeyUpdates { get; } = [];
 }
+
+/// <summary>What the peer's tool logs of a handshake message that may have trust_anchors (draft-ietf-tls-trust-anchor-ids-08, Section 5).</summary>
+/// <param name="Name">ClientHello, EncryptedExtensions, CertificateRequest or Certificate.</param>
+/// <param name="TrustAnchorIds">The IDs in trust_anchors, which has none in a Certificate; null without the extension.</param>
+/// <param name="Leaf">The first certificate of a Certificate, DER in base64.</param>
+internal sealed record TrustAnchorMessage(string Name, string? TrustAnchorIds, string? Leaf = null);
 
 internal sealed class CaseContext(InteropCase @case, Credentials credentials, string directory)
 {
@@ -152,7 +161,8 @@ internal abstract class Peer
 			{ Suite: { } suite } when !capabilities.Suites.Contains(suite) => $"{Name} {Version} lacks {suite}",
 			{ Group: { } group } when !capabilities.Groups.Contains(group) => $"{Name} {Version} lacks {group}",
 			{ Scheme: { } scheme } when !capabilities.Schemes.Contains(scheme) => $"{Name} {Version} lacks {scheme}",
-			{ Group: not null } or { Scheme: not null } when !capabilities.HandshakeLog => $"{Name} {Version} does not show which groups and signature schemes its handshakes use",
+			{ Feature: Feature.TrustAnchors } when !capabilities.TrustAnchors => $"{Name} {Version} lacks trust_anchors and Merkle Tree certificates",
+			{ Group: not null } or { Scheme: not null } or { Feature: Feature.TrustAnchors } when !capabilities.HandshakeLog => $"{Name} {Version} does not show which groups, signature schemes and trust anchors its handshakes use",
 			{ Compression: { } compression } when !capabilities.CertificateCompression.Contains(compression) => $"{Name} {Version} lacks certificate compression with {compression}",
 			{ Feature: Feature.Ech } when !capabilities.Ech => $"{Name} {Version} lacks ECH",
 			{ Feature: Feature.OcspStapling } when !capabilities.OcspStapling => $"{Name} {Version} lacks OCSP stapling",
@@ -181,6 +191,12 @@ internal abstract class Peer
 	/// Needs <see cref="PeerCapabilities.HandshakeLog" />.
 	/// </summary>
 	public abstract Task<IReadOnlyList<PeerHandshake>> EndAsync(PeerProcess process, CancellationToken cancellationToken);
+
+	/// <summary>Reads each message of <see cref="TrustAnchorMessage" /> once, in order, from the log of a tool that <see cref="EndAsync" /> ended after one handshake.</summary>
+	public virtual Task<IReadOnlyList<TrustAnchorMessage>> ReadTrustAnchorsAsync(PeerProcess process, CancellationToken cancellationToken)
+	{
+		throw new NotSupportedException($"{Name} has no trust_anchors.");
+	}
 
 	/// <summary>Generates an ECH key for the peer server and returns its ECHConfigList to the library client.</summary>
 	public virtual Task<byte[]> CreateEchKeyAsync(CaseContext context, CancellationToken cancellationToken)

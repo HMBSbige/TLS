@@ -1,5 +1,7 @@
+using CryptoBase.X509;
 using System.Globalization;
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Tls;
 
@@ -139,6 +141,7 @@ internal sealed partial class OpenSslPeer : Peer
 			CertificateCompression = disabled is null ? [] : [.. Enum.GetValues<TlsCertificateCompressionAlgorithm>().Where(algorithm => !disabled.Contains(algorithm.ToString()))],
 			Ech = client.Contains("-ech_config_list") && server.Contains("-ech_key"),
 			OcspStapling = client.Contains("-status") && server.Contains("-status_file"),
+			TrustAnchors = client.Contains("-request-tais") && server.Contains("-tai_chains"),
 			HandshakeLog = Both("-trace") && Both("-msgfile")
 		};
 		return new OpenSslPeer(program, version, capabilities, suiteNames, client.Contains("-ocsp_check_leaf"));
@@ -186,7 +189,7 @@ internal sealed partial class OpenSslPeer : Peer
 		AddCommon(arguments, context);
 		if (@case.ClientCredential is not null)
 		{
-			arguments.AddRange("-CAfile", context.Credentials.RootFile);
+			arguments.AddRange(TrustArguments(context));
 			// -verify_return_error alone already has s_server 4 request a certificate in the handshake.
 			if (@case.Feature is not Feature.PostHandshakeAuthentication)
 			{
@@ -218,6 +221,9 @@ internal sealed partial class OpenSslPeer : Peer
 			case Feature.OcspStapling:
 				arguments.AddRange("-status_file", context.StapledResponse.File);
 				break;
+			case Feature.TrustAnchors:
+				arguments.AddRange(PathArguments(context.Credentials.TrustAnchors.Server));
+				break;
 		}
 
 		return Launch(arguments, context, "trace.txt");
@@ -227,7 +233,7 @@ internal sealed partial class OpenSslPeer : Peer
 	{
 		InteropCase @case = context.Case;
 		string host = @case.Feature is Feature.Sni or Feature.Ech ? Credentials.ServerName : "localhost";
-		List<string> arguments = ["s_client", "-connect", $"127.0.0.1:{context.Port}", VersionOption(@case.Protocol), "-CAfile", context.Credentials.RootFile, "-verify_return_error", "-verify_hostname", host, "-servername", host];
+		List<string> arguments = ["s_client", "-connect", $"127.0.0.1:{context.Port}", VersionOption(@case.Protocol), .. TrustArguments(context), "-verify_return_error", "-verify_hostname", host, "-servername", host];
 		AddCommon(arguments, context);
 		if (context.ClientCredential is { } client)
 		{
@@ -266,6 +272,9 @@ internal sealed partial class OpenSslPeer : Peer
 				}
 
 				break;
+			case Feature.TrustAnchors when @case.ClientCredential is not null:
+				arguments.AddRange(PathArguments(context.Credentials.TrustAnchors.Client));
+				break;
 		}
 
 		return Launch(arguments, context, $"trace-{connection}.txt");
@@ -303,7 +312,6 @@ internal sealed partial class OpenSslPeer : Peer
 	/// <remarks>The tools write the end of a trace only as they exit, which the end of their stdin or of the last connection has them do.</remarks>
 	public override async Task<IReadOnlyList<PeerHandshake>> EndAsync(PeerProcess process, CancellationToken cancellationToken)
 	{
-		string file = process.Launch.LogFile ?? throw new InvalidOperationException("The tool traces to no file.");
 		process.CloseInput();
 		if (await process.WaitForExitAsync(ToolTimeout, cancellationToken) is null)
 		{
@@ -316,8 +324,27 @@ internal sealed partial class OpenSslPeer : Peer
 			throw new InteropException("The peer did not verify the library's certificate.");
 		}
 
-		string trace = (await File.ReadAllTextAsync(file, cancellationToken)).ReplaceLineEndings("\n");
-		return ReadHandshakes(trace, TraceEvent(), static group => (TlsKeyExchangeGroup)ushort.Parse(group, CultureInfo.InvariantCulture), static scheme => (TlsSignatureScheme)ushort.Parse(scheme, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+		return ReadHandshakes(await ReadTraceAsync(process, cancellationToken), TraceEvent(), static group => (TlsKeyExchangeGroup)ushort.Parse(group, CultureInfo.InvariantCulture), static scheme => (TlsSignatureScheme)ushort.Parse(scheme, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+	}
+
+	public override async Task<IReadOnlyList<TrustAnchorMessage>> ReadTrustAnchorsAsync(PeerProcess process, CancellationToken cancellationToken)
+	{
+		List<TrustAnchorMessage> messages = [];
+		foreach (Match message in TraceMessage().Matches(await ReadTraceAsync(process, cancellationToken)))
+		{
+			string body = message.Groups["body"].Value;
+			Match extension = TrustAnchorsExtension().Match(body);
+			string? ids = extension.Success ? string.Join(' ', extension.Groups["id"].Captures.Select(static id => TrustAnchorId.Decode(Convert.FromHexString(id.ValueSpan)))) : null;
+			string? leaf = PemEncoding.TryFind(body, out PemFields certificate) ? body[certificate.Base64Data].ReplaceLineEndings("") : null;
+			TrustAnchorMessage read = new(message.Groups["name"].Value, ids, leaf);
+			// DTLS sends messages again, and a ClientHello after a HelloRetryRequest differs in nothing that is read here.
+			if (!messages.Contains(read))
+			{
+				messages.Add(read);
+			}
+		}
+
+		return messages;
 	}
 
 	public override async Task<byte[]> CreateEchKeyAsync(CaseContext context, CancellationToken cancellationToken)
@@ -327,6 +354,36 @@ internal sealed partial class OpenSslPeer : Peer
 		context.PeerEchKeyFile = file;
 		Match block = EchConfigBlock().Match(await File.ReadAllTextAsync(file, cancellationToken));
 		return block.Success ? Convert.FromBase64String(block.Groups["body"].Value) : throw new InteropException($"{file} holds no ECHCONFIG.");
+	}
+
+	private static async Task<string> ReadTraceAsync(PeerProcess process, CancellationToken cancellationToken)
+	{
+		string file = process.Launch.LogFile ?? throw new InvalidOperationException("The tool traces to no file.");
+		return (await File.ReadAllTextAsync(file, cancellationToken)).ReplaceLineEndings("\n");
+	}
+
+	/// <summary>Has a tool trust the library's certificate and, in a trust anchor case, ask for it, which the options of a Merkle Tree CA do too.</summary>
+	private static IEnumerable<string> TrustArguments(CaseContext context)
+	{
+		if (context.Case.TrustAnchorPath is not { } path)
+		{
+			return ["-CAfile", context.Credentials.RootFile];
+		}
+
+		TrustAnchorCredentials anchors = context.Credentials.TrustAnchors;
+		return path switch
+		{
+			TrustAnchorPath.Landmark => ["-mtc_cas", anchors.AuthorityFile, "-mtc_landmarks", anchors.Landmarks, "-mtc_subtrees", anchors.SubtreesFile],
+			TrustAnchorPath.Standalone => ["-mtc_cas", anchors.AuthorityFile],
+			TrustAnchorPath.Plain => ["-CAfile", anchors.RootFile, "-request-tais", anchors.RequestedId(path)],
+			TrustAnchorPath.Fallback => ["-CAfile", context.Credentials.RootFile, "-request-tais", anchors.RequestedId(path)]
+		};
+	}
+
+	/// <summary>Gives a tool the paths that go only to a peer that asks for them, beside the certificate of -cert for any other.</summary>
+	private static IEnumerable<string> PathArguments(TrustAnchorIdentity identity)
+	{
+		return ["-tai_chains", identity.ListFile, "-tai_keys", identity.Plain.KeyFile];
 	}
 
 	/// <summary>Whether the server relays stdin rather than run -rev: for the KeyUpdate or CertificateRequest it sends on command, and in DTLS, which -rev does not take.</summary>
@@ -399,6 +456,14 @@ internal sealed partial class OpenSslPeer : Peer
 	/// </summary>
 	[GeneratedRegex(@"^ +(?:(?:(?<hello>ClientHello)|(?<finished>Finished)), Length=|Server(?:Hello|KeyExchange), Length=.*\n(?:(?! +\w+, Length=) .*\n)*? +(?:extension_type=key_share\(51\), length=2\n +NamedGroup: .*\((?<retry>\d+)\)|(?:NamedGroup|named_curve): .*\((?<group>\d+)\))|update_(?:not_)?requested \((?<update>\d)\)|Signature Algorithm: .*\(0x(?<scheme>[0-9a-f]{4})\)\n +Signature \(len=\d+\): (?<signature>\w+))", RegexOptions.Multiline)]
 	private static partial Regex TraceEvent();
+
+	/// <summary>Of a -trace, each message that may have trust_anchors, with what follows until the next message.</summary>
+	[GeneratedRegex(@"^ {4}(?<name>ClientHello|EncryptedExtensions|CertificateRequest|Certificate), Length=.*\n(?<body>(?:(?! {4}\w+, Length=).*\n)*)", RegexOptions.Multiline)]
+	private static partial Regex TraceMessage();
+
+	/// <summary>The trust_anchors of a message with its IDs, of which the mark of a certificate has none.</summary>
+	[GeneratedRegex(@"extension_type=trust_anchors\(51764\), length=\d+\n(?: +trust_anchor_id \(len=\d+\): (?<id>[0-9A-F]+)\n)*")]
+	private static partial Regex TrustAnchorsExtension();
 
 	[GeneratedRegex(@"-----BEGIN ECHCONFIG-----(?<body>[^-]+)-----END ECHCONFIG-----")]
 	private static partial Regex EchConfigBlock();

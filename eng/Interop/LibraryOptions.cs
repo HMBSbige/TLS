@@ -66,6 +66,14 @@ internal static class LibraryOptions
 				context.StapleRecorder = new StapleRecorder(context.Credentials.CreateValidator(checksRevocation: true));
 				options.CertificateValidator = context.StapleRecorder;
 				break;
+			case { TrustAnchorPath: { } path }:
+				AskForPath(options, context.Credentials.TrustAnchors, path);
+				if (@case.ClientCredential is not null)
+				{
+					options.ClientCertificateContexts = context.Credentials.TrustAnchors.Client.Contexts();
+				}
+
+				break;
 		}
 	}
 
@@ -110,6 +118,28 @@ internal static class LibraryOptions
 				byte[] key = context.PskKey;
 				options.PskKeyResolver = (identity, _) => ValueTask.FromResult<ReadOnlyMemory<byte>?>(identity.Span.SequenceEqual(PskIdentity) ? key : null);
 				break;
+			case { TrustAnchorPath: { } path }:
+				options.ServerCertificateContexts = context.Credentials.TrustAnchors.Server.Contexts();
+				if (@case.ClientCredential is not null)
+				{
+					AskForPath(options, context.Credentials.TrustAnchors, path);
+				}
+
+				break;
+		}
+	}
+
+	/// <summary>Has the library ask its peer for <paramref name="path" />: with the IDs that its validator names, or for the fallback with one that its validator does not have.</summary>
+	private static void AskForPath(TlsOptionsBase options, TrustAnchorCredentials anchors, TrustAnchorPath path)
+	{
+		if (path is TrustAnchorPath.Fallback)
+		{
+			options.RequestedTrustAnchorIds = [TrustAnchorId.Parse(anchors.RequestedId(path))];
+		}
+		else
+		{
+			options.CertificateValidator = anchors.CreateValidator(path);
+			options.RequestValidatorTrustAnchorIds = true;
 		}
 	}
 }

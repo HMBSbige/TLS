@@ -1,3 +1,4 @@
+using CryptoBase.X509;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
@@ -122,7 +123,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			connections.Add(library.Info);
 		}
 
-		await VerifyWithPeerAsync(@case, connections, [server], log, cancellationToken);
+		await VerifyWithPeerAsync(context, connections, [server], log, cancellationToken);
 	}
 
 	private async Task RunLibraryServerAsync(CaseContext context, CaseLog log, List<PeerProcess> processes, CancellationToken cancellationToken)
@@ -174,7 +175,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			}
 		}
 
-		await VerifyWithPeerAsync(@case, connections, processes, log, cancellationToken);
+		await VerifyWithPeerAsync(context, connections, processes, log, cancellationToken);
 	}
 
 	/// <summary>Expects certificate_revoked when the peer staples a revoked status.</summary>
@@ -333,7 +334,8 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				Task sent = library.SendAsync(outgoing, echo is null ? int.MaxValue : peer.EchoPiece, cancellationToken).AsTask();
 				bool nudgeLibrary = echo is null && datagram && peer.GetsExtraDatagrams;
 				bool nudgeInput = echo is null && peer.WaitsOnStdin;
-				await Task.WhenAll(sent, nudgeLibrary || nudgeInput ? RepeatUntilAsync(sent, arrived, NudgeAsync, TimeSpan.FromSeconds(1), cancellationToken) : arrived);
+				// While the tool waits on its stdin, it takes nothing of a long TLS send, which completes only after the nudge.
+				await Task.WhenAll(sent, nudgeLibrary || nudgeInput ? RepeatUntilAsync(nudgeLibrary ? sent : Task.CompletedTask, arrived, NudgeAsync, TimeSpan.FromSeconds(1), cancellationToken) : arrived);
 
 				async Task NudgeAsync()
 				{
@@ -771,8 +773,9 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	/// Checks the group and the signature schemes that the library reports for each connection against what the peer's tool itself logged, and that log against the case.
 	/// A resumed handshake has no signatures: the library then reports the peer's scheme of the original handshake, and none of its own.
 	/// </summary>
-	private async Task VerifyWithPeerAsync(InteropCase @case, List<TlsConnectionInfoBase> connections, IEnumerable<PeerProcess> processes, CaseLog log, CancellationToken cancellationToken)
+	private async Task VerifyWithPeerAsync(CaseContext context, List<TlsConnectionInfoBase> connections, List<PeerProcess> processes, CaseLog log, CancellationToken cancellationToken)
 	{
+		InteropCase @case = context.Case;
 		if (!peer.Capabilities.HandshakeLog)
 		{
 			log.Write("the peer does not log its handshakes, so nothing confirms the group and the signature schemes");
@@ -817,10 +820,38 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			Expect(@case.Scheme is not { } scheme || handshake.Schemes.TrueForAll(item => item == scheme), $"not {Name(@case.Scheme)}: {logged}");
 		}
 
+		if (@case.TrustAnchorPath is { } path)
+		{
+			VerifyTrustAnchors(context, path, connections[0], await peer.ReadTrustAnchorsAsync(processes[0], cancellationToken), log);
+		}
+
 		static string Name<T>(T? value) where T : struct
 		{
 			return value?.ToString() ?? "none";
 		}
+	}
+
+	/// <summary>
+	/// Checks the trust anchors that the messages name, their certificates, and the mark of a certificate that the other side asked for, as the peer's tool itself logged them, against the case, and the certificates that the library reports against that log.
+	/// </summary>
+	private static void VerifyTrustAnchors(CaseContext context, TrustAnchorPath path, TlsConnectionInfoBase info, IReadOnlyList<TrustAnchorMessage> messages, CaseLog log)
+	{
+		TrustAnchorCredentials anchors = context.Credentials.TrustAnchors;
+		string request = anchors.RequestedId(path);
+		string mark = path is TrustAnchorPath.Fallback ? "" : ", marked";
+		string[] expected = context.ClientCredential is null
+			? [$"ClientHello {request}", $"EncryptedExtensions {anchors.Server.TrustAnchorIds}", $"Certificate server {path}{mark}"]
+			: [$"ClientHello {request}", $"EncryptedExtensions {anchors.Server.TrustAnchorIds}", $"CertificateRequest {request}", $"Certificate server {path}{mark}", $"Certificate client {path}{mark}"];
+		string[] actual = [.. messages.Select(message => message.Leaf is { } leaf
+			? $"{message.Name} {anchors.Name(leaf)}{(message.TrustAnchorIds is null ? "" : ", marked")}"
+			: $"{message.Name} {message.TrustAnchorIds ?? "without trust_anchors"}")];
+		Certificate?[] certificates = context.Case.Side is LibrarySide.Server ? [info.LocalCertificate, info.RemoteCertificate] : [info.RemoteCertificate, info.LocalCertificate];
+		string[] names = [.. certificates.OfType<Certificate>().Select(certificate => anchors.Name(Convert.ToBase64String(certificate.Encoded.Span)))];
+		string logged = $"the peer logged [{string.Join("; ", actual)}]";
+		string reported = $"the library reports the certificates [{string.Join("; ", names)}]";
+		log.Write($"{logged}; {reported}");
+		Expect(actual.SequenceEqual(expected), $"{logged}, not [{string.Join("; ", expected)}]");
+		Expect(names.SequenceEqual(messages.Select(static message => message.Leaf).OfType<string>().Select(anchors.Name)), $"{reported}, but {logged}");
 	}
 
 	/// <summary>The schemes of the server's and the client's signatures, which the library reports as its own and its peer's.</summary>
