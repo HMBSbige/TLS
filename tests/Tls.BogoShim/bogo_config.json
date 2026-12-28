@@ -19,16 +19,6 @@
     "DTLS-Retransmit-PartialProgress-Client-*": "The runner panics (index out of range in dtls_tests.go) when the first server flight is a HelloRetryRequest, and the panic aborts the whole run. The library's client draws one by design: it lists X25519MLKEM768 first in supported_groups but sends an x25519 key share alone, to fit the first ClientHello in one datagram, and the runner takes the first group of supported_groups that it supports. bssl_shim makes the runner panic too with -key-shares 29. Upstream will not change the tests: the suite assumes that the default configuration draws no HelloRetryRequest (https://issues.chromium.org/issues/581313314)."
   },
   "ExpectedFailures": {
-    "trust-anchors-extension-not-parsed": {
-      "Kind": "unimplemented",
-      "Requirements": [
-        "9846-4.2.2-18"
-      ],
-      "Reason": "The test expects the server to find trailing data in the trust_anchors extension of the ClientHello (draft-ietf-tls-trust-anchor-ids). The library does not implement trust anchor identifiers, so the extension is an unrecognized one to it, which RFC 9846, Section 4.2.2 has a server ignore: \"Servers MUST ignore unrecognized extensions.\" The library does not parse it, cannot find the error, and completes the handshake where the runner expects decode_error.",
-      "Tests": [
-        "ExtensionTrailingData-TrustAnchors-ClientHello-Server-DTLS-TLS13"
-      ]
-    },
     "retransmission-timing": {
       "Kind": "bogo-specific",
       "Requirements": [
@@ -607,7 +597,7 @@
       "local alert handshake_failure: The client accepts no signature scheme that a"
     ],
     ":NO_MATCHING_ISSUER:": [
-      "local alert handshake_failure: The client names no CA that issued a certificate that requires an acceptable issuer."
+      "local alert handshake_failure: The client accepts no issuer of a certificate that requires an acceptable issuer."
     ],
     ":WRONG_CURVE:": [
       "local alert handshake_failure: The client lists the curve of no certificate"

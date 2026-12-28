@@ -1,4 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
+using CryptoBase.X509;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Text;
@@ -61,10 +62,13 @@ internal sealed class CredentialConfig
 
 	/// <summary>Base64 SignedCertificateTimestampList supplied by -signed-cert-timestamps for this credential (SSL_CREDENTIAL_set1_signed_cert_timestamp_list).</summary>
 	public string? SignedCertificateTimestamps { get; set; }
+
+	/// <summary>Base64 CertificatePropertyList supplied by -cert-properties for this credential (SSL_CREDENTIAL_set1_certificate_properties).</summary>
+	public string? Properties { get; set; }
 }
 
 /// <summary>An X.509 credential with its files, signing preferences and index among the credentials of the test.</summary>
-internal sealed record ShimCertificate(string CertFile, string KeyFile, string SigningPrefs, bool MustMatchIssuer, string? OcspResponse, string? SignedCertificateTimestamps, int Index);
+internal sealed record ShimCertificate(string CertFile, string KeyFile, string SigningPrefs, bool MustMatchIssuer, string? Properties, string? OcspResponse, string? SignedCertificateTimestamps, int Index);
 
 /// <summary>Per-connection options parsed by <see cref="ShimFlags" /> from the bssl_shim command line.</summary>
 internal sealed class ShimConfig
@@ -143,6 +147,15 @@ internal sealed class ShimConfig
 
 	/// <summary>The SignedCertificateTimestampList that the client expects the server to have sent (SSL_get0_signed_cert_timestamp_list).</summary>
 	public byte[]? ExpectSignedCertificateTimestamps { get; set; }
+
+	/// <summary>The trust anchor IDs that a client asks for (SSL_set1_requested_trust_anchors); null without the flag, for no trust_anchors, while an empty list goes as one.</summary>
+	public byte[]? RequestedTrustAnchors { get; set; }
+
+	/// <summary>The trust anchor IDs that the client expects in the server's EncryptedExtensions (SSL_get0_peer_available_trust_anchors).</summary>
+	public byte[]? ExpectPeerAvailableTrustAnchors { get; set; }
+
+	/// <summary>Whether the client expects the server to say that its certificate matches the trust anchors asked for (SSL_peer_matched_trust_anchor).</summary>
+	public bool? ExpectPeerMatchTrustAnchor { get; set; }
 
 	/// <summary>
 	/// Whether a client's OCSP callback fails the handshake: BoringSSL calls a client's after it verifies the certificate, with or without a stapled response, but only once it asked for one (ssl_verify_peer_cert in ssl/handshake.cc).
@@ -366,7 +379,7 @@ internal sealed class ShimConfig
 	/// </summary>
 	/// <remarks>
 	/// The context takes them in this order, and the handshake picks among them and the raw public keys.
-	/// Entries with identical files, signing limits, issuer requirements, OCSP responses and timestamp lists are one credential, with the first index.
+	/// Entries with identical files, signing limits, issuer requirements, properties, OCSP responses and timestamp lists are one credential, with the first index.
 	/// The OCSP response, in base64, is the one that a server staples (<see cref="StapledOcspResponse" />), and the SignedCertificateTimestampList, in base64, the one that it sends.
 	/// </remarks>
 	public List<ShimCertificate> Certificates
@@ -376,12 +389,12 @@ internal sealed class ShimConfig
 			List<ShimCertificate> certificates = [];
 			foreach ((CredentialConfig credential, int index) in CredentialsOf(CredentialKind.X509))
 			{
-				certificates.Add(new ShimCertificate(credential.CertFile ?? throw new ShimException("-new-x509-credential without -cert-file."), credential.KeyFile ?? throw new ShimException("-new-x509-credential without -key-file."), string.Join(',', credential.SigningPrefs), credential.MustMatchIssuer, StapledOcspResponse(credential.OcspResponse, defaultCredential: false), credential.SignedCertificateTimestamps, index));
+				certificates.Add(new ShimCertificate(credential.CertFile ?? throw new ShimException("-new-x509-credential without -cert-file."), credential.KeyFile ?? throw new ShimException("-new-x509-credential without -key-file."), string.Join(',', credential.SigningPrefs), credential.MustMatchIssuer, credential.Properties, StapledOcspResponse(credential.OcspResponse, defaultCredential: false), credential.SignedCertificateTimestamps, index));
 			}
 
 			if (CertFile is not null || KeyFile is not null)
 			{
-				certificates.Add(new ShimCertificate(CertFile ?? throw new ShimException("-key-file without -cert-file."), KeyFile ?? throw new ShimException("-cert-file without -key-file."), string.Join(',', SigningPrefs), false, StapledOcspResponse(OcspResponse, defaultCredential: true), SignedCertificateTimestamps, -1));
+				certificates.Add(new ShimCertificate(CertFile ?? throw new ShimException("-key-file without -cert-file."), KeyFile ?? throw new ShimException("-cert-file without -key-file."), string.Join(',', SigningPrefs), false, null, StapledOcspResponse(OcspResponse, defaultCredential: true), SignedCertificateTimestamps, -1));
 			}
 
 			return Distinct(certificates, static certificate => certificate with { Index = 0 });
@@ -407,6 +420,13 @@ internal sealed class ShimConfig
 	/// A server's RSASSA-PKCS1-v1_5 preferences go on the key: they can leave it with nothing to sign in 1.3, which bssl_shim discovers at handshake time.
 	/// </remarks>
 	private List<TlsSignatureScheme>? LocalSignatureAlgorithms => Credentials.Count is 0 && !(IsServer && SigningPrefs.Exists(static id => ((TlsSignatureScheme)id).IsRsaPkcs1)) ? SignatureSchemesOf(SigningPrefs) : null;
+
+	/// <summary>Decodes a list of trust anchor IDs as the flags give it, without the length that precedes it in trust_anchors.</summary>
+	/// <exception cref="AlertException">An ID does not decode, which BoringSSL refuses with INVALID_TRUST_ANCHOR_LIST.</exception>
+	public static IReadOnlyList<TrustAnchorId> ParseTrustAnchorIds(byte[] list)
+	{
+		return ExtensionCodec.ParseTrustAnchorIds(BufferWriter.EncodeVector(list), allowEmpty: true);
+	}
 
 	/// <summary>Decodes names as DecodeHexX509Names does: hexadecimal DER, separated by commas, and none for &lt;NULL&gt; and &lt;EMPTY&gt;.</summary>
 	public static List<ReadOnlyMemory<byte>> ParseNames(string value)
@@ -502,7 +522,7 @@ internal sealed class ShimConfig
 	/// Flags that only a client acts on, such as -enable-ocsp-stapling, count for a client alone, so that a server keeps its session cache when they change.
 	/// </summary>
 	public string ContextKey => string.Join('\n', IsServer, EnabledProtocols, Cipher, string.Join(',', Curves), string.Join(';', Certificates), string.Join(';', RawPublicKeys), string.Join(',', AcceptedPeerCertificateTypes), string.Join(',', AvailableClientCertificateTypes), string.Join(',', SigningPrefs), string.Join(',', ClientCaList?.Select(static name => Convert.ToHexString(name.Span)) ?? []), UseOldClientCertCallback, VerifyPeer, RequireAnyClientCertificate, ClientTargetHost,
-		RoutesByServerName, AdvertiseAlpn, SelectAlpn, DeclineAlpn, RejectAlpn, SrtpProfiles, Psk, PskIdentity, PskCredentialKey, NoTicket, EnableGrease, PermuteExtensions, string.Join(',', VerifyPrefs), !IsServer && EnableOcspStapling, !IsServer && EnableSignedCertificateTimestamps,
+		RoutesByServerName, AdvertiseAlpn, SelectAlpn, DeclineAlpn, RejectAlpn, SrtpProfiles, Psk, PskIdentity, PskCredentialKey, NoTicket, EnableGrease, PermuteExtensions, string.Join(',', VerifyPrefs), !IsServer && EnableOcspStapling, !IsServer && EnableSignedCertificateTimestamps, RequestedTrustAnchors is { } anchors ? Convert.ToBase64String(anchors) : "-",
 		ScopeKey, KeyShares is null ? "default" : string.Join(',', KeyShares),
 		Convert.ToBase64String(EchConfigList), EnableEchGrease, RejectUnusableEchConfig, string.Join(',', EchServerConfigs.Select(Convert.ToBase64String)),
 		string.Join(',', EchServerKeys.Select(Convert.ToBase64String)), string.Join(',', EchServerKems), string.Join(',', EchIsRetryConfig));
@@ -596,6 +616,7 @@ internal sealed class ShimConfig
 
 	/// <summary>The client options of the test's protocol.</summary>
 	/// <exception cref="UnimplementedException">The flags ask for DTLS-SRTP over TLS.</exception>
+	/// <exception cref="AlertException">A trust anchor ID of -requested-trust-anchors does not decode.</exception>
 	private TlsClientOptionsBase CreateClientOptions(List<TlsCertificateContext> certificates, List<ISignatureKey> rawPublicKeys)
 	{
 		List<DtlsSrtpProfile>? srtpProfiles = DatagramSrtpProfiles();
@@ -611,6 +632,7 @@ internal sealed class ShimConfig
 		options.RawPublicKeyValidationCallback = AcceptRawPublicKey;
 		// The context's validator controls status_request, while each connection validates using its own flags.
 		options.CertificateValidator = new ShimCertificateValidator(this);
+		options.RequestedTrustAnchorIds = RequestedTrustAnchors is null ? null : [.. ParseTrustAnchorIds(RequestedTrustAnchors)];
 		// bssl_shim checks none of the timestamps that it asked for, and compares the list that the engine received.
 		options.SignedCertificateTimestampValidationCallback = EnableSignedCertificateTimestamps ? static _ => true : null;
 		options.CipherSuites = CipherSuites;

@@ -286,15 +286,17 @@
         "TLS-ECH-Client-SelectECHConfig-P384"
       ]
     },
-    "ech-extension-in-tls12-server-hello": {
+    "extension-not-specified-for-tls12-server-hello": {
       "Kind": "bogo-specific",
       "Requirements": [
-        "9846-4.3-7"
+        "9846-4.3-7",
+        "draft-ietf-tls-trust-anchor-ids-08-12.1-C1"
       ],
-      "Reason": "A TLS 1.2 ServerHello carries encrypted_client_hello, which the library recognizes and which RFC 9849, Section 11.1 lists for the ClientHello, HelloRetryRequest and EncryptedExtensions only. So the library aborts with illegal_parameter, as RFC 9846, Section 4.3 requires for a recognized extension in a message that it is not specified for; it does so in both versions (`ExtensionRules.CheckContext`), and keeps unsupported_extension for an extension that the client did not offer. BoringSSL sends unsupported_extension.",
+      "Reason": "A TLS 1.2 ServerHello carries an extension that the library recognizes and that no ServerHello may carry: encrypted_client_hello, which RFC 9849, Section 11.1 lists for the ClientHello, HelloRetryRequest and EncryptedExtensions only, or trust_anchors, which draft-ietf-tls-trust-anchor-ids-08, Section 12.1 lists for the ClientHello, EncryptedExtensions, CertificateRequest and Certificate only. So the library aborts with illegal_parameter, as RFC 9846, Section 4.3 requires for a recognized extension in a message that it is not specified for; it does so in both versions (`ExtensionRules.CheckContext`), and keeps unsupported_extension for an extension that the client did not offer. BoringSSL sends unsupported_extension.",
       "Tests": [
         "TLS-ECH-Client-TLS12-RejectRetryConfigs",
-        "TLS-ECH-GREASE-Client-TLS12-RejectRetryConfigs"
+        "TLS-ECH-GREASE-Client-TLS12-RejectRetryConfigs",
+        "TrustAnchors-TLS12-Client"
       ]
     },
     "supported-groups-in-tls12-server-hello": {
@@ -321,18 +323,14 @@
         "TolerateServerNameAck-TLS-TLS12"
       ]
     },
-    "trust-anchors-extension-not-parsed": {
-      "Kind": "unimplemented",
+    "trust-anchor-match-preferred": {
+      "Kind": "bogo-specific",
       "Requirements": [
-        "9846-4.2.2-18"
+        "draft-ietf-tls-trust-anchor-ids-08-5.4-1"
       ],
-      "Reason": "The tests expect the server to find an error in the trust_anchors extension of the ClientHello (draft-ietf-tls-trust-anchor-ids): trailing data after the list of identifiers, or a trust anchor identifier that is malformed, as it is empty, 33 bytes long, or has a component that is not minimally encoded or is truncated. The library does not implement trust anchor identifiers, so the extension is an unrecognized one to it, which RFC 9846, Section 4.2.2 has a server ignore: \"Servers MUST ignore unrecognized extensions.\" The library does not parse it, cannot find the error, and completes the handshake where the runner expects decode_error.",
+      "Reason": "The client asks for the trust anchor of the shim's second certificate alone, and the first, of another trust anchor, does not require an acceptable issuer (-must-match-issuer). BoringSSL sends the first credential in the order of its configuration that the client can use, and matches the issuer only of one that requires it (`ssl_credential_matches_requested_issuers`), so the runner expects the first. The library ranks its certificates by what the client accepts ahead of their order (`EngineCore.ServerHandshake.RankServerCredentials`) and sends the second, as draft-ietf-tls-trust-anchor-ids-08, Section 5.4 says that a server SHOULD answer trust_anchors with a path that matches one of the IDs; the first remains for a client that asks for the trust anchor of neither.",
       "Tests": [
-        "ExtensionTrailingData-TrustAnchors-ClientHello-Server-TLS-TLS13",
-        "TrustAnchors-Empty-ClientHello",
-        "TrustAnchors-NonMinimalComponent-ClientHello",
-        "TrustAnchors-TooLong-ClientHello",
-        "TrustAnchors-TruncatedComponent-ClientHello"
+        "TrustAnchors-NoMustMatchIssuer"
       ]
     },
     "pake-and-tls-flags-extensions-not-parsed": {
@@ -818,7 +816,7 @@
       "local alert missing_extension: The ClientHello lacks key_share, supported_groups or signature_algorithms."
     ],
     ":NO_MATCHING_ISSUER:": [
-      "local alert handshake_failure: The client names no CA that issued a certificate that requires an acceptable issuer."
+      "local alert handshake_failure: The client accepts no issuer of a certificate that requires an acceptable issuer."
     ],
     ":NO_SUPPORTED_PSK_MODE:": [
       "local alert handshake_failure: The client needs certificate authentication, and the server has no certificate."
@@ -874,6 +872,12 @@
     ],
     ":INVALID_SCT_LIST:": [
       "ArgumentException: The SignedCertificateTimestampList does not decode"
+    ],
+    ":INVALID_TRUST_ANCHOR_ID:": [
+      "AlertException: A trust anchor ID does not decode."
+    ],
+    ":INVALID_TRUST_ANCHOR_LIST:": [
+      "AlertException: A trust anchor ID does not decode."
     ],
     ":BAD_ECPOINT:": [
       "local alert illegal_parameter"

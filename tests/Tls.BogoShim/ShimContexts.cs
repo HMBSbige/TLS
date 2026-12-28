@@ -1,4 +1,5 @@
 using CryptoBase.Abstractions.Signatures;
+using Tls.Protocol;
 
 namespace Tls.BogoShim;
 
@@ -49,6 +50,7 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 	}
 
 	/// <exception cref="UnimplementedException">The library refuses the credential or the configuration.</exception>
+	/// <exception cref="AlertException">A trust anchor ID or a CertificatePropertyList of the flags does not decode, which BoringSSL refuses too, as the tests expect.</exception>
 	public static ShimContexts Create(ShimConfig config)
 	{
 		// A configuration without versions fails rather than skips, as BoringSSL fails it with NO_SUPPORTED_VERSIONS_ENABLED.
@@ -60,9 +62,9 @@ internal sealed class ShimContexts(string key, TlsConfigurationBase context, Tls
 		{
 			config.CheckOcspCallback();
 			List<TlsCertificateContext> certificates = [];
-			foreach ((string certFile, string keyFile, _, bool mustMatchIssuer, string? ocspResponse, string? signedCertificateTimestamps, int index) in config.Certificates)
+			foreach ((string certFile, string keyFile, _, bool mustMatchIssuer, string? properties, string? ocspResponse, string? signedCertificateTimestamps, int index) in config.Certificates)
 			{
-				(TlsCertificateContext credential, ISignatureKey credentialKey) = PemCredentials.Load(certFile, keyFile, mustMatchIssuer);
+				(TlsCertificateContext credential, ISignatureKey credentialKey) = PemCredentials.Load(certFile, keyFile, mustMatchIssuer, properties is null ? null : CertificatePropertyList.Parse(Convert.FromBase64String(properties)));
 				privateKeys.Add((credentialKey, index));
 				if (ocspResponse is not null)
 				{

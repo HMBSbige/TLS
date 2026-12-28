@@ -179,6 +179,13 @@ internal static class ShimFlags
 		["-enable-signed-cert-timestamps"] = Bool(static config => config.EnableSignedCertificateTimestamps = true),
 		["-expect-signed-cert-timestamps"] = Text(static (config, value) => config.ExpectSignedCertificateTimestamps = Convert.FromBase64String(value)),
 
+		// Trust anchor IDs (draft-ietf-tls-trust-anchor-ids); ShimConfig.ParseTrustAnchorIds decodes the lists.
+		["-requested-trust-anchors"] = Text(static (config, value) => config.RequestedTrustAnchors = Convert.FromBase64String(value)),
+		["-cert-properties"] = Text(static (config, value) => LastCredential(config, "-cert-properties").Properties = value),
+		["-expect-peer-available-trust-anchors"] = Text(static (config, value) => config.ExpectPeerAvailableTrustAnchors = Convert.FromBase64String(value)),
+		["-expect-peer-match-trust-anchor"] = Bool(static config => config.ExpectPeerMatchTrustAnchor = true),
+		["-expect-no-peer-match-trust-anchor"] = Bool(static config => config.ExpectPeerMatchTrustAnchor = false),
+
 		// Unsupported: the flags of the DTLS tests that need what the library lacks, with whether test_config.cc gives them a parameter.
 		["-application-settings"] = Unsupported(Capabilities.Alps, hasValue: true),
 		["-expect-peer-application-settings"] = Unsupported(Capabilities.Alps, hasValue: true),
@@ -189,8 +196,6 @@ internal static class ShimFlags
 		["-quic-use-legacy-codepoint"] = Unsupported(Capabilities.QuicTransportParameters, hasValue: true),
 		["-new-delegated-credential"] = Unsupported(Capabilities.DelegatedCredentials),
 		["-delegated-credential"] = Unsupported(Capabilities.DelegatedCredentials, hasValue: true),
-		["-requested-trust-anchors"] = Unsupported(Capabilities.TrustAnchorIds, hasValue: true),
-		["-cert-properties"] = Unsupported(Capabilities.TrustAnchorIds, hasValue: true),
 		["-expect-ticket-supports-early-data"] = Unsupported(Capabilities.EarlyData),
 		["-expect-accept-early-data"] = Unsupported(Capabilities.EarlyData),
 		["-expect-reject-early-data"] = Unsupported(Capabilities.EarlyData),
@@ -274,10 +279,7 @@ internal static class ShimFlags
 		["-server-supports-padding"] = Unsupported(Capabilities.ServerPadding),
 		["-expect-server-sent-requested-padding"] = Unsupported(Capabilities.ServerPadding),
 		["-fallback-scsv"] = Unsupported(Capabilities.FallbackScsv),
-		["-available-trust-anchors"] = Unsupported(Capabilities.TrustAnchorIds, hasValue: true),
-		["-expect-peer-available-trust-anchors"] = Unsupported(Capabilities.TrustAnchorIds, hasValue: true),
-		["-expect-peer-match-trust-anchor"] = Unsupported(Capabilities.TrustAnchorIds),
-		["-expect-no-peer-match-trust-anchor"] = Unsupported(Capabilities.TrustAnchorIds)
+		["-available-trust-anchors"] = Unsupported(Capabilities.AvailableTrustAnchorOverride, hasValue: true)
 	};
 
 	/// <summary>Parses unprefixed flags and flags for <paramref name="kind" />.</summary>

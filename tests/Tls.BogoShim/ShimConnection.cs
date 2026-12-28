@@ -777,6 +777,7 @@ internal sealed class ShimConnection : IDisposable
 				throw new ShimException("The server authenticated with a certificate, which a client with a PSK credential takes only with -verify-peer.");
 			case TlsEngineStatus.NeedsCertificateValidation:
 				CheckEchNameOverride();
+				CheckTrustAnchors();
 				_session.SetRemoteCertificateValidationResult(ValidatePeer());
 
 				break;
@@ -836,6 +837,20 @@ internal sealed class ShimConnection : IDisposable
 		if (_config.ExpectEchNameOverride is { } expected && expected != nameOverride)
 		{
 			throw new ShimException("ECH name did not match expected value.");
+		}
+	}
+
+	/// <summary>Checks what the server said of trust anchors, as CheckVerifyCallback does: whether its certificate matches those asked for, and those that it has certificates of.</summary>
+	private void CheckTrustAnchors()
+	{
+		if (_config.ExpectPeerMatchTrustAnchor is { } expected && _session.Core.MatchesTrustAnchors != expected)
+		{
+			throw new ShimException($"The peer unexpectedly {(expected ? "failed to match" : "matched")} a requested trust anchor.");
+		}
+
+		if (_config.ExpectPeerAvailableTrustAnchors is { } available && !(_session.Core.AvailableTrustAnchorIds ?? []).SequenceEqual(ShimConfig.ParseTrustAnchorIds(available)))
+		{
+			throw new ShimException("The peer's available trust anchors did not match expectations.");
 		}
 	}
 

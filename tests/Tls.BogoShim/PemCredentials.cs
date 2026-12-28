@@ -1,6 +1,7 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
 using CryptoBase.X509;
+using Tls.Protocol;
 
 namespace Tls.BogoShim;
 
@@ -9,12 +10,12 @@ internal static class PemCredentials
 {
 	/// <summary>
 	/// Loads the chain of <paramref name="certFile" /> and the key of <paramref name="keyFile" /> as a certificate context, which keeps the key by reference; the caller disposes the key once no context uses it.
-	/// With <paramref name="requireAcceptableIssuer" /> (-must-match-issuer), the context goes only to a peer that names a CA of the chain.
+	/// With <paramref name="requireAcceptableIssuer" /> (-must-match-issuer), the context goes only to a peer that names a CA of the chain or asks for its trust anchor, which <paramref name="properties" /> (-cert-properties) identify.
 	/// </summary>
 	/// <exception cref="UnimplementedException">Certificate decoding fails or the key format is unsupported.</exception>
 	/// <exception cref="ArgumentException">The library refuses the chain or the key.</exception>
 	/// <exception cref="NotSupportedException">The library refuses the chain or the key.</exception>
-	public static (TlsCertificateContext Context, ISignatureKey Key) Load(string certFile, string keyFile, bool requireAcceptableIssuer)
+	public static (TlsCertificateContext Context, ISignatureKey Key) Load(string certFile, string keyFile, bool requireAcceptableIssuer, CertificatePropertyList? properties)
 	{
 		Certificate[] chain;
 		try
@@ -34,7 +35,7 @@ internal static class PemCredentials
 		ISignatureKey key = LoadKey(keyFile);
 		try
 		{
-			return (TlsCertificateContext.Create(chain, key, requireAcceptableIssuer), key);
+			return (TlsCertificateContext.Create(chain, key, requireAcceptableIssuer, properties?.TrustAnchorId, properties?.TrustAnchorGroups), key);
 		}
 		catch
 		{

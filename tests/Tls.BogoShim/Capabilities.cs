@@ -35,8 +35,6 @@ internal static class Capabilities
 
 	public static readonly Capability DelegatedCredentials = Add("delegated-credentials", "Delegated credentials (RFC 9345), which the library does not implement.");
 
-	public static readonly Capability TrustAnchorIds = Add("trust-anchor-ids", "Trust anchor identifiers (draft-ietf-tls-trust-anchor-ids), which the library does not implement.");
-
 	public static readonly Capability EarlyData = Add("early-data", "0-RTT, which the library does not support.");
 
 	public static readonly Capability Renegotiation = Add("renegotiation", "(D)TLS 1.2 renegotiation, which the library does not support.");
@@ -98,6 +96,8 @@ internal static class Capabilities
 	public static readonly Capability ResumptionAcrossNames = Add("resumption-across-names", "Resuming a session for another server name, which the library never does: it keeps tickets per name (RFC 9846, Appendix C.4).");
 
 	public static readonly Capability CertificateListLimit = Add("certificate-list-limit", "A limit on the size of the peer's certificate list (-max-cert-list), which the library has no option for.");
+
+	public static readonly Capability AvailableTrustAnchorOverride = Add("available-trust-anchor-override", "A server's list of available trust anchors other than that of its certificates (-available-trust-anchors), which the library has no option for: it names the trust anchors of the certificates that suit the client (draft-ietf-tls-trust-anchor-ids, Section 5.6).");
 
 	public static readonly Capability EchRewind = Add("ech-rewind", "Giving up ECH from the certificate selection callback (-fail-early-callback-ech-rewind), which the library has no API for.");
 
