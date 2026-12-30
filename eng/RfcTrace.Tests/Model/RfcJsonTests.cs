@@ -55,6 +55,7 @@ public class RfcJsonTests
 		await Assert.That(file.Requirements[0].Untestable ?? []).IsSequenceEqualTo(["It takes 2^48 KeyUpdates.", "So it cannot be tested."]);
 		await Assert.That(RfcJson.Serialize(file)).IsEqualTo("""
 			{
+				"$schema": "../eng/RfcTrace/requirements.schema.json",
 				"rfc": 9147,
 				"title": "T",
 				"requirements": [
@@ -85,10 +86,40 @@ public class RfcJsonTests
 	}
 
 	[Test]
-	public async Task UnknownProperty_IsRefused()
+	[Arguments("\"staus\": \"partial\"")]
+	[Arguments("\"status\": 1")]
+	[Arguments("\"status\": \"1\"")]
+	[Arguments("\"status\": \"partial, deviation\"")]
+	[Arguments("\"status\": \" partial \"")]
+	[Arguments("\"status\": null")]
+	[Arguments("\"status\": \"conforming\", \"status\": \"partial\"")]
+	[Arguments("\"protocols\": [0]")]
+	[Arguments("\"sections\": [\"1\", null]")]
+	public async Task InvalidFields_AreNotNormalizedIntoValidAssessments(string fields)
 	{
-		const string json = """{ "rfc": 9147, "title": "T", "requirements": [{ "id": "9147-1-1", "staus": "partial" }] }""";
+		string json = $$"""{ "rfc": 9147, "title": "T", "requirements": [{ "id": "9147-1-1", {{fields}} }] }""";
 
 		await Assert.That(() => RfcJson.ParseRequirements(json)).Throws<JsonException>();
+	}
+
+	[Test]
+	[Arguments("index.json", """{"title":"T","prose":[null]}""")]
+	[Arguments("upstream.lock.json", """{"textUrl":"https://example.invalid/rfc{0}.txt","registries":[null]}""")]
+	public async Task Format_RejectsNullCollectionElements(string name, string json)
+	{
+		await Assert.That(() => RfcJson.Canonicalize(name, json)).Throws<JsonException>();
+	}
+
+	[Test]
+	public async Task RepeatedDraftPins_AreNotSilentlyOverwritten()
+	{
+		const string json = """
+			{"textUrl":"https://example.invalid/rfc{0}.txt","drafts":{
+				"draft-example-00":{"sha256":"first"},
+				"draft-example-00":{"sha256":"second"}
+			}}
+			""";
+
+		await Assert.That(() => RfcJson.ParseLock(json)).Throws<JsonException>();
 	}
 }

@@ -46,7 +46,15 @@ internal static class FormatCommand
 			}
 		}
 
-		output.WriteLine(written.Count is 0 ? "Every file was formatted already." : $"Formatted {string.Join(", ", written)}.");
+		if (written.Count > 0)
+		{
+			output.WriteLine($"Formatted {string.Join(", ", written)}.");
+		}
+		else if (failed is 0)
+		{
+			output.WriteLine("Every file was formatted already.");
+		}
+
 		return failed is 0 ? 0 : 1;
 	}
 }

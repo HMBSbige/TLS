@@ -11,7 +11,8 @@ internal static class Program
 		  check                           Checks rfc/, anchors, test tags, source texts, BoGo configurations, documents and comments (the default).
 		  report                          Writes the report to artifacts/rfc-reports.
 		  format                          Rewrites the JSON files of rfc/ in their canonical form.
-		  upstream [--update]             Compares the RFC index, errata, draft revisions and IANA registries with the lock file. --update never replaces draft pins.
+		  upstream [--update]             Compares the RFC index, errata, draft revisions, successors and stages, and IANA registries with the lock file.
+		                                  --update records metadata only when no draft needs a change of pin.
 		  impact [--base <ref> | --staged] [--output <path>]
 		                                  Lists the requirements whose code changed since the merge base of ref (main, else origin/main)
 		                                  and HEAD, in the working tree; or between HEAD and the index.

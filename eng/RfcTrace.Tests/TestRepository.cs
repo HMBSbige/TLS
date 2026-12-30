@@ -104,7 +104,6 @@ internal sealed class TestRepository : IDisposable
 	/// <summary>Writes canonical JSON to rfc/rfcNNNN.json.</summary>
 	public TestRepository Write(RequirementFile file)
 	{
-		file.Schema = RfcJson.RequirementsSchema;
 		return Write($"rfc/{file.Rfc.FileStem}.json", RfcJson.Serialize(file));
 	}
 

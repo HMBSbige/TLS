@@ -6,7 +6,8 @@ namespace RfcTrace.Anchors;
 /// <summary>An RFC number or an immutable Internet-Draft revision, shared with the analyzer.</summary>
 internal readonly record struct DocumentId
 {
-	public const string DraftPattern = @"draft-(?:[a-z0-9]+-)+[0-9]{2}";
+	public const string DraftSeriesPattern = @"draft-[a-z0-9]+(?:-[a-z0-9]+)*";
+	public const string DraftPattern = DraftSeriesPattern + @"-[0-9]{2}";
 	public const string Pattern = @"(?:\d{4,5}|" + DraftPattern + ")";
 
 	private DocumentId(int? number, string? draft)

@@ -47,7 +47,7 @@ internal sealed class ReportSummary
 
 internal sealed class ReportedRequirement
 {
-	public required string Id { get; set; }
+	public string Id => Requirement.Id;
 
 	/// <summary>The requirement file, relative to the root.</summary>
 	public required string File { get; set; }
@@ -121,6 +121,11 @@ internal static class ReportJson
 {
 	private static readonly ReportJsonContext Context = new(new JsonSerializerOptions(ReportJsonContext.Default.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
+	public static ReportDocument Build(Workspace workspace)
+	{
+		return Build(ReportData.Build(workspace));
+	}
+
 	public static ReportDocument Build(ReportData data)
 	{
 		ReportDocument document = new();
@@ -146,7 +151,6 @@ internal static class ReportJson
 		{
 			document.Requirements.Add(new ReportedRequirement
 			{
-				Id = entry.Id,
 				File = entry.Located.File.Path,
 				Report = entry.Report?.Name,
 				Requirement = entry.Requirement,

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace RfcTrace.Model;
 
 /// <summary>The names of the values of the enums, as the requirement files write them.</summary>
@@ -11,61 +13,15 @@ internal static class Names
 		return status is RequirementStatus value ? Of(value) : Undetermined;
 	}
 
-	public static string Of(RequirementStatus status)
+	public static string Of<T>(T value) where T : struct, Enum
 	{
-		return status switch
-		{
-			RequirementStatus.Conforming => "conforming",
-			RequirementStatus.NotApplicable => "not-applicable",
-			RequirementStatus.OptionalUnimplemented => "optional-unimplemented",
-			RequirementStatus.Superseded => "superseded",
-			RequirementStatus.Partial => "partial",
-			RequirementStatus.Deviation => "deviation",
-			RequirementStatus.Unimplemented => "unimplemented",
-			_ => throw new ArgumentOutOfRangeException(nameof(status))
-		};
+		return EnumNames<T>.ByValue[value];
 	}
 
-	public static string Of(RequirementKind kind)
+	private static class EnumNames<T> where T : struct, Enum
 	{
-		return kind switch
-		{
-			RequirementKind.Convention => "convention",
-			RequirementKind.Rollup => "rollup",
-			_ => throw new ArgumentOutOfRangeException(nameof(kind))
-		};
-	}
-
-	public static string Of(Applicability applicability)
-	{
-		return applicability switch
-		{
-			Applicability.Client => "client",
-			Applicability.Server => "server",
-			Applicability.Both => "both",
-			_ => throw new ArgumentOutOfRangeException(nameof(applicability))
-		};
-	}
-
-	public static string Of(Severity severity)
-	{
-		return severity switch
-		{
-			Severity.High => "high",
-			Severity.Medium => "medium",
-			Severity.Low => "low",
-			_ => throw new ArgumentOutOfRangeException(nameof(severity))
-		};
-	}
-
-	public static string Of(Protocol protocol)
-	{
-		return protocol switch
-		{
-			Protocol.Tls => "tls",
-			Protocol.Dtls => "dtls",
-			_ => throw new ArgumentOutOfRangeException(nameof(protocol))
-		};
+		public static readonly Dictionary<T, string> ByValue = Enum.GetValues<T>()
+			.ToDictionary(static value => value, static value => JsonNamingPolicy.KebabCaseLower.ConvertName(value.ToString()));
 	}
 
 	public static string Display(Protocol protocol)

@@ -1021,7 +1021,7 @@ public class CheckerTests
 			new ProseSection { Heading = "Thrice", Section = "4", BeforeConventions = true, AtEnd = true, Body = ["Everywhere."] }
 		];
 		repository.Write(file);
-		repository.Write("rfc/index.json", RfcJson.Serialize(new IndexFile { Schema = RfcJson.IndexSchema, Title = "Conformance", Prose = [new ProseSection { BeforeConventions = true, Body = ["Intro."] }] }));
+		repository.Write("rfc/index.json", RfcJson.Serialize(new IndexFile { Title = "Conformance", Prose = [new ProseSection { BeforeConventions = true, Body = ["Intro."] }] }));
 
 		Problems problems = await repository.CheckAsync();
 

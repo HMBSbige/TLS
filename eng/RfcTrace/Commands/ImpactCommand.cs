@@ -1,5 +1,4 @@
 using RfcTrace.Changes;
-using RfcTrace.Checking;
 
 namespace RfcTrace.Commands;
 
@@ -15,7 +14,6 @@ namespace RfcTrace.Commands;
 /// The current version supplies statuses and tests; removed requirements retain their base text.
 /// Comparison uses local files without fetching RFC text.
 /// The command only reports: it fails only when it cannot run, or when a requirement file of either version does not parse, as the comparison would lack its requirements.
-/// A file of the current version that does not parse is to be fixed; one of the base may be of an older model, which this version of the tool cannot read.
 /// </para>
 /// </remarks>
 internal static class ImpactCommand
@@ -51,20 +49,10 @@ internal static class ImpactCommand
 				after = Snapshot.WorkingTree(root);
 			}
 
-			Workspace beforeWorkspace = await Workspace.LoadAsync(before.Root, Snapshot.Offline);
-			Workspace afterWorkspace = await Workspace.LoadAsync(after.Root, Snapshot.Offline);
-			List<string> unreadable =
-			[
-				.. Unreadable(afterWorkspace, $"the requirement files of {after.Description} do not parse; fix them"),
-				.. Unreadable(beforeWorkspace, $"this version of the tool cannot read the requirement files of {before.Description}, which may be of an older model than it reads; compare with a later base")
-			];
-			if (unreadable.Count > 0)
+			Workspace? afterWorkspace = await ComparisonInput.LoadAsync("impact", after, error);
+			Workspace? beforeWorkspace = await ComparisonInput.LoadAsync("impact", before, error, isBase: true);
+			if (afterWorkspace is null || beforeWorkspace is null)
 			{
-				foreach (string line in unreadable)
-				{
-					await error.WriteLineAsync(line);
-				}
-
 				return 1;
 			}
 
@@ -82,12 +70,5 @@ internal static class ImpactCommand
 			before?.Dispose();
 			after?.Dispose();
 		}
-	}
-
-	/// <summary>The lines that say what it means that requirement files of a version did not parse, then why each did not, with its place; none when all parsed.</summary>
-	private static List<string> Unreadable(Workspace workspace, string meaning)
-	{
-		List<Problem> problems = [.. workspace.UnreadableRequirementFiles];
-		return problems.Count is 0 ? [] : [$"impact: {meaning}:", .. problems.Select(static problem => $"  {problem.Place}: {problem.Message}")];
 	}
 }

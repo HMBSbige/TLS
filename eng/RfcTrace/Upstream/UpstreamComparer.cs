@@ -6,8 +6,8 @@ using System.Text;
 
 namespace RfcTrace.Upstream;
 
-/// <summary>What upstream fetched: the index entries and errata, latest documents by pinned draft, and registries by <see cref="UpstreamComparer.Key"/>.</summary>
-internal sealed record UpstreamSnapshot(Dictionary<int, RfcIndexEntry> Index, List<Erratum> Errata, Dictionary<string, DocumentId> Drafts, Dictionary<string, IanaRegistry> Registries);
+/// <summary>What upstream fetched: the index entries and errata, metadata by pinned draft, and registries by <see cref="UpstreamComparer.Key"/>.</summary>
+internal sealed record UpstreamSnapshot(Dictionary<int, RfcIndexEntry> Index, List<Erratum> Errata, Dictionary<string, DraftSnapshot> Drafts, Dictionary<string, IanaRegistry> Registries);
 
 /// <summary>A difference from the lock file, listed under its heading: an RFC, a draft or a registry.</summary>
 internal sealed record UpstreamChange(string Heading, string Text, bool RequiresManualUpdate = false);
@@ -15,7 +15,7 @@ internal sealed record UpstreamChange(string Heading, string Text, bool Requires
 /// <summary>Compares what upstream fetched with the lock file, and makes the lock file that upstream --update writes.</summary>
 /// <remarks>
 /// <para>
-/// Reports changes to Updates, Updated by and Obsoleted by, and added, removed or revised errata, including changes to status, type or section.
+/// Reports changes to Current Status, Updates, Updated by and Obsoleted by, and added, removed or revised errata, including changes to status, type or section.
 /// Errata list requirements from any file that cite an affected section or subsection.
 /// </para>
 /// <para>
@@ -34,18 +34,16 @@ internal static class UpstreamComparer
 		List<UpstreamChange> changes = [];
 		foreach ((int number, LockedRfc rfc) in locked.Rfcs)
 		{
-			RfcIndexEntry? entry = now.Index.GetValueOrDefault(number);
-			string heading = entry is null ? $"RFC {number}" : $"RFC {number}: {entry.Title}";
-			if (entry is null)
+			RfcIndexEntry entry = now.Index[number];
+			string heading = $"RFC {number}: {entry.Title}";
+			if (rfc.CurrentStatus != entry.CurrentStatus)
 			{
-				changes.Add(new UpstreamChange(heading, "Not in the RFC index."));
+				changes.Add(new UpstreamChange(heading, $"Current Status: {rfc.CurrentStatus ?? "(not recorded)"} → {entry.CurrentStatus}."));
 			}
-			else
-			{
-				CompareRfcs(changes, heading, "Updates", rfc.Updates, entry.Updates, null);
-				CompareRfcs(changes, heading, "Updated by", rfc.UpdatedBy, entry.UpdatedBy, "it may change requirements of this RFC or need a requirement file of its own.");
-				CompareRfcs(changes, heading, "Obsoleted by", rfc.ObsoletedBy, entry.ObsoletedBy, "its requirements may replace those of this RFC.");
-			}
+
+			CompareRfcs(changes, heading, "Updates", rfc.Updates, entry.Updates, null);
+			CompareRfcs(changes, heading, "Updated by", rfc.UpdatedBy, entry.UpdatedBy, "it may change requirements of this RFC or need a requirement file of its own.");
+			CompareRfcs(changes, heading, "Obsoleted by", rfc.ObsoletedBy, entry.ObsoletedBy, "its requirements may replace those of this RFC.");
 
 			Dictionary<int, Erratum> errata = now.Errata.Where(erratum => erratum.Rfc == number).ToDictionary(erratum => erratum.Id);
 			SortedDictionary<int, LockedErratum> before = rfc.Errata ?? [];
@@ -75,13 +73,33 @@ internal static class UpstreamComparer
 			}
 		}
 
-		foreach ((string pinned, DocumentId latest) in now.Drafts)
+		foreach ((string pinned, LockedDraft draft) in locked.Drafts ?? [])
 		{
-			if (latest.Draft != pinned)
+			DraftSnapshot current = now.Drafts[pinned];
+			if (current.Revision.Draft != pinned)
 			{
-				string label = latest.Number is null ? "Latest revision" : "Published as";
-				string diff = $"https://author-tools.ietf.org/iddiff?url1={pinned}&url2={latest.FileStem}";
-				changes.Add(new UpstreamChange(pinned, $"{label} [{latest.Display}]({locked.GetTextUrl(latest)}). [Compare texts]({diff}).", RequiresManualUpdate: true));
+				Review("Latest revision", current.Revision);
+			}
+
+			if (current.PublishedAs is int rfc)
+			{
+				Review("Published as", rfc);
+			}
+
+			foreach (DocumentId successor in current.ReplacedBy)
+			{
+				Review("Replaced by", successor);
+			}
+
+			if (CompareStages(draft.Stages, current.Stages) is string stages)
+			{
+				changes.Add(new UpstreamChange(pinned, stages));
+			}
+
+			void Review(string label, DocumentId next)
+			{
+				string diff = $"https://author-tools.ietf.org/iddiff?url1={pinned}&url2={next.FileStem}";
+				changes.Add(new UpstreamChange(pinned, $"{label} [{next.Display}]({locked.GetTextUrl(next)}). [Compare texts]({diff}).", RequiresManualUpdate: true));
 			}
 		}
 
@@ -133,22 +151,32 @@ internal static class UpstreamComparer
 	}
 
 	/// <summary>
-	/// The lock file with what upstream fetched: the hashes and textUrl kept; the index entries and errata of each RFC; the entries of the tracked registries that the lock file or src has, as the registries list them now.
+	/// Keeps pins, hashes and textUrl; records the index entries and errata of each RFC, draft stages and the registry entries the lock file or src uses.
 	/// <paramref name="notes"/> gets the values of src that could not be tracked, such as a cipher suite name that no entry has.
 	/// </summary>
 	public static UpstreamLock Update(UpstreamLock locked, UpstreamSnapshot now, Dictionary<TrackedRegistry, List<CodePoint>> code, List<string> notes)
 	{
-		UpstreamLock updated = new() { TextUrl = locked.TextUrl, Drafts = locked.Drafts };
+		UpstreamLock updated = new() { TextUrl = locked.TextUrl };
+		if (locked.Drafts is not null)
+		{
+			updated.Drafts = new(StringComparer.Ordinal);
+			foreach ((string pin, LockedDraft draft) in locked.Drafts)
+			{
+				updated.Drafts.Add(pin, draft with { Stages = now.Drafts[pin].Stages });
+			}
+		}
+
 		foreach ((int number, LockedRfc rfc) in locked.Rfcs)
 		{
-			RfcIndexEntry? entry = now.Index.GetValueOrDefault(number);
+			RfcIndexEntry entry = now.Index[number];
 			List<Erratum> errata = [.. now.Errata.Where(erratum => erratum.Rfc == number)];
 			updated.Rfcs[number] = new LockedRfc
 			{
 				Sha256 = rfc.Sha256,
-				Updates = entry is null ? rfc.Updates : NullIfEmpty(entry.Updates),
-				UpdatedBy = entry is null ? rfc.UpdatedBy : NullIfEmpty(entry.UpdatedBy),
-				ObsoletedBy = entry is null ? rfc.ObsoletedBy : NullIfEmpty(entry.ObsoletedBy),
+				CurrentStatus = entry.CurrentStatus,
+				Updates = NullIfEmpty(entry.Updates),
+				UpdatedBy = NullIfEmpty(entry.UpdatedBy),
+				ObsoletedBy = NullIfEmpty(entry.ObsoletedBy),
 				Errata = errata.Count is 0 ? null : new SortedDictionary<int, LockedErratum>(errata.ToDictionary(erratum => erratum.Id, erratum => new LockedErratum { Status = erratum.Status, Type = erratum.Type, Section = erratum.Section }))
 			};
 		}
@@ -230,7 +258,7 @@ internal static class UpstreamComparer
 		else
 		{
 			string advice = changes.Any(change => change.RequiresManualUpdate)
-				? "Review the changed drafts and their requirements, then update the pins and hashes manually. `--update` writes nothing while drafts differ."
+				? "Review the changed drafts and their requirements, then update the pins and hashes manually. `--update` writes nothing while draft pins need review."
 				: "Once reviewed, `dotnet run --project eng/RfcTrace -- upstream --update` records them.";
 			markdown.Append(CultureInfo.InvariantCulture, $"{Plural.Of(changes.Count, "change", "changes")} since {lockFile}, comparing {compared}. {advice}\n");
 		}
@@ -273,6 +301,36 @@ internal static class UpstreamComparer
 		foreach (int removed in old.Where(rfc => !now.Contains(rfc)).Order())
 		{
 			changes.Add(new UpstreamChange(heading, $"No longer {char.ToLowerInvariant(relation[0])}{relation[1..]} RFC {removed}."));
+		}
+	}
+
+	private static string? CompareStages(DraftStages? before, DraftStages now)
+	{
+		if (before is null)
+		{
+			return $"Stages not yet recorded: {now}.";
+		}
+
+		List<string> differences = [];
+		AddDifference(differences, "WG:", before.Wg, now.Wg);
+		AddDifference(differences, "IESG:", before.Iesg, now.Iesg);
+		if (!SameEditorStage(before.RfcEditor, now.RfcEditor))
+		{
+			differences.Add($"RFC Editor: {before.RfcEditor?.ToString() ?? "(none)"} → {now.RfcEditor?.ToString() ?? "(none)"}");
+		}
+
+		return differences.Count is 0 ? null : $"{string.Join("; ", differences)}.";
+	}
+
+	private static bool SameEditorStage(EditorStage? before, EditorStage? now)
+	{
+		return before?.State == now?.State && before?.IanaHold == now?.IanaHold
+			&& Same(before?.Assigned, now?.Assigned) && Same(before?.Awaiting, now?.Awaiting)
+			&& Same(before?.BlockingReasons, now?.BlockingReasons);
+
+		static bool Same(string[]? old, string[]? current)
+		{
+			return old is null ? current is null : current is not null && old.SequenceEqual(current);
 		}
 	}
 

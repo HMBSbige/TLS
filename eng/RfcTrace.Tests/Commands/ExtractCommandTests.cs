@@ -162,6 +162,23 @@ public class ExtractCommandTests
 	}
 
 	[Test]
+	[Arguments("draft-example-00", """{"textUrl":"https://example.invalid/rfc{0}.txt","drafts":{"draft-example-00":{"stages":{}}}}""")]
+	[Arguments("rfc9998", """{"textUrl":"not a URL/{0}"}""")]
+	[Arguments("rfc9998", """{"textUrl":"https://example.invalid/rfc.txt"}""")]
+	[Arguments("rfc9998", """{"textUrl":"https://example.invalid/rfc{0}-{1}.txt"}""")]
+	public async Task InvalidLock_LeavesTheLockUntouched(string document, string invalid)
+	{
+		using TestRepository repository = new();
+		repository.Write("rfc/upstream.lock.json", invalid);
+
+		(int exit, string output) = await ExtractAsync(repository, document);
+
+		await Assert.That(exit).IsEqualTo(2);
+		await Assert.That(output).Contains("Could not read rfc/upstream.lock.json");
+		await Assert.That(repository.Read("rfc/upstream.lock.json")).IsEqualTo(invalid);
+	}
+
+	[Test]
 	public async Task DownloadThatFails_IsAnError()
 	{
 		using TestRepository repository = new();

@@ -9,6 +9,8 @@
     <updates>
       <doc-id>RFC9999</doc-id>
     </updates>
+    <current-status>INFORMATIONAL</current-status>
+    <publication-status>INFORMATIONAL</publication-status>
   </rfc-entry>
   <rfc-entry>
     <doc-id>RFC9999</doc-id>
@@ -24,5 +26,6 @@
       <doc-id>STD99</doc-id>
     </updated-by>
     <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
   </rfc-entry>
 </rfc-index>

@@ -1,6 +1,7 @@
 using RfcTrace.Anchors;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -8,7 +9,7 @@ using System.Xml.Linq;
 namespace RfcTrace.Upstream;
 
 /// <summary>An RFC as the RFC index lists it.</summary>
-internal sealed record RfcIndexEntry(int Number, string Title, List<int> Updates, List<int> UpdatedBy, List<int> ObsoletedBy);
+internal sealed record RfcIndexEntry(string Title, string CurrentStatus, List<int> Updates, List<int> UpdatedBy, List<int> ObsoletedBy);
 
 /// <summary>An erratum as errata.json gives it; <paramref name="Section"/> is the section as the submitter wrote it, if any.</summary>
 internal sealed record Erratum(int Id, int Rfc, string Status, string Type, string? Section);
@@ -22,61 +23,12 @@ internal sealed record IanaRecord(string Value, long? Number, string? Name, stri
 /// <summary>A registry of an IANA registry group.</summary>
 internal sealed record IanaRegistry(string Url, string Id, string Title, List<IanaRecord> Records);
 
-/// <summary>Reads the latest revision or published RFC for an Internet-Draft from the IETF Datatracker.</summary>
-internal sealed class DatatrackerDraft(string pinned)
-{
-	// Datatracker looks up the series, without the -NN revision.
-	private readonly string _name = pinned[..^3];
-
-	public string Url => $"https://datatracker.ietf.org/doc/{_name}/doc.json";
-
-	public DocumentId Parse(byte[] json)
-	{
-		using JsonDocument document = JsonDocument.Parse(json);
-		JsonElement root = document.RootElement;
-		if (Text(root, "name") != _name || Text(root, "state") is not { Length: > 0 } state)
-		{
-			throw new JsonException($"Expected Datatracker metadata for {_name}.");
-		}
-
-		if (state is "RFC")
-		{
-			// After publication, rev still names the last draft; the RFC is in rev_history.
-			if (root.TryGetProperty("rev_history", out JsonElement history) && history.ValueKind is JsonValueKind.Array)
-			{
-				foreach (JsonElement entry in history.EnumerateArray())
-				{
-					if (Text(entry, "name") is ['r', 'f', 'c', .. string digits] && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number > 0)
-					{
-						return number;
-					}
-				}
-			}
-
-			throw new JsonException($"Datatracker reports {_name} as published but gives no RFC number.");
-		}
-
-		if (Text(root, "rev") is not [>= '0' and <= '9', >= '0' and <= '9'] revision)
-		{
-			throw new JsonException($"Invalid revision for {_name}.");
-		}
-
-		return DocumentId.FromDraft($"{_name}-{revision}");
-	}
-
-	private static string? Text(JsonElement item, string property)
-	{
-		return item.ValueKind is JsonValueKind.Object && item.TryGetProperty(property, out JsonElement value) && value.ValueKind is JsonValueKind.String ? value.GetString() : null;
-	}
-}
-
 /// <summary>Reads https://www.rfc-editor.org/rfc-index.xml.</summary>
 internal static class RfcIndex
 {
 	public const string Url = "https://www.rfc-editor.org/rfc-index.xml";
 
-	/// <summary>Returns entries present in the index for the requested RFC numbers.</summary>
-	/// <exception cref="XmlException">The index is not XML.</exception>
+	/// <summary>Reads the requested RFCs. An incomplete index must not be recorded as a change.</summary>
 	public static Dictionary<int, RfcIndexEntry> Parse(byte[] xml, IReadOnlySet<int> wanted)
 	{
 		Dictionary<int, RfcIndexEntry> entries = [];
@@ -94,8 +46,18 @@ internal static class RfcIndex
 			XElement entry = (XElement)XNode.ReadFrom(reader);
 			if (ToRfc(Child(entry, "doc-id")?.Value) is int number && wanted.Contains(number))
 			{
-				entries[number] = new RfcIndexEntry(number, Collapse(Child(entry, "title")?.Value ?? ""), DocIds(entry, "updates"), DocIds(entry, "updated-by"), DocIds(entry, "obsoleted-by"));
+				if (entries.ContainsKey(number) || entry.Elements(entry.Name.Namespace + "current-status").ToArray() is not [XElement status] || string.IsNullOrWhiteSpace(status.Value))
+				{
+					throw new XmlException($"RFC {number} has no unambiguous current-status.");
+				}
+
+				entries[number] = new RfcIndexEntry(Collapse(Child(entry, "title")?.Value ?? ""), Collapse(status.Value), DocIds(entry, "updates"), DocIds(entry, "updated-by"), DocIds(entry, "obsoleted-by"));
 			}
+		}
+
+		if (entries.Count != wanted.Count)
+		{
+			throw new XmlException($"Missing from the RFC index: {string.Join(", ", wanted.Except(entries.Keys).Select(static number => $"RFC {number}"))}.");
 		}
 
 		return entries;
@@ -106,7 +68,7 @@ internal static class RfcIndex
 		return [.. (Child(entry, name)?.Elements() ?? []).Select(id => ToRfc(id.Value)).OfType<int>().Order()];
 	}
 
-	private static int? ToRfc(string? docId)
+	internal static int? ToRfc(string? docId)
 	{
 		return docId is ['R', 'F', 'C', .. string digits] && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? number : null;
 	}
@@ -127,23 +89,30 @@ internal static partial class Errata
 {
 	public const string Url = "https://www.rfc-editor.org/errata.json";
 
-	/// <exception cref="JsonException">The file is not JSON, or not an array of errata.</exception>
+	/// <exception cref="JsonException">The errata are incomplete or ambiguous.</exception>
 	public static List<Erratum> Parse(byte[] json, IReadOnlySet<int> wanted)
 	{
-		using JsonDocument document = JsonDocument.Parse(json);
-		if (document.RootElement.ValueKind is not JsonValueKind.Array)
-		{
-			throw new JsonException("errata.json is not an array.");
-		}
-
+		Entry[] entries = JsonSerializer.Deserialize(json, ErrataJson.Default.Entries) ?? throw new JsonException("Missing errata.");
+		HashSet<int> ids = [];
 		List<Erratum> errata = [];
-		foreach (JsonElement item in document.RootElement.EnumerateArray())
+		foreach (Entry item in entries)
 		{
-			if (Text(item, "doc-id") is ['R', 'F', 'C', .. string digits] && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int rfc) && wanted.Contains(rfc)
-				&& int.TryParse(Text(item, "errata_id"), NumberStyles.None, CultureInfo.InvariantCulture, out int id))
+			if (item is null || RfcIndex.ToRfc(item.DocId) is not int rfc || rfc <= 0)
 			{
-				string? section = Text(item, "section")?.Trim();
-				errata.Add(new Erratum(id, rfc, Text(item, "errata_status_code") ?? "", Text(item, "errata_type_code") ?? "", string.IsNullOrEmpty(section) ? null : section));
+				throw new JsonException("Missing or invalid erratum document ID.");
+			}
+
+			if (!int.TryParse(item.ErrataId, NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= 0 || !ids.Add(id)
+				|| item.ErrataStatusCode is not ("Reported" or "Verified" or "Held for Document Update" or "Rejected")
+				|| item.ErrataTypeCode is not ("Technical" or "Editorial"))
+			{
+				throw new JsonException($"Invalid or duplicate erratum {item.ErrataId} for RFC {rfc}.");
+			}
+
+			if (wanted.Contains(rfc))
+			{
+				string? section = item.Section?.Trim();
+				errata.Add(new Erratum(id, rfc, item.ErrataStatusCode, item.ErrataTypeCode, string.IsNullOrEmpty(section) ? null : section));
 			}
 		}
 
@@ -159,20 +128,12 @@ internal static partial class Errata
 		return section is null ? [] : [.. SectionPattern.Matches(PageNumber.Replace(section, "")).Select(match => match.Value).Distinct(StringComparer.Ordinal)];
 	}
 
-	private static string? Text(JsonElement item, string name)
-	{
-		if (!item.TryGetProperty(name, out JsonElement value))
-		{
-			return null;
-		}
+	// The RFC Editor's ErrataItemSchema uses a string ID and a required, nullable section.
+	private sealed record Entry([property: JsonPropertyName("doc-id")] string DocId, string ErrataId, string ErrataStatusCode, string ErrataTypeCode, string? Section);
 
-		return value.ValueKind switch
-		{
-			JsonValueKind.String => value.GetString(),
-			JsonValueKind.Number => value.GetRawText(),
-			_ => null
-		};
-	}
+	[JsonSourceGenerationOptions(JsonSerializerDefaults.Strict, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip)]
+	[JsonSerializable(typeof(Entry[]), TypeInfoPropertyName = "Entries")]
+	private sealed partial class ErrataJson : JsonSerializerContext;
 
 	[GeneratedRegex(@"(?<![\w.])" + RequirementId.SectionPattern)]
 	private static partial Regex SectionPattern { get; }

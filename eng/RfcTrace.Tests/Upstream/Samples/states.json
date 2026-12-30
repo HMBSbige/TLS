@@ -1,0 +1,18 @@
+{
+  "meta": { "total_count": 13, "next": null },
+  "objects": [
+    { "resource_uri": "/api/v1/doc/state/1/", "type": "/api/v1/doc/statetype/draft/", "slug": "active", "name": "Active" },
+    { "resource_uri": "/api/v1/doc/state/2/", "type": "/api/v1/doc/statetype/draft/", "slug": "expired", "name": "Expired" },
+    { "resource_uri": "/api/v1/doc/state/3/", "type": "/api/v1/doc/statetype/draft/", "slug": "rfc", "name": "RFC" },
+    { "resource_uri": "/api/v1/doc/state/4/", "type": "/api/v1/doc/statetype/draft/", "slug": "repl", "name": "Replaced" },
+    { "resource_uri": "/api/v1/doc/state/150/", "type": "/api/v1/doc/statetype/draft-iesg/", "slug": "idexists", "name": "I-D Exists" },
+    { "resource_uri": "/api/v1/doc/state/17/", "type": "/api/v1/doc/statetype/draft-iesg/", "slug": "rfcqueue", "name": "RFC Ed Queue" },
+    { "resource_uri": "/api/v1/doc/state/7/", "type": "/api/v1/doc/statetype/draft-iesg/", "slug": "pub", "name": "RFC Published" },
+    { "resource_uri": "/api/v1/doc/state/38/", "type": "/api/v1/doc/statetype/draft-stream-ietf/", "slug": "wg-doc", "name": "WG Document" },
+    { "resource_uri": "/api/v1/doc/state/41/", "type": "/api/v1/doc/statetype/draft-stream-ietf/", "slug": "wg-lc", "name": "In WG Last Call" },
+    { "resource_uri": "/api/v1/doc/state/44/", "type": "/api/v1/doc/statetype/draft-stream-ietf/", "slug": "sub-pub", "name": "Submitted to IESG for Publication" },
+    { "resource_uri": "/api/v1/doc/state/216/", "type": "/api/v1/doc/statetype/draft-rfceditor/", "slug": "in_progress", "name": "In Progress" },
+    { "resource_uri": "/api/v1/doc/state/217/", "type": "/api/v1/doc/statetype/draft-rfceditor/", "slug": "blocked", "name": "Blocked" },
+    { "resource_uri": "/api/v1/doc/state/112/", "type": "/api/v1/doc/statetype/draft-iana-review/", "slug": "ok-act", "name": "IANA OK - Actions Needed" }
+  ]
+}

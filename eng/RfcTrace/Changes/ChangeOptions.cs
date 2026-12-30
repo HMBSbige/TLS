@@ -1,3 +1,4 @@
+using RfcTrace.Checking;
 using System.Text;
 
 namespace RfcTrace.Changes;
@@ -39,6 +40,28 @@ internal sealed record ChangeOptions(string Base, bool BaseGiven, bool Staged, s
 		}
 
 		return new ChangeOptions(baseRef ?? DefaultBase, baseRef is not null, staged, output);
+	}
+}
+
+/// <summary>Never compare a partial set of requirements: an unreadable file would look like additions or removals.</summary>
+internal static class ComparisonInput
+{
+	public static async Task<Workspace?> LoadAsync(string command, Snapshot snapshot, TextWriter error, bool isBase = false)
+	{
+		Workspace workspace = await Workspace.LoadForComparisonAsync(snapshot.Root);
+		if (!workspace.HasUnreadableFiles)
+		{
+			return workspace;
+		}
+
+		string advice = isBase ? "compare with a different base" : "fix them";
+		await error.WriteLineAsync($"{command}: the requirement files of {snapshot.Description} do not parse; {advice}:");
+		foreach (Problem problem in workspace.Problems.In(ProblemCategory.Json))
+		{
+			await error.WriteLineAsync($"  {problem.Place}: {problem.Message}");
+		}
+
+		return null;
 	}
 }
 

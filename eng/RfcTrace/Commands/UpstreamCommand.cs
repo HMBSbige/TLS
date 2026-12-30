@@ -1,4 +1,3 @@
-using RfcTrace.Anchors;
 using RfcTrace.Changes;
 using RfcTrace.Model;
 using RfcTrace.Text;
@@ -10,7 +9,7 @@ namespace RfcTrace.Commands;
 
 /// <summary>
 /// The upstream command: compares RFC, draft and registry metadata with the lock file (<see cref="UpstreamComparer"/>).
-/// With --update, it records RFC and registry changes unless a draft needs manual review.
+/// With --update, it records metadata unless a draft needs a manual change of pin.
 /// </summary>
 /// <remarks>
 /// The Markdown goes to the output, and is appended to the file that GITHUB_STEP_SUMMARY names, if any, for the job summary.
@@ -34,14 +33,16 @@ internal static class UpstreamCommand
 
 		bool update = arguments is ["--update"];
 		string lockPath = Path.Combine(root, Workspace.DataDirectory, RfcJson.LockFileName);
+		string original;
 		UpstreamLock locked;
 		List<LocatedRequirement> requirements;
 		try
 		{
-			locked = RfcJson.ParseLock(await File.ReadAllTextAsync(lockPath));
+			original = await File.ReadAllTextAsync(lockPath);
+			locked = RfcJson.ParseLock(original);
 			requirements = await LoadRequirementsAsync(root);
 		}
-		catch (Exception exception) when (exception is IOException or JsonException)
+		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
 		{
 			return await FailAsync(output, summary, $"Could not read {Workspace.DataDirectory}/: {exception.Message}");
 		}
@@ -50,25 +51,16 @@ internal static class UpstreamCommand
 		List<string> urls = [.. (locked.Registries ?? []).Select(registry => registry.Url).Concat(code.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key.Url)).Distinct(StringComparer.Ordinal)];
 		HashSet<int> rfcs = [.. locked.Rfcs.Keys];
 		UpstreamSnapshot now;
-		string current = RfcIndex.Url;
+		string current = "";
 		try
 		{
-			Dictionary<int, RfcIndexEntry> index = RfcIndex.Parse(await download(new Uri(current), CancellationToken.None), rfcs);
-			current = Errata.Url;
-			List<Erratum> errata = Errata.Parse(await download(new Uri(current), CancellationToken.None), rfcs);
-			Dictionary<string, DocumentId> drafts = new(StringComparer.Ordinal);
-			foreach ((string pinned, _) in locked.Drafts ?? [])
-			{
-				DatatrackerDraft draft = new(pinned);
-				current = draft.Url;
-				drafts.Add(pinned, draft.Parse(await download(new Uri(current), CancellationToken.None)));
-			}
-
+			Dictionary<int, RfcIndexEntry> index = RfcIndex.Parse(await FetchAsync(RfcIndex.Url), rfcs);
+			List<Erratum> errata = Errata.Parse(await FetchAsync(Errata.Url), rfcs);
+			Dictionary<string, DraftSnapshot> drafts = await new DraftSources(FetchAsync).FetchAsync((locked.Drafts ?? []).Keys);
 			Dictionary<string, IanaRegistry> registries = new(StringComparer.Ordinal);
 			foreach (string url in urls)
 			{
-				current = url;
-				foreach (IanaRegistry registry in IanaRegistries.Parse(url, await download(new Uri(url), CancellationToken.None)).Values)
+				foreach (IanaRegistry registry in IanaRegistries.Parse(url, await FetchAsync(url)).Values)
 				{
 					registries[UpstreamComparer.Key(url, registry.Id)] = registry;
 				}
@@ -87,21 +79,30 @@ internal static class UpstreamCommand
 		if (write)
 		{
 			locked = UpstreamComparer.Update(locked, now, code, notes);
-			await File.WriteAllTextAsync(lockPath, RfcJson.Serialize(locked));
+			string updated = RfcJson.Serialize(locked);
+			if (updated != original)
+			{
+				await File.WriteAllTextAsync(lockPath, updated);
+			}
 		}
 
 		string markdown = UpstreamComparer.ToMarkdown(changes, write, locked, notes);
 		await output.WriteAsync(markdown);
 		await AppendSummaryAsync(summary, markdown);
 		return write || changes.Count is 0 ? 0 : 1;
+
+		Task<byte[]> FetchAsync(string url)
+		{
+			current = url;
+			return download(new Uri(url), CancellationToken.None);
+		}
 	}
 
 	/// <summary>The requirements of every requirement file, for the errata to name the requirements they affect.</summary>
 	private static async Task<List<LocatedRequirement>> LoadRequirementsAsync(string root)
 	{
 		List<LocatedRequirement> requirements = [];
-		string directory = Path.Combine(root, Workspace.DataDirectory);
-		foreach (string path in Directory.EnumerateFiles(directory, "*.json").Where(path => Path.GetFileName(path) is not (RfcJson.IndexFileName or RfcJson.LockFileName)).Order(StringComparer.Ordinal))
+		foreach (string path in Workspace.RequirementPaths(root))
 		{
 			LoadedFile file = new($"{Workspace.DataDirectory}/{Path.GetFileName(path)}", RfcJson.ParseRequirements(await File.ReadAllTextAsync(path)));
 			requirements.AddRange(file.Content.Requirements.Select(requirement => new LocatedRequirement(file, requirement)));

@@ -1,5 +1,4 @@
 using RfcTrace.Changes;
-using RfcTrace.Commands;
 using RfcTrace.Model;
 using RfcTrace.Reporting;
 
@@ -18,7 +17,7 @@ public class ReportComparisonTests
 	{
 		using TestRepository repository = new();
 		repository.Write(TestRepository.File9999(requirements));
-		return ReportCommand.BuildDocument(await repository.LoadAsync());
+		return ReportJson.Build(await Workspace.LoadForComparisonAsync(repository.Root));
 	}
 
 	[Test]

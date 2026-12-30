@@ -202,9 +202,10 @@ internal static class ReportComparisonMarkdown
 		return markdown.ToString();
 	}
 
-	public static string WriteWithoutBase(string reason, ReportDocument after, string beforeDescription, string afterDescription)
+	public static string WriteWithoutBase(ReportDocument after, string beforeDescription, string afterDescription)
 	{
-		return $"{Heading}\n\nCompares the report of {beforeDescription} with that of {afterDescription}.\n\n{reason} There is nothing to compare with: "
+		return $"{Heading}\n\nCompares the report of {beforeDescription} with that of {afterDescription}.\n\n"
+			+ $"The base has no report: it has no requirement files in {Workspace.DataDirectory}/. There is nothing to compare with: "
 			+ $"{Plural.Of(after.Requirements.Count, "requirement is", "requirements are")} new.\n";
 	}
 
@@ -232,7 +233,7 @@ internal static class ReportComparisonMarkdown
 			string key = Names.Of(protocol);
 			Dictionary<string, int> old = Totals(before, key);
 			Dictionary<string, int> now = Totals(after, key);
-			List<string> statuses = [.. known.Where(name => now.ContainsKey(name) || old.ContainsKey(name)), .. now.Keys.Union(old.Keys).Where(name => !known.Contains(name)).Order(StringComparer.Ordinal)];
+			List<string> statuses = [.. known.Where(name => now.ContainsKey(name) || old.ContainsKey(name))];
 			if (statuses.Count is 0)
 			{
 				continue;

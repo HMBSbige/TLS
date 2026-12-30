@@ -88,6 +88,7 @@ public class FormatCommandTests
 
 		await Assert.That(exit).IsEqualTo(1);
 		await Assert.That(output.ToString()).StartsWith("rfc/rfc9999.json: ");
+		await Assert.That(output.ToString()).DoesNotContain("Every file was formatted already.");
 		await Assert.That(repository.Read("rfc/rfc9999.json")).IsEqualTo("{ \"rfc\": 9999 ");
 	}
 

@@ -31,11 +31,10 @@ internal sealed class Workspace
 {
 	public const string DataDirectory = "rfc";
 
-	private Workspace(string root, Problems problems, UpstreamLock? upstreamLock, RfcLibrary rfcs, List<LoadedFile> files, IndexFile? index, CodeModel code)
+	private Workspace(string root, Problems problems, RfcLibrary rfcs, List<LoadedFile> files, IndexFile? index, CodeModel code)
 	{
 		Root = root;
 		Problems = problems;
-		Lock = upstreamLock;
 		Rfcs = rfcs;
 		Files = files;
 		Index = index;
@@ -60,7 +59,7 @@ internal sealed class Workspace
 	/// <summary>The problems found loading; check adds the rest.</summary>
 	public Problems Problems { get; }
 
-	public UpstreamLock? Lock { get; }
+	public UpstreamLock? Lock => Rfcs.Lock;
 
 	public RfcLibrary Rfcs { get; }
 
@@ -81,67 +80,65 @@ internal sealed class Workspace
 	/// <summary>Whether a file of rfc/ did not parse, so that what depends on all requirements is incomplete.</summary>
 	public bool HasUnreadableFiles => Problems.In(ProblemCategory.Json).Any();
 
-	/// <summary>Parse errors for requirement files omitted from <see cref="Requirements"/>, with source locations.</summary>
-	public IEnumerable<Problem> UnreadableRequirementFiles => Problems.In(ProblemCategory.Json).Where(static problem => Path.GetFileName(problem.File) is not (RfcJson.LockFileName or RfcJson.IndexFileName));
+	public static IEnumerable<string> RequirementPaths(string root)
+	{
+		string directory = Path.Combine(root, DataDirectory);
+		return Directory.Exists(directory)
+			? Directory.EnumerateFiles(directory, "*.json").Where(path => Path.GetFileName(path) is not (RfcJson.IndexFileName or RfcJson.LockFileName)).Order(StringComparer.Ordinal)
+			: [];
+	}
+
+	/// <summary>Diff and impact depend on requirements and code, not the index, lock or cached source texts.</summary>
+	public static Task<Workspace> LoadForComparisonAsync(string root)
+	{
+		return LoadRequirementsAndCodeAsync(root, new Problems(), RfcLibrary.Empty, null, default);
+	}
 
 	public static async Task<Workspace> LoadAsync(string root, RfcDownloader download, CancellationToken cancellationToken = default)
 	{
 		Problems problems = new();
 		string directory = Path.Combine(root, DataDirectory);
-		List<string> paths = Directory.Exists(directory) ? [.. Directory.EnumerateFiles(directory, "*.json").Order(StringComparer.Ordinal)] : [];
-		UpstreamLock? upstreamLock = null;
-		IndexFile? index = null;
-		List<LoadedFile> files = [];
-		foreach (string path in paths)
+		string lockPath = Path.Combine(directory, RfcJson.LockFileName);
+		RfcLibrary rfcs = RfcLibrary.Empty;
+		if (!File.Exists(lockPath))
 		{
-			string name = Path.GetFileName(path);
-			string relative = $"{DataDirectory}/{name}";
-			string? text = await ReadJsonAsync(path, relative, problems, cancellationToken);
-			if (text is null)
-			{
-				continue;
-			}
-
-			switch (name)
-			{
-				case RfcJson.LockFileName:
-					upstreamLock = RfcJson.ParseLock(text);
-					break;
-				case RfcJson.IndexFileName:
-					index = RfcJson.ParseIndex(text);
-					break;
-				default:
-					files.Add(new LoadedFile(relative, RfcJson.ParseRequirements(text)));
-					break;
-			}
+			problems.Add(ProblemCategory.RfcText, $"{DataDirectory}/{RfcJson.LockFileName}", null, "The lock file is missing, so no RFC text is checked.");
+		}
+		else if (await ReadJsonAsync(lockPath, RfcJson.ParseLock, RfcJson.Serialize, problems, cancellationToken) is UpstreamLock locked)
+		{
+			rfcs = await RfcLibrary.LoadAsync(root, locked, download, problems, cancellationToken);
 		}
 
-		RfcLibrary rfcs;
-		if (upstreamLock is null)
-		{
-			if (!problems.In(ProblemCategory.Json).Any(problem => problem.File.EndsWith(RfcJson.LockFileName, StringComparison.Ordinal)))
-			{
-				problems.Add(ProblemCategory.RfcText, $"{DataDirectory}/{RfcJson.LockFileName}", null, "The lock file is missing, so no RFC text is checked.");
-			}
-
-			rfcs = RfcLibrary.Empty;
-		}
-		else
-		{
-			rfcs = await RfcLibrary.LoadAsync(root, upstreamLock, download, problems, cancellationToken);
-		}
-
-		return new Workspace(root, problems, upstreamLock, rfcs, files, index, CodeModel.Load(root));
+		string indexPath = Path.Combine(directory, RfcJson.IndexFileName);
+		IndexFile? index = File.Exists(indexPath) ? await ReadJsonAsync(indexPath, RfcJson.ParseIndex, RfcJson.Serialize, problems, cancellationToken) : null;
+		return await LoadRequirementsAndCodeAsync(root, problems, rfcs, index, cancellationToken);
 	}
 
-	/// <summary>Reads a file of rfc/ and returns its text if it parses, reporting it when it is not in its canonical form.</summary>
-	private static async Task<string?> ReadJsonAsync(string path, string relative, Problems problems, CancellationToken cancellationToken)
+	private static async Task<Workspace> LoadRequirementsAndCodeAsync(string root, Problems problems, RfcLibrary rfcs, IndexFile? index, CancellationToken cancellationToken)
 	{
+		List<LoadedFile> files = [];
+		foreach (string path in RequirementPaths(root))
+		{
+			if (await ReadJsonAsync(path, RfcJson.ParseRequirements, RfcJson.Serialize, problems, cancellationToken) is RequirementFile file)
+			{
+				files.Add(new LoadedFile($"{DataDirectory}/{Path.GetFileName(path)}", file));
+			}
+		}
+
+		return new Workspace(root, problems, rfcs, files, index, CodeModel.Load(root));
+	}
+
+	/// <summary>Reads a file of rfc/ once, reporting it when it is not in its canonical form.</summary>
+	private static async Task<T?> ReadJsonAsync<T>(string path, Func<string, T> parse, Func<T, string> canonicalize, Problems problems, CancellationToken cancellationToken) where T : class
+	{
+		string relative = $"{DataDirectory}/{Path.GetFileName(path)}";
 		(string text, bool bom) = RfcJson.Decode(await File.ReadAllBytesAsync(path, cancellationToken));
+		T file;
 		string canonical;
 		try
 		{
-			canonical = RfcJson.Canonicalize(Path.GetFileName(path), text);
+			file = parse(text);
+			canonical = canonicalize(file);
 		}
 		catch (JsonException exception)
 		{
@@ -160,7 +157,7 @@ internal sealed class Workspace
 			problems.Add(ProblemCategory.Format, relative, FirstDifference(text, canonical, bom), "Not in its canonical form; run format.");
 		}
 
-		return text;
+		return file;
 	}
 
 	private static string FirstDifference(string text, string canonical, bool bom)

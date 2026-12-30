@@ -48,9 +48,12 @@ internal static partial class MarkdownReport
 		if (upstreamLock?.Hash(file.Rfc) is string hash)
 		{
 			markdown.AppendLine($"- **Text**: <{upstreamLock.GetTextUrl(file.Rfc)}>, SHA-256 `{hash}`");
-			if (file.Rfc.Number is int number)
+			string? metadata = file.Rfc.Number is int number
+				? DescribeUpstream(upstreamLock.Rfcs[number])
+				: upstreamLock.Drafts?[file.Rfc.Draft!].Stages?.ToString();
+			if (metadata is not null)
 			{
-				markdown.AppendLine($"- **Upstream**: {DescribeUpstream(upstreamLock.Rfcs[number])}, as rfc/upstream.lock.json records them");
+				markdown.AppendLine($"- **Upstream**: {metadata}, as rfc/upstream.lock.json records them");
 			}
 		}
 		else
@@ -145,15 +148,16 @@ internal static partial class MarkdownReport
 		markdown.AppendLine($"| **Total** | | {counts(listed)} |");
 	}
 
-	/// <summary>The updates, obsoletions and errata of an RFC as of the last upstream --update.</summary>
+	/// <summary>The metadata of an RFC as of the last upstream --update.</summary>
 	private static string DescribeUpstream(LockedRfc rfc)
 	{
+		string status = rfc.CurrentStatus is null ? "" : $"Current Status: {rfc.CurrentStatus}; ";
 		string updatedBy = rfc.UpdatedBy is { Count: > 0 } updates ? string.Join(", ", updates.Select(static number => $"RFC {number}")) : "none";
 		string obsoletedBy = rfc.ObsoletedBy is { Count: > 0 } obsoletions ? string.Join(", ", obsoletions.Select(static number => $"RFC {number}")) : "none";
 		string errata = rfc.Errata is { Count: > 0 } all
 			? $"{all.Count} ({string.Join(", ", all.Values.GroupBy(static erratum => erratum.Status).OrderBy(static group => group.Key, StringComparer.Ordinal).Select(static group => $"{group.Count()} {group.Key}"))})"
 			: "none";
-		return $"updated by {updatedBy}; obsoleted by {obsoletedBy}; errata: {errata}";
+		return $"{status}updated by {updatedBy}; obsoleted by {obsoletedBy}; errata: {errata}";
 	}
 
 	/// <summary>The counts of a row of the index: the requirements that concern a protocol by status, their total, and the conventions.</summary>

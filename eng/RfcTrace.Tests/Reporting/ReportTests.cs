@@ -1,3 +1,4 @@
+using RfcTrace.Anchors;
 using RfcTrace.Commands;
 using RfcTrace.Model;
 using RfcTrace.Reporting;
@@ -109,7 +110,7 @@ public class ReportTests
 		change?.Invoke(file);
 		return new TestRepository()
 			.Write(file)
-			.Write("rfc/index.json", RfcJson.Serialize(new IndexFile { Schema = RfcJson.IndexSchema, Title = "Conformance", Prose = [new ProseSection { Body = ["Intro."] }] }))
+			.Write("rfc/index.json", RfcJson.Serialize(new IndexFile { Title = "Conformance", Prose = [new ProseSection { Body = ["Intro."] }] }))
 			.Write("src/Tls/Session.cs", Source)
 			.Write("src/Tls/Alpha.cs", Alpha)
 			.Write("tests/Tls.Tests/SessionTests.cs", Tests);
@@ -215,10 +216,29 @@ public class ReportTests
 	}
 
 	[Test]
+	public async Task DraftMetadata_UsesOnlyTheStagesInTheLock()
+	{
+		const string pin = "draft-ietf-tls-example-07";
+		using TestRepository repository = Repository();
+		UpstreamLock locked = RfcJson.ParseLock(repository.Read("rfc/upstream.lock.json"));
+		locked.Drafts = new(StringComparer.Ordinal)
+		{
+			[pin] = new LockedDraft { Sha256 = locked.Rfcs[9999].Sha256, Stages = new DraftStages("In WG Last Call", "I-D Exists", null) }
+		};
+		repository.Write("rfc/upstream.lock.json", RfcJson.Serialize(locked));
+		repository.Write($"artifacts/rfc/{pin}.txt", repository.Read("artifacts/rfc/rfc9999.txt"));
+		repository.Write(new RequirementFile { Rfc = DocumentId.FromDraft(pin), Title = "Test draft", Requirements = [TestRepository.Valid($"{pin}-1-1")] });
+
+		await Assert.That(await ReportAsync(repository)).IsEqualTo(0);
+		await Assert.That(repository.Read($"artifacts/rfc-reports/{pin}.md")).Contains("- **Upstream**: WG: In WG Last Call; IESG: I-D Exists; RFC Editor: (none), as rfc/upstream.lock.json records them\n");
+	}
+
+	[Test]
 	public async Task Metadata_GivesTheUpstreamStateThatTheLockFileRecords()
 	{
 		using TestRepository repository = Repository().Upstream(9999, static rfc =>
 		{
+			rfc.CurrentStatus = "HISTORIC";
 			rfc.UpdatedBy = [9998];
 			rfc.Errata = new SortedDictionary<int, LockedErratum>
 			{
@@ -230,7 +250,7 @@ public class ReportTests
 
 		await ReportAsync(repository);
 
-		await Assert.That(repository.Read("artifacts/rfc-reports/rfc9999.md")).Contains("- **Upstream**: updated by RFC 9998; obsoleted by none; errata: 3 (2 Reported, 1 Verified), as rfc/upstream.lock.json records them\n");
+		await Assert.That(repository.Read("artifacts/rfc-reports/rfc9999.md")).Contains("- **Upstream**: Current Status: HISTORIC; updated by RFC 9998; obsoleted by none; errata: 3 (2 Reported, 1 Verified), as rfc/upstream.lock.json records them\n");
 	}
 
 	[Test]

@@ -4,6 +4,7 @@ using RfcTrace.Model;
 using RfcTrace.Text;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace RfcTrace.Commands;
@@ -45,7 +46,17 @@ internal static partial class ExtractCommand
 			return 2;
 		}
 
-		UpstreamLock upstreamLock = RfcJson.ParseLock(await File.ReadAllTextAsync(lockPath));
+		UpstreamLock upstreamLock;
+		try
+		{
+			upstreamLock = RfcJson.ParseLock(await File.ReadAllTextAsync(lockPath));
+		}
+		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+		{
+			await output.WriteLineAsync($"Could not read {Workspace.DataDirectory}/{RfcJson.LockFileName}: {exception.Message}");
+			return 2;
+		}
+
 		if (upstreamLock.Hash(rfc) is null && !await LockAsync(root, upstreamLock, lockPath, rfc, download, output))
 		{
 			return 2;
@@ -91,7 +102,6 @@ internal static partial class ExtractCommand
 		}
 
 		file.Requirements.AddRange(drafts);
-		file.Schema = RfcJson.RequirementsSchema;
 		await File.WriteAllTextAsync(Path.Combine(root, relative), RfcJson.Serialize(file));
 		await output.WriteLineAsync($"Drafted {Plural.Of(drafts.Count, "requirement", "requirements")} at the end of {relative}:");
 		foreach (Requirement draft in drafts)
@@ -178,7 +188,7 @@ internal static partial class ExtractCommand
 		string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
 		if (rfc.Draft is string draft)
 		{
-			(upstreamLock.Drafts ??= new(StringComparer.Ordinal))[draft] = hash;
+			(upstreamLock.Drafts ??= new(StringComparer.Ordinal))[draft] = new LockedDraft { Sha256 = hash };
 		}
 		else
 		{

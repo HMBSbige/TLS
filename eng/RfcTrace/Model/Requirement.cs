@@ -107,66 +107,41 @@ internal sealed class Requirement : IAssessment
 	}
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter<RequirementKind>))]
+[JsonConverter(typeof(EnumNameConverter<RequirementKind>))]
 internal enum RequirementKind
 {
 	/// <summary>A sentence without a BCP 14 keyword that constrains the implementation all the same, such as a wire format.</summary>
-	[JsonStringEnumMemberName("convention")]
 	Convention,
 
 	/// <summary>A row that sums up other requirements.</summary>
-	[JsonStringEnumMemberName("rollup")]
 	Rollup
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter<Applicability>))]
+[JsonConverter(typeof(EnumNameConverter<Applicability>))]
 internal enum Applicability
 {
-	[JsonStringEnumMemberName("client")]
 	Client,
-
-	[JsonStringEnumMemberName("server")]
 	Server,
-
-	[JsonStringEnumMemberName("both")]
 	Both
 }
 
 /// <summary>The statuses; partial, deviation and unimplemented make the nonconforming list.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<RequirementStatus>))]
+[JsonConverter(typeof(EnumNameConverter<RequirementStatus>))]
 internal enum RequirementStatus
 {
-	[JsonStringEnumMemberName("conforming")]
 	Conforming,
-
-	[JsonStringEnumMemberName("not-applicable")]
 	NotApplicable,
-
-	[JsonStringEnumMemberName("optional-unimplemented")]
 	OptionalUnimplemented,
-
-	[JsonStringEnumMemberName("superseded")]
 	Superseded,
-
-	[JsonStringEnumMemberName("partial")]
 	Partial,
-
-	[JsonStringEnumMemberName("deviation")]
 	Deviation,
-
-	[JsonStringEnumMemberName("unimplemented")]
 	Unimplemented
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter<Severity>))]
+[JsonConverter(typeof(EnumNameConverter<Severity>))]
 internal enum Severity
 {
-	[JsonStringEnumMemberName("high")]
 	High,
-
-	[JsonStringEnumMemberName("medium")]
 	Medium,
-
-	[JsonStringEnumMemberName("low")]
 	Low
 }

@@ -3,13 +3,10 @@ using System.Text.Json.Serialization;
 namespace RfcTrace.Model;
 
 /// <summary>The protocols of the library: TLS over streams and DTLS over datagrams, which a requirement may concern one or both of.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<Protocol>))]
+[JsonConverter(typeof(EnumNameConverter<Protocol>))]
 internal enum Protocol
 {
-	[JsonStringEnumMemberName("tls")]
 	Tls,
-
-	[JsonStringEnumMemberName("dtls")]
 	Dtls
 }
 

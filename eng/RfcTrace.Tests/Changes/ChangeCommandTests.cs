@@ -173,7 +173,6 @@ public class ChangeCommandTests
 		Result result = await RunAsync(command, git, "--base", "HEAD");
 
 		// Without the working-tree file, impact would report 9999-4-1, whose anchored Pad changed, as removed.
-		// Unlike a base file, which may be of an older model, a working-tree file is of this version's model and so is to be fixed.
 		await Assert.That(result.Exit).IsEqualTo(1);
 		await Assert.That(result.Output).IsEmpty();
 		await Assert.That(result.Error).StartsWith($"{command}: the requirement files of the working tree do not parse; fix them:\n  rfc/rfc9999.json line ".ReplaceLineEndings());
@@ -193,39 +192,40 @@ public class ChangeCommandTests
 	}
 
 	[Test]
-	public async Task Impact_BaseWhoseRequirementFileTheModelCannotRead_FailsAndSaysSo()
+	[Arguments("impact", """{ "rfc": "9999", "requirements": 3 }""")]
+	[Arguments("diff", """{ "rfc": 9999, "title": "T", "requirements": [null] }""")]
+	public async Task InvalidBaseRequirements_FailInsteadOfReportingEverythingAsNew(string command, string invalid)
 	{
 		using GitRepository git = await FixtureAsync();
 		string current = git.Repository.Read("rfc/rfc9999.json");
-		git.Write("rfc/rfc9999.json", """{ "rfc": "9999", "requirements": 3 }""");
-		await git.CommitAsync("Old format");
+		git.Write("rfc/rfc9999.json", invalid);
+		await git.CommitAsync("Invalid requirements");
 		git.Write("rfc/rfc9999.json", current);
 		git.Write(ChangeFixture.SourcePath, Change("Write(0);", "Write(10);"));
 
-		Result result = await RunAsync("impact", git, "--base", "HEAD");
+		Result result = await RunAsync(command, git, "--base", "HEAD");
 
-		// Without the base file, the requirements that only the base had, and those whose text mentions a changed member, would go unlisted.
 		await Assert.That(result.Exit).IsEqualTo(1);
 		await Assert.That(result.Output).IsEmpty();
-		await Assert.That(result.Error).StartsWith("impact: this version of the tool cannot read the requirement files of HEAD (");
-		await Assert.That(result.Error).Contains("), which may be of an older model than it reads; compare with a later base:\n  rfc/rfc9999.json ".ReplaceLineEndings());
+		await Assert.That(result.Error).StartsWith($"{command}: the requirement files of HEAD (");
+		await Assert.That(result.Error).Contains(") do not parse; compare with a different base:\n  rfc/rfc9999.json ".ReplaceLineEndings());
 	}
 
 	[Test]
 	[Arguments("impact", "#### 9999-4-1")]
 	[Arguments("diff", "## Conformance report diff")]
-	public async Task BaseWhoseLockFileTheModelCannotRead_StillCompares(string command, string expected)
+	public async Task Comparisons_DoNotReadTheLockIndexOrSourceTexts(string command, string expected)
 	{
 		using GitRepository git = await FixtureAsync();
-		string current = git.Repository.Read("rfc/upstream.lock.json");
+		// Even resolving a URL for a missing source text would fail on this base.
+		git.Write("rfc/upstream.lock.json", """{"textUrl":"not a URL","rfcs":{"9999":{"sha256":"unused"}}}""");
+		await git.CommitAsync("Unusable source URL");
 		git.Write("rfc/upstream.lock.json", """{ "rfcs": 3 }""");
-		await git.CommitAsync("Old lock format");
-		git.Write("rfc/upstream.lock.json", current);
+		git.Write("rfc/index.json", "{");
 		git.Write(ChangeFixture.SourcePath, Change("Write(0);", "Write(10);"));
 
 		Result result = await RunAsync(command, git, "--base", "HEAD");
 
-		// Neither command reads RFC text, so neither needs the lock file.
 		await Assert.That(result.Exit).IsEqualTo(0);
 		await Assert.That(result.Output).DoesNotContain("The base has no report");
 		await Assert.That(result.Output).Contains(expected);
@@ -259,22 +259,6 @@ public class ChangeCommandTests
 
 		await Assert.That(result.Exit).IsEqualTo(0);
 		await Assert.That(result.Output).Contains("The base has no report: it has no requirement files in rfc/. There is nothing to compare with: 3 requirements are new.");
-	}
-
-	[Test]
-	public async Task Diff_BaseThatTheModelCannotRead_SaysSo()
-	{
-		using GitRepository git = await FixtureAsync();
-		string current = git.Repository.Read("rfc/rfc9999.json");
-		git.Write("rfc/rfc9999.json", """{ "rfc": "9999", "requirements": 3 }""");
-		await git.CommitAsync("Old format");
-		git.Write("rfc/rfc9999.json", current);
-
-		Result result = await RunAsync("diff", git, "--base", "HEAD");
-
-		await Assert.That(result.Exit).IsEqualTo(0);
-		await Assert.That(result.Output).Contains("The base has no report: this version of the tool cannot read rfc/rfc9999.json (");
-		await Assert.That(result.Output).Contains("), which may be of an older model than it reads.");
 	}
 
 	[Test]

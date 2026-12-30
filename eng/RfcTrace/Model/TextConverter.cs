@@ -10,7 +10,7 @@ internal sealed class TextConverter : JsonConverter<List<string>>
 	{
 		if (reader.TokenType is JsonTokenType.String)
 		{
-			return [reader.GetString() ?? ""];
+			return [reader.GetString()!];
 		}
 
 		if (reader.TokenType is not JsonTokenType.StartArray)
@@ -26,7 +26,7 @@ internal sealed class TextConverter : JsonConverter<List<string>>
 				throw new JsonException("Expected a string or an array of strings.");
 			}
 
-			elements.Add(reader.GetString() ?? "");
+			elements.Add(reader.GetString()!);
 		}
 
 		return elements;

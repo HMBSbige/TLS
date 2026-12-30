@@ -182,12 +182,6 @@ internal sealed class Snapshot : IDisposable
 	/// <summary>What the snapshot is, for the output: "the working tree", "the index", "HEAD (1a2b3c4d5e6f)", "the merge base of main and HEAD (1a2b3c4d5e6f)".</summary>
 	public string Description { get; }
 
-	/// <summary>Fails every download: impact and diff do not read RFC texts, so a snapshot without them in its cache stays off the network.</summary>
-	public static Task<byte[]> Offline(Uri _1, CancellationToken _2)
-	{
-		return Task.FromException<byte[]>(new HttpRequestException("Not downloaded: impact and diff do not read RFC texts."));
-	}
-
 	public static Snapshot WorkingTree(string root)
 	{
 		return new Snapshot(root, "the working tree", null);

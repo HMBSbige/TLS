@@ -1,11 +1,12 @@
 using RfcTrace.Anchors;
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace RfcTrace.Model;
 
-/// <summary>rfc/upstream.lock.json: what was last confirmed upstream of the RFCs and the IANA registries the library relies on.</summary>
+/// <summary>rfc/upstream.lock.json: the pinned texts and the last confirmed RFC, draft and registry metadata.</summary>
 /// <remarks>
-/// The upstream command compares the RFC index, the errata and the IANA registries with this file; upstream --update writes what it found, keeping <see cref="TextUrl"/> and the hash of each text.
+/// The upstream command compares the sources with this file; upstream --update keeps <see cref="TextUrl"/>, the document identifiers and the hash of each text.
 /// The updater omits optional empty collections such as RFC errata.
 /// </remarks>
 internal sealed class UpstreamLock
@@ -16,8 +17,8 @@ internal sealed class UpstreamLock
 	/// <summary>The RFCs the requirement files may quote and refer to, by number.</summary>
 	public SortedDictionary<int, LockedRfc> Rfcs { get; set; } = [];
 
-	/// <summary>SHA-256 hashes keyed by versioned Internet-Draft names.</summary>
-	public SortedDictionary<string, string>? Drafts { get; set; }
+	/// <summary>Internet-Drafts keyed by the exact revisions the requirement files may quote.</summary>
+	public SortedDictionary<string, LockedDraft>? Drafts { get; set; }
 
 	public IEnumerable<DocumentId> Documents()
 	{
@@ -37,7 +38,7 @@ internal sealed class UpstreamLock
 
 	public string? Hash(DocumentId id)
 	{
-		return id.Draft is string draft ? Drafts?.GetValueOrDefault(draft) : Rfcs.GetValueOrDefault(id.Number!.Value)?.Sha256;
+		return id.Draft is string draft ? Drafts?.GetValueOrDefault(draft)?.Sha256 : Rfcs.GetValueOrDefault(id.Number!.Value)?.Sha256;
 	}
 
 	/// <summary>The IANA registries with the entries the library uses (<see cref="Upstream.TrackedRegistries"/>).</summary>
@@ -49,10 +50,75 @@ internal sealed class UpstreamLock
 	}
 }
 
+internal sealed record LockedDraft
+{
+	public required string Sha256 { get; init; }
+
+	/// <summary>Absent until the first upstream --update after extract.</summary>
+	public DraftStages? Stages { get; init; }
+}
+
+/// <summary>Independent Datatracker states. A missing state in a complete response means that stage is not set.</summary>
+internal sealed record DraftStages(string? Wg = null, string? Iesg = null, EditorStage? RfcEditor = null)
+{
+	public override string ToString()
+	{
+		return $"WG: {Wg ?? "(none)"}; IESG: {Iesg ?? "(none)"}; RFC Editor: {RfcEditor?.ToString() ?? "(none)"}";
+	}
+}
+
+/// <summary>The Datatracker state and, for drafts in the publication queue, the activities (not the people) and holds.</summary>
+/// <remarks>BlockingReasons is null outside the queue, empty for an unblocked item, otherwise the open reasons.</remarks>
+internal sealed record EditorStage(
+	string State,
+	string[]? Assigned = null,
+	string[]? Awaiting = null,
+	string[]? BlockingReasons = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IanaHold = false)
+{
+	public override string ToString()
+	{
+		List<string> details = [];
+		if (Assigned is not null)
+		{
+			details.Add($"assigned: {Labels(Assigned)}");
+		}
+
+		if (Awaiting is not null)
+		{
+			details.Add($"awaiting: {Labels(Awaiting)}");
+		}
+
+		if (IanaHold)
+		{
+			details.Add("IANA hold");
+		}
+
+		if (BlockingReasons is { Length: > 0 })
+		{
+			details.Add($"blocked: {Labels(BlockingReasons)}");
+		}
+		else if (BlockingReasons is not null && !IanaHold)
+		{
+			details.Add("not blocked");
+		}
+
+		return details.Count is 0 ? State : $"{State} ({string.Join("; ", details)})";
+
+		static string Labels(string[] slugs)
+		{
+			return string.Join(", ", slugs).Replace('_', ' ');
+		}
+	}
+}
+
 internal sealed class LockedRfc
 {
 	/// <summary>The SHA-256 of the text, in lowercase hexadecimal.</summary>
 	public required string Sha256 { get; set; }
+
+	/// <summary>The current category in the RFC index, not necessarily the one at publication.</summary>
+	public string? CurrentStatus { get; set; }
 
 	/// <summary>The RFCs this one updates, as the RFC index lists them.</summary>
 	public List<int>? Updates { get; set; }

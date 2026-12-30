@@ -52,11 +52,4 @@ internal static class ReportCommand
 
 		return 0;
 	}
-
-	/// <summary>Builds what report.json has, as report would write it; for a workspace whose files of rfc/ all parse.</summary>
-	public static ReportDocument BuildDocument(Workspace workspace)
-	{
-		new Checker(workspace).Run();
-		return ReportJson.Parse(ReportJson.Serialize(ReportJson.Build(ReportData.Build(workspace))));
-	}
 }

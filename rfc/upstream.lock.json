@@ -3,6 +3,7 @@
 	"rfcs": {
 		"4055": {
 			"sha256": "b8a1ef3fb135c32aed4eee121264f3ec83a46def746c8fe68e05bd1b60324e9a",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				3279
 			],
@@ -44,6 +45,7 @@
 		},
 		"4279": {
 			"sha256": "448e6ccacec7f2430e039d1551a828235c3506228ead65a7a900c2d80efa8656",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				8996,
 				10015
@@ -51,6 +53,7 @@
 		},
 		"5077": {
 			"sha256": "e9f9cb247c4930a773dadf87b4cedf06cad9bbeec5e364d08fd5a83f678817ef",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				8447
 			],
@@ -68,6 +71,7 @@
 		},
 		"5246": {
 			"sha256": "2ebe1b8e651696aeacc8ab3848bedb465505737901ea3b691acf40c392958feb",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				4492
 			],
@@ -205,6 +209,7 @@
 		},
 		"5280": {
 			"sha256": "a2f2628c0a83b873fc4786abd921f9b2c02395954b655d190bf16b831633345d",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				6818,
 				8398,
@@ -341,15 +346,18 @@
 		},
 		"5487": {
 			"sha256": "f02293e7bcf5784fb98e1a0c9fcd98f9fae9cc8bd1a854add965cfd5ebd50d26",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				10015
 			]
 		},
 		"5489": {
-			"sha256": "99cdfff24bb302a12dcf10c14f6d0ae0f59a4ae056fa549e729e5ab456e4c8a4"
+			"sha256": "99cdfff24bb302a12dcf10c14f6d0ae0f59a4ae056fa549e729e5ab456e4c8a4",
+			"currentStatus": "INFORMATIONAL"
 		},
 		"5705": {
 			"sha256": "29c829cbdf29f4f6a1a0f59eacddf0503bfa67c22af28f127e25b502b3eb2c7a",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				8446,
 				8447,
@@ -365,6 +373,7 @@
 		},
 		"5746": {
 			"sha256": "fb894a464bffd123ef7be802b63d7309b7af2bc34091683873c311556de2036d",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				2246,
 				4346,
@@ -375,6 +384,7 @@
 		},
 		"5764": {
 			"sha256": "52a16add6006166ac3bff7898d46289b5e0b132843a19d09bd10edc59b1bab1c",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				7983,
 				9443
@@ -404,6 +414,7 @@
 		},
 		"6066": {
 			"sha256": "6a33cceaa5e1b6518923d9d04ffaa738bad0417806b3c94a995484e140f5cbc0",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				8446,
 				8449,
@@ -430,6 +441,7 @@
 		},
 		"6347": {
 			"sha256": "16c851f2ee94586e653566cc3276c6c58256f0b54f3331a68784a6d55357104b",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				7507,
 				7905,
@@ -490,6 +502,7 @@
 		},
 		"6962": {
 			"sha256": "08fdf31c10b9f20872a65c027a9fe8cee27280f930120784241a57de744752af",
+			"currentStatus": "EXPERIMENTAL",
 			"obsoletedBy": [
 				9162
 			],
@@ -513,6 +526,7 @@
 		},
 		"7250": {
 			"sha256": "834f7695e5258237efd4638f573203b325dbe8bce66a5690f6ff730fb00538dd",
+			"currentStatus": "PROPOSED STANDARD",
 			"errata": {
 				"5013": {
 					"status": "Held for Document Update",
@@ -523,6 +537,7 @@
 		},
 		"7301": {
 			"sha256": "ba122aee58871c604c9e98e2c9f81d5042e4056bd497cd41e23ad80fe3123222",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				8447
 			],
@@ -536,6 +551,7 @@
 		},
 		"7507": {
 			"sha256": "540854df66a35bf656e912969cb091ab9ff9e48cf31671eb32ad5bc6add8b691",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				2246,
 				4346,
@@ -549,6 +565,7 @@
 		},
 		"7627": {
 			"sha256": "3e908b1a511f5894b64b2c7867c5e0e8db43896add4d99a340fe67a07ee11a59",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				5246
 			],
@@ -558,12 +575,14 @@
 		},
 		"7685": {
 			"sha256": "872478b60fa383c204f3de4596648d5f8eeb27a07287725fc5e5ee14d2f61c1b",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				5246
 			]
 		},
 		"7714": {
 			"sha256": "342116b69f55f905522c358e3711cfc3d88a445f5361a8728bb49f72655b5350",
+			"currentStatus": "PROPOSED STANDARD",
 			"errata": {
 				"4938": {
 					"status": "Verified",
@@ -579,6 +598,7 @@
 		},
 		"7748": {
 			"sha256": "279ca0ecc5e92e2962e27b846986aeb74729d9dd34bd4a04a362f80dcb596ad3",
+			"currentStatus": "INFORMATIONAL",
 			"errata": {
 				"4730": {
 					"status": "Verified",
@@ -628,10 +648,12 @@
 			}
 		},
 		"7925": {
-			"sha256": "eecea1d9d8c4206a95d9fc7a2001d17b87d73bb7cfc0a98b3ce6da33c505f5e3"
+			"sha256": "eecea1d9d8c4206a95d9fc7a2001d17b87d73bb7cfc0a98b3ce6da33c505f5e3",
+			"currentStatus": "PROPOSED STANDARD"
 		},
 		"7932": {
 			"sha256": "394abd1879e016f4eac89512c2acaf92f7b2d67feb8ab58b6b118c213be07146",
+			"currentStatus": "INFORMATIONAL",
 			"updatedBy": [
 				9841
 			],
@@ -650,6 +672,7 @@
 		},
 		"7983": {
 			"sha256": "be205744e19a0bb4d83f9a37c9d0662d2bfc6f373d1551c468397af46ea4cecc",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				5764
 			],
@@ -659,6 +682,7 @@
 		},
 		"8017": {
 			"sha256": "1e72dc473d18df3fc5598cdc12795a9f18f36f1aef15abc23a55eb0d58151d11",
+			"currentStatus": "INFORMATIONAL",
 			"errata": {
 				"5111": {
 					"status": "Verified",
@@ -694,6 +718,7 @@
 		},
 		"8085": {
 			"sha256": "9fc8fa172098ef296040c6e3708d56ff5941fdeda3faf4071c58c68059629f3c",
+			"currentStatus": "BEST CURRENT PRACTICE",
 			"updatedBy": [
 				8899
 			],
@@ -707,6 +732,7 @@
 		},
 		"8422": {
 			"sha256": "cac45754399e5115342cf1d773a51ac5a77ad221e9336e43ceadd8f294712350",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				8996,
 				10015
@@ -743,10 +769,12 @@
 			}
 		},
 		"8442": {
-			"sha256": "4c8ae40be4f9250ee036a122e2c1e535b1a2201b2cbd1a7a0433a03ec87a1730"
+			"sha256": "4c8ae40be4f9250ee036a122e2c1e535b1a2201b2cbd1a7a0433a03ec87a1730",
+			"currentStatus": "PROPOSED STANDARD"
 		},
 		"8446": {
 			"sha256": "47871bc8820a2c3b6ea89f061055577058862cf543686b82d10131239702b3bd",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				5705,
 				6066
@@ -1004,6 +1032,7 @@
 		},
 		"8447": {
 			"sha256": "45ea188a76b41dffce472324923dd208b9440732f9003271242131b6f74deb6a",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				3749,
 				4680,
@@ -1027,12 +1056,14 @@
 		},
 		"8449": {
 			"sha256": "b67744f9a9fbca30eaa0580ea51ccd455dd1448e75a7c244559954c175e84724",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				6066
 			]
 		},
 		"8701": {
 			"sha256": "47334d907d7c269e4bcc8257a87116ecae0bf8e0a90ccbd5a8f62ae38e8921e6",
+			"currentStatus": "INFORMATIONAL",
 			"errata": {
 				"9406": {
 					"status": "Reported",
@@ -1043,6 +1074,7 @@
 		},
 		"8878": {
 			"sha256": "8ee6be03534113f5689cda75b9539a02e0704a2506d420814223e506420aeea4",
+			"currentStatus": "INFORMATIONAL",
 			"updatedBy": [
 				9659
 			],
@@ -1111,6 +1143,7 @@
 		},
 		"8879": {
 			"sha256": "8e30b047e20762ea3de13fb3487d93ee416712b62cab2993900368438c8d20db",
+			"currentStatus": "PROPOSED STANDARD",
 			"errata": {
 				"8738": {
 					"status": "Held for Document Update",
@@ -1126,6 +1159,7 @@
 		},
 		"8996": {
 			"sha256": "a8250792df7fc533328f2021dbdcce847bbdfbc703de89a93e18ce165d4b8d14",
+			"currentStatus": "BEST CURRENT PRACTICE",
 			"updates": [
 				3261,
 				3329,
@@ -1231,10 +1265,12 @@
 			}
 		},
 		"8998": {
-			"sha256": "de2b7d694de1981464dacb6c3e5aaf45583a26e702fe523f25be4fd28eb85d78"
+			"sha256": "de2b7d694de1981464dacb6c3e5aaf45583a26e702fe523f25be4fd28eb85d78",
+			"currentStatus": "INFORMATIONAL"
 		},
 		"9146": {
 			"sha256": "b6a4a2ace20ceefb4c8c6c2433b21fb39bc4d7279f52030d960f981a29aac1be",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				6347
 			],
@@ -1244,6 +1280,7 @@
 		},
 		"9147": {
 			"sha256": "04e2142333923e36268eb565ec44bdda4db06390114897b819c2f022cb351ebe",
+			"currentStatus": "PROPOSED STANDARD",
 			"updatedBy": [
 				9853
 			],
@@ -1302,12 +1339,14 @@
 		},
 		"9155": {
 			"sha256": "87c859e927ab6bbf245f4f3cd909852b28c5d253e2305cbdd715e93aa79db7d2",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				5246
 			]
 		},
 		"9180": {
 			"sha256": "f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6",
+			"currentStatus": "INFORMATIONAL",
 			"errata": {
 				"6941": {
 					"status": "Verified",
@@ -1353,6 +1392,7 @@
 		},
 		"9257": {
 			"sha256": "de6e69654cdbc21c115db159d5aef3b7ba60176d8e8443041ad50aaa7a7a88ed",
+			"currentStatus": "INFORMATIONAL",
 			"errata": {
 				"7643": {
 					"status": "Verified",
@@ -1362,10 +1402,12 @@
 			}
 		},
 		"9258": {
-			"sha256": "38664f5a729711082fa8f486da73a2d40da6b2fe0371381b85aa0fa7b19ff5d0"
+			"sha256": "38664f5a729711082fa8f486da73a2d40da6b2fe0371381b85aa0fa7b19ff5d0",
+			"currentStatus": "PROPOSED STANDARD"
 		},
 		"9325": {
 			"sha256": "e3475381d056bde1eed65252954cce68250168454387f6799b38660806f215bc",
+			"currentStatus": "BEST CURRENT PRACTICE",
 			"updates": [
 				5288,
 				6066
@@ -1377,6 +1419,7 @@
 		},
 		"9846": {
 			"sha256": "b1bee06a814f92ca4677c85b97519be53869b2bf8edc79ade955fb51c0402b17",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				5705,
 				6066
@@ -1416,15 +1459,18 @@
 		},
 		"9847": {
 			"sha256": "5f26e46fdda1b04860afef42b8e3162d861fdf86dad6ec200cd21fff9f279c6f",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				8447
 			]
 		},
 		"9849": {
-			"sha256": "56cf7f40c41b2566bfe9c3df18e73cd649b7c0e33690439a43582a65a3b3a0cc"
+			"sha256": "56cf7f40c41b2566bfe9c3df18e73cd649b7c0e33690439a43582a65a3b3a0cc",
+			"currentStatus": "PROPOSED STANDARD"
 		},
 		"9853": {
 			"sha256": "88b0e4322763defc5d9219d3f1405fb6d488f1c3101c4e60d5b36ff3fa8d70d0",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				9146,
 				9147
@@ -1432,6 +1478,7 @@
 		},
 		"9881": {
 			"sha256": "20ae3b519bc69e32989fa6e625ab8746453eddf457e20ddbfd79d841a44237a2",
+			"currentStatus": "PROPOSED STANDARD",
 			"errata": {
 				"8699": {
 					"status": "Verified",
@@ -1447,6 +1494,7 @@
 		},
 		"9954": {
 			"sha256": "db5b9f76fa7182dd02e05e1e0640f095cb51ccc8dd035fca38d66f9189d55ad0",
+			"currentStatus": "INFORMATIONAL",
 			"errata": {
 				"9136": {
 					"status": "Verified",
@@ -1456,10 +1504,12 @@
 			}
 		},
 		"9963": {
-			"sha256": "e55c7e2124e5d974db18ed971ea6243a91135c347f4bf873d003ef6d403ad697"
+			"sha256": "e55c7e2124e5d974db18ed971ea6243a91135c347f4bf873d003ef6d403ad697",
+			"currentStatus": "PROPOSED STANDARD"
 		},
 		"10015": {
 			"sha256": "1cc53f068b7c02e7c49c77816d16d6453b6f094762fb16e361d358da96ac1086",
+			"currentStatus": "PROPOSED STANDARD",
 			"updates": [
 				4162,
 				4279,
@@ -1481,14 +1531,53 @@
 			]
 		},
 		"10024": {
-			"sha256": "5efcfacef53549ec4ff57450dfec28085b34cf3f34d829c541c0ddbe19230dfe"
+			"sha256": "5efcfacef53549ec4ff57450dfec28085b34cf3f34d829c541c0ddbe19230dfe",
+			"currentStatus": "PROPOSED STANDARD"
 		}
 	},
 	"drafts": {
-		"draft-ietf-plants-merkle-tree-certs-09": "45235b15b62b4a8a163183e8bf66782b4f96f15eca6614cffddc6c7b1197659c",
-		"draft-ietf-tls-mldsa-06": "757d524c02e6753fcb3645cfb443e0a3d2d7533ff4000d80f4349080a1c4a587",
-		"draft-ietf-tls-mlkem-11": "4c4882d49acb16e3a997c83e5845f51c2211c39b80f3d44c803825031e1bf5cc",
-		"draft-ietf-tls-trust-anchor-ids-08": "4c2ab3ecbbec0efc3f538a9f049669f6602f8fcce3676ebc842863be75190140"
+		"draft-ietf-plants-merkle-tree-certs-09": {
+			"sha256": "45235b15b62b4a8a163183e8bf66782b4f96f15eca6614cffddc6c7b1197659c",
+			"stages": {
+				"wg": "In WG Last Call",
+				"iesg": "I-D Exists"
+			}
+		},
+		"draft-ietf-tls-mldsa-06": {
+			"sha256": "757d524c02e6753fcb3645cfb443e0a3d2d7533ff4000d80f4349080a1c4a587",
+			"stages": {
+				"wg": "Submitted to IESG for Publication",
+				"iesg": "RFC Ed Queue",
+				"rfcEditor": {
+					"state": "In Progress",
+					"awaiting": [
+						"first_editor"
+					],
+					"blockingReasons": []
+				}
+			}
+		},
+		"draft-ietf-tls-mlkem-11": {
+			"sha256": "4c4882d49acb16e3a997c83e5845f51c2211c39b80f3d44c803825031e1bf5cc",
+			"stages": {
+				"wg": "Submitted to IESG for Publication",
+				"iesg": "RFC Ed Queue",
+				"rfcEditor": {
+					"state": "In Progress",
+					"awaiting": [
+						"first_editor"
+					],
+					"blockingReasons": []
+				}
+			}
+		},
+		"draft-ietf-tls-trust-anchor-ids-08": {
+			"sha256": "4c2ab3ecbbec0efc3f538a9f049669f6602f8fcce3676ebc842863be75190140",
+			"stages": {
+				"wg": "WG Document",
+				"iesg": "I-D Exists"
+			}
+		}
 	},
 	"registries": [
 		{
