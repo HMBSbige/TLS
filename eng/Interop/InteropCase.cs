@@ -78,6 +78,15 @@ internal enum CredentialKind
 
 internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feature Feature, string? Parameter = null)
 {
+	public const string MLDsaChain = "mldsa65-chain";
+
+	public const string CrossSigned = MLDsaChain + "-ecdsa-root";
+
+	public const string CrossSignedStrict = CrossSigned + "-strict";
+
+	/// <summary>The same ML-DSA-65 intermediate key and leaves, under an ML-DSA-65 root or an ECDSA root.</summary>
+	public bool HasMLDsaIntermediate => Parameter is MLDsaChain or CrossSigned or CrossSignedStrict;
+
 	public string Id => $"{ProtocolName}/lib-{(Side is LibrarySide.Client ? "client" : "server")}/{FeatureName}{(Parameter is null ? "" : "/" + Parameter)}";
 
 	public string ProtocolName => Protocol switch
@@ -123,12 +132,18 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 	public TlsCipherSuite? Suite => this is { Feature: Feature.Suite, Parameter: { } name } ? Enum.Parse<TlsCipherSuite>(name) : null;
 
 	/// <summary>The group that the case must negotiate, or null when it leaves the group to the negotiation; in the HelloRetryRequest cases, the only one that the server takes.</summary>
-	public TlsKeyExchangeGroup? Group => this is { Feature: Feature.Group or Feature.HelloRetryRequest, Parameter: { } name } ? Enum.Parse<TlsKeyExchangeGroup>(name) : null;
+	public TlsKeyExchangeGroup? Group => this switch
+	{
+		{ Feature: Feature.Group or Feature.HelloRetryRequest, Parameter: { } name } => Enum.Parse<TlsKeyExchangeGroup>(name),
+		{ HasMLDsaIntermediate: true } => TlsKeyExchangeGroup.X25519MLKEM768,
+		_ => null
+	};
 
 	/// <summary>The scheme that every signature of the case's handshakes must have, or null when the case leaves it to the negotiation.</summary>
 	public TlsSignatureScheme? Scheme => this switch
 	{
 		{ Feature: Feature.Signature, Parameter: { } name } => Enum.Parse<TlsSignatureScheme>(name),
+		{ HasMLDsaIntermediate: true } => TlsSignatureScheme.MLDsa65,
 		{ ClientCredential: CredentialKind.MLDsa87 } => TlsSignatureScheme.MLDsa87,
 		_ => null
 	};
@@ -174,6 +189,7 @@ internal sealed record InteropCase(WireProtocol Protocol, LibrarySide Side, Feat
 		"ecdsa" => CredentialKind.EcdsaP256,
 		"rsa" => CredentialKind.Rsa,
 		"mldsa87" => CredentialKind.MLDsa87,
+		MLDsaChain when Feature is not Feature.Handshake => CredentialKind.MLDsa65,
 		{ } name when name.StartsWith("mutual-", StringComparison.Ordinal) => CredentialKind.EcdsaP256,
 		_ => null
 	};

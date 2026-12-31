@@ -96,9 +96,9 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		PeerProcess server = await StartServerAsync(context, log, processes, cancellationToken);
 		await using UdpProxy? proxy = @case.IsDatagram ? CreateProxy(new IPEndPoint(IPAddress.Loopback, context.Port), @case) : null;
 		using TlsConfigurationBase configuration = CreateClientConfiguration(context, echConfigList, log);
-		if (@case.StaplesRevocation)
+		if (@case.StaplesRevocation || @case.Parameter is InteropCase.CrossSignedStrict)
 		{
-			await ExpectRevocationAsync(context, configuration, proxy, server, log, cancellationToken);
+			await ExpectCertificateRejectionAsync(context, configuration, proxy, server, log, cancellationToken);
 			return;
 		}
 
@@ -109,6 +109,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			await using LibraryConnection library = await ConnectAsync(context, configuration, proxy, server, cancellationToken);
 			proxy?.StopDropping();
 			LogHandshake(log, library, proxy);
+			Verify(context, library, proxy, connection);
 			if (connection < @case.Connections - 1)
 			{
 				await ConverseAsync(library, server, peer.ServerEcho(@case), SmallSize, @case.IsDatagram, log, cancellationToken);
@@ -116,7 +117,6 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 			}
 			else
 			{
-				Verify(context, library, proxy);
 				await RunFeatureAsync(context, library, server, peer.ServerEcho(@case), log, cancellationToken);
 			}
 
@@ -149,6 +149,7 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				await using LibraryConnection library = await NudgeUntilAsync(client, AcceptAsync(server, client, cancellationToken), cancellationToken);
 				server.Proxy?.StopDropping();
 				LogHandshake(log, library, server.Proxy);
+				Verify(context, library, server.Proxy, connection);
 				if (connection < @case.Connections - 1)
 				{
 					if (peer.ClientResumption is ResumptionStyle.SeparateProcesses)
@@ -163,7 +164,6 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				}
 				else
 				{
-					Verify(context, library, server.Proxy);
 					await RunFeatureAsync(context, library, client, echo: null, log, cancellationToken);
 					if (@case.Feature is Feature.OcspStapling)
 					{
@@ -178,21 +178,34 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		await VerifyWithPeerAsync(context, connections, processes, log, cancellationToken);
 	}
 
-	/// <summary>Expects certificate_revoked when the peer staples a revoked status.</summary>
-	private async Task ExpectRevocationAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, PeerProcess server, CaseLog log, CancellationToken cancellationToken)
+	/// <summary>Only a local refusal for the expected reason counts, never a fatal alert from the peer.</summary>
+	private async Task ExpectCertificateRejectionAsync(CaseContext context, TlsConfigurationBase configuration, UdpProxy? proxy, PeerProcess server, CaseLog log, CancellationToken cancellationToken)
 	{
 		try
 		{
 			await using LibraryConnection library = await ConnectAsync(context, configuration, proxy, server, cancellationToken);
 		}
-		catch (AuthenticationException exception) when (exception.InnerException is TlsException { Alert: TlsAlertDescription.CertificateRevoked })
+		catch (AuthenticationException exception) when (exception.InnerException is TlsException { Error: TlsError.ProtocolError } tls)
 		{
-			log.Write($"the library refused the peer's certificate: {Describe(exception)}");
-			ExpectStapled(context);
+			string reason = Describe(exception);
+			log.Write($"the library refused the peer's certificate: {reason}");
+			if (context.Case.StaplesRevocation)
+			{
+				Expect(tls.Alert is TlsAlertDescription.CertificateRevoked, $"expected certificate_revoked, got {reason}");
+				ExpectStapled(context);
+			}
+			else
+			{
+				Expect(tls.Alert is TlsAlertDescription.UnsupportedCertificate
+					&& tls.Message.Contains(nameof(CertificateValidationError.UnsupportedAlgorithm), StringComparison.Ordinal)
+					&& tls.Message.Contains(nameof(TlsOptionsBase.AcceptedCertificateSignatureAlgorithms), StringComparison.Ordinal),
+					$"expected rejection of the intermediate's ECDSA signature, got {reason}");
+			}
+
 			return;
 		}
 
-		throw new InteropException("The handshake completed, although the peer stapled a response that says that its certificate is revoked.");
+		throw new InteropException("The handshake completed, although the library should have refused the peer's certificate.");
 	}
 
 	private async Task HaveThePeerUpdateKeysAsync(InteropCase @case, PeerProcess process, CancellationToken cancellationToken)
@@ -713,28 +726,28 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 	}
 
 	/// <summary>Checks what the handshake negotiated against what the case asks for.</summary>
-	private static void Verify(CaseContext context, LibraryConnection library, UdpProxy? proxy)
+	private static void Verify(CaseContext context, LibraryConnection library, UdpProxy? proxy, int connection)
 	{
 		InteropCase @case = context.Case;
 		TlsConnectionInfoBase info = library.Info;
 		Expect(library.Protocol == @case.Protocol, $"negotiated {library.Protocol}, not {@case.Protocol}");
+		Expect(info.IsResumed == (connection != 0), connection is 0 ? "the first connection resumed a session" : "the second connection did not resume the session of the first");
+		if (@case.Group is { } group)
+		{
+			Expect(info.KeyExchangeGroup == group, $"negotiated {info.KeyExchangeGroup}, not {group}");
+		}
+
 		bool server = @case.Side is LibrarySide.Server;
 		switch (@case)
 		{
 			case { Suite: { } suite }:
 				Expect(info.CipherSuite == suite, $"negotiated {info.CipherSuite}, not {suite}");
 				break;
-			case { Group: { } group }:
-				Expect(info.KeyExchangeGroup == group, $"negotiated {info.KeyExchangeGroup}, not {group}");
-				break;
 			case { Feature: Feature.Alpn }:
 				Expect(info.ApplicationProtocol == SslApplicationProtocol.Http11, $"negotiated ALPN '{info.ApplicationProtocol}', not http/1.1");
 				break;
 			case { Feature: Feature.Sni } when server:
 				Expect(info.ServerName == Credentials.ServerName, $"the server name is '{info.ServerName}', not {Credentials.ServerName}");
-				break;
-			case { Feature: Feature.TicketResumption or Feature.SessionIdResumption }:
-				Expect(info.IsResumed, "the second connection did not resume the session of the first");
 				break;
 			case { Feature: Feature.MutualAuthentication }:
 				Expect(server ? info.RemoteCertificate is not null : info.LocalCertificate is not null, "no client certificate was used");
@@ -806,6 +819,11 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 				_ => []
 			};
 			Expect(handshake.KeyUpdates.SetEquals(updates), $"the request_update of the KeyUpdates that the peer logged is [{string.Join(", ", handshake.KeyUpdates)}], not [{string.Join(", ", updates)}]");
+			if (@case.HasMLDsaIntermediate)
+			{
+				VerifyCertificates(context, info);
+			}
+
 			if (info.IsResumed)
 			{
 				Expect(handshake.Schemes is [], $"a resumed handshake has signatures: {logged}");
@@ -828,6 +846,33 @@ internal sealed class CaseRunner(Peer peer, Credentials credentials, string root
 		static string Name<T>(T? value) where T : struct
 		{
 			return value?.ToString() ?? "none";
+		}
+	}
+
+	/// <summary>A client restores the server's whole chain, but a server ticket keeps just the client's leaf.</summary>
+	private static void VerifyCertificates(CaseContext context, TlsConnectionInfoBase info)
+	{
+		bool server = context.Case.Side is LibrarySide.Server;
+		Credential? local = server ? context.ServerCredential : context.ClientCredential;
+		Credential? remote = server ? context.ClientCredential : context.ServerCredential;
+		if (!info.IsResumed && local is not null)
+		{
+			Expect(info.LocalCertificate is { } certificate && certificate.Encoded.Span.SequenceEqual(local.Certificate.Encoded.Span), "the library did not authenticate with its expected leaf");
+		}
+
+		if (remote is null)
+		{
+			return;
+		}
+
+		Expect(info.RemoteCertificate is { } leaf && leaf.Encoded.Span.SequenceEqual(remote.Certificate.Encoded.Span), "the peer's leaf is missing or differs from the expected one");
+		if (server && info.IsResumed)
+		{
+			Expect(info.RemoteCertificates is [_], "the server did not restore just the client's leaf");
+		}
+		else
+		{
+			Expect(info.RemoteCertificates is [_, var issuer] && remote.Intermediate is { } expected && issuer.Encoded.Span.SequenceEqual(expected.Certificate.Encoded.Span), "the peer's chain is not the expected leaf and intermediate");
 		}
 	}
 

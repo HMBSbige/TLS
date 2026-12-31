@@ -1,5 +1,6 @@
 using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
+using CryptoBase.Signatures.Ecdsa;
 using CryptoBase.Signatures.EdDsa;
 using CryptoBase.Signatures.MLDsa;
 using CryptoBase.X509;
@@ -11,18 +12,30 @@ using Tls;
 
 namespace Interop;
 
-/// <summary>A certificate and private key in library and PEM formats.</summary>
-internal sealed record Credential(Certificate Certificate, ISignatureKey Key, string CertificateFile, string KeyFile)
+internal sealed record Authority(Certificate Certificate, string File)
+{
+	/// <param name="checksRevocation">Enables offline revocation checking, which requires a staple because the test trust store has no CRLs.</param>
+	public ICertificateValidator CreateValidator(bool checksRevocation = false)
+	{
+		return new TrustAnchorCertificateValidator([Certificate], static subjectPublicKeyInfo => SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo))
+		{
+			RevocationMode = checksRevocation ? X509RevocationMode.Offline : X509RevocationMode.NoCheck
+		};
+	}
+}
+
+/// <summary>A certificate chain and private key in library and PEM formats.</summary>
+internal sealed record Credential(Certificate Certificate, ISignatureKey Key, string CertificateFile, string KeyFile, Authority? Intermediate = null)
 {
 	public TlsCertificateContext Context()
 	{
-		return TlsCertificateContext.Create([Certificate], Key);
+		return TlsCertificateContext.Create(Intermediate is null ? [Certificate] : [Certificate, Intermediate.Certificate], Key);
 	}
 }
 
 internal sealed record OcspResponseFile(byte[] Encoded, string File);
 
-/// <summary>A root made fresh for each run, so that no peer trusts anything but this run's root, and the leaves it issues.</summary>
+/// <summary>Roots made fresh for each run, and the credentials they issue.</summary>
 internal sealed class Credentials
 {
 	public const string ServerName = "interop.test";
@@ -36,24 +49,36 @@ internal sealed class Credentials
 
 	private const string BasicOcspResponseOid = "1.3.6.1.5.5.7.48.1.1";
 
-	private readonly Dictionary<CredentialKind, Credential> _servers;
+	private readonly Dictionary<CredentialKind, Credential> _servers = [];
 
-	private readonly Dictionary<CredentialKind, Credential> _clients;
+	private readonly Dictionary<CredentialKind, Credential> _clients = [];
 
-	private Credentials(Certificate root, string rootFile, Dictionary<CredentialKind, Credential> servers, Dictionary<CredentialKind, Credential> clients, OcspResponseFile goodOcspResponse, OcspResponseFile revokedOcspResponse, TrustAnchorCredentials trustAnchors)
+	private readonly Authority _root;
+
+	private readonly MLDsaCredentials _mlDsa;
+
+	public Credentials(string directory)
 	{
-		Root = root;
-		RootFile = rootFile;
-		_servers = servers;
-		_clients = clients;
-		GoodOcspResponse = goodOcspResponse;
-		RevokedOcspResponse = revokedOcspResponse;
-		TrustAnchors = trustAnchors;
+		Directory.CreateDirectory(directory);
+		DateTimeOffset now = DateTimeOffset.UtcNow;
+		using EcdsaP256 rootKey = EcdsaP256.GenerateKey();
+		_root = CreateRoot(directory, "root", now, rootKey);
+		foreach (CredentialKind kind in Enum.GetValues<CredentialKind>())
+		{
+			_servers[kind] = Issue(directory, $"server-{kind}", kind, _root.Certificate, rootKey, "localhost");
+		}
+
+		foreach (CredentialKind kind in (CredentialKind[])[CredentialKind.EcdsaP256, CredentialKind.Rsa, CredentialKind.MLDsa87])
+		{
+			_clients[kind] = Issue(directory, $"client-{kind}", kind, _root.Certificate, rootKey, "client");
+		}
+
+		Certificate stapled = _servers[StapledKind].Certificate;
+		GoodOcspResponse = WriteOcspResponse(directory, "ocsp-good.der", stapled, _root.Certificate, rootKey, revoked: false, now);
+		RevokedOcspResponse = WriteOcspResponse(directory, "ocsp-revoked.der", stapled, _root.Certificate, rootKey, revoked: true, now);
+		TrustAnchors = new TrustAnchorCredentials(directory, now, _servers[CredentialKind.EcdsaP256], _clients[CredentialKind.EcdsaP256]);
+		_mlDsa = CreateMLDsaChains(directory, now, _root.Certificate, rootKey);
 	}
-
-	public Certificate Root { get; }
-
-	public string RootFile { get; }
 
 	/// <summary>Good status for the <see cref="StapledKind" /> leaf, valid from one hour before generation until one day after.</summary>
 	public OcspResponseFile GoodOcspResponse { get; }
@@ -63,64 +88,68 @@ internal sealed class Credentials
 
 	public TrustAnchorCredentials TrustAnchors { get; }
 
-	/// <param name="checksRevocation">
-	/// Enables offline revocation checking, which requires a staple because the test trust store has no CRLs.
-	/// </param>
-	public ICertificateValidator CreateValidator(bool checksRevocation = false)
+	public (Authority Root, Credential Server, Credential? Client) For(InteropCase @case)
 	{
-		return new TrustAnchorCertificateValidator([Root], static subjectPublicKeyInfo => SignatureKey.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo))
+		return @case.Parameter switch
 		{
-			RevocationMode = checksRevocation ? X509RevocationMode.Offline : X509RevocationMode.NoCheck
+			InteropCase.MLDsaChain => (_mlDsa.Root, _mlDsa.Server, @case.ClientCredential is null ? null : _mlDsa.Client),
+			InteropCase.CrossSigned or InteropCase.CrossSignedStrict => (_root, _mlDsa.CrossSignedServer, null),
+			_ => (_root, _servers[@case.ServerCredential], @case.ClientCredential is { } kind ? _clients[kind] : null)
 		};
 	}
 
-	public Credential Server(CredentialKind kind)
+	private sealed record MLDsaCredentials(Authority Root, Credential Server, Credential Client, Credential CrossSignedServer);
+
+	private static MLDsaCredentials CreateMLDsaChains(string directory, DateTimeOffset now, Certificate ecdsaRoot, ISignatureKey ecdsaKey)
 	{
-		return _servers[kind];
+		using MLDsa65 rootKey = MLDsa65.GenerateKey();
+		Authority root = CreateRoot(directory, "mldsa-root", now, rootKey);
+		using MLDsa65 intermediateKey = MLDsa65.GenerateKey();
+		byte[] subject = new X500DistinguishedName("CN=Interop ML-DSA Intermediate").RawData;
+		SubjectPublicKeyInfo publicKey = PublicKey(intermediateKey);
+		Authority intermediate = WriteAuthority(directory, "mldsa-intermediate", CertifyAuthority(root.Certificate, rootKey, subject, publicKey));
+		// Reuse the leaf and its issuer's key so only the signature on the intermediate needs ECDSA.
+		Authority crossSigned = WriteAuthority(directory, "mldsa-cross-signed", CertifyAuthority(ecdsaRoot, ecdsaKey, subject, publicKey));
+		Credential server = Issue(directory, "server-mldsa-chain", CredentialKind.MLDsa65, intermediate.Certificate, intermediateKey, "localhost") with { Intermediate = intermediate };
+		Credential client = Issue(directory, "client-mldsa-chain", CredentialKind.MLDsa65, intermediate.Certificate, intermediateKey, "client") with { Intermediate = intermediate };
+		return new MLDsaCredentials(root, server, client, server with { Intermediate = crossSigned });
 	}
 
-	public Credential Client(CredentialKind kind)
+	public static Authority CreateRoot(string directory, string name, DateTimeOffset now, ISignatureKey key)
 	{
-		return _clients[kind];
-	}
-
-	public static Credentials Create(string directory)
-	{
-		Directory.CreateDirectory(directory);
-		DateTimeOffset now = DateTimeOffset.UtcNow;
-		(Certificate root, ISignatureKey rootKey, string rootFile) = CreateRoot(directory, "root", now);
-		Dictionary<CredentialKind, Credential> servers = [];
-		foreach (CredentialKind kind in Enum.GetValues<CredentialKind>())
-		{
-			servers[kind] = Issue(directory, $"server-{kind}", kind, root, rootKey, "localhost");
-		}
-
-		Certificate stapled = servers[StapledKind].Certificate;
-		OcspResponseFile good = WriteOcspResponse(directory, "ocsp-good.der", stapled, root, rootKey, revoked: false, now);
-		OcspResponseFile revoked = WriteOcspResponse(directory, "ocsp-revoked.der", stapled, root, rootKey, revoked: true, now);
-		Dictionary<CredentialKind, Credential> clients = [];
-		foreach (CredentialKind kind in (CredentialKind[])[CredentialKind.EcdsaP256, CredentialKind.Rsa, CredentialKind.MLDsa87])
-		{
-			clients[kind] = Issue(directory, $"client-{kind}", kind, root, rootKey, "client");
-		}
-
-		TrustAnchorCredentials trustAnchors = new(directory, now, servers[CredentialKind.EcdsaP256], clients[CredentialKind.EcdsaP256]);
-		return new Credentials(root, rootFile, servers, clients, good, revoked, trustAnchors);
-	}
-
-	public static (Certificate Certificate, ISignatureKey Key, string File) CreateRoot(string directory, string name, DateTimeOffset now)
-	{
-		ISignatureKey key = ImportPkcs8(EcdsaPkcs8(ECCurve.NamedCurves.nistP256), out _);
 		CertificateBuilder builder = new(new X500DistinguishedName($"CN=Interop Root {Guid.NewGuid():N}").RawData);
 		AddExtension(builder, new X509BasicConstraintsExtension(true, false, 0, true));
 		AddExtension(builder, new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
-		Certificate certificate = builder.CreateSelfSigned(key, SignatureAlgorithm.EcdsaSha256, now.AddHours(-1), now.AddDays(2));
-		string file = Path.Combine(directory, name + ".pem");
-		File.WriteAllText(file, PemEncoding.WriteString("CERTIFICATE", certificate.Encoded.Span));
-		return (certificate, key, file);
+		Certificate certificate = builder.CreateSelfSigned(key, IssuerAlgorithm(key), now.AddHours(-1), now.AddDays(2));
+		return WriteAuthority(directory, name, certificate);
 	}
 
-	public static Credential Issue(string directory, string name, CredentialKind kind, Certificate root, ISignatureKey rootKey, string commonName)
+	private static Authority WriteAuthority(string directory, string name, Certificate certificate)
+	{
+		string file = Path.Combine(directory, name + ".pem");
+		File.WriteAllText(file, PemEncoding.WriteString("CERTIFICATE", certificate.Encoded.Span));
+		return new Authority(certificate, file);
+	}
+
+	public static Certificate CertifyAuthority(Certificate root, ISignatureKey rootKey, ReadOnlySpan<byte> subject, SubjectPublicKeyInfo publicKeyInfo, params ReadOnlySpan<CertificateExtension> extensions)
+	{
+		CertificateBuilder builder = new(subject);
+		AddExtension(builder, new X509BasicConstraintsExtension(true, false, 0, true));
+		AddExtension(builder, new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+		foreach (CertificateExtension extension in extensions)
+		{
+			builder.Extensions.Add(extension);
+		}
+
+		return builder.CreateSigned(root, rootKey, IssuerAlgorithm(rootKey), publicKeyInfo, root.NotBefore, root.NotAfter);
+	}
+
+	private static SignatureAlgorithm IssuerAlgorithm(ISignatureKey key)
+	{
+		return key.Supports(SignatureAlgorithm.MLDsa65) ? SignatureAlgorithm.MLDsa65 : SignatureAlgorithm.EcdsaSha256;
+	}
+
+	public static Credential Issue(string directory, string name, CredentialKind kind, Certificate issuer, ISignatureKey issuerKey, string commonName)
 	{
 		byte[] pkcs8 = kind switch
 		{
@@ -133,7 +162,7 @@ internal sealed class Credentials
 			CredentialKind.MLDsa65 => Pkcs8(MLDsa65.GenerateKey()),
 			CredentialKind.MLDsa87 => Pkcs8(MLDsa87.GenerateKey())
 		};
-		ISignatureKey key = ImportPkcs8(pkcs8, out byte[] subjectPublicKeyInfo);
+		ISignatureKey key = SignatureKey.ImportPkcs8PrivateKey(pkcs8);
 
 		CertificateBuilder builder = new(new X500DistinguishedName($"CN={commonName}").RawData);
 		builder.SerialNumber = RandomNumberGenerator.GetBytes(8);
@@ -151,7 +180,8 @@ internal sealed class Credentials
 		}
 
 		DateTimeOffset now = DateTimeOffset.UtcNow;
-		Certificate certificate = builder.CreateSigned(root, rootKey, kind is CredentialKind.EcdsaP384 ? SignatureAlgorithm.EcdsaSha384 : SignatureAlgorithm.EcdsaSha256, SubjectPublicKeyInfo.Decode(subjectPublicKeyInfo), now.AddHours(-1), root.NotAfter);
+		SignatureAlgorithm algorithm = kind is CredentialKind.EcdsaP384 ? SignatureAlgorithm.EcdsaSha384 : IssuerAlgorithm(issuerKey);
+		Certificate certificate = builder.CreateSigned(issuer, issuerKey, algorithm, PublicKey(key), now.AddHours(-1), issuer.NotAfter);
 		string certificateFile = Path.Combine(directory, name + ".pem");
 		string keyFile = Path.Combine(directory, name + ".key");
 		File.WriteAllText(certificateFile, PemEncoding.WriteString("CERTIFICATE", certificate.Encoded.Span));
@@ -245,18 +275,16 @@ internal sealed class Credentials
 		return response.Encode();
 	}
 
-	public static void AddExtension(CertificateBuilder builder, X509Extension extension)
+	private static void AddExtension(CertificateBuilder builder, X509Extension extension)
 	{
 		string oid = extension.Oid?.Value ?? throw new ArgumentException("The extension has no OID.", nameof(extension));
 		builder.Extensions.Add(new CertificateExtension(oid, extension.Critical, extension.RawData));
 	}
 
-	private static ISignatureKey ImportPkcs8(byte[] pkcs8, out byte[] subjectPublicKeyInfo)
+	public static SubjectPublicKeyInfo PublicKey(ISignatureKey key)
 	{
-		ISignatureKey key = SignatureKey.ImportPkcs8PrivateKey(pkcs8);
-		subjectPublicKeyInfo = new byte[key.SubjectPublicKeyInfoLength];
-		subjectPublicKeyInfo = subjectPublicKeyInfo.AsSpan(0, key.ExportSubjectPublicKeyInfo(subjectPublicKeyInfo)).ToArray();
-		return key;
+		byte[] encoded = new byte[key.SubjectPublicKeyInfoLength];
+		return SubjectPublicKeyInfo.Decode(encoded.AsSpan(0, key.ExportSubjectPublicKeyInfo(encoded)));
 	}
 
 	private static byte[] EcdsaPkcs8(ECCurve curve)

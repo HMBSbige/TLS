@@ -104,7 +104,7 @@ internal static class Program
 			Directory.Delete(paths.Cases, recursive: true);
 		}
 
-		Credentials credentials = Credentials.Create(paths.Credentials);
+		Credentials credentials = new(paths.Credentials);
 		List<(Peer Peer, InteropCase Case)> work = [.. peers.SelectMany(static peer => Matrix.All.Select(@case => (peer, @case))).Where(item => filter is null || Glob.MatchesAny(filter, item.@case.Id))];
 		CaseResult[] results = new CaseResult[work.Count];
 		DateTimeOffset started = DateTimeOffset.UtcNow;

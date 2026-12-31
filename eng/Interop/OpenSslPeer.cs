@@ -48,13 +48,16 @@ internal sealed partial class OpenSslPeer : Peer
 	/// <summary>Whether s_client takes -ocsp_check_leaf, which fails the handshake unless a stapled response says that the leaf is good.</summary>
 	private readonly bool _checksStapledResponse;
 
-	private OpenSslPeer(string program, string version, PeerCapabilities capabilities, Dictionary<TlsCipherSuite, string> suiteNames, bool checksStapledResponse)
+	private readonly bool _sendsChain;
+
+	private OpenSslPeer(string program, string version, PeerCapabilities capabilities, Dictionary<TlsCipherSuite, string> suiteNames, bool checksStapledResponse, bool sendsChain)
 	{
 		Location = program;
 		Version = version;
 		Capabilities = capabilities;
 		_suiteNames = suiteNames;
 		_checksStapledResponse = checksStapledResponse;
+		_sendsChain = sendsChain;
 	}
 
 	public override string Name => "openssl";
@@ -144,7 +147,7 @@ internal sealed partial class OpenSslPeer : Peer
 			TrustAnchors = client.Contains("-request-tais") && server.Contains("-tai_chains"),
 			HandshakeLog = Both("-trace") && Both("-msgfile")
 		};
-		return new OpenSslPeer(program, version, capabilities, suiteNames, client.Contains("-ocsp_check_leaf"));
+		return new OpenSslPeer(program, version, capabilities, suiteNames, client.Contains("-ocsp_check_leaf"), Both("-cert_chain"));
 
 		bool Both(string option)
 		{
@@ -169,6 +172,7 @@ internal sealed partial class OpenSslPeer : Peer
 		return base.Limitation(@case) ?? @case switch
 		{
 			{ Feature: Feature.RecordSizeLimit } => "OpenSSL implements no record_size_limit (RFC 8449)",
+			{ HasMLDsaIntermediate: true } when !_sendsChain && (@case.Side is LibrarySide.Client || @case.ClientCredential is not null) => "OpenSSL lacks -cert_chain",
 			{ Protocol: WireProtocol.Dtls13, Suite: TlsCipherSuite.TLS_AES_128_CCM_8_SHA256 } => "OpenSSL enables no TLS_AES_128_CCM_8_SHA256 in DTLS 1.3, where RFC 9147, Section 4.5.3 allows it only with safeguards against forgery",
 			{ Feature: Feature.PeerCloses, Side: LibrarySide.Client } when RelaysStdio(@case) => "s_server closes its socket before its close_notify when its stdin ends, and -rev, which closes properly on request, takes no DTLS",
 			{ Feature: Feature.BulkData, Side: LibrarySide.Client } when OperatingSystem.IsWindows() && RelaysStdio(@case) => "s_server on Windows blocks on a piped stdin before each read of its socket, which takes one record, too slowly for bulk data",
@@ -180,7 +184,8 @@ internal sealed partial class OpenSslPeer : Peer
 	{
 		InteropCase @case = context.Case;
 		Credential credential = context.ServerCredential;
-		List<string> arguments = ["s_server", "-accept", $"127.0.0.1:{context.Port}", "-naccept", @case.Connections.ToString(CultureInfo.InvariantCulture), VersionOption(@case.Protocol), "-cert", credential.CertificateFile, "-key", credential.KeyFile];
+		List<string> arguments = ["s_server", "-accept", $"127.0.0.1:{context.Port}", "-naccept", @case.Connections.ToString(CultureInfo.InvariantCulture), VersionOption(@case.Protocol)];
+		AddCredential(arguments, credential);
 		if (!RelaysStdio(@case))
 		{
 			arguments.Add("-rev");
@@ -237,7 +242,7 @@ internal sealed partial class OpenSslPeer : Peer
 		AddCommon(arguments, context);
 		if (context.ClientCredential is { } client)
 		{
-			arguments.AddRange("-cert", client.CertificateFile, "-key", client.KeyFile);
+			AddCredential(arguments, client);
 		}
 
 		string session = Path.Combine(context.Directory, "session.pem");
@@ -362,12 +367,21 @@ internal sealed partial class OpenSslPeer : Peer
 		return (await File.ReadAllTextAsync(file, cancellationToken)).ReplaceLineEndings("\n");
 	}
 
+	private static void AddCredential(List<string> arguments, Credential credential)
+	{
+		arguments.AddRange("-cert", credential.CertificateFile, "-key", credential.KeyFile);
+		if (credential.Intermediate is { } intermediate)
+		{
+			arguments.AddRange("-cert_chain", intermediate.File);
+		}
+	}
+
 	/// <summary>Has a tool trust the library's certificate and, in a trust anchor case, ask for it, which the options of a Merkle Tree CA do too.</summary>
 	private static IEnumerable<string> TrustArguments(CaseContext context)
 	{
 		if (context.Case.TrustAnchorPath is not { } path)
 		{
-			return ["-CAfile", context.Credentials.RootFile];
+			return ["-CAfile", context.Root.File];
 		}
 
 		TrustAnchorCredentials anchors = context.Credentials.TrustAnchors;
@@ -376,7 +390,7 @@ internal sealed partial class OpenSslPeer : Peer
 			TrustAnchorPath.Landmark => ["-mtc_cas", anchors.AuthorityFile, "-mtc_landmarks", anchors.Landmarks, "-mtc_subtrees", anchors.SubtreesFile],
 			TrustAnchorPath.Standalone => ["-mtc_cas", anchors.AuthorityFile],
 			TrustAnchorPath.Plain => ["-CAfile", anchors.RootFile, "-request-tais", anchors.RequestedId(path)],
-			TrustAnchorPath.Fallback => ["-CAfile", context.Credentials.RootFile, "-request-tais", anchors.RequestedId(path)]
+			TrustAnchorPath.Fallback => ["-CAfile", context.Root.File, "-request-tais", anchors.RequestedId(path)]
 		};
 	}
 

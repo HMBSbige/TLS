@@ -85,6 +85,16 @@ internal static class Matrix
 				}
 
 				Add(Feature.Handshake);
+				if (is13)
+				{
+					Add(Feature.Handshake, InteropCase.MLDsaChain);
+					if (side is LibrarySide.Client)
+					{
+						Add(Feature.Handshake, InteropCase.CrossSigned);
+						Add(Feature.Handshake, InteropCase.CrossSignedStrict);
+					}
+				}
+
 				foreach (TlsCipherSuite suite in is13 ? Suites13 : Suites12)
 				{
 					Add(Feature.Suite, suite.ToString());
@@ -112,6 +122,7 @@ internal static class Matrix
 				if (is13)
 				{
 					Add(Feature.TicketResumption, "mldsa87");
+					Add(Feature.TicketResumption, InteropCase.MLDsaChain);
 				}
 				else
 				{
@@ -124,7 +135,9 @@ internal static class Matrix
 				if (is13)
 				{
 					Add(Feature.MutualAuthentication, "mldsa87");
+					Add(Feature.MutualAuthentication, InteropCase.MLDsaChain);
 					Add(Feature.PostHandshakeAuthentication, "mldsa87");
+					Add(Feature.PostHandshakeAuthentication, InteropCase.MLDsaChain);
 				}
 
 				Add(Feature.BulkData);

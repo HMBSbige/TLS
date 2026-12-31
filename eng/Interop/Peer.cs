@@ -72,9 +72,13 @@ internal sealed class CaseContext(InteropCase @case, Credentials credentials, st
 
 	public string? PeerEchKeyFile { get; set; }
 
-	public Credential ServerCredential => Credentials.Server(Case.ServerCredential);
+	private (Authority Root, Credential Server, Credential? Client) Identity { get; } = credentials.For(@case);
 
-	public Credential? ClientCredential => Case.ClientCredential is { } kind ? Credentials.Client(kind) : null;
+	public Authority Root => Identity.Root;
+
+	public Credential ServerCredential => Identity.Server;
+
+	public Credential? ClientCredential => Identity.Client;
 
 	public OcspResponseFile StapledResponse => Case.StaplesRevocation ? Credentials.RevokedOcspResponse : Credentials.GoodOcspResponse;
 

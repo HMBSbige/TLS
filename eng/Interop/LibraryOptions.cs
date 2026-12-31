@@ -16,7 +16,7 @@ internal static class LibraryOptions
 	{
 		InteropCase @case = context.Case;
 		options.TargetHost = @case.Feature is Feature.Sni or Feature.Ech ? Credentials.ServerName : "localhost";
-		options.CertificateValidator = context.Credentials.CreateValidator();
+		ConfigureValidation(options, context);
 		options.LoggerFactory = loggerFactory;
 		if (context.ClientCredential is { } client)
 		{
@@ -63,7 +63,7 @@ internal static class LibraryOptions
 				options.PskKey = context.PskKey;
 				break;
 			case { Feature: Feature.OcspStapling }:
-				context.StapleRecorder = new StapleRecorder(context.Credentials.CreateValidator(checksRevocation: true));
+				context.StapleRecorder = new StapleRecorder(context.Root.CreateValidator(checksRevocation: true));
 				options.CertificateValidator = context.StapleRecorder;
 				break;
 			case { TrustAnchorPath: { } path }:
@@ -83,14 +83,14 @@ internal static class LibraryOptions
 		TlsCertificateContext certificate = context.ServerCredential.Context();
 		if (@case.Feature is Feature.OcspStapling)
 		{
-			certificate.UpdateOcspResponse(context.StapledResponse.Encoded, context.Credentials.Root);
+			certificate.UpdateOcspResponse(context.StapledResponse.Encoded, context.Root.Certificate);
 		}
 
 		options.ServerCertificateContexts = [certificate];
 		options.LoggerFactory = loggerFactory;
 		if (@case.ClientCredential is not null)
 		{
-			options.CertificateValidator = context.Credentials.CreateValidator();
+			ConfigureValidation(options, context);
 			options.ClientCertificateRequired = @case.Feature is not Feature.PostHandshakeAuthentication;
 		}
 
@@ -126,6 +126,20 @@ internal static class LibraryOptions
 				}
 
 				break;
+		}
+	}
+
+	private static void ConfigureValidation(TlsOptionsBase options, CaseContext context)
+	{
+		options.CertificateValidator = context.Root.CreateValidator();
+		if (context.Case is { HasMLDsaIntermediate: true, Scheme: { } scheme })
+		{
+			options.AcceptedSignatureAlgorithms = [scheme];
+			// The cross-signed control differs from the refusal only in the list enforced on the validated path.
+			if (context.Case.Parameter is not InteropCase.CrossSigned)
+			{
+				options.AcceptedCertificateSignatureAlgorithms = [scheme];
+			}
 		}
 	}
 

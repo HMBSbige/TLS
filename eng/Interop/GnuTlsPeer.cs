@@ -206,8 +206,8 @@ internal sealed partial class GnuTlsPeer : Peer
 	public override PeerLaunch Server(CaseContext context)
 	{
 		InteropCase @case = context.Case;
-		Credential credential = context.ServerCredential;
-		List<string> arguments = ["--port", context.Port.ToString(CultureInfo.InvariantCulture), "--echo", "--x509certfile", credential.CertificateFile, "--x509keyfile", credential.KeyFile, "--priority", Priority(@case, client: false)];
+		List<string> arguments = ["--port", context.Port.ToString(CultureInfo.InvariantCulture), "--echo", "--priority", Priority(@case, client: false)];
+		AddCredential(arguments, context.ServerCredential, context.Directory);
 		AddCommon(arguments, context);
 		switch (@case.Feature)
 		{
@@ -238,7 +238,7 @@ internal sealed partial class GnuTlsPeer : Peer
 
 		if (@case.ClientCredential is not null)
 		{
-			arguments.AddRange("--verify-client-cert", "--x509cafile", context.Credentials.RootFile);
+			arguments.AddRange("--verify-client-cert", "--x509cafile", context.Root.File);
 		}
 
 		// This option is about the handshake; the command requires a certificate all the same.
@@ -251,11 +251,11 @@ internal sealed partial class GnuTlsPeer : Peer
 	{
 		InteropCase @case = context.Case;
 		string host = @case.Feature is Feature.Sni ? Credentials.ServerName : "localhost";
-		List<string> arguments = ["127.0.0.1", "--port", context.Port.ToString(CultureInfo.InvariantCulture), "--x509cafile", context.Credentials.RootFile, "--verify-hostname", host, "--sni-hostname", host, "--priority", Priority(@case, client: true)];
+		List<string> arguments = ["127.0.0.1", "--port", context.Port.ToString(CultureInfo.InvariantCulture), "--x509cafile", context.Root.File, "--verify-hostname", host, "--sni-hostname", host, "--priority", Priority(@case, client: true)];
 		AddCommon(arguments, context);
 		if (context.ClientCredential is { } client)
 		{
-			arguments.AddRange("--x509certfile", client.CertificateFile, "--x509keyfile", client.KeyFile);
+			AddCredential(arguments, client, context.Directory);
 		}
 
 		switch (@case.Feature)
@@ -363,6 +363,19 @@ internal sealed partial class GnuTlsPeer : Peer
 			_ => ""
 		};
 		return $":-CIPHER-ALL:+{cipher}{exchange}";
+	}
+
+	private static void AddCredential(List<string> arguments, Credential credential, string directory)
+	{
+		string file = credential.CertificateFile;
+		if (credential.Intermediate is { } intermediate)
+		{
+			// GnuTLS takes the whole chain, leaf first, in a single PEM file.
+			file = Path.Combine(directory, "chain.pem");
+			File.WriteAllText(file, File.ReadAllText(credential.CertificateFile) + "\n" + File.ReadAllText(intermediate.File));
+		}
+
+		arguments.AddRange("--x509certfile", file, "--x509keyfile", credential.KeyFile);
 	}
 
 	private static void AddCommon(List<string> arguments, CaseContext context)

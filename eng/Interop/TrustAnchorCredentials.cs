@@ -1,4 +1,3 @@
-using CryptoBase.Abstractions.Signatures;
 using CryptoBase.Signatures;
 using CryptoBase.Signatures.Ecdsa;
 using CryptoBase.X509;
@@ -52,16 +51,15 @@ internal sealed class TrustAnchorCredentials
 
 	public TrustAnchorCredentials(string directory, DateTimeOffset now, Credential serverFallback, Credential clientFallback)
 	{
-		(_root, ISignatureKey rootKey, RootFile) = Credentials.CreateRoot(directory, "trust-anchor-root", now);
-		EcdsaP256 intermediateKey = EcdsaP256.GenerateKey();
-		byte[] publicKeyInfo = new byte[intermediateKey.SubjectPublicKeyInfoLength];
-		_ = intermediateKey.ExportSubjectPublicKeyInfo(publicKeyInfo);
-		Certificate intermediate = CertifyAuthority(_root, rootKey, new X500DistinguishedName("CN=Interop Intermediate").RawData, SubjectPublicKeyInfo.Decode(publicKeyInfo));
+		using EcdsaP256 rootKey = EcdsaP256.GenerateKey();
+		(_root, RootFile) = Credentials.CreateRoot(directory, "trust-anchor-root", now, rootKey);
+		using EcdsaP256 intermediateKey = EcdsaP256.GenerateKey();
+		Certificate intermediate = Credentials.CertifyAuthority(_root, rootKey, new X500DistinguishedName("CN=Interop Intermediate").RawData, Credentials.PublicKey(intermediateKey));
 
 		using TestMerkleTreeAuthority issuer = new(AuthorityId, LogNumber);
 		_authority = issuer.Authority;
 		// The draft prefers a certificate of a Merkle Tree CA without a signature (Section 5.5), which CertificateBuilder does not make, but nobody verifies the signature of a trust anchor.
-		Certificate authority = CertifyAuthority(_root, rootKey, _authority.Id.EncodeName(), _authority.PublicKeyInfo, TestMerkleTreeAuthority.EncodeExtension(_authority.SignatureAlgorithm));
+		Certificate authority = Credentials.CertifyAuthority(_root, rootKey, _authority.Id.EncodeName(), _authority.PublicKeyInfo, TestMerkleTreeAuthority.EncodeExtension(_authority.SignatureAlgorithm));
 		AuthorityFile = Write("merkle-tree-ca.pem", PemEncoding.WriteString("CERTIFICATE", authority.Encoded.Span));
 		Server = Issue("server", "localhost", serverFallback);
 		Client = Issue("client", "client", clientFallback);
@@ -155,19 +153,6 @@ internal sealed class TrustAnchorCredentials
 		}
 
 		return "unknown";
-	}
-
-	private static Certificate CertifyAuthority(Certificate root, ISignatureKey rootKey, ReadOnlySpan<byte> subject, SubjectPublicKeyInfo publicKeyInfo, params ReadOnlySpan<CertificateExtension> extensions)
-	{
-		CertificateBuilder builder = new(subject);
-		Credentials.AddExtension(builder, new X509BasicConstraintsExtension(true, false, 0, true));
-		Credentials.AddExtension(builder, new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-		foreach (CertificateExtension extension in extensions)
-		{
-			builder.Extensions.Add(extension);
-		}
-
-		return builder.CreateSigned(root, rootKey, SignatureAlgorithm.EcdsaSha256, publicKeyInfo, root.NotBefore, root.NotAfter);
 	}
 
 	/// <summary>Encodes a path of a PEM credential list: its CertificatePropertyList, with the ID of its trust anchor and the pattern of the groups that hold it, and its certificates (draft-ietf-tls-trust-anchor-ids-08, Sections 7 and 7.3).</summary>
